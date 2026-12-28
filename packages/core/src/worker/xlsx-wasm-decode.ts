@@ -31,6 +31,7 @@ interface BinMediaEntry {
 interface BinOkMeta {
   ok: true;
   title: string;
+  themeSlots?: string[];
   hiddenSummary: Record<string, unknown>;
   sharedStrings?: string[];
   warnings?: string[];
@@ -48,6 +49,13 @@ interface BinErrMeta {
 
 export type DecodedXlsxEnvelope =
   { ok: true; workbook: Record<string, unknown> } | { ok: false; code: string; message: string };
+
+const FILL_TEXT_FLAG = 1 << 12;
+
+/** The fill character comes right after the value; its place is the upper half of the flags. */
+function readFillText(flags: number, pool: string, charOffset: number) {
+  return { at: flags >>> 16, ch: String.fromCodePoint(pool.codePointAt(charOffset) ?? 32) };
+}
 
 function decodeCellAt(
   view: DataView,
@@ -83,6 +91,7 @@ function decodeCellAt(
   if ((flags & (1 << 8)) !== 0 && ssIdx >= 0) cell.sharedStringIndex = ssIdx;
   if ((flags & (1 << 9)) !== 0 && fLen > 0) cell.formula = pool.slice(fOff, fOff + fLen);
   if ((flags & (1 << 11)) !== 0 && runsIdx >= 0) cell.runs = runsTable[runsIdx];
+  if ((flags & FILL_TEXT_FLAG) !== 0) cell.fillText = readFillText(flags, pool, valOff + valLen);
   return cell;
 }
 
@@ -92,6 +101,7 @@ function applyOptionalCellFlags(
   cell: Record<string, unknown>,
   flags: number,
   ssIdx: number,
+  valEnd: number,
   fOff: number,
   fLen: number,
   runsIdx: number,
@@ -106,6 +116,7 @@ function applyOptionalCellFlags(
   if ((flags & 256) !== 0 && ssIdx >= 0) cell.sharedStringIndex = ssIdx;
   if ((flags & 512) !== 0 && fLen > 0) cell.formula = pool.slice(fOff, fOff + fLen);
   if ((flags & 2048) !== 0 && runsIdx >= 0) cell.runs = runsTable[runsIdx];
+  if ((flags & FILL_TEXT_FLAG) !== 0) cell.fillText = readFillText(flags, pool, valEnd);
 }
 
 function decodeCellBatchAligned(
@@ -154,11 +165,12 @@ function decodeCellBatchAligned(
     cell.value = valLen > 0 ? pool.slice(valOff, valOff + valLen) : "";
     cell.rawType = RAW_TYPES[flags & 7] ?? "n";
     cell.hasCachedValue = (flags & 8) !== 0;
-    if ((flags & 0xbf0) !== 0) {
+    if ((flags & 0x1bf0) !== 0) {
       applyOptionalCellFlags(
         cell,
         flags,
         i32[u + 4] as number,
+        valOff + valLen,
         u32[u + 7] as number,
         u32[u + 8] as number,
         i32[u + 9] as number,
@@ -314,6 +326,7 @@ export function decodeXlsxWorkbookBinary(
 
   const workbook: Record<string, unknown> = {
     title: meta.title,
+    themeSlots: meta.themeSlots,
     sheets,
     hiddenSummary: meta.hiddenSummary,
   };

@@ -195,7 +195,16 @@ fn push_cell_record<'a>(
     } else {
         -1
     };
-    let (val_off, val_len) = pool.push(&cell.value);
+    let (val_off, val_len) = match &cell.fill_text {
+        // The fill character follows the value, and its place takes the upper half of the flags.
+        Some(fill) if let Ok(at) = u16::try_from(fill.at) => {
+            flags |= 1 << 12 | u32::from(at) << 16;
+            let (off, len) = pool.push(&format!("{}{}", cell.value, fill.ch));
+            let ch_len = u32::try_from(fill.ch.encode_utf16().count()).unwrap_or(0);
+            (off, len.saturating_sub(ch_len))
+        }
+        _ => pool.push(&cell.value),
+    };
     let (f_off, f_len) = if let Some(f) = cell.formula.as_deref() {
         flags |= 1 << 9;
         pool.push(f)
@@ -302,6 +311,7 @@ pub fn parse_xlsx_workbook_binary(
 
     let meta_bytes = match serde_json::to_vec(&BinOkMeta {
         ok: true,
+        theme_slots: &wb.theme_slots,
         title: &wb.title,
         hidden_summary: &wb.hidden_summary,
         shared_strings: &wb.shared_strings,

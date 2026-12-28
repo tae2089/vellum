@@ -3,13 +3,15 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::xlsx::colors::resolve_color_attrs;
-use crate::xlsx::numfmt::builtin_numfmt;
+use crate::xlsx::numfmt_round::is_valid_numfmt_code;
 use crate::xlsx::styles_parts::{
     FillBuilder, FontEntry, get_border_side_mut, is_enabled_flag, parse_underline_attr,
     set_border_side,
 };
 use crate::xlsx::types::{XlsxBorderSide, XlsxCellBorders, XlsxUnderline};
-use crate::xlsx::types_extra::{XlsxDxfStyle, XlsxTableStyle, XlsxTableStyleCatalog};
+use crate::xlsx::types_extra::{
+    XlsxDxfNumFmt, XlsxDxfStyle, XlsxTableStyle, XlsxTableStyleCatalog,
+};
 use crate::xml_stream::{decode_entities_bounded, find_attr};
 
 const KNOWN_TABLE_ELEMENTS: &[&str] = &[
@@ -49,7 +51,7 @@ pub struct DxfAcc {
     fill: Option<FillBuilder>,
     dxf_bg: Option<String>,
     border: Option<XlsxCellBorders>,
-    num_fmt: Option<String>,
+    num_fmt: Option<XlsxDxfNumFmt>,
 }
 
 fn opt_dxf_bool(on: bool, off: bool) -> Option<bool> {
@@ -60,6 +62,26 @@ fn opt_dxf_bool(on: bool, off: bool) -> Option<bool> {
     } else {
         None
     }
+}
+
+/// The number format of a differential style; an over-limit code leaves the cell's own (#1388).
+fn read_num_fmt(
+    attrs: &str,
+    custom_formats: &HashMap<u32, String>,
+    entity_budget: &mut usize,
+) -> Option<XlsxDxfNumFmt> {
+    let id = find_attr(attrs, "numFmtId")
+        .map_or(Ok(164), str::parse)
+        .ok()?;
+    let code = match find_attr(attrs, "formatCode").filter(|code| !code.is_empty()) {
+        Some(raw) => {
+            Some(decode_entities_bounded(raw, entity_budget).unwrap_or_else(|_| raw.to_string()))
+        }
+        None => custom_formats.get(&id).cloned(),
+    };
+    code.as_deref()
+        .is_none_or(is_valid_numfmt_code)
+        .then_some(XlsxDxfNumFmt { id, code })
 }
 
 impl DxfAcc {
@@ -114,21 +136,7 @@ impl DxfAcc {
                 self.border = Some(b);
             }
             "numFmt" => {
-                if let Some(code) = find_attr(attrs, "formatCode") {
-                    let decoded = decode_entities_bounded(code, entity_budget)
-                        .unwrap_or_else(|_| code.to_string());
-                    if !decoded.is_empty() {
-                        self.num_fmt = Some(decoded);
-                    }
-                } else if let Some(id) =
-                    find_attr(attrs, "numFmtId").and_then(|s| s.parse::<u32>().ok())
-                {
-                    if let Some(c) = custom_formats.get(&id) {
-                        self.num_fmt = Some(c.clone());
-                    } else if let Some(c) = builtin_numfmt(id) {
-                        self.num_fmt = Some(c.to_string());
-                    }
-                }
+                self.num_fmt = read_num_fmt(attrs, custom_formats, entity_budget);
             }
             _ => {}
         }

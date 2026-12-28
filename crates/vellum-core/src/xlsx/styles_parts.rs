@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use crate::xlsx::colors::resolve_pattern_fill_color;
 use crate::xlsx::types::{
-    XlsxBandStyle, XlsxBorderSide, XlsxCellBorders, XlsxGradientFill, XlsxGradientStop,
-    XlsxPatternFill, XlsxUnderline,
+    XlsxBandStyle, XlsxBorderSide, XlsxCellBorders, XlsxGradientBox, XlsxGradientFill,
+    XlsxGradientStop, XlsxPatternFill, XlsxUnderline,
 };
 use crate::xlsx::types_extra::{XlsxDxfStyle, XlsxTableStyleCatalog};
 use crate::xml_stream::find_attr;
@@ -76,6 +76,8 @@ impl XlsxStyleInfo {
 pub struct ParsedStyles {
     pub xfs: Vec<XlsxStyleInfo>,
     pub custom_formats: HashMap<u32, String>,
+    /// Codes beyond the length and digit caps, which cells ignore (#1388).
+    pub rejected_num_fmts: usize,
     pub theme_slots: Vec<String>,
     pub indexed_colors: Vec<String>,
     pub dxfs: Vec<XlsxDxfStyle>,
@@ -90,6 +92,7 @@ pub(crate) struct FillBuilder {
     pub fg: Option<String>,
     pub bg: Option<String>,
     pub grad_degree: Option<f64>,
+    pub grad_path: Option<XlsxGradientBox>,
     pub grad_stops: Vec<XlsxGradientStop>,
     pub cur_stop_pos: Option<f64>,
 }
@@ -122,12 +125,15 @@ impl FillBuilder {
                 gradient_fill: None,
             };
         }
-        if !self.grad_stops.is_empty() {
+        let mut stops = self.grad_stops;
+        stops.sort_by(|a, b| a.position.total_cmp(&b.position));
+        if let Some(first) = stops.first() {
             return FillEntry {
-                fill: self.grad_stops.first().map(|s| s.color.clone()),
-                gradient_fill: Some(XlsxGradientFill {
+                fill: Some(first.color.clone()),
+                gradient_fill: (stops.len() >= 2).then(|| XlsxGradientFill {
                     degree: self.grad_degree.unwrap_or(0.0),
-                    stops: self.grad_stops,
+                    path: self.grad_path,
+                    stops,
                 }),
                 pattern_fill: None,
             };

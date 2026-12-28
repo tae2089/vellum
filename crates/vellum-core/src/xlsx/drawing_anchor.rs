@@ -7,8 +7,8 @@ use crate::xlsx_stream::{XLSX_MAX_COLS, XLSX_MAX_ROWS};
 use crate::xml_stream::{XmlStreamTokenizer, XmlToken, find_attr, local_name};
 
 const EMU_PER_PX: f64 = 9525.0;
-const DEFAULT_COL_PX: f64 = 104.0;
-const DEFAULT_ROW_PX: f64 = 26.0;
+pub(crate) const DEFAULT_COL_PX: f64 = 104.0;
+pub(crate) const DEFAULT_ROW_PX: f64 = 26.0;
 const XLSX_MAX_ANCHOR_EMPTY_PAGES: u32 = 10;
 
 #[derive(Debug, Clone, Default)]
@@ -17,14 +17,14 @@ pub struct AnchorGeom {
     pub from_row: i64,
     pub to_col: i64,
     pub to_row: i64,
-    pub from_col_off_px: Option<u32>,
-    pub from_row_off_px: Option<u32>,
-    pub to_col_off_px: Option<u32>,
-    pub to_row_off_px: Option<u32>,
-    pub width_px: Option<u32>,
-    pub height_px: Option<u32>,
-    pub abs_x: Option<u32>,
-    pub abs_y: Option<u32>,
+    pub from_col_off_px: Option<i64>,
+    pub from_row_off_px: Option<i64>,
+    pub to_col_off_px: Option<i64>,
+    pub to_row_off_px: Option<i64>,
+    pub width_px: Option<i64>,
+    pub height_px: Option<i64>,
+    pub abs_x: Option<i64>,
+    pub abs_y: Option<i64>,
     pub out_of_bounds: bool,
 }
 
@@ -77,62 +77,77 @@ impl AnchorGeom {
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn emu_to_px(raw: &str) -> u32 {
+fn emu_to_px(raw: &str) -> i64 {
     let v = raw.trim().parse::<f64>().unwrap_or(0.0);
     if v.is_finite() && v > 0.0 {
-        (v / EMU_PER_PX).round().max(0.0) as u32
+        (v / EMU_PER_PX).round().max(0.0) as i64
     } else {
         0
     }
 }
 
+/// One tag of an XML fragment.
+pub(crate) struct Tag<'a> {
+    pub name: &'a str,
+    pub attrs: &'a str,
+    pub closing: bool,
+    pub self_closing: bool,
+    pub end: usize,
+}
+
+/// Every tag of a fragment with the byte it starts at.
+pub(crate) fn tags(xml: &str) -> impl Iterator<Item = (usize, Tag<'_>)> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        loop {
+            let start = at + xml[at..].find('<')?;
+            let end = start + xml[start..].find('>')? + 1;
+            at = end;
+            let inner = &xml[start + 1..end - 1];
+            if inner.starts_with(['!', '?']) {
+                continue;
+            }
+            let closing = inner.starts_with('/');
+            let text = inner.trim_start_matches('/');
+            let name_end = text
+                .find(|c: char| c.is_ascii_whitespace() || c == '/')
+                .unwrap_or(text.len());
+            let tag = Tag {
+                name: &text[..name_end],
+                attrs: &text[name_end..],
+                closing,
+                self_closing: !closing && inner.ends_with('/'),
+                end,
+            };
+            return Some((start, tag));
+        }
+    })
+}
+
 pub fn find_tag_blocks<'a>(xml: &'a str, target_local: &str) -> Vec<&'a str> {
     let mut out = Vec::new();
-    let bytes = xml.as_bytes();
-    let mut i = 0usize;
     let mut depth = 0usize;
-    let mut start_pos = 0usize;
-    while i < bytes.len() {
-        let Some(lt) = xml[i..].find('<') else {
-            break;
-        };
-        let pos = i + lt;
-        let Some(gt_rel) = xml[pos..].find('>') else {
-            break;
-        };
-        let end = pos + gt_rel + 1;
-        let inner = &xml[pos + 1..end - 1];
-        if inner.starts_with('!') || inner.starts_with('?') {
-            i = end;
+    let mut open = xml.len();
+    for (start, tag) in tags(xml) {
+        if local_name(tag.name) != target_local {
             continue;
         }
-        let closing = inner.starts_with('/');
-        let self_closing = !closing && inner.ends_with('/');
-        let name_slice = inner
-            .trim_start_matches('/')
-            .split(|c: char| c.is_ascii_whitespace() || c == '/')
-            .next()
-            .unwrap_or("");
-        if local_name(name_slice) == target_local {
-            if closing {
-                if depth > 0 {
-                    depth -= 1;
-                    if depth == 0 {
-                        out.push(&xml[start_pos..end]);
-                    }
-                }
-            } else if self_closing {
-                if depth == 0 {
-                    out.push(&xml[pos..end]);
-                }
-            } else {
-                if depth == 0 {
-                    start_pos = pos;
-                }
-                depth += 1;
+        if tag.closing {
+            depth = depth.saturating_sub(1);
+            if depth == 0 && open < start {
+                out.push(&xml[open..tag.end]);
+                open = xml.len();
             }
+        } else if tag.self_closing {
+            if depth == 0 {
+                out.push(&xml[start..tag.end]);
+            }
+        } else {
+            if depth == 0 {
+                open = start;
+            }
+            depth += 1;
         }
-        i = end;
     }
     out
 }
@@ -142,15 +157,16 @@ struct CoordPart {
     present: bool,
     col: i64,
     row: i64,
-    col_off_px: u32,
-    row_off_px: u32,
+    col_off_px: i64,
+    row_off_px: i64,
 }
 
 #[allow(clippy::too_many_lines)]
+#[allow(clippy::cast_precision_loss)]
 pub fn parse_anchor_geom(anchor_xml: &str, is_absolute: bool) -> AnchorGeom {
     let mut from = CoordPart::default();
     let mut to = CoordPart::default();
-    let mut ext: Option<(u32, u32)> = None;
+    let mut ext: Option<(i64, i64)> = None;
     let mut pos: Option<(f64, f64)> = None;
     let mut section = 0u8;
     let mut field = 0u8;
@@ -197,9 +213,9 @@ pub fn parse_anchor_geom(anchor_xml: &str, is_absolute: bool) -> AnchorGeom {
                             .unwrap_or(0.0);
                         if cx.is_finite() && cy.is_finite() && cx > 0.0 && cy > 0.0 {
                             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                            let w = ((cx / EMU_PER_PX).round().max(8.0)) as u32;
+                            let w = ((cx / EMU_PER_PX).round().max(8.0)) as i64;
                             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                            let h = ((cy / EMU_PER_PX).round().max(8.0)) as u32;
+                            let h = ((cy / EMU_PER_PX).round().max(8.0)) as i64;
                             ext = Some((w, h));
                         }
                     }
@@ -243,23 +259,21 @@ pub fn parse_anchor_geom(anchor_xml: &str, is_absolute: bool) -> AnchorGeom {
         let finite = rx.is_finite() && ry.is_finite() && rx >= 0.0 && ry >= 0.0;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let abs_x = if finite {
-            (rx / EMU_PER_PX).round() as u32
+            (rx / EMU_PER_PX).round() as i64
         } else {
             0
         };
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let abs_y = if finite {
-            (ry / EMU_PER_PX).round() as u32
+            (ry / EMU_PER_PX).round() as i64
         } else {
             0
         };
         let (w, h) = ext.unwrap_or((120, 80));
         #[allow(clippy::cast_possible_truncation)]
-        let to_col =
-            (((f64::from(abs_x) + f64::from(w)) / DEFAULT_COL_PX).ceil() as i64 - 1).max(0);
+        let to_col = ((((abs_x as f64) + (w as f64)) / DEFAULT_COL_PX).ceil() as i64 - 1).max(0);
         #[allow(clippy::cast_possible_truncation)]
-        let to_row =
-            (((f64::from(abs_y) + f64::from(h)) / DEFAULT_ROW_PX).ceil() as i64 - 1).max(0);
+        let to_row = ((((abs_y as f64) + (h as f64)) / DEFAULT_ROW_PX).ceil() as i64 - 1).max(0);
         let oob =
             !finite || to_col >= i64::from(XLSX_MAX_COLS) || to_row >= i64::from(XLSX_MAX_ROWS);
         return AnchorGeom {
@@ -281,11 +295,11 @@ pub fn parse_anchor_geom(anchor_xml: &str, is_absolute: bool) -> AnchorGeom {
     } else {
         let (w, h) = ext.unwrap_or((160, 120));
         #[allow(clippy::cast_possible_truncation)]
-        let dc = (((f64::from(w) + f64::from(from.col_off_px)) / DEFAULT_COL_PX).ceil() as i64 - 1)
-            .max(0);
+        let dc =
+            ((((w as f64) + (from.col_off_px as f64)) / DEFAULT_COL_PX).ceil() as i64 - 1).max(0);
         #[allow(clippy::cast_possible_truncation)]
-        let dr = (((f64::from(h) + f64::from(from.row_off_px)) / DEFAULT_ROW_PX).ceil() as i64 - 1)
-            .max(0);
+        let dr =
+            ((((h as f64) + (from.row_off_px as f64)) / DEFAULT_ROW_PX).ceil() as i64 - 1).max(0);
         (from.col + dc, from.row + dr)
     };
     let mc = i64::from(XLSX_MAX_COLS);

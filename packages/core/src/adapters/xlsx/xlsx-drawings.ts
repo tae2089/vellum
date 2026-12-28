@@ -333,6 +333,15 @@ function shapeHref(xml: string, rels: ReadonlyMap<string, string>): string | und
   return url && isSafeExternalUrl(url) ? url : undefined;
 }
 
+/** Reads what a worksheet shape shows; `undefined` when it has nothing to paint. */
+export function readDrawingShape(xml: string, resolvePicture: (id: string) => string | undefined) {
+  const shape = parseShapeStyle(xml, resolvePicture);
+  const style = extractShapeFillOrStroke(xml);
+  const hasBullet = shape.textBox.paragraphs.some((para) => para.pictureBullet);
+  const visible = shape.text || shape.gradient || style.fill || style.stroke || hasBullet;
+  return visible ? { ...shape, ...style } : undefined;
+}
+
 /** Extracts all pics (including multiple inside `xdr:grpSp`) and shapes/textboxes from one anchor (#1691, #1692). */
 export function extractAnchorPicsAndShapes(
   anchorBody: string,
@@ -372,18 +381,15 @@ export function extractAnchorPicsAndShapes(
 
   spBlocks.forEach((sp, idx) => {
     if (hidden.has(scopeOffset + sp.start)) return;
-    const shape = parseShapeStyle(sp.body, (id) => {
+    const shape = readDrawingShape(sp.body, (id) => {
       const path = drawRels.get(id);
       return path?.toLowerCase().startsWith("xl/media/") && hasEntry(path) ? path : undefined;
     });
-    const style = extractShapeFillOrStroke(sp.body);
-    const hasPictureBullet = shape.textBox.paragraphs.some((para) => para.pictureBullet);
-    if (!shape.text && !shape.gradient && !style.fill && !style.stroke && !hasPictureBullet) return;
+    if (!shape) return;
     const g = grp
       ? computeChildGeom(geom, sp.body, picBlocks.length + idx, { ...grpXf, count: totalCount })
       : geom;
-    const href = shapeHref(sp.body, drawRels);
-    shapes.push({ ...g, ...shape, ...style, ...(href ? { href } : {}) });
+    shapes.push({ ...g, ...shape, href: shapeHref(sp.body, drawRels) });
   });
 
   const cxn = firstTag(scope, ["xdr:cxnSp", "cxnSp"]);

@@ -188,9 +188,11 @@ pub fn read_zip_entry_bytes(
     Ok(out)
 }
 
+/// The byte order mark decides. XML without one still begins with `<`, so a zero byte beside it
+/// gives the byte order of UTF-16 (XML 1.0, appendix F).
 pub fn decode_xml_bytes(raw: &[u8]) -> String {
-    if raw.len() >= 2 && raw[0] == 0xFF && raw[1] == 0xFE {
-        let units: Vec<u16> = raw[2..]
+    if raw.starts_with(&[0xFF, 0xFE]) || raw.starts_with(&[b'<', 0]) {
+        let units: Vec<u16> = raw[if raw[0] == 0xFF { 2 } else { 0 }..]
             .as_chunks::<2>()
             .0
             .iter()
@@ -198,8 +200,8 @@ pub fn decode_xml_bytes(raw: &[u8]) -> String {
             .collect();
         return String::from_utf16_lossy(&units);
     }
-    if raw.len() >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
-        let units: Vec<u16> = raw[2..]
+    if raw.starts_with(&[0xFE, 0xFF]) || raw.starts_with(&[0, b'<']) {
+        let units: Vec<u16> = raw[if raw[0] == 0xFE { 2 } else { 0 }..]
             .as_chunks::<2>()
             .0
             .iter()

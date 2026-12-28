@@ -1,3 +1,4 @@
+import { chartTheme } from "../adapters/xlsx/xlsx-cell/chart-theme.js";
 import {
   isReadableCfFormula,
   MAX_XLSX_CF_FORMULA_CHARS,
@@ -18,6 +19,7 @@ import {
   parseXlsxWorkbookWithWasm,
   type WasmXlsxWorkbookOptions,
 } from "./office-wasm-bridge.js";
+import { hydrateSheetDrawings } from "./xlsx-wasm-drawings.js";
 
 const WASM_UNAVAILABLE_MESSAGE =
   "Failed to load Vellum WASM engine. Verify that vellum_core.wasm and vellum_core.mjs are served under assetsPath (default: /vellum-assets).";
@@ -73,17 +75,6 @@ function hydrateInCellImages(raw: unknown): Map<number, Map<number, string>> | u
   return outer.size > 0 ? outer : undefined;
 }
 
-function hydrateShapeTextBoxes(shapes: unknown): void {
-  if (!Array.isArray(shapes)) return;
-  for (const item of shapes) {
-    if (!item || typeof item !== "object") continue;
-    const tb = (item as { textBox?: Record<string, unknown> }).textBox;
-    if (tb && typeof tb === "object" && !tb.insets) {
-      tb.insets = { left: 9.6, right: 9.6, top: 4.8, bottom: 4.8 };
-    }
-  }
-}
-
 function deduplicateSparklineStyles(sparklines: unknown): void {
   if (!Array.isArray(sparklines) || sparklines.length < 2) return;
   const seen = new Map<string, unknown>();
@@ -132,7 +123,6 @@ function hydrateSheet(raw: Record<string, unknown>): XlsxSheet {
   if (ps?.headerFooter?.pictures && !(ps.headerFooter.pictures instanceof Map)) {
     ps.headerFooter.pictures = toStringMap(ps.headerFooter.pictures);
   }
-  hydrateShapeTextBoxes(sheet.shapes);
   deduplicateSparklineStyles(sheet.sparklines);
   return sheet as unknown as XlsxSheet;
 }
@@ -174,7 +164,11 @@ export function hydrateXlsxWorkbook(raw: Record<string, unknown>): XlsxParsedWor
   const rawSheets = Array.isArray(raw.sheets) ? (raw.sheets as Record<string, unknown>[]) : [];
   const sheets = rawSheets.map(hydrateSheet);
   const warnings = Array.isArray(raw.warnings) ? [...(raw.warnings as string[])] : [];
-  for (const sh of sheets) appendUnsupportedCfFormulaWarnings(sh, warnings);
+  const theme = chartTheme(raw.themeSlots as string[] | undefined);
+  for (const sh of sheets) {
+    hydrateSheetDrawings(sh, theme, warnings);
+    appendUnsupportedCfFormulaWarnings(sh, warnings);
+  }
   const workbook: XlsxParsedWorkbook = {
     title: typeof raw.title === "string" ? raw.title : "",
     sheets,

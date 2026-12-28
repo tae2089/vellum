@@ -3,11 +3,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { VellumError } from "../../src/errors.js";
 import { enMessages, koMessages } from "../../src/i18n.js";
-import {
-  type OoxmlWasmExports,
-  parseXlsxWorkbookWithWasm,
-  setOfficeWasmModule,
-} from "../../src/worker/office-wasm-bridge.js";
+import { type OoxmlWasmExports, setOfficeWasmModule } from "../../src/worker/office-wasm-bridge.js";
 import { parseXlsxWorkbookFromWasm } from "../../src/worker/xlsx-wasm-hydrate.js";
 import { buildXlsxErrorCorpus, buildXlsxParityCorpus } from "./corpus.js";
 import { diffJsonValues, formatParityDiffs, normalizeWorkbookForBaseline } from "./diff.js";
@@ -56,22 +52,11 @@ describe("#3869/#3875 XLSX Rust WASM golden parity harness", () => {
 
   it("full Rust WASM workbook parser matches all 5 committed golden baselines with 0 diffs", () => {
     for (const sample of corpus) {
-      const res = parseXlsxWorkbookWithWasm(sample.bytes, sample.fileName, undefined, wasm);
-      expect(res, `[${sample.id}] null WASM result`).not.toBeNull();
-      expect(res?.ok, `[${sample.id}] parse failed: ${res && !res.ok ? res.message : ""}`).toBe(
-        true,
-      );
-      if (!res?.ok) continue;
+      const workbook = parseXlsxWorkbookFromWasm(sample.bytes, sample.fileName, undefined, wasm);
       if (sample.id === "media-chart-sparkline") {
-        const media = (res.workbook as { media?: unknown }).media;
-        expect(media).toBeInstanceOf(Map);
-        expect((media as Map<string, Uint8Array>).get("xl/media/image1.png")).toBeInstanceOf(
-          Uint8Array,
-        );
+        expect(workbook.media?.get("xl/media/image1.png")).toBeInstanceOf(Uint8Array);
       }
-      const actual = normalizeWorkbookForBaseline(
-        res.workbook as unknown as Parameters<typeof normalizeWorkbookForBaseline>[0],
-      );
+      const actual = normalizeWorkbookForBaseline(workbook);
       const baselinePath = resolve(BASELINE_DIR, `${sample.id}.json`);
       expect(existsSync(baselinePath), `Missing baseline file: ${baselinePath}`).toBe(true);
       const expected = JSON.parse(readFileSync(baselinePath, "utf8")) as Record<string, unknown>;

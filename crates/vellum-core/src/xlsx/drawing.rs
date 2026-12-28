@@ -4,40 +4,17 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
-use crate::xlsx::chart::parse_ooxml_chart_xml;
-use crate::xlsx::chart_user_shapes::attach_chart_user_shapes;
+use crate::xlsx::chart_part::{read_chart_part, read_part_rels};
 use crate::xlsx::drawing_anchor::{
     AnchorGeom, compute_max_anchor_row, find_tag_blocks, keep_anchor_for_sheet, parse_anchor_geom,
 };
-use crate::xlsx::drawing_shape::{parse_picture_style, parse_shape_fields};
-use crate::xlsx::links::parse_sheet_rels;
-use crate::xlsx::sheet_meta::is_truthy_attr;
+use crate::xlsx::drawing_group::{Group, hidden_starts};
+use crate::xlsx::drawing_shape::{parse_picture_style, shape_part};
 use crate::xlsx::smartart::read_saved_xlsx_smartart;
 use crate::xlsx::types::XlsxSheetModel;
 use crate::xlsx::zip::{ZipEntryMeta, ZipReadBudget, read_zip_entry_text};
 use crate::xlsx_stream::{XLSX_MAX_COLS, XLSX_MAX_ROWS};
 use crate::xml_stream::{XmlStreamTokenizer, XmlToken, find_attr, local_name};
-
-fn is_drawing_hidden(xml: &str) -> bool {
-    if !xml.contains("hidden") {
-        return false;
-    }
-    let Ok(mut tok) = XmlStreamTokenizer::new(xml) else {
-        return false;
-    };
-    while let Ok(Some(token)) = tok.next_token() {
-        if let XmlToken::StartElement {
-            name,
-            attrs_raw: attrs,
-            ..
-        } = token
-            && local_name(name) == "cNvPr"
-        {
-            return is_truthy_attr(find_attr(attrs, "hidden"));
-        }
-    }
-    false
-}
 
 fn find_blip_embed_rid(pic_xml: &str) -> Option<String> {
     let Ok(mut tok) = XmlStreamTokenizer::new(pic_xml) else {
@@ -92,110 +69,29 @@ fn find_chart_rid_or_smartart(anchor_xml: &str) -> (Option<String>, bool) {
     (None, smartart)
 }
 
-fn find_entry<'a>(entries: &'a [ZipEntryMeta], path: &str) -> Option<&'a ZipEntryMeta> {
+pub(crate) fn find_entry<'a>(entries: &'a [ZipEntryMeta], path: &str) -> Option<&'a ZipEntryMeta> {
     entries.iter().find(|e| e.name.eq_ignore_ascii_case(path))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn parse_chart_anchor(
-    bytes: &[u8],
-    entries: &[ZipEntryMeta],
-    geom: &AnchorGeom,
-    chart_rid: Option<String>,
-    draw_rels: &HashMap<String, String>,
-    theme_slots: &[String],
-    warnings: &mut Vec<String>,
-    zip_budget: &mut ZipReadBudget,
-) -> (AnchorGeom, Value) {
-    let mut cg = geom.clone();
-    if cg.to_col_off_px.is_none() {
-        cg.to_col = cg
-            .to_col
-            .max(cg.from_col + 2)
-            .min(i64::from(XLSX_MAX_COLS - 1));
+/// A chart needs a few cells of room when its anchor has no end of its own.
+fn chart_geom(geom: &AnchorGeom) -> AnchorGeom {
+    let mut out = geom.clone();
+    if out.to_col_off_px.is_none() {
+        let far = out.to_col.max(out.from_col + 2);
+        out.to_col = far.min(i64::from(XLSX_MAX_COLS - 1));
     }
-    if cg.to_row_off_px.is_none() {
-        cg.to_row = cg
-            .to_row
-            .max(cg.from_row + 4)
-            .min(i64::from(XLSX_MAX_ROWS - 1));
+    if out.to_row_off_px.is_none() {
+        let far = out.to_row.max(out.from_row + 4);
+        out.to_row = far.min(i64::from(XLSX_MAX_ROWS - 1));
     }
-    let mut obj = Map::new();
-    cg.write_into(&mut obj);
-    if let Some(rid) = chart_rid {
-        if let Some(cpath) = draw_rels.get(&rid)
-            && let Some(centry) = find_entry(entries, cpath)
-            && let Ok(cxml) = read_zip_entry_text(bytes, centry, zip_budget)
-        {
-            let mut parsed = parse_ooxml_chart_xml(&cxml, theme_slots);
-            if let Some(chart_obj) = parsed.as_object_mut()
-                && let Some(rid_val) = chart_obj.remove("_userShapesRid")
-                && let Some(us_rid) = rid_val.as_str()
-            {
-                attach_chart_user_shapes(
-                    bytes,
-                    entries,
-                    &centry.name,
-                    us_rid,
-                    chart_obj,
-                    zip_budget,
-                );
-            }
-            let has_vals = parsed
-                .get("series")
-                .and_then(Value::as_array)
-                .is_some_and(|arr| {
-                    arr.iter().any(|s| {
-                        s.get("values")
-                            .and_then(Value::as_array)
-                            .is_some_and(|v| !v.is_empty())
-                    })
-                });
-            if has_vals {
-                obj.insert("chart".into(), parsed);
-            } else {
-                let reason = parsed
-                    .get("warnings")
-                    .and_then(Value::as_array)
-                    .and_then(|w| w.first())
-                    .and_then(Value::as_str);
-                let title = parsed
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("Chart unavailable");
-                obj.insert("chart".into(), Value::Null);
-                obj.insert("fallbackLabel".into(), Value::String(title.to_string()));
-                if let Some(r) = reason {
-                    warnings.push(format!("Chart skipped ({cpath}): {r}"));
-                } else {
-                    warnings.push(format!("Unsupported or empty chart: {cpath}"));
-                }
-            }
-        } else {
-            obj.insert("chart".into(), Value::Null);
-            obj.insert(
-                "fallbackLabel".into(),
-                Value::String("Chart unavailable".into()),
-            );
-            warnings.push(format!(
-                "Embedded chart missing: {}",
-                draw_rels.get(&rid).map_or(rid.as_str(), String::as_str)
-            ));
-        }
-    } else {
-        obj.insert("chart".into(), Value::Null);
-        obj.insert(
-            "fallbackLabel".into(),
-            Value::String("Unsupported SmartArt".into()),
-        );
-        let msg =
-            "SmartArt diagrams are not supported and are shown as placeholders in this workbook.";
-        if !warnings.iter().any(|w| w == msg) {
-            warnings.push(msg.into());
-        }
-    }
-    (cg, Value::Object(obj))
+    out
+}
+
+fn chart_placeholder(label: &str) -> Map<String, Value> {
+    let mut out = Map::new();
+    out.insert("chart".into(), Value::Null);
+    out.insert("fallbackLabel".into(), Value::String(label.into()));
+    out
 }
 
 fn filter_and_expand(
@@ -224,6 +120,83 @@ fn filter_and_expand(
     (!kept.is_empty()).then_some(kept)
 }
 
+fn anchored(geom: AnchorGeom, mut fields: Map<String, Value>) -> (AnchorGeom, Value) {
+    geom.write_into(&mut fields);
+    (geom, Value::Object(fields))
+}
+
+struct AnchorObjects<'a> {
+    drawing_xml: &'a str,
+    images: &'a mut Vec<(AnchorGeom, Value)>,
+    shapes: &'a mut Vec<(AnchorGeom, Value)>,
+    warnings: &'a mut Vec<String>,
+}
+
+impl AnchorObjects<'_> {
+    /// Collects the pictures and shapes of one anchor, also those in its group.
+    fn collect(
+        &mut self,
+        anchor_xml: &str,
+        geom: &AnchorGeom,
+        draw_rels: &HashMap<String, String>,
+        entries: &[ZipEntryMeta],
+    ) {
+        let hidden = hidden_starts(anchor_xml);
+        // Blocks are slices of the anchor, so their addresses tell where they start.
+        let is_hidden = |block: &str| {
+            hidden.contains(&(block.as_ptr() as usize - anchor_xml.as_ptr() as usize))
+        };
+        let group_xml = find_tag_blocks(anchor_xml, "grpSp").into_iter().next();
+        if group_xml.is_some_and(is_hidden) {
+            return;
+        }
+        let scope = group_xml.unwrap_or(anchor_xml);
+        let pics = find_tag_blocks(scope, "pic");
+        let sps = find_tag_blocks(scope, "sp");
+        let group = group_xml.map(|xml| Group::read(xml, pics.len() + sps.len()));
+        let place = |block: &str, index: usize| match &group {
+            Some(group) => group.member(geom, block, index),
+            None => geom.clone(),
+        };
+        for (index, pic) in pics.iter().enumerate() {
+            if is_hidden(pic) {
+                continue;
+            }
+            let Some(rid) = find_blip_embed_rid(pic) else {
+                self.warnings
+                    .push("Embedded worksheet image is missing relationship ID.".into());
+                continue;
+            };
+            let Some(path) = draw_rels
+                .get(&rid)
+                .filter(|path| find_entry(entries, path).is_some())
+            else {
+                let missing = draw_rels.get(&rid).unwrap_or(&rid);
+                self.warnings
+                    .push(format!("Embedded worksheet image missing: {missing}"));
+                continue;
+            };
+            let mut fields = Map::new();
+            fields.insert("mediaPath".into(), Value::String(path.clone()));
+            fields.insert("style".into(), parse_picture_style(pic, draw_rels));
+            self.images.push(anchored(place(pic, index), fields));
+        }
+        for (index, sp) in sps.iter().enumerate() {
+            if !is_hidden(sp) {
+                let fields = shape_part(self.drawing_xml, sp, draw_rels, entries);
+                self.shapes
+                    .push(anchored(place(sp, pics.len() + index), fields));
+            }
+        }
+        if pics.is_empty() && sps.is_empty() && !find_tag_blocks(scope, "cxnSp").is_empty() {
+            let msg = "Sheet contains an unsupported connector drawing object.";
+            if !self.warnings.iter().any(|w| w == msg) {
+                self.warnings.push(msg.into());
+            }
+        }
+    }
+}
+
 /// Parses a worksheet's `<drawing r:id="..."/>` part into `sheet.images`, `sheet.shapes`, and `sheet.charts`.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn apply_sheet_drawing(
@@ -242,24 +215,11 @@ pub fn apply_sheet_drawing(
     let Ok(draw_xml) = read_zip_entry_text(bytes, draw_entry, zip_budget) else {
         return;
     };
-    let (draw_dir, draw_file) = match drawing_path.rsplit_once('/') {
-        Some((d, f)) => (d, f),
-        None => ("", drawing_path),
-    };
-    let rels_path = if draw_dir.is_empty() {
-        format!("_rels/{draw_file}.rels")
-    } else {
-        format!("{draw_dir}/_rels/{draw_file}.rels")
-    };
-    let draw_rels: HashMap<String, String> = match find_entry(entries, &rels_path)
-        .and_then(|re| read_zip_entry_text(bytes, re, zip_budget).ok())
-    {
-        Some(rxml) => parse_sheet_rels(&rxml, draw_dir)
+    let draw_rels: HashMap<String, String> =
+        read_part_rels(bytes, entries, drawing_path, zip_budget)
             .into_iter()
-            .map(|(k, v)| (k, v.target))
-            .collect(),
-        None => HashMap::new(),
-    };
+            .map(|(id, rel)| (id, rel.target))
+            .collect();
 
     let mut anchors: Vec<(&str, bool)> = Vec::new();
     for a in find_tag_blocks(&draw_xml, "twoCellAnchor") {
@@ -301,72 +261,39 @@ pub fn apply_sheet_drawing(
                 zip_budget,
             );
             if smart_shapes.is_empty() {
-                charts.push(parse_chart_anchor(
-                    bytes,
-                    entries,
-                    &geom,
-                    None,
-                    &draw_rels,
-                    theme_slots,
-                    warnings,
-                    zip_budget,
+                let msg = "SmartArt diagrams are not supported and are shown as placeholders in this workbook.";
+                if !warnings.iter().any(|w| w == msg) {
+                    warnings.push(msg.into());
+                }
+                charts.push(anchored(
+                    chart_geom(&geom),
+                    chart_placeholder("Unsupported SmartArt"),
                 ));
             } else {
                 shapes.extend(smart_shapes);
             }
-        } else if chart_rid.is_some() {
-            charts.push(parse_chart_anchor(
-                bytes,
-                entries,
-                &geom,
-                chart_rid,
-                &draw_rels,
-                theme_slots,
-                warnings,
-                zip_budget,
-            ));
+        } else if let Some(rid) = chart_rid {
+            let path = draw_rels.get(&rid);
+            let part = path.and_then(|path| read_chart_part(bytes, entries, path, zip_budget));
+            let fields = part.unwrap_or_else(|| {
+                let missing = path.unwrap_or(&rid);
+                warnings.push(format!("Embedded chart missing: {missing}"));
+                chart_placeholder("Chart unavailable")
+            });
+            charts.push(anchored(chart_geom(&geom), fields));
         }
-        for pic_xml in find_tag_blocks(anchor_xml, "pic") {
-            if is_drawing_hidden(pic_xml) {
-                continue;
-            }
-            let Some(rid) = find_blip_embed_rid(pic_xml) else {
-                warnings.push("Embedded worksheet image is missing relationship ID.".into());
-                continue;
-            };
-            let Some(mpath) = draw_rels.get(&rid) else {
-                warnings.push(format!("Embedded worksheet image missing: {rid}"));
-                continue;
-            };
-            if find_entry(entries, mpath).is_none() {
-                warnings.push(format!("Embedded worksheet image missing: {mpath}"));
-                continue;
-            }
-            let mut obj = Map::new();
-            geom.write_into(&mut obj);
-            obj.insert("mediaPath".into(), Value::String(mpath.clone()));
-            obj.insert("style".into(), parse_picture_style(pic_xml, &draw_rels));
-            images.push((geom.clone(), Value::Object(obj)));
-        }
-        for sp_xml in find_tag_blocks(anchor_xml, "sp") {
-            if is_drawing_hidden(sp_xml) {
-                continue;
-            }
-            if let Some(mut fields) = parse_shape_fields(sp_xml, &draw_rels, entries) {
-                geom.write_into(&mut fields);
-                shapes.push((geom.clone(), Value::Object(fields)));
-            }
-        }
-        if !find_tag_blocks(anchor_xml, "cxnSp").is_empty() {
-            let msg = "Sheet contains an unsupported connector drawing object.";
-            if !warnings.iter().any(|w| w == msg) {
-                warnings.push(msg.into());
-            }
-        }
+        let mut objects = AnchorObjects {
+            drawing_xml: &draw_xml,
+            images: &mut images,
+            shapes: &mut shapes,
+            warnings,
+        };
+        objects.collect(anchor_xml, &geom, &draw_rels, entries);
     }
 
     let expand_charts = sheet.chart_sheet != Some(true);
     sheet.charts = filter_and_expand(charts, sheet, "chart", max_row, expand_charts, warnings);
     sheet.images = filter_and_expand(images, sheet, "image", max_row, true, warnings);
-    sheet.shapes = filter_and_expand(shapes, sheet, "shape", max_row, true, warnings);
+    // Shapes without anything to paint are dropped later, so they do not widen the sheet here.
+    sheet.shapes = filter_and_expand(shapes, sheet, "shape", max_row, false, warnings);
 }

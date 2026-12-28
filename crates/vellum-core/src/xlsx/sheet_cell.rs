@@ -3,8 +3,8 @@
 use std::borrow::Cow;
 
 use crate::xlsx::cell_map::XlsxCellMap;
-use crate::xlsx::numfmt::{format_xlsx_number_val, format_xlsx_text};
-use crate::xlsx::numfmt_date::parse_iso_date_to_serial;
+use crate::xlsx::numfmt::{FormattedValue, format_xlsx_number_val, format_xlsx_text};
+use crate::xlsx::numfmt_elapsed::parse_iso_date_to_serial;
 use crate::xlsx::shared_strings::{ParsedSharedStrings, unescape_ooxml_hex};
 use crate::xlsx::sheet_meta::ColMetaState;
 use crate::xlsx::styles::{ParsedStyles, XlsxStyleInfo};
@@ -183,7 +183,7 @@ impl CellAcc {
         } else {
             date_serial.filter(|v| v.is_finite())
         };
-        let (value, fmt_color, mut runs) = format_cell_value(
+        let (shown, mut runs) = format_cell_value(
             self.raw_type,
             &safe_raw,
             raw_numeric_value,
@@ -196,7 +196,7 @@ impl CellAcc {
         );
         if runs.is_none()
             && self.raw_type == "inlineStr"
-            && value == safe_raw
+            && shown.text == safe_raw
             && !self.inline_runs.is_empty()
         {
             let mut finalized = std::mem::take(&mut self.inline_runs);
@@ -223,7 +223,7 @@ impl CellAcc {
             row: self.row,
             col: self.col,
             cell_ref: String::new(),
-            value,
+            value: shown.text,
             raw_type: Cow::Borrowed(self.raw_type),
             shared_string_index,
             raw_numeric_value,
@@ -237,6 +237,7 @@ impl CellAcc {
             }),
             has_cached_value: Some(has_cached_value),
             general_format,
+            fill_text: shown.fill,
             checkbox: is_checkbox.then_some(true),
             runs,
             ..Default::default()
@@ -244,7 +245,7 @@ impl CellAcc {
         if let Some(st) = style {
             apply_style_to_cell(&mut cell, st);
         }
-        if let Some(c) = fmt_color {
+        if let Some(c) = shown.color {
             cell.color = Some(c);
         }
         cell
@@ -273,44 +274,44 @@ fn format_cell_value(
     shared: &ParsedSharedStrings,
     styles: &ParsedStyles,
     date1904: bool,
-) -> (
-    String,
-    Option<String>,
-    Option<Vec<crate::xlsx::types::XlsxTextRun>>,
-) {
+) -> (FormattedValue, Option<Vec<crate::xlsx::types::XlsxTextRun>>) {
+    let plain = || FormattedValue {
+        text: safe_raw.to_string(),
+        ..Default::default()
+    };
     if raw_type == "n" || is_date_serial {
         let Some(num) = numeric_value else {
-            return (safe_raw.to_string(), None, None);
+            return (plain(), None);
         };
         let fmt_id = if is_date_serial {
             num_fmt_id.or(Some(14))
         } else {
             num_fmt_id
         };
-        let res = format_xlsx_number_val(
+        let shown = format_xlsx_number_val(
             num,
             fmt_id,
             &styles.custom_formats,
             date1904,
             &styles.indexed_colors,
         );
-        (res.text, res.color, None)
-    } else if matches!(raw_type, "s" | "str" | "inlineStr") {
-        let res = format_xlsx_text(
-            safe_raw,
-            num_fmt_id,
-            &styles.custom_formats,
-            &styles.indexed_colors,
-        );
-        let runs = if res.text == safe_raw && raw_type == "s" {
-            shared_string_index.and_then(|idx| shared.runs.get(&idx).cloned())
-        } else {
-            None
-        };
-        (res.text, res.color, runs)
-    } else {
-        (safe_raw.to_string(), None, None)
+        return (shown, None);
     }
+    if !matches!(raw_type, "s" | "str" | "inlineStr") {
+        return (plain(), None);
+    }
+    let shown = format_xlsx_text(
+        safe_raw,
+        num_fmt_id,
+        &styles.custom_formats,
+        &styles.indexed_colors,
+    );
+    let runs = if shown.text == safe_raw && raw_type == "s" {
+        shared_string_index.and_then(|idx| shared.runs.get(&idx).cloned())
+    } else {
+        None
+    };
+    (shown, runs)
 }
 
 fn apply_style_to_cell(cell: &mut XlsxCell, st: &XlsxStyleInfo) {

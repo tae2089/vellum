@@ -107,16 +107,16 @@ fn parses_images_shapes_charts_sparklines_and_keeps_media_out_of_json() {
 
     let shapes = sh.shapes.as_ref().expect("shapes");
     assert_eq!(shapes.len(), 1);
-    assert_eq!(shapes[0]["text"], "Hello");
-    assert_eq!(shapes[0]["fill"], "#fef08a");
-    assert_eq!(shapes[0]["prstGeom"], "roundRect");
+    // The DrawingML itself is read by the reader DOCX and PPTX share.
+    let shape_xml = shapes[0]["shapeXml"].as_str().expect("shape XML");
+    assert!(shape_xml.starts_with("<xdr:wsDr ") && shape_xml.contains("Hello"));
 
     let charts = sh.charts.as_ref().expect("charts");
     assert_eq!(charts.len(), 1);
-    assert_eq!(charts[0]["chart"]["type"], "line");
-    assert_eq!(charts[0]["chart"]["title"], "Sales");
-    assert_eq!(charts[0]["chart"]["showLegend"], true);
-    assert_eq!(charts[0]["chart"]["legendPosition"], "b");
+    assert_eq!(charts[0]["chartPath"], "xl/charts/chart1.xml");
+    let chart_xml = charts[0]["chartXml"].as_str().expect("chart XML");
+    assert!(chart_xml.contains("<c:lineChart>"));
+    assert_eq!(parsed.theme_slots.len(), 12);
 
     let sparks = sh.sparklines.as_ref().expect("sparklines");
     assert_eq!(sparks.len(), 1);

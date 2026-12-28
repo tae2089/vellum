@@ -41,17 +41,19 @@ pub fn collect_merge_warnings(
     overlapping: usize,
     warnings: &mut Vec<String>,
 ) {
-    if omitted > 0 {
-        push_unique(
-            warnings,
-            format!("Sheet \"{sheet_name}\": omitted {omitted} merged range(s) (safety cap)."),
-        );
-    }
     if overlapping > 0 {
         push_unique(
             warnings,
             format!(
-                "Sheet \"{sheet_name}\": ignored {overlapping} duplicate or overlapping merge range(s)."
+                "Sheet \"{sheet_name}\" skipped {overlapping} duplicate or overlapping merge range(s)."
+            ),
+        );
+    }
+    if omitted > 0 {
+        push_unique(
+            warnings,
+            format!(
+                "Sheet \"{sheet_name}\" truncated: omitted {omitted} merge range(s) beyond sheet merge cap."
             ),
         );
     }

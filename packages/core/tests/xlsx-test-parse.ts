@@ -1,7 +1,6 @@
 import type { XlsxParsedWorkbook } from "../src/adapters/xlsx/xlsx-types.js";
 import type { WasmXlsxWorkbookOptions } from "../src/worker/office-wasm-bridge.js";
 import { parseXlsxWorkbookFromWasm } from "../src/worker/xlsx-wasm-hydrate.js";
-import { loadRealVellumCoreWasm } from "./xlsx-wasm-parity/load-wasm.js";
 
 export {
   colIndexToLetters,
@@ -19,6 +18,8 @@ export async function parseXlsxArchive(
   _bounded = false,
   options?: WasmXlsxWorkbookOptions,
 ): Promise<XlsxParsedWorkbook> {
+  // Loaded on use: screen tests import the fixtures of this helper, but cannot load ES modules.
+  const { loadRealVellumCoreWasm } = await import("./xlsx-wasm-parity/load-wasm.js");
   const wasm = await loadRealVellumCoreWasm();
   return parseXlsxWorkbookFromWasm(bytes, fileName, options, wasm);
 }

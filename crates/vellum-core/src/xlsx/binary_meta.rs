@@ -150,6 +150,7 @@ pub(crate) struct BinMediaEntry<'a> {
 pub(crate) struct BinOkMeta<'a> {
     pub ok: bool,
     pub title: &'a str,
+    pub theme_slots: &'a [String],
     pub hidden_summary: &'a XlsxHiddenSummary,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shared_strings: &'a Option<Vec<String>>,

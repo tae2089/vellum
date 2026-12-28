@@ -65,7 +65,7 @@ function diagramSpace(tree: string, boxes: Region[]): Region {
   };
 }
 
-function resolveSavedColors(xml: string, theme?: Map<string, string>): string {
+export function resolveSavedColors(xml: string, theme?: Map<string, string>): string {
   if (!theme || !xml.includes("a:schemeClr")) return xml;
   const colors = matchTagBlocks(xml, "a:schemeClr");
   let cursor = 0;

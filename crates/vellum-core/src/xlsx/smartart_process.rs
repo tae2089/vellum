@@ -4,10 +4,9 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
+use crate::xlsx::chart_part::within_root;
 use crate::xlsx::drawing_anchor::{AnchorGeom, find_tag_blocks};
-use crate::xlsx::drawing_shape::parse_shape_fields;
 use crate::xlsx::smartart::{make_region, split_block};
-use crate::xlsx::zip::ZipEntryMeta;
 use crate::xml_stream::find_attr;
 
 const MAX_PROCESS_STEPS: usize = 16;
@@ -50,7 +49,6 @@ pub(crate) fn rebuild_linear_process(
     data_xml: &str,
     layout_xml: &str,
     geom: &AnchorGeom,
-    entries: &[ZipEntryMeta],
     theme_slots: &[String],
 ) -> Vec<(AnchorGeom, Value)> {
     let Some(dir) = process_direction(layout_xml) else {
@@ -161,18 +159,15 @@ pub(crate) fn rebuild_linear_process(
         }
     };
 
-    let empty_rels = HashMap::new();
     let mut out = Vec::new();
     for (i, (id, _)) in ordered.into_iter().enumerate() {
         #[allow(clippy::cast_precision_loss)]
         let start = inset + (i as f64) * (size + gap);
         let body = nodes.get(&id).map_or("", String::as_str);
-        let synth = format!("<xdr:sp><xdr:txBody>{body}</xdr:txBody></xdr:sp>");
-        let mut fields = parse_shape_fields(&synth, &empty_rels, entries).unwrap_or_else(|| {
-            let mut m = Map::new();
-            m.insert("text".into(), Value::String(String::new()));
-            m
-        });
+        let xml = within_root(data_xml, &format!("<xdr:txBody>{body}</xdr:txBody>"));
+        let mut fields = Map::new();
+        fields.insert("shapeXml".into(), Value::String(xml));
+        fields.insert("smartArt".into(), Value::String("step".into()));
         geom.write_into(&mut fields);
         fields.insert("fill".into(), Value::String(fill.clone()));
         fields.insert("stroke".into(), Value::String(stroke.clone()));

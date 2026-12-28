@@ -83,7 +83,7 @@ fn parse_raw_rgb(attrs: &str) -> Option<String> {
 }
 
 pub(crate) fn parse_cfvo(attrs: &str) -> XlsxCfThreshold {
-    let kind = find_attr(attrs, "type").unwrap_or("").to_ascii_lowercase();
+    let kind = find_attr(attrs, "type").unwrap_or("").to_string();
     let value = find_attr(attrs, "val").unwrap_or("").to_string();
     let gte = is_falsy(find_attr(attrs, "gte")).then_some(false);
     XlsxCfThreshold { kind, value, gte }
@@ -155,7 +155,9 @@ impl CfState {
                 if let Some(raw) = parse_raw_rgb(attrs) {
                     rule.raw_rgb_colors.push(raw);
                 }
-                if let Some(c) = resolve_color_attrs(attrs, theme_slots, indexed_colors) {
+                let color = resolve_color_attrs(attrs, theme_slots, indexed_colors);
+                // Each colour of a scale belongs to the threshold at the same place.
+                if let Some(c) = color.or_else(|| rule.has_color_scale.then(|| "#ffffff".into())) {
                     rule.resolved_colors.push(c);
                 }
             }
