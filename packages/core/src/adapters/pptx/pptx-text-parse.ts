@@ -19,6 +19,7 @@ import {
 import { parsePptxRunLink } from "./pptx-links.js";
 import { appendRunText, inheritRunPaint, readRunPaint } from "./pptx-run-paint.js";
 import { parseRunDecor } from "./pptx-text/level-style.js";
+import { pptxMathItems } from "./pptx-text/math-run.js";
 import { resolveParaLayoutProps } from "./pptx-text/para-layout.js";
 import {
   buildInheritedRunStyle,
@@ -167,6 +168,12 @@ function appendStyledFallbackRuns(
   return true;
 }
 
+/** The run of a formula: its text stays on one line, a fraction is also kept stacked. */
+function pushMathRun(runs: PptxRun[], text: string, xml: string, style: Omit<PptxRun, "text">) {
+  const math = pptxMathItems(xml);
+  runs.push({ text, ...style, ...(math ? { math } : {}) });
+}
+
 function appendAlternateOrMathNode(
   node: { tag: string; body: string },
   lastStyle: Omit<PptxRun, "text">,
@@ -178,11 +185,12 @@ function appendAlternateOrMathNode(
     if (resolved.usedFallback && appendStyledFallbackRuns(node.body, runs, parseStyledRun)) {
       return resolved.warning;
     }
-    if (resolved.text) runs.push({ text: resolved.text, ...lastStyle });
+    const choice = matchTagBlocks(node.body, "mc:Choice")[0]?.body ?? "";
+    if (resolved.text) pushMathRun(runs, resolved.text, choice, lastStyle);
     return resolved.warning;
   }
   const math = extractPptxMathText(node.body);
-  if (math.text) runs.push({ text: math.text, ...lastStyle });
+  if (math.text) pushMathRun(runs, math.text, node.body, lastStyle);
   return math.partial
     ? "PPTX math equation (a14:m) contains partially unsupported syntax."
     : undefined;

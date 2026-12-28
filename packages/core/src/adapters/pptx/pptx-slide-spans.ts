@@ -25,7 +25,9 @@ function lineSearchOffsets(
   for (const run of line.runs) {
     if (line.positioned) x = run.x;
     const size = run.baseline ? run.fontSize * 0.65 : run.fontSize;
-    const xs = runOffsets(run.text, (ch) => measurePptxRunText(ch, size, run, measurer));
+    // Measured without the formula: its characters share the width it is painted at.
+    const plain = { ...run, math: undefined };
+    const xs = runOffsets(run.text, (ch) => measurePptxRunText(ch, size, plain, measurer));
     if (xs.length !== run.text.length + 1) return [];
     let widened = 0;
     for (let i = 1; i < xs.length; i++) {
@@ -92,6 +94,16 @@ function visibleLine(line: PptxLaidOutLine, box: PptxTextBox): PptxLaidOutLine {
   return { ...line, y, height: within(line.y + line.height) - y };
 }
 
+/** Where the formulas of a line stand in its trimmed text (#3406). */
+function formulaRanges(line: PptxLaidOutLine): Array<[number, number]> {
+  let at = line.text.trimStart().length - line.text.length;
+  return line.runs.flatMap((run): Array<[number, number]> => {
+    const from = at;
+    at += run.text.length;
+    return "math" in run ? [[Math.max(0, from), at]] : [];
+  });
+}
+
 /** Tells search and the text layer where a text box line is drawn inside its span. */
 function placeSpan(
   span: TextSpan,
@@ -111,10 +123,18 @@ function placeSpan(
       ? tableTabSearchOffsets(line, span.text, measurer)
       : lineSearchOffsets(line, span, measurer);
   registerSearchWidths(span.rect, offsets);
-  if (angle === 0) return;
-  registerSearchRects(span.rect, (start, end) =>
-    turnedRects(line, box, offsets(), page, start, end),
-  );
+  const formulas = formulaRanges(line);
+  if (angle === 0 && !formulas.length) return;
+  registerSearchRects(span.rect, (start, end) => {
+    // A hit inside a stacked formula marks the whole of it: its characters have no places.
+    const hit = formulas.filter(([from, to]) => start < to && end > from);
+    const first = Math.min(start, ...hit.map(([from]) => from));
+    const last = Math.max(end, ...hit.map(([, to]) => to));
+    const all = offsets();
+    // A level formula line takes one area; a turned one needs one per character.
+    if (angle !== 0) return turnedRects(line, box, all, page, first, last);
+    return turnedRects(line, box, [all[first] ?? 0, all[last] ?? 1], page, 0, 1);
+  });
 }
 
 export function buildPptxSlideSpans(
