@@ -5,6 +5,7 @@ import { isSafeExternalUrl } from "../docx-link-target.js";
 import { estimateTextWidth } from "../docx-metrics.js";
 import { resolvePageFields } from "../docx-page-fields.js";
 import type { DocxPageSetup, DocxParsedDocument, DocxRunStyle } from "../docx-types.js";
+import { wrapCell } from "./header-cell-wrap.js";
 import { footerTop, HEADER_FOOTER_LINE_HEIGHT, headerTop } from "./header-footer-space.js";
 import { HEADER_MARK } from "./header-rich.js";
 import type { HeaderTab } from "./header-tabs.js";
@@ -32,6 +33,10 @@ interface Piece {
 
 interface Line {
   groups: Piece[][];
+  /** Tab stops of the template line this one came from. */
+  stops?: HeaderTab[];
+  /** A table row takes this many lines; its borders are drawn once around them. */
+  rows?: number;
   /** Column widths and `side:color:size` edges of the borders around the line. */
   borders: string[];
 }
@@ -88,6 +93,31 @@ function parseLine(line: string): Line {
   return { groups, borders: reader.borders };
 }
 
+/** A table row becomes as many lines as its longest cell needs at the column widths. */
+function wrapRow(content: Line): Line[] {
+  const widths = content.borders
+    .map((spec) => spec.split("|")[0])
+    .find(Boolean)
+    ?.split(",");
+  if (!widths) return [content];
+  const cells = content.groups.map((group, i) => wrapCell(group, Number(widths[i]) || 1));
+  const count = Math.max(1, ...cells.map((cell) => cell.length));
+  return Array.from({ length: count }, (_, row) => ({
+    ...content,
+    groups: cells.map((cell) => cell[row] ?? []),
+    borders: row ? [] : content.borders,
+    ...(row ? {} : { rows: count }),
+  }));
+}
+
+/** The lines a template shows, each with the tab stops of its template line. */
+function templateLines(text: string, tabs: HeaderTab[][] = []): Line[] {
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .flatMap((line, i) => wrapRow({ ...parseLine(line), stops: tabs[i] ?? [] }));
+}
+
 /** A line is as tall as its largest text or picture, and never less than the default. */
 function lineHeight({ groups, borders }: Line): number {
   const pieces = groups.flat();
@@ -103,10 +133,7 @@ function lineHeight({ groups, borders }: Line): number {
 
 /** Heights of the lines of a header or footer template, for the space it takes. */
 export function headerFooterHeight(text: string): number {
-  return text
-    .split("\n")
-    .filter(Boolean)
-    .reduce((sum, line) => sum + lineHeight(parseLine(line)), 0);
+  return templateLines(text).reduce((sum, line) => sum + lineHeight(line), 0);
 }
 
 /** Horizontal position of every piece, measured from the left margin. */
@@ -227,11 +254,10 @@ function entryLines(
   setup: DocxPageSetup,
   top: (height: number) => number,
 ): LayoutLine[] {
-  const texts = resolvePageFields(entry.text, page).split("\n").filter(Boolean);
-  const parsed = texts.map(parseLine);
+  const parsed = templateLines(resolvePageFields(entry.text, page), entry.tabs);
   const width = page.width - setup.marginLeft - setup.marginRight;
   let y = top(parsed.reduce((sum, line) => sum + lineHeight(line), 0));
-  return parsed.map((content, i) => {
+  return parsed.map((content) => {
     const height = lineHeight(content);
     const line: LayoutLine = {
       x: setup.marginLeft,
@@ -242,11 +268,12 @@ function entryLines(
       runs: [],
     };
     y += height;
-    const pieces = placePieces(content.groups, entry.tabs?.[i] ?? [], width, entry.align);
+    const pieces = placePieces(content.groups, content.stops ?? [], width, entry.align);
     fillLine(page, setup, line, pieces);
     for (const spec of content.borders) {
       page.paraBoxes ??= [];
-      page.paraBoxes.push(...borderBoxes(spec, line));
+      const height = line.height * (content.rows ?? 1);
+      page.paraBoxes.push(...borderBoxes(spec, { ...line, height }));
     }
     return line;
   });
