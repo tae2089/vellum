@@ -56,15 +56,10 @@ export function layoutPptxTextBoxLines(
   } else {
     contentH = placeBodyText(box, out, f, measure) ?? cursorY - f.startY;
   }
-  if (out.length > 0 && contentH < f.innerH) {
-    const shift =
-      box.anchor === "ctr"
-        ? (f.innerH - contentH) / 2
-        : box.anchor === "b"
-          ? f.innerH - contentH
-          : 0;
-    if (shift > 0) for (const line of out) line.y += shift;
-  }
+  // Text that overflows keeps its anchor: upward from the bottom, both ways from the middle.
+  const room = f.innerH - contentH;
+  const shift = box.anchor === "ctr" ? room / 2 : box.anchor === "b" ? room : 0;
+  if (shift !== 0) for (const line of out) line.y += shift;
   return out;
 }
 
