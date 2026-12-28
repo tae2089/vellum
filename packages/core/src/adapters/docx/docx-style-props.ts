@@ -1,3 +1,4 @@
+import { docDefaultsOf } from "./docx-style-resolve.js";
 import { contrastParagraph } from "./docx-table/auto-contrast.js";
 import { type AutoSpaceFlags, parseParaFlowFlags } from "./docx-table/flow-flags.js";
 import { parseBorderPatch, resolveBorders } from "./docx-table/paragraph-box.js";
@@ -201,9 +202,11 @@ export function mergeRunCharStyle(
   const rStyle = rStyleId ? styles.get(rStyleId) : undefined;
   if (!rStyle) return styleDef;
   const merged = { ...styleDef, ...rStyle, headingLevel: styleDef?.headingLevel ?? null };
-  // Toggle properties set by both the paragraph and the character style cancel out (#2571).
+  // Toggle properties set by both the paragraph and the character style cancel out (#2571);
+  // what both merely take from the document defaults does not (#3440).
+  const defaults = docDefaultsOf(styles);
   for (const key of TOGGLE_PROPERTIES) {
-    if (styleDef?.[key] && rStyle[key]) merged[key] = false;
+    if (!defaults?.[key] && styleDef?.[key] && rStyle[key]) merged[key] = false;
   }
   return merged;
 }
