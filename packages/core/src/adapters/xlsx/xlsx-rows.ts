@@ -1,5 +1,6 @@
 import { getXmlAttr } from "../docx/docx-xml.js";
 import { XLSX_MAX_ROWS } from "../office-limits.js";
+import { exemptFromRowFit } from "./xlsx-cell/row-fit.js";
 import { isTruthyXmlAttr } from "./xlsx-cols.js";
 import { XLSX_MAX_ROWS_PER_PAGE } from "./xlsx-renderer.js";
 import type { XlsxHiddenSummary, XlsxSheet } from "./xlsx-types.js";
@@ -10,6 +11,7 @@ interface StoredRow {
   row: number;
   hidden: boolean;
   heightPx?: number;
+  custom: boolean;
 }
 
 function* storedRows(xml: string): Generator<StoredRow> {
@@ -24,6 +26,7 @@ function* storedRows(xml: string): Generator<StoredRow> {
     yield {
       row,
       hidden,
+      custom: points > 0 && isTruthyXmlAttr(getXmlAttr(header, "customHeight")),
       ...(points > 0 ? { heightPx: Math.max(1, Math.round(points * PX_PER_POINT)) } : {}),
     };
   }
@@ -54,10 +57,12 @@ export function applyStoredRowSizes(
   const rowHeights = new Map(sheet.rowHeights);
   const stored = new Set<number>();
   const emptied = new Set<number>();
+  const customRows = new Set<number>();
   // Empty rows below the data are shown to the end of its page, but never add pages of their own.
   const shownRows = Math.ceil(sheet.rows / XLSX_MAX_ROWS_PER_PAGE) * XLSX_MAX_ROWS_PER_PAGE;
   const zeroHeight = hidesUnstoredRows(xml);
-  for (const { row, hidden, heightPx } of storedRows(xml)) {
+  for (const { row, hidden, heightPx, custom } of storedRows(xml)) {
+    if (custom) customRows.add(row);
     if (zeroHeight) stored.add(row);
     if (hidden) {
       if (!hiddenRows.has(row)) emptied.add(row);
@@ -69,6 +74,7 @@ export function applyStoredRowSizes(
   }
   if (zeroHeight) hideUnstoredRows(sheet.rows, stored, hiddenRows);
   dropCellsInRows(sheet, emptied);
+  exemptFromRowFit(sheet, customRows);
   hiddenSummary.hiddenRowCount += hiddenRows.size - alreadyHidden;
   if (hiddenRows.size > 0) sheet.hiddenRows = hiddenRows;
   if (rowHeights.size > 0) sheet.rowHeights = rowHeights;
