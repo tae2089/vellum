@@ -1,6 +1,10 @@
 import type { PlotRect, ValueRange } from "../../office-chart-axes.js";
 import { computeBarGroupGeometry } from "../../office-chart-bar-geometry.js";
-import type { ChartCartesianPlan, IndexedChartSeries } from "../../office-chart-geometry.js";
+import type {
+  ChartBarRect,
+  ChartCartesianPlan,
+  IndexedChartSeries,
+} from "../../office-chart-geometry.js";
 import { resolveSeriesColor } from "../../office-chart-legend.js";
 import { categoryPointX, valueAxisCoordinate } from "../axis-crossing.js";
 import type { OoxmlChart } from "../chart-types.js";
@@ -14,6 +18,8 @@ export interface SeriesGeometry {
   category(index: number): number;
   /** Coordinate on the value axis. */
   value(v: number): number;
+  /** Where the point or bar end of a category is drawn, which stacking moves from its value. */
+  tip(index: number): number;
 }
 
 function findSeries(plan: ChartCartesianPlan, seriesIndex: number) {
@@ -37,7 +43,7 @@ function barCategories(
   plan: ChartCartesianPlan,
   plot: PlotRect,
   found: { items: IndexedChartSeries[]; range: ValueRange; at: number },
-): ((index: number) => number) | undefined {
+): { category: (index: number) => number; tips: Map<number, ChartBarRect> } | undefined {
   const { bars } = computeBarGroupGeometry(
     found.items,
     found.range,
@@ -47,17 +53,19 @@ function barCategories(
     plan.percentStacked,
     { categoryOrientation: chart.catAxis?.orientation ?? "minMax" },
   );
-  const centers = bars
-    .filter((bar) => bar.seriesIndex === found.at)
-    .map((bar) => ({
-      at: bar.categoryIndex,
-      center: plan.horizontal ? bar.y + bar.h / 2 : bar.x + bar.w / 2,
-    }));
+  const own = bars.filter((bar) => bar.seriesIndex === found.at);
+  const centers = own.map((bar) => ({
+    at: bar.categoryIndex,
+    center: plan.horizontal ? bar.y + bar.h / 2 : bar.x + bar.w / 2,
+  }));
   const first = centers[0];
   const last = centers.at(-1);
   if (!first || !last || first.at === last.at) return undefined;
   const step = (last.center - first.center) / (last.at - first.at);
-  return (index) => first.center + (index - first.at) * step;
+  return {
+    category: (index) => first.center + (index - first.at) * step,
+    tips: new Map(own.map((bar) => [bar.categoryIndex, bar])),
+  };
 }
 
 function lineCategories(chart: OoxmlChart, plot: PlotRect): (index: number) => number {
@@ -78,16 +86,23 @@ export function seriesGeometry(
 ): SeriesGeometry | undefined {
   const found = findSeries(plan, seriesIndex);
   if (!found) return undefined;
-  const category = found.bars
-    ? barCategories(chart, plan, plot, found)
-    : lineCategories(chart, plot);
+  const barred = found.bars ? barCategories(chart, plan, plot, found) : undefined;
+  const category = found.bars ? barred?.category : lineCategories(chart, plot);
   if (!category) return undefined;
   const horizontal = found.bars && plan.horizontal;
+  const value = (v: number) => valueAxisCoordinate(plot, found.range, v, horizontal);
+  const drawn = found.item.plotValues ?? found.item.series.values;
   return {
     horizontal,
     values: found.item.series.values,
     color: resolveSeriesColor(found.item.series, found.item.colorIndex),
     category,
-    value: (v) => valueAxisCoordinate(plot, found.range, v, horizontal),
+    value,
+    tip: (index) => {
+      const bar = barred?.tips.get(index);
+      if (!bar) return value(drawn[index] ?? Number.NaN);
+      // `barStart` is the smaller coordinate; a positive bar ends where the values grow.
+      return bar.isPos === value(1) > value(0) ? bar.barEnd : bar.barStart;
+    },
   };
 }
