@@ -198,6 +198,42 @@ function placeNotesOnPage(
   return noteLines.slice(fitCount);
 }
 
+/** Endnotes follow the text, above any footnotes of the page; returns what does not fit (#2612). */
+function placeEndnotesAfterBody(
+  page: DocxLayoutPage,
+  texts: string[],
+  lines: LayoutLine[],
+  setup: DocxPageSetup,
+  bodyEnd: number,
+  textCursor: { value: number },
+  linkCounter: { value: number },
+  pushLineArtifacts: (
+    p: DocxLayoutPage,
+    l: LayoutLine,
+    c: { value: number },
+    lc: { value: number },
+  ) => string,
+): LayoutLine[] {
+  const limit = page.footnoteDividerY ?? setup.heightPt - setup.marginBottom;
+  const top = Math.max(setup.marginTop, bodyEnd) + NOTE_GAP;
+  const fit = Math.max(0, Math.min(lines.length, Math.floor((limit - top) / NOTE_LINE_HEIGHT)));
+  if (fit) page.footnoteDividerY ??= top - 5;
+  for (const [i, line] of lines.slice(0, fit).entries()) {
+    const y = top + i * NOTE_LINE_HEIGHT;
+    pushNoteLineOnPage(
+      page,
+      texts,
+      line,
+      setup.marginLeft,
+      y,
+      textCursor,
+      linkCounter,
+      pushLineArtifacts,
+    );
+  }
+  return lines.slice(fit);
+}
+
 function buildFootnotePagePlans(pages: DocxLayoutPage[], footnotes: DocxFootnote[]) {
   const fnById = new Map(footnotes.map((n) => [n.id, n]));
   const placedIds = new Set<string>();
@@ -223,6 +259,52 @@ function buildFootnotePagePlans(pages: DocxLayoutPage[], footnotes: DocxFootnote
   return plans;
 }
 
+function appendEndnotes(
+  pages: DocxLayoutPage[],
+  textBuffers: string[][],
+  defaultSetup: DocxPageSetup,
+  endnotes: DocxFootnote[],
+  body: { bodyPages: number; bodyEnd: number },
+  textCursor: { value: number },
+  linkCounter: { value: number },
+  pushLineArtifacts: (
+    p: DocxLayoutPage,
+    l: LayoutLine,
+    c: { value: number },
+    lc: { value: number },
+  ) => string,
+): void {
+  const last = pages[body.bodyPages - 1];
+  if (!last || !endnotes.length) return;
+  const setup = { ...(last.pageSetup ?? defaultSetup), ...last.bodyMargins };
+  const contentWidth = Math.max(100, setup.widthPt - setup.marginLeft - setup.marginRight);
+  let lines = wrapNotesToLines(endnotes, contentWidth);
+  // Footnotes that continue on later pages come first; endnotes then follow them there.
+  if (pages.length === body.bodyPages) {
+    const texts = textBuffers[body.bodyPages - 1] ?? [];
+    lines = placeEndnotesAfterBody(
+      last,
+      texts,
+      lines,
+      setup,
+      body.bodyEnd,
+      textCursor,
+      linkCounter,
+      pushLineArtifacts,
+    );
+  }
+  spillNoteLines(
+    pages,
+    textBuffers,
+    pages.length - 1,
+    lines,
+    setup,
+    textCursor,
+    linkCounter,
+    pushLineArtifacts,
+  );
+}
+
 /**
  * Places footnotes on the pages containing their `<w:footnoteReference>` (spilling cleanly onto
  * continuation pages when overflowing), places unreferenced footnotes on the last body page, and
@@ -245,6 +327,10 @@ export function layoutDocxFootnotesAndEndnotes(
 ): void {
   if (pages.length === 0) return;
   const pagePlans = buildFootnotePagePlans(pages, footnotes);
+  // Where the body ends, before footnotes take the bottom of the page.
+  const lastPage = pages.at(-1);
+  const bodyPages = pages.length;
+  const bodyEnd = lastPage ? computeBodyBottomY(lastPage, 0) : 0;
 
   // Insert from highest index down so earlier page indices remain valid.
   for (let p = pagePlans.length - 1; p >= 0; p--) {
@@ -278,23 +364,17 @@ export function layoutDocxFootnotesAndEndnotes(
     }
   }
 
-  if (endnotes.length > 0) {
-    const lastSetup = pages.at(-1)?.pageSetup ?? defaultSetup;
-    const contentWidth = Math.max(
-      100,
-      lastSetup.widthPt - lastSetup.marginLeft - lastSetup.marginRight,
-    );
-    spillNoteLines(
-      pages,
-      textBuffers,
-      pages.length - 1,
-      wrapNotesToLines(endnotes, contentWidth),
-      lastSetup,
-      textCursor,
-      linkCounter,
-      pushLineArtifacts,
-    );
-  }
+  const push = pushLineArtifacts;
+  appendEndnotes(
+    pages,
+    textBuffers,
+    defaultSetup,
+    endnotes,
+    { bodyPages, bodyEnd },
+    textCursor,
+    linkCounter,
+    push,
+  );
 
   pages.forEach((page, i) => {
     page.pageIndex = i;
