@@ -4,7 +4,7 @@ import { parseAnchor } from "./docx-anchor.js";
 import { shapeProperties } from "./docx-drawing-shape.js";
 import { notePieces } from "./docx-page/note-text.js";
 import { shapeColors } from "./docx-page/shape-colors.js";
-import { groupMembers } from "./docx-page/shape-group.js";
+import { fitGroup, groupMembers } from "./docx-page/shape-group.js";
 import { autoFitHeight, parseTextbox } from "./docx-page/textbox.js";
 import { stripBalancedXmlTags } from "./docx-run-parser.js";
 import type {
@@ -217,7 +217,9 @@ function extractGroupFromRun(runXml: string): DocxShapeBlock | null {
   if (!members.length) return null;
   const anchor = parseAnchor(runXml);
   const block: DocxShapeBlock = { kind: "shape", shapeType: "group", ...readExtentPt("", runXml) };
-  return Object.assign(block, { members }, anchor ? { anchor } : {});
+  const grouped = Object.assign(block, { members }, anchor ? { anchor } : {});
+  fitGroup(grouped);
+  return grouped;
 }
 
 export function extractShapeFromRun(runXml: string): DocxShapeBlock | null {
