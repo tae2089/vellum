@@ -6,7 +6,7 @@ import {
   parsePatternFill,
   resolveDrawingColor,
 } from "../pptx-theme.js";
-import type { PptxGradientFill } from "../pptx-types.js";
+import type { PptxGradientFill, SlideBackgroundFill } from "../pptx-types.js";
 import { type PictureTile, parseBlipFillTile } from "./picture-tile.js";
 import { readThemeStyle, themeWithPlaceholder } from "./theme-style-matrix.js";
 
@@ -15,6 +15,15 @@ export interface PptxBackgroundStyle {
   gradient?: PptxGradientFill;
   imagePath?: string;
   imageTile?: PictureTile;
+}
+
+export function shapeSlideBackgroundFill(
+  slideXml: string,
+  getSize: () => Pick<SlideBackgroundFill, "width" | "height">,
+  style: PptxBackgroundStyle | null,
+): SlideBackgroundFill | undefined {
+  if (!/<p:sp\s[^>]*\buseBgFill\s*=\s*["'](?:1|true)["']/.test(slideXml)) return;
+  return { ...getSize(), ...style, color: style?.color ?? "#ffffff" };
 }
 
 function backgroundFill(

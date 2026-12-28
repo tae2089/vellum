@@ -2,7 +2,7 @@ import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { resolveChartTheme } from "../office-chart/theme-fill.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
 import { assertOfficeXmlDepth } from "../office-limits.js";
-import { matchBalancedTags } from "../office-xml-balance.js";
+import { type BalancedTagMatch, matchBalancedTags } from "../office-xml-balance.js";
 import {
   applyGroupMeta,
   composeGroupTransform,
@@ -58,7 +58,7 @@ export {
 };
 
 import { parsePptxParagraph } from "./pptx-text-parse.js";
-import { type PptxTextStyleCascade, parseBodyPr } from "./pptx-text-styles.js";
+import { type PptxTextStyleCascade, parseBodyPr, parseXmlBool } from "./pptx-text-styles.js";
 import type { PptxThemeColors } from "./pptx-theme.js";
 import type {
   PptxChart,
@@ -68,6 +68,7 @@ import type {
   PptxParagraph,
   PptxTable,
   PptxTextBox,
+  SlideBackgroundFill,
 } from "./pptx-types.js";
 
 function lookupLayoutPlaceholderStyle(
@@ -87,6 +88,7 @@ function parseShapeBox(
   group?: GroupTransform | null,
   groupFill?: GroupFillContext | null,
   textOnly = false,
+  useSlideBackground?: SlideBackgroundFill,
 ): PptxTextBox | null {
   const box = resolveShapeBox(spXml, ctx.layoutBoxes, ctx.masterBoxes, group);
   const { fontRefColor, ...paint } = resolvePlaceholderPaint(
@@ -139,6 +141,7 @@ function parseShapeBox(
     !hasVisibleText &&
     !link.hyperlink &&
     !link.destSlidePath &&
+    !useSlideBackground &&
     !style.fillColor &&
     !style.fillGradient &&
     !style.fillPattern &&
@@ -153,6 +156,7 @@ function parseShapeBox(
     ...link,
     paragraphs: hasVisibleText ? paragraphs : [],
     ...style,
+    ...(useSlideBackground ? { useSlideBackground } : {}),
     ...meta,
     ...pickBoxLayoutMeta(ownBodyPr, layoutPh, phRef),
   };
@@ -187,6 +191,7 @@ export interface WalkShapeContext {
   slideNumber: number;
   layoutBoxes?: PlaceholderBoxMap;
   masterBoxes?: PlaceholderBoxMap;
+  slideBackgroundFill?: SlideBackgroundFill;
   layoutRels?: ReadonlyMap<string, string>;
   masterRels?: ReadonlyMap<string, string>;
   styleCascade?: PptxTextStyleCascade;
@@ -309,6 +314,7 @@ function appendConnector(
 
 function walkShape(
   body: string,
+  attrs: string,
   ctx: WalkShapeContext,
   group: GroupTransform | null,
   groupFill: GroupFillContext | null,
@@ -316,7 +322,9 @@ function walkShape(
 ) {
   const line = isLineShape(body);
   if (line && lineShapeHasStroke(body)) appendConnector(body, ctx, group, out);
-  const tb = parseShapeBox(body, ctx, group, groupFill, line);
+  const background =
+    !line && parseXmlBool(getXmlAttr(attrs, "useBgFill")) ? ctx.slideBackgroundFill : undefined;
+  const tb = parseShapeBox(body, ctx, group, groupFill, line, background);
   if (tb) {
     out.textBoxes.push(tb);
     out.elements.push({ kind: "textBox", item: tb });
@@ -327,8 +335,7 @@ const TREE_TAGS = ["p:grpSp", "p:sp", "p:cxnSp", "p:pic", "p:graphicFrame"] as c
 const GRP_SCAN_TAGS = ["p:grpSpPr", ...TREE_TAGS] as const;
 
 function walkNode(
-  tag: string,
-  body: string,
+  { tag, body, attrs }: BalancedTagMatch,
   ctx: WalkShapeContext,
   group: GroupTransform | null,
   groupFill: GroupFillContext | null,
@@ -357,11 +364,11 @@ function walkNode(
     const nextFill = resolveGroupFill(grpSpPr, ctx.theme, ctx.rels, groupFill, frame);
     for (const child of grpNodes) {
       if (child.tag !== "p:grpSpPr") {
-        walkNode(child.tag, child.body, ctx, nextGroup, nextFill, out, depth + 1);
+        walkNode(child, ctx, nextGroup, nextFill, out, depth + 1);
       }
     }
   } else if (tag === "p:sp") {
-    walkShape(body, ctx, group, groupFill, out);
+    walkShape(body, attrs, ctx, group, groupFill, out);
   } else if (tag === "p:cxnSp") {
     appendConnector(body, ctx, group, out);
   } else if (tag === "p:pic") walkPicture(body, ctx, group, out);
@@ -381,7 +388,7 @@ export function walkShapeTree(xml: string, ctx: WalkShapeContext): SlideElements
     elements: [],
   };
   for (const node of matchBalancedTags(spTree, TREE_TAGS)) {
-    walkNode(node.tag, node.body, ctx, null, null, out, 1);
+    walkNode(node, ctx, null, null, out, 1);
   }
   return out;
 }
