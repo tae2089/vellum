@@ -50,11 +50,26 @@ describe.skipIf(!HAS_WASM)("#3479 text on a slant", () => {
     expect((first?.rect.height ?? 0) * 400).toBeLessThan(30);
   });
 
-  it("leaves level and quarter turned text as before", async () => {
+  it("leaves level text as before", async () => {
     const level = await spans(text("Level words", 0));
     expect(level.map((s) => [s.text, s.angle])).toEqual([["Level words", undefined]]);
-    const quarter = await spans(text("Up words", 90, 200, 100));
-    // Still the quarter turns of `spanAngle`, not the new path.
-    expect(quarter.every((s) => s.angle === 90 || s.angle === 270)).toBe(true);
+  });
+
+  it.each([
+    [90, 270],
+    [180, 180],
+    [270, 90],
+  ])("turns a line written at %i degrees the way it reads", async (written, shown) => {
+    const found = await spans(text("Turned words", written, 200, 200));
+    expect(found.map((s) => [s.text, s.angle])).toEqual([["Turned words", shown]]);
+    const rect = found[0]?.rect;
+    expect((rect?.height ?? 0) > (rect?.width ?? 0)).toBe(written !== 180);
+  });
+
+  it("adds the page's own turn", async () => {
+    // Written upwards on a page shown turned a quarter clockwise: upright on screen.
+    const [upright] = await spans(text("Upright words", 90, 200, 100), 90);
+    expect(upright?.text).toBe("Upright words");
+    expect(upright?.angle).toBe(0);
   });
 });
