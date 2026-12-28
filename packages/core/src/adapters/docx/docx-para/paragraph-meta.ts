@@ -32,7 +32,10 @@ interface ParagraphMetaContext {
   numbering: DocxNumberingMap;
 }
 
-function resolveParagraphStyle(pPr: string, ctx: ParagraphMetaContext) {
+export function resolveParagraphStyle(
+  pPr: string,
+  ctx: Pick<ParagraphMetaContext, "styles" | "docDefaults" | "defaultParagraphStyleId">,
+) {
   const pStyleBlock = matchTagBlocks(pPr, "w:pStyle")[0];
   const styleId = pStyleBlock ? getXmlAttr(pStyleBlock.header, "w:val") : null;
   const styleDef = styleId
