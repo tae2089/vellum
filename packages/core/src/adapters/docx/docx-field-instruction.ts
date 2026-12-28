@@ -7,10 +7,16 @@ const PAGE_FORMATS: Record<string, string> = {
   chosung: "chosung",
   dbchar: "decimalFullWidth",
   ordinal: "ordinal",
+  cardtext: "cardtext",
+  ordtext: "ordtext",
+  hex: "hex",
+  dbnum1: "dbnum1",
+  dbnum2: "dbnum2",
+  dbnum3: "decimalFullWidth",
 };
 
 function switchFormat(instr: string): string | undefined {
-  for (const [, name] of instr.matchAll(/\\\*\s*([A-Za-z]+)/g)) {
+  for (const [, name] of instr.matchAll(/\\\*\s*([A-Za-z]+\d*)/g)) {
     const key = name.toLowerCase();
     // The capitalisation of `roman` and `alphabetic` picks the letter case.
     const letterCase = /^[A-Z]/.test(name) ? "upper" : "lower";
