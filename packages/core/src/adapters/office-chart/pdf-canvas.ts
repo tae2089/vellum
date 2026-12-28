@@ -16,7 +16,7 @@ type Matrix = [number, number, number, number, number, number];
 
 interface State {
   matrix: Matrix;
-  fillStyle: string;
+  fillStyle: string | PdfLinearGradient;
   strokeStyle: string;
   lineWidth: number;
   font: string;
@@ -45,6 +45,38 @@ function parseColor(value: string): number[] | null {
 }
 
 const operands = (rgb: readonly number[]) => rgb.map((v) => v.toFixed(3)).join(" ");
+
+interface GradientStop {
+  offset: number;
+  rgb: number[];
+}
+
+class PdfLinearGradient {
+  readonly stops: GradientStop[] = [];
+  constructor(
+    readonly x0: number,
+    readonly y0: number,
+    readonly x1: number,
+    readonly y1: number,
+  ) {}
+  addColorStop(offset: number, color: string): void {
+    const rgb = parseColor(color);
+    if (rgb && offset >= 0 && offset <= 1) this.stops.push({ offset, rgb });
+  }
+}
+
+function gradientSample(stops: readonly GradientStop[], fraction: number): readonly number[] {
+  const first = stops[0];
+  const last = stops.at(-1);
+  if (!first || !last) return [0, 0, 0];
+  const after = stops.findIndex(({ offset }) => offset > fraction);
+  if (after === 0) return first.rgb;
+  if (after < 0) return last.rgb;
+  const left = stops[after - 1] ?? first;
+  const right = stops[after] ?? last;
+  const blend = (fraction - left.offset) / Math.max(1e-8, right.offset - left.offset);
+  return left.rgb.map((c, i) => c + ((right.rgb[i] ?? c) - c) * blend);
+}
 
 const hexColor = (rgb: readonly number[]) =>
   `#${rgb
@@ -99,7 +131,7 @@ export class PdfChartCanvas {
     private readonly writeText?: PdfChartText,
   ) {}
 
-  set fillStyle(value: string) {
+  set fillStyle(value: string | PdfLinearGradient) {
     this.state.fillStyle = value;
   }
   set strokeStyle(value: string) {
@@ -236,9 +268,45 @@ export class PdfChartCanvas {
     this.paintStroke(this.rectPath(x, y, w, h));
   }
 
+  createLinearGradient(x0: number, y0: number, x1: number, y1: number): PdfLinearGradient {
+    return new PdfLinearGradient(x0, y0, x1, y1);
+  }
+
   private paintFill(path: string): void {
-    const color = parseColor(this.state.fillStyle);
-    if (color && path) this.cmds.push(`${operands(color)} rg ${path} f`);
+    const style = this.state.fillStyle;
+    if (!path) return;
+    if (style instanceof PdfLinearGradient) {
+      this.paintGradient(path, style);
+      return;
+    }
+    const color = parseColor(style);
+    if (color) this.cmds.push(`${operands(color)} rg ${path} f`);
+  }
+
+  private paintGradient(path: string, gradient: PdfLinearGradient): void {
+    const dx = gradient.x1 - gradient.x0;
+    const dy = gradient.y1 - gradient.y0;
+    const length = Math.hypot(dx, dy);
+    if (!length || !gradient.stops.length) return;
+    const stops = [...gradient.stops].sort((a, b) => a.offset - b.offset);
+    // Wide perpendicular strips are clipped by the original rounded/rectangular path.
+    const nx = (-dy / length) * 20000;
+    const ny = (dx / length) * 20000;
+    const at = (fraction: number, direction: number) =>
+      this.point(
+        gradient.x0 + fraction * dx + direction * nx,
+        gradient.y0 + fraction * dy + direction * ny,
+      );
+    this.cmds.push("q", `${path} W n`);
+    for (let i = 0; i < 40; i++) {
+      const from = i / 40;
+      const to = (i + 1) / 40;
+      const shade = operands(gradientSample(stops, (from + to) / 2));
+      this.cmds.push(
+        `${shade} rg ${at(from, 1)} m ${at(to, 1)} l ${at(to, -1)} l ${at(from, -1)} l h f`,
+      );
+    }
+    this.cmds.push("Q");
   }
   private paintStroke(path: string): void {
     const color = parseColor(this.state.strokeStyle);
@@ -250,7 +318,8 @@ export class PdfChartCanvas {
   }
 
   fillText(text: string, x: number, y: number, maxWidth?: number): void {
-    const color = parseColor(this.state.fillStyle);
+    const style = this.state.fillStyle;
+    const color = typeof style === "string" ? parseColor(style) : null;
     if (!text || !color) return;
     const { size, bold } = fontOf(this.state.font);
     const full = textWidth(text, this.state.font);

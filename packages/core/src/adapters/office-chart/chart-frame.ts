@@ -1,6 +1,9 @@
 import { extractSolidFillHex } from "../office-chart-format.js";
 import type { ChartBounds } from "../office-chart-geometry.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
+import { resolveLinearGradientFill } from "../pptx/pptx-gradient-path.js";
+import { parseGradientFill } from "../pptx/pptx-theme.js";
+import type { PptxGradientFill } from "../pptx/pptx-types.js";
 
 export interface ChartOutline {
   strokeWidth?: number;
@@ -11,6 +14,8 @@ export interface ChartOutline {
 export interface ChartFrame extends ChartOutline {
   rounded?: true;
   fillColor?: string;
+  gradientXml?: string;
+  gradient?: PptxGradientFill;
   noFill?: true;
 }
 
@@ -30,13 +35,17 @@ export function readChartFrame(xml: string): ChartFrame | undefined {
   const rounded = corners && !/\bval\s*=\s*["'](?:0|false)["']/.test(corners.attrs);
   const shape = chartShapeProperties(xml) ?? "";
   const outline = readChartOutline(shape);
-  const fill = matchBalancedTags(shape, ["a:solidFill", "a:noFill", "a:ln"]).find(
+  const fill = matchBalancedTags(shape, ["a:solidFill", "a:gradFill", "a:noFill", "a:ln"]).find(
     ({ tag }) => tag !== "a:ln",
   );
   const fillColor = fill?.tag === "a:solidFill" ? extractSolidFillHex(fill.full) : undefined;
   if (!outline && !rounded && !fill) return undefined;
+  const gradientXml = fill?.tag === "a:gradFill" ? fill.full : undefined;
+  const gradient = gradientXml ? parseGradientFill(gradientXml, new Map()) : undefined;
   return {
     ...outline,
+    ...(gradientXml ? { gradientXml } : {}),
+    ...(gradient ? { gradient } : {}),
     ...(rounded ? { rounded: true } : {}),
     ...(fillColor ? { fillColor } : {}),
     ...(fill?.tag === "a:noFill" ? { noFill: true } : {}),
@@ -56,14 +65,35 @@ export function readChartOutline(shape: string): ChartOutline | undefined {
   };
 }
 
+export function resolveChartFrameTheme(
+  frame: ChartFrame,
+  theme: ReadonlyMap<string, string>,
+): ChartFrame {
+  if (!frame.gradientXml) return frame;
+  const gradient = parseGradientFill(frame.gradientXml, new Map(theme));
+  return gradient ? { ...frame, gradient } : frame;
+}
+
+function chartFramePaint(
+  ctx: CanvasRenderingContext2D,
+  bounds: ChartBounds,
+  frame?: ChartFrame,
+): string | CanvasGradient | CanvasPattern {
+  const gradient = frame?.gradient;
+  if (!gradient) return frame?.fillColor ?? "#ffffff";
+  if (gradient.path || gradient.tileRect) return gradient.stops[0]?.color ?? "#ffffff";
+  return resolveLinearGradientFill(ctx, gradient, bounds.x, bounds.y, bounds.width, bounds.height);
+}
+
 export function drawChartFrame(
   ctx: CanvasRenderingContext2D,
-  { x, y, width, height }: ChartBounds,
+  bounds: ChartBounds,
   frame?: ChartFrame,
 ): void {
+  const { x, y, width, height } = bounds;
   const outline = frame?.strokeWidth ?? 1;
   const drawStroke = !frame?.noStroke && outline > 0;
-  ctx.fillStyle = frame?.fillColor ?? "#ffffff";
+  ctx.fillStyle = chartFramePaint(ctx, bounds, frame);
   ctx.strokeStyle = frame?.strokeColor ?? "#cbd5e1";
   ctx.lineWidth = outline || 1;
   if (frame?.rounded && typeof ctx.roundRect === "function") {
