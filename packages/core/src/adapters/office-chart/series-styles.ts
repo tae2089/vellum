@@ -29,6 +29,18 @@ export function builtInChartSurface(
   return { background: theme.get(style >= 33 ? "lt1" : "bg1") ?? theme.get("lt1") ?? "#ffffff" };
 }
 
+/** The legacy 2D plot styles that differ from the containing chart space. */
+export function builtInPlotBackground(
+  style: number,
+  theme: ReadonlyMap<string, string>,
+): string | undefined {
+  const dark = theme.get("dk1") ?? (style >= 41 ? "#101010" : "#000000");
+  if (style >= 41 && style <= 48) return toneChartColor(dark, 0.05);
+  if (style === 33 || style === 34) return toneChartColor(dark, 0.8);
+  if (style >= 35 && style <= 40) return toneChartColor(schemeAccent(style - 35, theme), 0.8);
+  return undefined;
+}
+
 /** Office's legacy built-in styles repeat six groups of eight colored palettes. */
 export function builtInChartPalette(
   style: number,

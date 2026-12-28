@@ -1,5 +1,10 @@
 import { decodeXmlEntities } from "../xml-entities.js";
-import { type ChartOutline, readChartFrame, readChartOutline } from "./office-chart/chart-frame.js";
+import {
+  type ChartOutline,
+  readChartFrame,
+  readChartOutline,
+  readChartPlotFrame,
+} from "./office-chart/chart-frame.js";
 import { parseChartTextAppearance } from "./office-chart/chart-text-appearance.js";
 import { parseMajorTickMark } from "./office-chart/major-tick-marks.js";
 import { parseManualChartLayout } from "./office-chart/manual-layout.js";
@@ -247,9 +252,16 @@ export function parseLegendMeta(
 export function parseChartAppearance(
   xml: string,
   plot?: BalancedTagMatch,
+  plotArea?: string,
 ): Pick<
   OoxmlChart,
-  "date1904" | "firstSliceAngle" | "styleId" | "displayBlanksAs" | "frame" | "textAppearance"
+  | "date1904"
+  | "firstSliceAngle"
+  | "styleId"
+  | "displayBlanksAs"
+  | "frame"
+  | "plotFrame"
+  | "textAppearance"
 > {
   const date1904 = parseDate1904Flag(xml);
   const styleNode = matchBalancedTags(xml, ["c:style", "c:chart", "c:plotArea"])[0];
@@ -257,6 +269,7 @@ export function parseChartAppearance(
   const firstSliceAngle = plot?.tag === "c:pieChart" ? parseFirstSliceAngle(plot.body) : undefined;
   const displayBlanksAs = parseChartDisplayBlanks(xml);
   const frame = readChartFrame(xml);
+  const plotFrame = plotArea ? readChartPlotFrame(plotArea) : undefined;
   const textAppearance = parseChartTextAppearance(xml);
   return {
     ...(date1904 ? { date1904: true } : {}),
@@ -264,6 +277,7 @@ export function parseChartAppearance(
     ...(styleId !== undefined && styleId >= 1 && styleId <= 48 ? { styleId } : {}),
     ...(displayBlanksAs ? { displayBlanksAs } : {}),
     ...(frame ? { frame } : {}),
+    ...(plotFrame ? { plotFrame } : {}),
     ...(textAppearance ? { textAppearance } : {}),
   };
 }

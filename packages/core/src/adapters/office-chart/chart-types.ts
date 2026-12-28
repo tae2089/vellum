@@ -90,7 +90,7 @@ export interface OoxmlChart {
   title?: string;
   firstSliceAngle?: number;
   styleId?: number;
-  styleSurface?: { background: string; foreground?: string };
+  styleSurface?: { background: string; foreground?: string; plotBackground?: string };
   displayBlanksAs?: "gap" | "span" | "zero";
   /** Horizontal/vertical bar direction (`bar` or `col`) and grouping (`clustered`, `stacked`, etc.). */
   barDir?: string;
@@ -106,6 +106,7 @@ export interface OoxmlChart {
   legendLayout?: ManualChartLayout;
   plotLayout?: ManualChartLayout;
   frame?: ChartFrame;
+  plotFrame?: ChartFrame;
   textAppearance?: ChartTextAppearance;
   deletedLegendEntries?: number[];
   /** True when workbook/chart uses the 1904 Excel date epoch (`c:date1904`). */

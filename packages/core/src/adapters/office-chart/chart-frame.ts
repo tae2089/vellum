@@ -1,9 +1,11 @@
+import type { PlotRect } from "../office-chart-axes.js";
 import { extractSolidFillHex } from "../office-chart-format.js";
 import type { ChartBounds } from "../office-chart-geometry.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import { resolvePatternFillStyle } from "../pptx/pptx-color-utils.js";
+import { findDirectXmlChildren } from "../pptx/pptx-font-utils.js";
 import { resolveLinearGradientFill } from "../pptx/pptx-gradient-path.js";
-import { parseGradientFill, parsePatternFill } from "../pptx/pptx-theme.js";
+import { parseGradientFill, parsePatternFill, resolveDrawingColor } from "../pptx/pptx-theme.js";
 import type { PptxGradientFill, PptxPatternFill } from "../pptx/pptx-types.js";
 import type { OoxmlChart } from "./chart-types.js";
 
@@ -61,6 +63,7 @@ export function chartFancyPaintStyle(
 export interface ChartFrame extends ChartOutline {
   rounded?: true;
   fillColor?: string;
+  fillSchemeXml?: string;
   gradientXml?: string;
   gradient?: PptxGradientFill;
   noFill?: true;
@@ -80,12 +83,24 @@ export function readChartFrame(xml: string): ChartFrame | undefined {
     "c:extLst",
   ]).find(({ tag }) => tag === "c:roundedCorners");
   const rounded = corners && !/\bval\s*=\s*["'](?:0|false)["']/.test(corners.attrs);
-  const shape = chartShapeProperties(xml) ?? "";
+  return readFrameShape(chartShapeProperties(xml) ?? "", Boolean(rounded));
+}
+
+export function readChartPlotFrame(plotArea: string): ChartFrame | undefined {
+  const shape = findDirectXmlChildren(plotArea).find(({ tag }) => tag === "c:spPr");
+  return shape ? readFrameShape(shape.body, false) : undefined;
+}
+
+function readFrameShape(shape: string, rounded: boolean): ChartFrame | undefined {
   const outline = readChartOutline(shape);
   const fill = matchBalancedTags(shape, ["a:solidFill", "a:gradFill", "a:noFill", "a:ln"]).find(
     ({ tag }) => tag !== "a:ln",
   );
   const fillColor = fill?.tag === "a:solidFill" ? extractSolidFillHex(fill.full) : undefined;
+  const fillSchemeXml =
+    fill?.tag === "a:solidFill" && !fillColor
+      ? matchBalancedTags(fill.body, ["a:schemeClr"])[0]?.full
+      : undefined;
   if (!outline && !rounded && !fill) return undefined;
   const gradientXml = fill?.tag === "a:gradFill" ? fill.full : undefined;
   const gradient = gradientXml ? parseGradientFill(gradientXml, new Map()) : undefined;
@@ -95,6 +110,7 @@ export function readChartFrame(xml: string): ChartFrame | undefined {
     ...(gradient ? { gradient } : {}),
     ...(rounded ? { rounded: true } : {}),
     ...(fillColor ? { fillColor } : {}),
+    ...(fillSchemeXml ? { fillSchemeXml } : {}),
     ...(fill?.tag === "a:noFill" ? { noFill: true } : {}),
   };
 }
@@ -131,9 +147,15 @@ export function resolveChartFrameTheme(
   frame: ChartFrame,
   theme: ReadonlyMap<string, string>,
 ): ChartFrame {
-  if (!frame.gradientXml) return frame;
-  const gradient = parseGradientFill(frame.gradientXml, new Map(theme));
-  return gradient ? { ...frame, gradient } : frame;
+  if (frame.gradientXml) {
+    const gradient = parseGradientFill(frame.gradientXml, new Map(theme));
+    return gradient ? { ...frame, gradient } : frame;
+  }
+  if (frame.fillSchemeXml) {
+    const fillColor = resolveDrawingColor(frame.fillSchemeXml, new Map(theme));
+    if (fillColor) return { ...frame, fillColor };
+  }
+  return frame;
 }
 
 export function styleChartText(chart: OoxmlChart): OoxmlChart {
@@ -143,6 +165,7 @@ export function styleChartText(chart: OoxmlChart): OoxmlChart {
     !color ||
     chart.textAppearance?.color ||
     frame?.fillColor ||
+    frame?.fillSchemeXml ||
     frame?.gradientXml ||
     frame?.noFill
   )
@@ -199,6 +222,33 @@ export function drawChartFrame(
   }
   if (!frame?.noFill) ctx.fillRect(x, y, width, height);
   if (drawStroke) ctx.strokeRect(x, y, width, height);
+}
+
+export function drawChartPlotFrame(
+  ctx: CanvasRenderingContext2D,
+  chart: OoxmlChart,
+  plot: PlotRect,
+): void {
+  const frame = chart.plotFrame;
+  const inherited = chart.styleSurface?.plotBackground;
+  const hasFill =
+    frame?.fillColor !== undefined || frame?.gradient !== undefined || inherited !== undefined;
+  const hasOutline =
+    !frame?.noStroke && (frame?.strokeColor !== undefined || frame?.strokeWidth !== undefined);
+  if (!hasFill && !hasOutline) return;
+  const bounds = { x: plot.x, y: plot.y, width: plot.w, height: plot.h };
+  ctx.save();
+  drawChartFrame(
+    ctx,
+    bounds,
+    {
+      ...frame,
+      noFill: frame?.noFill || !hasFill ? true : undefined,
+      noStroke: hasOutline ? undefined : true,
+    },
+    inherited,
+  );
+  ctx.restore();
 }
 
 /** A rectangular outline with square joins and an oppositely wound inner cutout. */
