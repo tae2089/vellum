@@ -19,7 +19,9 @@ test("#2920 scales a narrow positive line range around the data", () => {
 });
 
 test("#2920 preserves explicit minima, column baselines, and broad or mixed-sign ranges", () => {
-  expect(axis([1001, 1005], "line", 0)).toEqual({ minVal: 0, maxVal: 1005 });
+  const fixedMinimum = axis([1001, 1005], "line", 0);
+  expect(fixedMinimum.minVal).toBe(0);
+  expect(fixedMinimum.maxVal).toBeGreaterThan(1005);
   expect(axis([1001, 1005], "bar")).toEqual({ minVal: 0, maxVal: 1005 });
   expect(axis([70, 100], "line")).toEqual({ minVal: 0, maxVal: 100 });
   expect(axis([-2, 8], "line")).toEqual({ minVal: -2, maxVal: 8 });

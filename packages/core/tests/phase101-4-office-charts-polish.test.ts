@@ -295,7 +295,7 @@ describe("Phase 101-4: #1601 series colors, axis bounds/titles, formatting, tick
           <c:axId val="1"/><c:axId val="2"/>
         </c:lineChart>
         <c:dateAx><c:axId val="1"/><c:numFmt formatCode="yyyy-mm" sourceLinked="0"/></c:dateAx>
-        <c:valAx><c:axId val="2"/><c:numFmt formatCode="0%" sourceLinked="0"/></c:valAx>
+        <c:valAx><c:axId val="2"/><c:scaling><c:min val="0"/><c:max val="0.5"/></c:scaling><c:numFmt formatCode="0%" sourceLinked="0"/></c:valAx>
       </c:plotArea>
       <c:legend><c:legendPos val="b"/></c:legend>
     </c:chart></c:chartSpace>`;

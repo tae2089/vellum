@@ -58,3 +58,23 @@ test("#2516 keeps automatic column values below the next nice tick and honors fi
     majorStep: 500,
   });
 });
+
+test("#2516 pads automatic line and stacked totals while keeping percentage bounds", () => {
+  const axis = {};
+  const base = { name: "Amount", categories: [], values: [1, 4] };
+  expect(computeAxisRange([base], false, false, "line", axis)).toEqual({
+    minVal: 0,
+    maxVal: 5,
+    majorStep: 1,
+  });
+  expect(computeAxisRange([base, base], true, false, "bar", axis)).toEqual({
+    minVal: 0,
+    maxVal: 10,
+    majorStep: 2,
+  });
+  expect(computeAxisRange([base, base], true, true, "bar", axis)).toEqual({
+    minVal: 0,
+    maxVal: 100,
+    majorStep: 25,
+  });
+});

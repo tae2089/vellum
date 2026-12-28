@@ -14,18 +14,27 @@ export function fitLinearAxis(
   range: ValueRange,
   axis: OoxmlChartAxis | undefined,
   automatic: boolean,
+  percentStacked = false,
 ): ValueRange {
   if (!axis || (!axis.majorUnit && !automatic)) return range;
-  const { minVal, maxVal } = range;
+  const { minVal, maxVal } = percentStacked ? percentBounds(range, axis) : range;
   const step = axis.majorUnit ?? niceStep((maxVal - minVal) / 4);
   if (!(step > 0) || !Number.isFinite(step)) return range;
-  const low = axis.min !== undefined ? minVal : Math.floor(minVal / step + 1e-10) * step;
+  const keepLow = axis.min !== undefined || percentStacked;
+  const low = keepLow ? minVal : Math.floor(minVal / step + 1e-10) * step;
   // Leave room above an automatic positive maximum, even when it is already a tick.
   const roundedHigh = maxVal > 0 ? (Math.floor(maxVal / step + 1e-10) + 1) * step : 0;
-  const high = axis.max !== undefined ? maxVal : roundedHigh;
+  const high = axis.max !== undefined || percentStacked ? maxVal : roundedHigh;
   if (!Number.isFinite(low) || !Number.isFinite(high) || high <= low)
     return { ...range, majorStep: step };
   return { minVal: low, maxVal: high, majorStep: step };
+}
+
+function percentBounds(range: ValueRange, axis: OoxmlChartAxis): ValueRange {
+  return {
+    minVal: axis.min !== undefined ? range.minVal : range.minVal < 0 ? -100 : 0,
+    maxVal: axis.max !== undefined ? range.maxVal : 100,
+  };
 }
 
 export function valueAxisTicks(range: ValueRange): { values: number[]; step: number } {
