@@ -1,6 +1,7 @@
 import type { RenderOptions } from "../../types.js";
 import { applyCanvasRenderSize, resolveCanvasRenderSize } from "../canvas-limits.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
+import { withChartPictures } from "../office-chart/extras/index.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { resolvePatternFillStyle } from "./pptx-color-utils.js";
@@ -267,7 +268,8 @@ function drawElement(
     drawPptxTable(ctx, el.item, fontStack, bitmapByPath);
   } else if (el.kind === "chart") {
     const { x, y, width, height, chart } = el.item;
-    renderOoxmlChartToCanvas(ctx, chart, { x, y, width, height }, locale);
+    const pictured = withChartPictures(chart, bitmapByPath);
+    renderOoxmlChartToCanvas(ctx, pictured, { x, y, width, height }, locale);
   }
 }
 
@@ -285,7 +287,8 @@ function drawLegacySlideOrder(
   for (const tbl of slide.tables) drawPptxTable(ctx, tbl, fontStack, bitmapByPath);
   for (const ch of slide.charts ?? []) {
     const { x, y, width, height, chart } = ch;
-    renderOoxmlChartToCanvas(ctx, chart, { x, y, width, height }, locale);
+    const pictured = withChartPictures(chart, bitmapByPath);
+    renderOoxmlChartToCanvas(ctx, pictured, { x, y, width, height }, locale);
   }
   for (const conn of slide.connectors ?? []) {
     withBoxTransform(ctx, conn, () => drawConnectorPath(ctx, conn));
