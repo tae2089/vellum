@@ -251,9 +251,12 @@ export function layoutParagraphIntoLines(
           firstWidth,
           restWidth,
           para.lineSpacing,
+          undefined,
+          para.kinsoku,
         )
       : null;
-  const wrapped = tabbed ?? wrapRuns(para.runs, restWidth, firstWidth, para.lineSpacing);
+  const wrapped =
+    tabbed ?? wrapRuns(para.runs, restWidth, firstWidth, para.lineSpacing, para.kinsoku);
   if (wrapped.length === 0 && para.listMarker) {
     const fontSize = para.defaultFontSize ?? DEFAULT_RUN_STYLE.fontSize;
     wrapped.push({
