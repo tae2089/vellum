@@ -40,3 +40,10 @@ AI 에이전트가 이 저장소에서 작업할 때 반드시 지켜야 할 핵
 - `pnpm format:ts` — Biome 포맷/안전한 수정 자동 적용
 - Vitest (`@vellum/core` 단위 테스트) — 셋업 완료 후 필수 실행
 - Playwright E2E (한글 PDF 렌더링·검색·주석 등 주요 시나리오) — 셋업 완료 후 필수 실행
+
+## 6. 작업별로 읽을 문서
+
+- 변경을 실제 화면에서 확인할 때: [.pi/skills/verify/SKILL.md](./.pi/skills/verify/SKILL.md)
+- 어떤 기능과 테스트가 있는지 찾을 때: [.omh/feature-map.md](./.omh/feature-map.md)
+- 판단하기 전에: [.omh/ai-mistakes.md](./.omh/ai-mistakes.md). 사람이 에이전트의 판단을 바로잡으면 이 목록에 한 항목을 추가합니다.
+- 전체 검사는 `bash .omh/check.sh`, 바뀐 파일만 빠르게 볼 때는 `bash .omh/auto-check.sh`입니다. 기계적으로 잡을 수 있는 규칙은 `scripts/custom-lint.mjs`에 추가합니다.

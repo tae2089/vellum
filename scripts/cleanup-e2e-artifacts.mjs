@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 /**
  * Lists (and only with `confirm: true`, removes) per-run E2E diagnostic directories
@@ -24,7 +25,7 @@ export function cleanupE2eArtifacts(artifactRoot, options = {}) {
   return { root, targets, deleted };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const confirm = process.argv.includes("--confirm");
   const root = join(process.cwd(), "test-results");
   const res = cleanupE2eArtifacts(root, { confirm });

@@ -6,6 +6,8 @@
       "!**/dist",
       "!**/node_modules",
       "!**/.cache",
+      "!.omh",
+      "!.pi",
       "!_workspace",
       "!**/packages/core/assets/wasm",
       "!**/vellum-assets/wasm",
