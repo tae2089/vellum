@@ -1,4 +1,6 @@
 import { formatOmmlToPlainText, parseOmmlMath } from "../../office-omml.js";
+import { estimateTextWidth } from "../docx-metrics.js";
+import type { DocxRunStyle } from "../docx-types.js";
 
 /** Splits `a,b` at commas or semicolons outside parentheses. */
 function parts(list: string): string[] {
@@ -35,6 +37,22 @@ function equation(instr: string): string {
   }
   // Overstrikes (`\o`) and the other layouts keep their characters side by side.
   return parts(list).join("");
+}
+
+/** A run whose text is drawn over itself: `EQ \o` (#3421). */
+export type OverstrikeStyle = DocxRunStyle & { overstrike?: string[] };
+
+/**
+ * The style that stacks the characters of an `EQ \o` field on one place, as wide as the widest.
+ * The text of the run stays all of them, so that they can be searched and copied.
+ */
+export function overstrikeStyle(instr: string, style: DocxRunStyle): DocxRunStyle {
+  const list = /^\s*EQ\b[^(]*\\o[^(]*\(([\s\S]*)\)\s*$/i.exec(instr)?.[1];
+  const stacked = parts(list ?? "").filter(Boolean);
+  if (stacked.length < 2) return style;
+  const fitWidthPt = Math.max(...stacked.map((part) => estimateTextWidth(part, style)));
+  const marked: OverstrikeStyle = { ...style, overstrike: stacked, fitWidthPt };
+  return marked;
 }
 
 /** Text of fields whose instruction is what the reader sees (#2709). */
