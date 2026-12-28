@@ -239,7 +239,8 @@ jobs:
           key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package.json', 'pnpm-lock.yaml') }}
 
       - name: Install Chromium system dependencies
-        run: pnpm exec playwright install-deps chromium
+        timeout-minutes: 8
+        run: scripts/install-browser-deps.sh chromium
 
       - name: Install Chromium browser
         if: steps.pw_cache.outputs.cache-hit != 'true'
@@ -305,7 +306,8 @@ jobs:
           key: playwright-${{ matrix.browser }}-${{ runner.os }}-${{ hashFiles('package.json', 'pnpm-lock.yaml') }}
 
       - name: Install ${{ matrix.browser }} system dependencies
-        run: pnpm exec playwright install-deps ${{ matrix.browser }}
+        timeout-minutes: 8
+        run: scripts/install-browser-deps.sh ${{ matrix.browser }}
 
       - name: Install ${{ matrix.browser }} browser
         if: steps.pw_cache.outputs.cache-hit != 'true'
