@@ -42,6 +42,8 @@ export interface DocxRunStyle extends DocxRunEffects {
   fitWidthPt?: number;
   positionPt?: number;
   textBorder?: DocxBorderEdge;
+  /** Forced reading direction of a `w:dir`/`w:bdo` range; `group` tells ranges apart (#2601). */
+  directionOverride?: { direction: "ltr" | "rtl"; group: number };
   fontSize: number;
   color: string;
   highlight: string | null;
