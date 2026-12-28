@@ -11,6 +11,7 @@ import {
 } from "../office-zip.js";
 import { parseFootnotesXml, resolveWordPath } from "./docx-notes.js";
 import { prepareParagraphXml } from "./docx-page/paragraph-xml.js";
+import { shapeColors } from "./docx-page/shape-colors.js";
 import { fitGroup, type GroupBlock } from "./docx-page/shape-group.js";
 import { autoFitHeight, type TextboxContent } from "./docx-page/textbox.js";
 import { htmlChunkToWordXml } from "./docx-table/html-chunk.js";
@@ -83,10 +84,13 @@ function attachBoxTables(blocks: unknown, parse: (tblXml: string) => DocxTable):
   if ("members" in blocks) fitGroup(blocks as GroupBlock);
 }
 
+/** Its own fill or line, or the one its `wps:style` names (#3426). */
 function isPaintedBox(drawing: string): boolean {
-  return matchTagBlocks(drawing, "wps:spPr").some((spPr) =>
-    /<a:(?:solidFill|gradFill)\b/.test(spPr.body),
-  );
+  return matchTagBlocks(drawing, "wps:wsp").some((wsp) => {
+    const spPr = matchTagBlocks(wsp.body, "wps:spPr")[0]?.body ?? "";
+    const { fill, stroke } = shapeColors(spPr, wsp.body);
+    return fill !== undefined || stroke !== undefined || /<a:(?:solidFill|gradFill)\b/.test(spPr);
+  });
 }
 
 function splitParagraphWithTableTextboxes(pXml: string): {
