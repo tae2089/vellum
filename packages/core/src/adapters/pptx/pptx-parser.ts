@@ -303,7 +303,7 @@ async function parseSingleSlide(params: {
     (inherited && [ancestors.layout, ancestors.master].some(hasAncestorEffects))
   )
     built.slide.hasUnsupportedEffects = true;
-  markUnsupportedMedia(built.slide, slideXml);
+  markUnsupportedMedia(built.slide, slideXml, relsXml, rels, params.entries);
   const comments = await readSlideComments(
     (path) => getCachedZipXml(params.bytes, params.entries, path, params.cache.xml, params.budget),
     relsXml,
