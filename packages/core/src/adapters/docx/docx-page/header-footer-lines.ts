@@ -1,4 +1,4 @@
-import { anchoredBox, type DocxAnchor, parseAnchor } from "../docx-anchor.js";
+import { type DocxAnchor, parseAnchor } from "../docx-anchor.js";
 import { resolveHeaderFooterEntryForPage } from "../docx-header-footer.js";
 import type { DocxLayoutPage, LayoutLine, LayoutParagraphBox } from "../docx-layout-types.js";
 import { isSafeExternalUrl } from "../docx-link-target.js";
@@ -6,6 +6,7 @@ import { estimateTextWidth } from "../docx-metrics.js";
 import { resolvePageFields } from "../docx-page-fields.js";
 import { buildTabLeader } from "../docx-para/tab-leader.js";
 import type { DocxPageSetup, DocxParsedDocument, DocxRunStyle } from "../docx-types.js";
+import { pushHeaderPicture } from "./header/floating.js";
 import { type CellPlace, layoutRow, placeCells, rowCells } from "./header/table-layout.js";
 import { footerTop, HEADER_FOOTER_LINE_HEIGHT, headerTop } from "./header-footer-space.js";
 import { CELL_BREAK, HEADER_MARK } from "./header-rich.js";
@@ -145,6 +146,20 @@ function lineHeight({ groups, borders }: Line): number {
 
 const lineSpace = (line: Line) => (line.gap ?? 0) + lineHeight(line) + (line.gapAfter ?? 0);
 
+/** The floating pictures of a header template, each with the top of its line. */
+export function headerPictures(text: string) {
+  let top = 0;
+  return templateLines(text).flatMap((line) => {
+    const y = top;
+    top += lineSpace(line);
+    return line.groups
+      .flat()
+      .flatMap((piece) =>
+        piece.anchor && piece.image ? [{ y, anchor: piece.anchor, image: piece.image }] : [],
+      );
+  });
+}
+
 /** Heights of the lines of a header or footer template, for the space it takes. */
 export function headerFooterHeight(text: string): number {
   return templateLines(text).reduce((sum, line) => sum + lineSpace(line), 0);
@@ -247,30 +262,6 @@ function borderBoxes(spec: string, line: LayoutLine): LayoutParagraphBox[] {
   }));
 }
 
-/** Header pictures lie under all text, whatever `behindDoc` says (#2511). */
-function pushFloating(
-  page: DocxLayoutPage,
-  setup: DocxPageSetup,
-  y: number,
-  image: NonNullable<Piece["image"]>,
-  anchor: DocxAnchor,
-) {
-  const contentWidth = page.width - setup.marginLeft - setup.marginRight;
-  const frame = {
-    current: page,
-    widthPt: page.width,
-    heightPt: page.height,
-    marginLeft: setup.marginLeft,
-    marginTop: setup.marginTop,
-    pageSetup: setup,
-    contentWidth,
-    columnWidth: contentWidth,
-    y,
-  };
-  const at = anchoredBox(anchor, frame, setup.marginLeft, image.width, image.height);
-  page.images.push({ ...image, ...at, behindDoc: true, underText: true });
-}
-
 type GroupRun = LayoutLine["runs"][number] & { startsGroup?: boolean; leader?: boolean };
 
 /**
@@ -300,7 +291,7 @@ function fillLine(
 ) {
   for (const piece of pieces) {
     if (piece.image) {
-      if (piece.anchor) pushFloating(page, setup, line.y, piece.image, piece.anchor);
+      if (piece.anchor) pushHeaderPicture(page, setup, line.y, piece.image, piece.anchor);
       else page.images.push({ ...piece.image, x: line.x + piece.x, y: line.y });
       continue;
     }
