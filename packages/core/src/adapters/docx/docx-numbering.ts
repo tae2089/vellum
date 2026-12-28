@@ -1,3 +1,4 @@
+import { documentWarnings } from "../../document-warnings.js";
 import {
   clampNumberingText,
   DOCX_MAX_LIST_MARKER_LENGTH,
@@ -20,6 +21,7 @@ export interface DocxNumLevel {
   indentLeft?: number;
   firstLineIndent?: number;
   markerAlign?: "left" | "center" | "right";
+  pictureBullet?: boolean;
   legal?: boolean;
   restart?: number;
   suffix?: "nothing" | "space" | "tab";
@@ -40,6 +42,7 @@ function parseLevelOptions(body: string, ilvl: number): Partial<DocxNumLevel> {
   const suffix = val("w:suff");
   const markerAlign = val("w:lvlJc");
   return {
+    ...(val("w:lvlPicBulletId") ? { pictureBullet: true } : {}),
     ...(markerAlign === "left" || markerAlign === "center" || markerAlign === "right"
       ? { markerAlign }
       : {}),
@@ -238,6 +241,12 @@ function extractNumPr(
   return { numId, ilvl: Number.isFinite(parsedIlvl) && parsedIlvl >= 0 ? parsedIlvl : 0 };
 }
 
+function fallbackPictureBullet(warnings: string[] | undefined): string {
+  const warning = documentWarnings.docxPictureBullet;
+  if (warnings && !warnings.includes(warning)) warnings.push(warning);
+  return "•";
+}
+
 function pushTruncatedMarkerWarning(warnings: string[] | undefined, truncated: boolean): void {
   if (!truncated || !warnings) return;
   const msg = `DOCX list marker truncated to ${DOCX_MAX_LIST_MARKER_LENGTH} characters.`;
@@ -267,6 +276,7 @@ export function resolveDocxListMarker(
   resetDeeperLevels(sharedLevels, ref.ilvl, state.stats, numbering, ref.numId);
 
   if (lvl.numFmt === "none") return undefined;
+  if (lvl.pictureBullet) return fallbackPictureBullet(warnings);
   if (lvl.numFmt === "bullet") {
     if (!isPrintableBullet(lvl.lvlText)) return "•";
     const clipped = clampNumberingText(lvl.lvlText, DOCX_MAX_LIST_MARKER_LENGTH);
