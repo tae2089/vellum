@@ -296,6 +296,11 @@ function tableStyleFlags(header: string) {
   return flags;
 }
 
+function parseTableBackground(xml: string, theme: PptxThemeColors | undefined) {
+  const solid = matchTagBlocks(xml, "a:solidFill")[0];
+  return solid ? resolveDrawingColor(solid.body, theme ?? new Map()) : null;
+}
+
 export function parseGraphicTable(
   frameXml: string,
   box: { x: number; y: number; width: number; height: number },
@@ -305,6 +310,7 @@ export function parseGraphicTable(
   const tbl = matchTagBlocks(frameXml, "a:tbl")[0];
   if (!tbl) return null;
   const tblPr = matchTagBlocks(tbl.body, "a:tblPr")[0];
+  const backgroundColor = parseTableBackground(tblPr?.body ?? "", theme);
   const styleIdBlock = tblPr ? matchTagBlocks(tblPr.body, "a:tableStyleId")[0] : undefined;
   const tableStyleId = styleIdBlock ? decodeXmlEntities(styleIdBlock.body.trim()) : undefined;
   const grid = matchTagBlocks(tbl.body, "a:tblGrid")[0];
@@ -340,6 +346,7 @@ export function parseGraphicTable(
     rows,
     cells: cellsMatrix,
     ...tableStyleFlags(tblPr?.header ?? ""),
+    ...(backgroundColor ? { backgroundColor } : {}),
     ...(tableStyleId ? { tableStyleId } : {}),
     ...(colWidths.some((w) => w > 0) ? { colWidths } : {}),
     ...(rowHeights.some((h) => h > 0) ? { rowHeights } : {}),
