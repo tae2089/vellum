@@ -75,6 +75,8 @@ export interface LayoutClip {
 }
 
 export interface LayoutImage {
+  /** Drawn as a disc when the picture of a bullet cannot be decoded (#3728). */
+  pictureBulletFallback?: { color: string; fontSize: number };
   clip?: LayoutClip;
   behindDoc?: boolean;
   /** A floating header picture: painted before the header text too. */
