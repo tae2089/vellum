@@ -4,6 +4,7 @@ import { getEffectiveFontSize, getVertAlignPdfOffset } from "./docx-metrics.js";
 import {
   clipShapePdf,
   drawChartCmdsPdf,
+  drawShapePathPdf,
   hexToRgb01,
   openShapePdf,
   type PdfImageLayer,
@@ -160,6 +161,7 @@ function drawCellCmds(cmds: string[], cell: LayoutCell, pageH: number, ctx: PdfE
 }
 
 function drawShapeCmds(cmds: string[], shape: LayoutShape, pageH: number, ctx: PdfExportCtx): void {
+  drawShapePathPdf(cmds, shape, pageH);
   openShapePdf(cmds, shape, pageH);
   if (shape.lines) {
     // A text box's own lines and tables, not the one-line fallback (#3414).

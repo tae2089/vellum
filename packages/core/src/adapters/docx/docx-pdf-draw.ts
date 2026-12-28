@@ -4,7 +4,7 @@ import type { LayoutImage, LayoutParagraphBox } from "./docx-layout-types.js";
 import { getRunDisplayText } from "./docx-metrics.js";
 import type { DocxBorderEdge } from "./docx-types.js";
 
-export { drawChartCmdsPdf } from "./docx-pdf-chart.js";
+export { drawChartCmdsPdf, drawShapePathPdf } from "./docx-pdf-chart.js";
 
 export function hexToRgb01(hex?: string): [number, number, number] {
   const clean = (hex ?? "#000000").replace(/^#/, "");
@@ -294,11 +294,9 @@ type PdfBoxShape = {
   width: number;
   height: number;
   rot?: number;
-  fill?: string;
-  stroke?: string;
 };
 
-/** A shape's box, and a frame turned as the screen turns it around its middle (`q` … `Q`). */
+/** A frame for a shape's text, turned as the screen turns the shape around its middle (`q` … `Q`). */
 export function openShapePdf(cmds: string[], shape: PdfBoxShape, pageH: number): void {
   cmds.push("q");
   if (shape.rot) {
@@ -310,9 +308,6 @@ export function openShapePdf(cmds: string[], shape: PdfBoxShape, pageH: number):
       `${[c, -s, s, c].map((v) => v.toFixed(4)).join(" ")} ${moved[0]?.toFixed(2)} ${moved[1]?.toFixed(2)} cm`,
     );
   }
-  const box = shapeRect(shape, pageH);
-  if (shape.fill) cmds.push(`${rgbOperands(shape.fill)} rg ${box} re f`);
-  if (shape.stroke) cmds.push(`${rgbOperands(shape.stroke)} RG 1 w ${box} re S`);
 }
 
 /** Clips what follows to the shape's box, as the screen clips a text box's content. */
