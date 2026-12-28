@@ -63,3 +63,35 @@ test("DOCX shades the spacing inside joined paragraph borders #2956", async ({ p
   expect(sample).toBeGreaterThan(30);
   await captureTable(page, info, 2956);
 });
+
+test("DOCX offsets paragraph borders from text by the specified space #2855", async ({
+  page,
+}, info) => {
+  const edges = ["top", "left"]
+    .map((edge) => redBorder(edge).replace("/>", ' w:space="12"/>'))
+    .join("");
+  await recordTextPaint(page);
+  const canvas = await openTable(
+    page,
+    `<w:p><w:pPr><w:pBdr>${edges}</w:pBdr></w:pPr><w:r><w:t>Spaced border</w:t></w:r></w:p>`,
+  );
+  const point = (await readTextPaint(page)).find(({ text }) => text === "Spaced border");
+  expect(point).toBeDefined();
+  const found = await canvas.evaluate(
+    (element: HTMLCanvasElement, { x, y }) => {
+      const ctx = element.getContext("2d");
+      const hasRed = (sx: number, sy: number, width: number, height: number) =>
+        ctx
+          ?.getImageData(Math.round(sx), Math.round(sy), width, height)
+          .data.some((r, i, data) => i % 4 === 0 && r > 120 && (data[i + 1] ?? 255) < 100) ?? false;
+      return {
+        left: hasRed(x - 15, y - 4, 7, 5),
+        top: hasRed(x + 12, y - 27, 9, 11),
+        adjacent: hasRed(x - 2, y - 4, 5, 5),
+      };
+    },
+    { x: point?.x ?? 0, y: point?.y ?? 0 },
+  );
+  expect(found).toEqual({ left: true, top: true, adjacent: false });
+  await captureTable(page, info, 2855);
+});

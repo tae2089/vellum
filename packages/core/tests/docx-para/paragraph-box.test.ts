@@ -45,3 +45,25 @@ test("#2956 shading of joined paragraph boxes covers spacing up to the shared mi
     [10, 120, 100, 30],
   ]);
 });
+
+test("#2855 puts paragraph borders outside their specified text gaps", () => {
+  const page = createEmptyDocxPage(1, 400, 600);
+  const ink = { sizePt: 1, color: "#c00000" };
+  pushParagraphBox(
+    page,
+    {
+      ...paragraph,
+      borders: {
+        left: { ...ink, spacePt: 12 },
+        right: { ...ink, spacePt: 7 },
+        top: { ...ink, spacePt: 10 },
+        bottom: { ...ink, spacePt: 6 },
+      },
+    },
+    40,
+    300,
+    50,
+    80,
+  );
+  expect(page.paraBoxes?.[0]).toMatchObject({ x: 100, y: 39, width: 235, height: 48 });
+});
