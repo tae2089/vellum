@@ -20,6 +20,7 @@ import {
   resolveShapeBox,
 } from "./pptx-shape/box-transform.js";
 import type { PptxTableStyleCatalog } from "./pptx-shape/custom-table-style.js";
+import { parsePictureFillRect } from "./pptx-shape/picture-paint.js";
 import {
   consumeShapeBudget,
   createShapeLevelStyleResolver,
@@ -254,6 +255,7 @@ function walkPicture(
     group,
   );
   const srcRect = parseSrcRect(body);
+  const fillRect = parsePictureFillRect(body);
   const st = parseShapeFillStroke(body, ctx.theme, ctx.rels);
   const opacity = parseBlipOpacity(body);
   const img: PptxImage = {
@@ -262,6 +264,7 @@ function walkPicture(
     ...parseObjectLink(body, ctx.rels),
     ...meta,
     ...(srcRect ? { srcRect } : {}),
+    ...(fillRect ? { fillRect } : {}),
     ...(st.shapeType ? { shapeType: st.shapeType } : {}),
     ...(st.adjustments ? { adjustments: st.adjustments } : {}),
     ...(st.strokeColor ? { strokeColor: st.strokeColor, strokeWidth: st.strokeWidth ?? 1 } : {}),
