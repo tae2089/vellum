@@ -37,7 +37,9 @@ function drawCellBorderSide(
   y2: number,
 ): void {
   if (side === null) return;
-  ctx.strokeStyle = side?.color ?? defaultColor;
+  const color = side?.color ?? defaultColor;
+  if (!color) return;
+  ctx.strokeStyle = color;
   ctx.lineWidth = side?.width ?? defaultWidth;
   if (side?.dashStyle) applyLineDash(ctx, side.dashStyle, ctx.lineWidth);
   ctx.beginPath();
@@ -54,23 +56,27 @@ function drawCellBorders(
   y: number,
   w: number,
   h: number,
-  fallbackColor: string,
+  { borderColor: fallbackColor, horizontalBordersOnly }: PptxTablePalette,
 ): void {
-  if (!cell.borders || typeof ctx.beginPath !== "function") {
-    ctx.strokeStyle = cell.borderColor ?? fallbackColor;
+  if ((!cell.borders && !horizontalBordersOnly) || typeof ctx.beginPath !== "function") {
+    const color = cell.borderColor ?? fallbackColor;
+    if (!color) return;
+    ctx.strokeStyle = color;
     ctx.lineWidth = cell.borderWidth ?? 0.75;
     ctx.strokeRect(x, y, w, h);
     return;
   }
-  if (cell.borders.diagonalDown)
-    drawCellBorderSide(ctx, cell.borders.diagonalDown, fallbackColor, 0.75, x, y, x + w, y + h);
-  if (cell.borders.diagonalUp)
-    drawCellBorderSide(ctx, cell.borders.diagonalUp, fallbackColor, 0.75, x, y + h, x + w, y);
+  const borders = cell.borders ?? {};
+  if (borders.diagonalDown)
+    drawCellBorderSide(ctx, borders.diagonalDown, fallbackColor, 0.75, x, y, x + w, y + h);
+  if (borders.diagonalUp)
+    drawCellBorderSide(ctx, borders.diagonalUp, fallbackColor, 0.75, x, y + h, x + w, y);
   // Use palette fallback (not cell.borderColor) for unspecified sides so single-side borders don't bleed (#1587).
-  drawCellBorderSide(ctx, cell.borders.top, fallbackColor, 0.75, x, y, x + w, y);
-  drawCellBorderSide(ctx, cell.borders.right, fallbackColor, 0.75, x + w, y, x + w, y + h);
-  drawCellBorderSide(ctx, cell.borders.bottom, fallbackColor, 0.75, x, y + h, x + w, y + h);
-  drawCellBorderSide(ctx, cell.borders.left, fallbackColor, 0.75, x, y, x, y + h);
+  const verticalColor = horizontalBordersOnly ? "" : fallbackColor;
+  drawCellBorderSide(ctx, borders.top, fallbackColor, 0.75, x, y, x + w, y);
+  drawCellBorderSide(ctx, borders.right, verticalColor, 0.75, x + w, y, x + w, y + h);
+  drawCellBorderSide(ctx, borders.bottom, fallbackColor, 0.75, x, y + h, x + w, y + h);
+  drawCellBorderSide(ctx, borders.left, verticalColor, 0.75, x, y, x, y + h);
 }
 
 function drawCellFill(
@@ -114,7 +120,8 @@ function drawOneTableCell(
 ): void {
   const richCell = cell as PptxRichTableCell;
   const hasParas = Boolean(richCell.paragraphs && richCell.paragraphs.length > 0);
-  const bold = hasParas ? isHeader : (cell.bold ?? isHeader);
+  const defaultBold = isHeader && palette.headerBold !== false;
+  const bold = hasParas ? defaultBold : (cell.bold ?? defaultBold);
   const fontSize = hasParas
     ? DEFAULT_PPTX_CELL_FONT_SIZE
     : (cell.fontSize ?? DEFAULT_PPTX_CELL_FONT_SIZE);
@@ -124,7 +131,7 @@ function drawOneTableCell(
       ? palette.bandFill
       : palette.defaultFill;
   drawCellFill(ctx, cell, x, y, w, h, useFallbackFill ? defaultFill : undefined, bitmapByPath);
-  drawCellBorders(ctx, cell, x, y, w, h, palette.borderColor);
+  drawCellBorders(ctx, cell, x, y, w, h, palette);
   const fallbackText = isHeader ? palette.headerText : "#0f172a";
   const textColor = hasParas ? fallbackText : (cell.color ?? fallbackText);
   drawPptxTableCellText(ctx, richCell, x, y, w, h, fontSize, bold, textColor, fontStack);
