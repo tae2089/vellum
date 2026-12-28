@@ -1,3 +1,4 @@
+import { scriptRunShift } from "./xlsx-cell/script-run.js";
 import { resolveContrastingTextColor } from "./xlsx-overlays.js";
 import type {
   XlsxTextLayout,
@@ -56,11 +57,12 @@ function drawTextLine(
     const color = own ? resolveContrastingTextColor(own, bgColor) : baseColor;
     ctx.font = piece.segment.font;
     ctx.fillStyle = color;
-    ctx.fillText(piece.text, piece.x + piece.w * anchor, y);
+    const baseline = y + scriptRunShift(piece.segment);
+    ctx.fillText(piece.text, piece.x + piece.w * anchor, baseline);
     // A line under spread-out text runs on through the gaps.
     const next = pieces[i + 1];
     const w = next?.segment === piece.segment ? next.x - piece.x : piece.w;
-    drawPieceDecoration(ctx, cell, piece, y, w, color);
+    drawPieceDecoration(ctx, cell, piece, baseline, w, color);
   });
 }
 
