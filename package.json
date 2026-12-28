@@ -18,6 +18,7 @@
     "test:ts": "vitest run",
     "verify:api": "tsc -p tests/contract",
     "test:release": "node scripts/check-matrix.mjs --full",
+    "test:screens": "playwright test -c tests/hosts/screens.config.ts",
     "test:matrix": "node scripts/check-matrix.mjs",
     "test:e2e": "playwright test",
     "lint:ts": "biome check --diagnostic-level=warn .",
