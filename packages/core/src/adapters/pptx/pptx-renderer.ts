@@ -196,10 +196,10 @@ function drawPptxImage(
         ctx.save();
         drawPresetShapePath(ctx, shapeBox);
         ctx.clip();
-        drawImageWithSrcRect(ctx, source, img.x, img.y, img.width, img.height, img.srcRect);
+        drawImageWithSrcRect(ctx, source, img.x, img.y, img.width, img.height, img.srcRect, img);
         ctx.restore();
       } else {
-        drawImageWithSrcRect(ctx, source, img.x, img.y, img.width, img.height, img.srcRect);
+        drawImageWithSrcRect(ctx, source, img.x, img.y, img.width, img.height, img.srcRect, img);
       }
       ctx.restore();
     } else {
