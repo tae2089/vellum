@@ -106,6 +106,7 @@ function parseSingleAxis(body: string): OoxmlChartAxis {
   return {
     ...parseAxisCrossing(body),
     ...parseCrossBetween(body),
+    ...(parseBoolTagVal(body, "c:delete") === true ? { deleted: true } : {}),
     ...(tickLblPos ? { tickLblPos } : {}),
     ...(orientation === "minMax" || orientation === "maxMin" ? { orientation } : {}),
     ...(min !== undefined && Number.isFinite(min) ? { min } : {}),
@@ -126,7 +127,8 @@ function hasAxisMeta(ax: OoxmlChartAxis | undefined): ax is OoxmlChartAxis {
         ax.orientation !== undefined ||
         ax.crosses !== undefined ||
         ax.crossesAt !== undefined ||
-        ax.crossBetween !== undefined),
+        ax.crossBetween !== undefined ||
+        ax.deleted !== undefined),
   );
 }
 

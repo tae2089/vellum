@@ -3,6 +3,7 @@ import {
   resolveValueCrossing,
   valueAxisCoordinate,
 } from "./office-chart/axis-crossing.js";
+import { drawAxisLines } from "./office-chart/axis-lines.js";
 import {
   formatChartCategory,
   formatChartNumber,
@@ -48,6 +49,7 @@ export interface AxisDrawOptions {
   categoryAxis?: OoxmlChartAxis | undefined;
   midCategory?: boolean;
   valueAxis?: OoxmlChartAxis | undefined;
+  secondaryValueAxis?: OoxmlChartAxis | undefined;
   hideValueLabels?: boolean;
   hideSecondaryValueLabels?: boolean;
 }
@@ -210,7 +212,7 @@ function drawVerticalAxisTitles(
 ): void {
   const b = options?.bounds;
   if (!options || !b) return;
-  if (options.valTitle) {
+  if (options.valTitle && !options.valueAxis?.deleted) {
     const atRight = options.valueAxis?.crosses === "max" && !options.secValTitle;
     drawAxisTitleText(
       ctx,
@@ -220,7 +222,7 @@ function drawVerticalAxisTitles(
       atRight ? Math.PI / 2 : -Math.PI / 2,
     );
   }
-  if (options.secValTitle) {
+  if (options.secValTitle && !options.secondaryValueAxis?.deleted) {
     drawAxisTitleText(
       ctx,
       options.secValTitle,
@@ -229,7 +231,7 @@ function drawVerticalAxisTitles(
       Math.PI / 2,
     );
   }
-  if (options.catTitle) {
+  if (options.catTitle && !options.categoryAxis?.deleted) {
     const titleY = options.hasLegend ? b.y + b.height - 23 : b.y + b.height - 8;
     drawAxisTitleText(ctx, options.catTitle, plot.x + plot.w / 2, titleY, 0);
   }
@@ -275,18 +277,11 @@ export function drawVerticalAxes(
     );
   }
 
-  ctx.strokeStyle = "#cbd5e1";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(valueX, y);
-  ctx.lineTo(valueX, y + h);
-  ctx.moveTo(x, categoryY);
-  ctx.lineTo(x + w, categoryY);
-  if (secondaryRange && valueCrossing !== 1) {
-    ctx.moveTo(x + w, y);
-    ctx.lineTo(x + w, y + h);
-  }
-  ctx.stroke();
+  drawAxisLines(ctx, plot, {
+    vertical: options?.valueAxis?.deleted ? undefined : valueX,
+    horizontal: options?.categoryAxis?.deleted ? undefined : categoryY,
+    secondary: secondaryRange && !options?.secondaryValueAxis?.deleted ? x + w : undefined,
+  });
 
   if (secondaryRange && !options?.hideSecondaryValueLabels) {
     const sStep = (secondaryRange.maxVal - secondaryRange.minVal) / 2;
@@ -331,14 +326,10 @@ export function drawHorizontalAxes(
     valueCrossing === undefined
       ? y + h
       : y + h * (options?.categoryOrientation === "maxMin" ? valueCrossing : 1 - valueCrossing);
-  ctx.strokeStyle = "#cbd5e1";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(categoryX, y);
-  ctx.lineTo(categoryX, y + h);
-  ctx.moveTo(x, valueY);
-  ctx.lineTo(x + w, valueY);
-  ctx.stroke();
+  drawAxisLines(ctx, plot, {
+    vertical: options?.categoryAxis?.deleted ? undefined : categoryX,
+    horizontal: options?.valueAxis?.deleted ? undefined : valueY,
+  });
 
   const step = (range.maxVal - range.minVal) / 2;
   const mid = (range.maxVal + range.minVal) / 2;
@@ -382,7 +373,7 @@ export function drawHorizontalAxes(
       );
     }
   }
-  if (options?.valTitle && options.bounds) {
+  if (options?.valTitle && options.bounds && !options.valueAxis?.deleted) {
     const titleY = options.hasLegend
       ? options.bounds.y + options.bounds.height - 23
       : options.bounds.y + options.bounds.height - 8;
