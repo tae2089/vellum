@@ -3,22 +3,21 @@ import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
 import { drawPresetShapePath, resolveLinearGradientFill } from "../pptx/pptx-geometry.js";
 import { type PptxTransformMeta, parseTransformMeta } from "../pptx/pptx-style-refs.js";
 import { parseGradientFill, parseThemeColors, resolveDrawingColor } from "../pptx/pptx-theme.js";
+import {
+  positionShapeText,
+  readShapeTextBox,
+  type ShapeTextBox,
+  type ShapeTextRun,
+} from "./xlsx-page/shape-text.js";
 import type { XlsxSheetShape } from "./xlsx-types.js";
 
 const theme = parseThemeColors("");
 type Bounds = { x: number; y: number; width: number; height: number };
-interface Run {
-  text: string;
-  bold: boolean;
-  italic: boolean;
-  color?: string;
-  fontSize: number;
-}
 export interface ShapeStyle extends PptxTransformMeta {
   gradient?: ReturnType<typeof parseGradientFill>;
-  lines?: Run[][];
+  textBox?: ShapeTextBox;
 }
-function readRun(body: string): Run {
+function readRun(body: string): ShapeTextRun {
   const props = matchTagBlocks(body, "a:rPr")[0];
   const header = props?.header ?? "";
   const size = Number.parseFloat(getXmlAttr(header, "sz") ?? "0") / 75;
@@ -43,15 +42,13 @@ export function parseShapeStyle(xml: string) {
   const props = matchTagBlocks(xml, "spPr")[0]?.body ?? "";
   const body =
     matchTagBlocks(xml, "xdr:txBody")[0]?.body ?? matchTagBlocks(xml, "txBody")[0]?.body ?? "";
-  const paras = matchTagBlocks(body, "a:p");
-  const lines = (paras.length ? paras : [{ body }]).map((para) => {
-    const runs = matchTagBlocks(para.body, "a:r");
-    return runs.length ? runs.map((r) => readRun(r.body)) : [readRun(para.body)];
-  });
-  const text = lines.map((line) => line.map((run) => run.text).join("")).join("\n");
+  const textBox = readShapeTextBox(body, readRun);
+  const text = textBox.paragraphs
+    .map((para) => para.runs.map((run) => run.text).join(""))
+    .join("\n");
   return {
     text,
-    lines,
+    textBox,
     gradient: parseGradientFill(xlsxShapeBrushXml(props), theme),
     ...parseTransformMeta(props),
   };
@@ -62,27 +59,10 @@ export function positionShapeRuns(
   b: Bounds,
   measure: (text: string, size: number, bold: boolean, italic: boolean) => number,
 ) {
-  const lines: Run[][] =
-    shape.lines ??
-    shape.text.split("\n").map((text) => [{ text, bold: false, italic: false, fontSize: 12 }]);
-  const heights = lines.map((line) => line.reduce((h, r) => Math.max(h, (r.fontSize * 4) / 3), 16));
-  let y = b.y + (b.height - heights.reduce((a, v) => a + v, 0)) / 2;
-  let offset = 0;
-  return lines.flatMap((line, i) => {
-    const height = heights[i] ?? 16;
-    const widths = line.map((run) => measure(run.text, run.fontSize, run.bold, run.italic));
-    let x = b.x + (b.width - widths.reduce((a, v) => a + v, 0)) / 2;
-    const runs = line.map((run, j) => {
-      const width = widths[j] ?? 0;
-      const result = { ...run, x: x + width / 2, y: y + height / 2, width, height, offset };
-      x += width;
-      offset += run.text.length;
-      return result;
-    });
-    offset++;
-    y += height;
-    return runs;
-  });
+  const box =
+    shape.textBox ??
+    readShapeTextBox("", () => ({ text: shape.text, fontSize: 12, bold: false, italic: false }));
+  return positionShapeText(box, b, measure);
 }
 
 function paintGeometry(ctx: CanvasRenderingContext2D, sh: XlsxSheetShape, b: Bounds) {
@@ -130,6 +110,9 @@ export function paintShape(
   }
   paintGeometry(ctx, sh, b);
   ctx.restore();
+  ctx.beginPath();
+  ctx.rect(b.x, b.y, b.width, b.height);
+  ctx.clip();
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   const font = (size: number, bold: boolean, italic: boolean) =>
