@@ -62,6 +62,11 @@ function toParsedSection(
   };
 }
 
+function isPaintedBox(drawing: string): boolean {
+  const spPr = matchTagBlocks(drawing, "wps:spPr")[0]?.body ?? "";
+  return /<a:(?:solidFill|gradFill)\b/.test(spPr);
+}
+
 function splitParagraphWithTableTextboxes(pXml: string): {
   strippedOuter: string;
   txbxContents: string[];
@@ -71,6 +76,8 @@ function splitParagraphWithTableTextboxes(pXml: string): {
   const txbxContents: string[] = [];
   for (const c of containers) {
     const boxes = matchBalancedTags(c.body, ["w:txbxContent"]);
+    // A box with its own fill or outline stays whole; it lays its table out itself (#2596).
+    if (isPaintedBox(c.body)) continue;
     const withTbl = boxes.filter((b) => /<w:tbl\b/.test(b.body));
     if (withTbl.length === 0) continue;
     toStrip.push({ start: c.start, end: c.end });

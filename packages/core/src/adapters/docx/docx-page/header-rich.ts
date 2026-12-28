@@ -55,7 +55,7 @@ function edges(borders: string, sides: string[]): string[] {
 }
 
 /** Each table row becomes a paragraph with a tab stop at the start of every cell. */
-function tableRows(table: string): string {
+export function tableRows(table: string): string {
   const widths = [...table.matchAll(/<w:gridCol\b[^>]*w:w="(\d+)"/g)].map((m) => Number(m[1]));
   const borders = matchTagBlocks(table, "w:tblBorders")[0]?.body ?? "";
   const lines = edges(borders, ["top", "bottom", "left", "right", "insideV"]);

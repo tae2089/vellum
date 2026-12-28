@@ -10,6 +10,7 @@ import {
   parseTabStops,
 } from "../docx-xml.js";
 import { resolveBodyFields } from "./body-fields.js";
+import { tableRows } from "./header-rich.js";
 import { expandGroup } from "./shape-group.js";
 
 /** What a text box says and how it sits in its shape (`wps:bodyPr`). */
@@ -64,13 +65,17 @@ function splitAtBreaks(block: DocxParagraph): DocxParagraph[] {
   }));
 }
 
-/** Reads the paragraphs of a `wps:txbx`; tables inside it are left out. */
+/** Reads the paragraphs of a `wps:txbx`. */
 /** `color` is the text color of the shape style, for runs that set none. */
 export function parseTextbox(wsp: string, color?: string): TextboxContent | undefined {
   const content = matchTagBlocks(wsp, "w:txbxContent")[0]?.body;
   if (!content) return undefined;
+  // Table rows become lines with a tab stop at each cell; cell borders are not drawn.
   let body = content;
-  for (const table of matchTagBlocks(content, "w:tbl")) body = body.replace(table.full, "");
+  for (const table of matchTagBlocks(content, "w:tbl"))
+    body = body.replace(table.full, () =>
+      tableRows(table.full.replace(/<w:tblBorders>[\s\S]*?<\/w:tblBorders>/, "")),
+    );
   const paragraphs = matchTagBlocks(body, "w:p").flatMap((p) =>
     splitAtBreaks(paragraph(p.body, color)),
   );
