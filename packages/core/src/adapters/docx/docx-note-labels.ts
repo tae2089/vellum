@@ -34,7 +34,9 @@ function createLabeler(notes: DocxFootnote[]) {
 function resolveNoteLinks(notes: DocxFootnote[] = [], targets: Record<string, string> = {}) {
   for (const run of notes.flatMap((note) => note.runs ?? [])) {
     const { linkId } = run as DocxRun & { linkId?: string };
-    if (linkId && targets[linkId]) run.hyperlink = targets[linkId];
+    // A bookmark of this document needs no relationship (#3417).
+    const target = linkId?.startsWith("#") ? linkId : targets[linkId ?? ""];
+    if (target) run.hyperlink = target;
   }
 }
 
