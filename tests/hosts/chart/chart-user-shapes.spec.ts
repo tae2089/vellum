@@ -2,7 +2,9 @@ import { expect, test } from "@playwright/test";
 import { captureSlide } from "../pptx-table-fixture";
 import { chartSeries, openChart } from "./chart-fixture";
 
-test("#2577 a related chart drawing produces an in-chart notice", async ({ page }, info) => {
+test("#2577 an unsupported picture in a chart drawing still produces a notice", async ({
+  page,
+}, info) => {
   const enc = (xml: string) => new TextEncoder().encode(xml);
   const canvas = await openChart(
     page,
@@ -16,7 +18,7 @@ test("#2577 a related chart drawing produces an in-chart notice", async ({ page 
         '<Relationships><Relationship Id="rIdDrawing" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartUserShapes" Target="../drawings/drawing1.xml"/></Relationships>',
       ),
       "ppt/drawings/drawing1.xml": enc(
-        '<cdr:userShapes xmlns:cdr="http://schemas.openxmlformats.org/drawingml/2006/chartDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><cdr:relSizeAnchor><cdr:from><cdr:x>0.1</cdr:x><cdr:y>0.1</cdr:y></cdr:from><cdr:to><cdr:x>0.4</cdr:x><cdr:y>0.4</cdr:y></cdr:to><cdr:sp><cdr:spPr><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="FFFF00"/></a:solidFill></cdr:spPr><cdr:txBody><a:bodyPr/><a:p><a:r><a:t>Note</a:t></a:r></a:p></cdr:txBody></cdr:sp></cdr:relSizeAnchor></cdr:userShapes>',
+        '<cdr:userShapes xmlns:cdr="http://schemas.openxmlformats.org/drawingml/2006/chartDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><cdr:relSizeAnchor><cdr:from><cdr:x>0.1</cdr:x><cdr:y>0.1</cdr:y></cdr:from><cdr:to><cdr:x>0.4</cdr:x><cdr:y>0.4</cdr:y></cdr:to><cdr:pic><cdr:nvPicPr><cdr:cNvPr id="1" name="Chart picture"/><cdr:cNvPicPr/></cdr:nvPicPr><cdr:blipFill><a:blip/><a:stretch><a:fillRect/></a:stretch></cdr:blipFill><cdr:spPr><a:prstGeom prst="rect"/></cdr:spPr></cdr:pic></cdr:relSizeAnchor></cdr:userShapes>',
       ),
     },
   );
