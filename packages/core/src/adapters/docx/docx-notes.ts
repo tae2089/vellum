@@ -2,6 +2,7 @@ import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { parsePictureStyle } from "../office-picture.js";
 import { parseAnchor } from "./docx-anchor.js";
 import { shapeProperties } from "./docx-drawing-shape.js";
+import { stripBalancedXmlTags } from "./docx-run-parser.js";
 import type {
   DocxChartBlock,
   DocxFootnote,
@@ -210,7 +211,9 @@ export function extractShapeFromRun(runXml: string): DocxShapeBlock | null {
   const prst = matchTagBlocks(wsp.body, "a:prstGeom")[0];
   const rawType = prst ? (getXmlAttr(prst.header, "prst") ?? "rect") : "rect";
   const { widthPt, heightPt } = readExtentPt(wsp.body, runXml);
-  const spPr = matchTagBlocks(wsp.body, "wps:spPr")[0]?.body ?? wsp.body;
+  const rawSpPr = matchTagBlocks(wsp.body, "wps:spPr")[0]?.body ?? wsp.body;
+  // Extensions such as `a14:hiddenFill` keep colors Office does not paint (#2593).
+  const spPr = stripBalancedXmlTags(rawSpPr, matchTagBlocks(rawSpPr, "a:extLst"));
   const line = matchTagBlocks(spPr, "a:ln")[0];
   const ln = line?.body ?? "";
   const fill = normalizeShapeHex(line ? spPr.replace(line.full, "") : spPr, "a:solidFill");
