@@ -1,3 +1,4 @@
+import { drawXlsxCheckbox } from "./xlsx-cell/checkbox.js";
 import {
   drawBorderSideSegment,
   drawDiagonalBorders,
@@ -105,6 +106,7 @@ function drawSingleCellFg(
   if (!cell?.value) return;
   const bg = cf?.bgColor ?? cell.fill;
   const color = resolveContrastingTextColor(cf?.textColor ?? cell.color, bg);
+  if (drawXlsxCheckbox(ctx, cell, rect, color ?? "#0f172a")) return;
   const measure = canvasTextMeasure(ctx);
   const env = { sheet, layout, defaultColW, overflowFn, measure, fontStack };
   const text = layoutXlsxSheetCell(env, cell, rect, merge);

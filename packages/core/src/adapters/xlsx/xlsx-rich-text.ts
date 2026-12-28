@@ -227,6 +227,7 @@ export function parseXlsxCellBlock(
         : Number.NaN;
   return {
     ...generalFormatFlag(rawType, style?.numFmtId, styles.customFormats),
+    ...(rawType === "b" && style?.checkbox ? { checkbox: true as const } : {}),
     row,
     col,
     ref: refAttr,
