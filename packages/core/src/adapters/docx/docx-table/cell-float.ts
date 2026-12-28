@@ -1,6 +1,6 @@
 import type { DocxAnchor } from "../docx-anchor.js";
 import type { PositionedCellMedia } from "../docx-table-emit.js";
-import type { PlacedCellMedia } from "./cell-media.js";
+import { mediaBox, type PlacedCellMedia } from "./cell-media.js";
 
 export type FloatingCellMedia = PlacedCellMedia & { anchor: DocxAnchor };
 
@@ -55,21 +55,31 @@ export function cellFloats(left: number, width: number): CellFloats {
   };
 }
 
-/** Places the pictures anchored before paragraph `index` and returns where its text starts. */
-export function placeFloats(
+/**
+ * Places the media that comes before paragraph `index` (#2598) and returns where
+ * that paragraph starts. Floating pictures take no room of their own.
+ */
+export function placeCellMedia(
   floats: CellFloats,
   blocks: readonly PlacedCellMedia[],
-  index: number,
+  at: { index: number; last: number; left: number; width: number },
   y: number,
   media: PositionedCellMedia[],
 ): number {
   let top = y;
   for (const block of blocks) {
-    if (!isFloatingMedia(block) || (block.before ?? 0) !== index) continue;
-    const placed = floats.add(block, top);
-    const { width, height } = placed;
-    media.push({ block, relX: placed.x, relY: placed.y, width, height });
-    top = placed.textTop;
+    const floating = isFloatingMedia(block);
+    if ((block.before ?? (floating ? 0 : at.last)) !== at.index) continue;
+    if (floating) {
+      const placed = floats.add(block, top);
+      const { width, height } = placed;
+      media.push({ block, relX: placed.x, relY: placed.y, width, height });
+      top = placed.textTop;
+      continue;
+    }
+    const { dx, width, height } = mediaBox(block, at.width);
+    media.push({ block, relX: at.left + dx, relY: top, width, height });
+    top += height + 4;
   }
   return top;
 }
