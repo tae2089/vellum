@@ -1,4 +1,5 @@
 import type { ChartDataLabels } from "./data-labels.js";
+import type { ChartLineAppearance } from "./line-appearance.js";
 
 export type OoxmlChartType = "bar" | "line" | "pie" | "unsupported";
 
@@ -47,6 +48,7 @@ export interface OoxmlChartSeries {
   schemeColor?: string;
   styleColor?: string;
   noFill?: true;
+  lineAppearance?: ChartLineAppearance;
   negativeFillColor?: string;
   varyColors?: true;
   pointPalette?: readonly (string | undefined)[];

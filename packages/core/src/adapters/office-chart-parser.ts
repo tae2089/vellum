@@ -6,6 +6,7 @@ import {
   mergeChartDataLabels,
   parseChartDataLabels,
 } from "./office-chart/data-labels.js";
+import { parseChartLineAppearance } from "./office-chart/line-appearance.js";
 import {
   selectSupportedChartPlots,
   unsupportedChartFeatures,
@@ -190,6 +191,7 @@ function parseSingleSeries(
   const values = extractNumericPoints(yBlock, budget);
   const xValues = extractNumericPoints(data.find(({ tag }) => tag === "c:xVal")?.body, budget);
   const paint = parseChartSeriesPaint(serXml, seriesType === "line");
+  const lineAppearance = seriesType === "line" ? parseChartLineAppearance(serXml) : undefined;
   const pointColors = parseSeriesPointColors(serXml, parsePointIndex);
   const dataLabels = mergeChartDataLabels(plotLabels, parseChartDataLabels(serXml));
   const valueFormatCode = extractFormatCode(yBlock);
@@ -203,6 +205,7 @@ function parseSingleSeries(
     ...(isSecondary ? { axis: "secondary" as const } : {}),
     ...(xValues.length > 0 ? { xValues } : {}),
     ...paint,
+    ...(lineAppearance ? { lineAppearance } : {}),
     ...(seriesType === "bar" ? parseChartNegativeFill(serXml) : {}),
     ...(pointColors ? { pointColors } : {}),
     ...(dataLabels ? { dataLabels } : {}),
