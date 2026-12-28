@@ -7,6 +7,12 @@ import {
   lookupPlaceholder,
   type PlaceholderBoxMap,
 } from "./box-transform.js";
+import {
+  inheritPlaceholderShadow,
+  mergePlaceholderOutline,
+  type PlaceholderOutline,
+} from "./placeholder-outline.js";
+import type { PptxShadow } from "./shape-shadow.js";
 
 const fillTags = ["a:noFill", "a:solidFill", "a:gradFill", "a:blipFill", "a:pattFill", "a:grpFill"];
 const geometryTags = ["a:prstGeom", "a:custGeom"];
@@ -25,7 +31,6 @@ function paintGroups(xml: string) {
   const nodes = findDirectXmlChildren(properties + style);
   return {
     fill: nodes.some((n) => fillTags.includes(n.tag) || n.tag === "a:fillRef"),
-    line: nodes.some((n) => n.tag === "a:ln" || n.tag === "a:lnRef"),
     geom: nodes.some((n) => geometryTags.includes(n.tag)),
   };
 }
@@ -56,6 +61,7 @@ function collectPaint(
   if (fillImagePath) fill.fillImagePath = fillImagePath;
   if (fillImageTile) fill.fillImageTile = fillImageTile;
   return {
+    xml,
     present: paintGroups(xml),
     fill,
     outline,
@@ -67,6 +73,20 @@ function collectPaint(
       ...(customGeom ? { customGeom } : {}),
     },
   };
+}
+
+function cascadeDecoration(
+  theme: PptxThemeColors,
+  paints: (ReturnType<typeof collectPaint> | undefined)[],
+) {
+  let outline: PlaceholderOutline = {};
+  let shadow: PptxShadow | undefined;
+  for (const paint of paints) {
+    if (!paint) continue;
+    outline = mergePlaceholderOutline(paint.xml, paint.outline, outline);
+    shadow = inheritPlaceholderShadow(paint.xml, theme, paint.shadow, shadow);
+  }
+  return { ...outline, ...(shadow ? { shadow } : {}) };
 }
 
 export function resolvePlaceholderPaint(
@@ -93,11 +113,6 @@ export function resolvePlaceholderPaint(
     : layout?.present.fill
       ? layout.fill
       : master?.fill;
-  const outline = direct.present.line
-    ? direct.outline
-    : layout?.present.line
-      ? layout.outline
-      : master?.outline;
   const geometry = direct.present.geom
     ? direct.geometry
     : layout?.present.geom
@@ -105,9 +120,8 @@ export function resolvePlaceholderPaint(
       : master?.geometry;
   return {
     ...fill,
-    ...outline,
+    ...cascadeDecoration(theme, [master, layout, direct]),
     ...geometry,
-    ...(direct.shadow ? { shadow: direct.shadow } : {}),
     ...(direct.fontRefColor ? { fontRefColor: direct.fontRefColor } : {}),
   };
 }
