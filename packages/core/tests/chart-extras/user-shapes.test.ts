@@ -64,3 +64,36 @@ describe("grouped chart user shapes #3393", () => {
     expect(next.omittedFeatures).toEqual(["user shapes"]);
   });
 });
+
+describe("long text in a chart text box #3736", () => {
+  const written = async (text: string) => {
+    const { drawChartUserShapes, parseChartDrawing } = await import(
+      "../../src/adapters/office-chart/extras/user-shapes.js"
+    );
+    const xml = `<cdr:relSizeAnchor><cdr:from><cdr:x>0</cdr:x><cdr:y>0</cdr:y></cdr:from><cdr:to><cdr:x>0.5</cdr:x><cdr:y>1</cdr:y></cdr:to><cdr:sp><cdr:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></cdr:txBody></cdr:sp></cdr:relSizeAnchor>`;
+    const rows: string[] = [];
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (target, key) => {
+        if (key === "fillText") return (row: string) => rows.push(row);
+        if (key === "measureText") return (row: string) => ({ width: row.length * 10 });
+        return key in target ? target[key as string] : () => {};
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    drawChartUserShapes(ctx, parseChartDrawing(xml).shapes, {
+      x: 0,
+      y: 0,
+      width: 216,
+      height: 100,
+    });
+    return rows;
+  };
+
+  it("breaks at spaces and inside a word wider than the box", async () => {
+    expect(await written("alpha beta gamma")).toEqual(["alpha beta", "gamma"]);
+    expect(await written("abcdefghijklmn")).toEqual(["abcdefghij", "klmn"]);
+  });
+
+  it("keeps short text on one line", async () => {
+    expect(await written("short")).toEqual(["short"]);
+  });
+});

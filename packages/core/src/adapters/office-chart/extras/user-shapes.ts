@@ -188,20 +188,50 @@ function trace(ctx: CanvasRenderingContext2D, shape: ChartUserShape, box: ChartB
   }
 }
 
+const INSET = 4;
+const fontOf = (line: ChartUserShape["lines"][number]) =>
+  `${line.bold ? "700" : "400"} ${line.size}px system-ui, sans-serif`;
+
+/** A paragraph in the rows its width takes, broken at spaces and inside words that are too long. */
+function wrapped(ctx: CanvasRenderingContext2D, text: string, width: number): string[] {
+  const fits = (value: string) => ctx.measureText(value.trimEnd()).width <= width;
+  if (width <= 0 || fits(text)) return [text];
+  const rows: string[] = [];
+  let row = "";
+  for (const word of text.match(/\S+\s*|\s+/g) ?? []) {
+    for (const unit of fits(word) ? [word] : Array.from(word)) {
+      if (row && !fits(row + unit)) {
+        rows.push(row.trimEnd());
+        row = "";
+      }
+      row += unit;
+    }
+  }
+  if (row.trim()) rows.push(row.trimEnd());
+  return rows;
+}
+
 function writeText(ctx: CanvasRenderingContext2D, shape: ChartUserShape, box: ChartBounds) {
-  const total = shape.lines.reduce((sum, line) => sum + line.size * 1.2, 0);
+  const rows = shape.lines.flatMap((line) => {
+    ctx.font = fontOf(line);
+    return wrapped(ctx, line.text, Math.abs(box.width) - INSET * 2).map((text) => ({
+      ...line,
+      text,
+    }));
+  });
+  const total = rows.reduce((sum, line) => sum + line.size * 1.2, 0);
   let top = box.y + Math.max(0, (box.height - total) / 2);
   ctx.textBaseline = "middle";
-  for (const line of shape.lines) {
-    ctx.font = `${line.bold ? "700" : "400"} ${line.size}px system-ui, sans-serif`;
+  for (const line of rows) {
+    ctx.font = fontOf(line);
     ctx.fillStyle = line.color.color ?? "#000000";
     const centered = line.align === "ctr";
     ctx.textAlign = centered ? "center" : line.align === "r" ? "right" : "left";
     const x = centered
       ? box.x + box.width / 2
       : line.align === "r"
-        ? box.x + box.width - 4
-        : box.x + 4;
+        ? box.x + box.width - INSET
+        : box.x + INSET;
     ctx.fillText(line.text, x, top + line.size * 0.6);
     top += line.size * 1.2;
   }
