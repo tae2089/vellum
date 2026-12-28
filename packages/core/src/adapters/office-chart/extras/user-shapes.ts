@@ -74,31 +74,103 @@ function appearance(shape: string, connector: boolean) {
   };
 }
 
-function anchored(tag: string, anchor: string): ChartUserShape[] {
-  const shape = matchBalancedTags(anchor, ["cdr:sp", "cdr:cxnSp"])[0];
-  if (!shape) return [];
+type Box = Pick<ChartUserShape, "x" | "y" | "width" | "height">;
+interface Drawing {
+  shapes: ChartUserShape[];
+  /** Something of the drawing is left out, so the chart still says so. */
+  incomplete: boolean;
+}
+
+const OBJECTS = ["cdr:sp", "cdr:cxnSp", "cdr:grpSp", "cdr:pic", "cdr:graphicFrame"];
+
+function pair(xfrm: string, tag: string, x: string, y: string) {
+  const header = matchTagBlocks(xfrm, tag)[0]?.header ?? "";
+  return { x: Number(getXmlAttr(header, x)), y: Number(getXmlAttr(header, y)) };
+}
+
+/** A group member's box: its place among the group's child coordinates, inside the group's. */
+function member(body: string, group: string, box: Box): Box | undefined {
+  const own = matchBalancedTags(body, ["a:xfrm"])[0];
+  const off = pair(own?.body ?? "", "a:off", "x", "y");
+  const ext = pair(own?.body ?? "", "a:ext", "cx", "cy");
+  const from = pair(group, "a:chOff", "x", "y");
+  const span = pair(group, "a:chExt", "cx", "cy");
+  if (!own || !(span.x > 0) || !(span.y > 0)) return undefined;
+  const flipped = (name: string) => /^(?:1|true)$/.test(getXmlAttr(own.attrs, name) ?? "");
+  const width = (ext.x / span.x) * box.width;
+  const height = (ext.y / span.y) * box.height;
+  const x = box.x + ((off.x - from.x) / span.x) * box.width;
+  const y = box.y + ((off.y - from.y) / span.y) * box.height;
+  const values = [x, y, width, height];
+  if (!values.every(Number.isFinite)) return undefined;
+  return {
+    x: flipped("flipH") ? x + width : x,
+    y: flipped("flipV") ? y + height : y,
+    width: flipped("flipH") ? -width : width,
+    height: flipped("flipV") ? -height : height,
+  };
+}
+
+function readObject(tag: string, body: string, box: Box, out: Drawing) {
+  if (out.shapes.length >= MAX_SHAPES) return;
+  if (tag === "cdr:sp" || tag === "cdr:cxnSp") {
+    const look = appearance(body, tag === "cdr:cxnSp");
+    out.shapes.push({ ...box, ...look, lines: paragraphs(body) });
+    return;
+  }
+  if (tag === "cdr:grpSp") readGroup(body, box, out);
+  else out.incomplete = true;
+}
+
+/** Members keep their places in the group; a turned or mirrored group is left out whole. */
+function readGroup(body: string, box: Box, out: Drawing) {
+  const properties = matchBalancedTags(body, ["cdr:grpSpPr"])[0]?.body ?? "";
+  const xfrm = matchBalancedTags(properties, ["a:xfrm"])[0];
+  if (!xfrm || /\b(?:rot="(?!0")|flip[HV]="(?:1|true)")/.test(xfrm.attrs)) {
+    out.incomplete = true;
+    return;
+  }
+  for (const child of matchBalancedTags(body, OBJECTS)) {
+    const placed = member(child.body, xfrm.body, box);
+    if (placed) readObject(child.tag, child.body, placed, out);
+    else out.incomplete = true;
+  }
+}
+
+function anchored(tag: string, anchor: string, out: Drawing) {
+  const object = matchBalancedTags(anchor, OBJECTS)[0];
+  if (!object) return;
   const from = point(anchor, "cdr:from");
   const absolute = tag === "cdr:absSizeAnchor";
+  // Members of a group are placed by fractions of the chart, which an absolute size has not.
+  if (absolute && object.tag === "cdr:grpSp") {
+    out.incomplete = true;
+    return;
+  }
   const ext = matchTagBlocks(anchor, "cdr:ext")[0]?.header ?? "";
   const to = point(anchor, "cdr:to");
-  return [
-    {
-      x: from.x,
-      y: from.y,
-      width: absolute ? Number(getXmlAttr(ext, "cx") ?? 0) / 12700 : to.x - from.x,
-      height: absolute ? Number(getXmlAttr(ext, "cy") ?? 0) / 12700 : to.y - from.y,
-      ...(absolute ? { absolute: true } : {}),
-      ...appearance(shape.body, shape.tag === "cdr:cxnSp"),
-      lines: paragraphs(shape.body),
-    },
-  ];
+  const box = {
+    x: from.x,
+    y: from.y,
+    width: absolute ? Number(getXmlAttr(ext, "cx") ?? 0) / 12700 : to.x - from.x,
+    height: absolute ? Number(getXmlAttr(ext, "cy") ?? 0) / 12700 : to.y - from.y,
+  };
+  readObject(object.tag, object.body, box, out);
+  const last = out.shapes.at(-1);
+  if (absolute && last) last.absolute = true;
 }
 
 /** Reads the shapes and text boxes of a chart's `chartDrawing` part (#3393). */
+export function parseChartDrawing(drawingXml: string): Drawing {
+  const out: Drawing = { shapes: [], incomplete: false };
+  const anchors = matchBalancedTags(drawingXml, ["cdr:relSizeAnchor", "cdr:absSizeAnchor"]);
+  for (const { tag, body } of anchors) anchored(tag, body, out);
+  if (anchors.length > MAX_SHAPES) out.incomplete = true;
+  return out;
+}
+
 export function parseChartUserShapes(drawingXml: string): ChartUserShape[] {
-  return matchBalancedTags(drawingXml, ["cdr:relSizeAnchor", "cdr:absSizeAnchor"])
-    .slice(0, MAX_SHAPES)
-    .flatMap(({ tag, body }) => anchored(tag, body));
+  return parseChartDrawing(drawingXml).shapes;
 }
 
 function trace(ctx: CanvasRenderingContext2D, shape: ChartUserShape, box: ChartBounds) {

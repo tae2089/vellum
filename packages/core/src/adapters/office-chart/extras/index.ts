@@ -11,7 +11,12 @@ import {
 } from "./data-table.js";
 import { type ChartErrorBar, drawErrorBars, parseErrorBars } from "./error-bars.js";
 import { type ChartTrendline, drawTrendlines, parseTrendlines } from "./trendline.js";
-import { type ChartUserShape, drawChartUserShapes, parseChartUserShapes } from "./user-shapes.js";
+import {
+  type ChartUserShape,
+  drawChartUserShapes,
+  parseChartDrawing,
+  parseChartUserShapes,
+} from "./user-shapes.js";
 
 /** Accessories drawn over or under a chart's series: trendlines, error bars, a data table, shapes. */
 export interface ChartExtras {
@@ -112,13 +117,15 @@ function drawPlotExtras(
  * parsed chart, and drops "user shapes" from the features it reports as missing (#3393).
  */
 export function attachChartUserShapes(chart: OoxmlChart, drawingXml: string): OoxmlChart {
-  const userShapes = parseChartUserShapes(drawingXml);
+  const { shapes: userShapes, incomplete } = parseChartDrawing(drawingXml);
   if (!userShapes.length) return chart;
   const extras = extrasOf(chart);
-  const omittedFeatures = chart.omittedFeatures?.filter((name) => name !== "user shapes");
+  // The notice stays while a picture or an unplaceable group member is left out.
+  const done = incomplete ? [] : ["user shapes"];
+  const omittedFeatures = chart.omittedFeatures?.filter((name) => !done.includes(name));
   const next = {
     ...chart,
-    extras: { ...extras, handled: [...(extras?.handled ?? []), "user shapes"], userShapes },
+    extras: { ...extras, handled: [...(extras?.handled ?? []), ...done], userShapes },
   };
   if (omittedFeatures?.length) next.omittedFeatures = omittedFeatures;
   else delete next.omittedFeatures;
