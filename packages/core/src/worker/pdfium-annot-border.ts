@@ -1,6 +1,7 @@
 import type { AnnotationKind } from "../annotation-types.js";
 import { scanPdfDictEntries, skipPdfValue } from "../pdf-dict-strip.js";
 import { hasPdfByteToken, parseIndirectObjects, splitObjectStream } from "../pdf-object-parser.js";
+import { parseAllPdfObjects } from "../pdf-objstm.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumModule } from "./pdfium-types.js";
@@ -74,11 +75,21 @@ function collectStyles(
   if (annots) collectStyles(annots, objectText, found);
 }
 
-/** Every `/BS` and `/IC` in the plain objects of a file; those packed in object streams are not seen. */
+/** Objects of the file, those packed in unencrypted object streams included (#3475). */
+function fileObjects(bytes: Uint8Array) {
+  try {
+    return parseAllPdfObjects(bytes);
+  } catch {
+    // Past the object stream limits only the plain objects are read.
+    return parseIndirectObjects(bytes);
+  }
+}
+
+/** Every `/BS` and `/IC` of the objects in a file. */
 function readStyles(bytes: Uint8Array): BorderStyle[] {
   const bodies = new Map<number, Uint8Array>();
   // A later revision of an object replaces the earlier one.
-  for (const object of parseIndirectObjects(bytes)) {
+  for (const object of fileObjects(bytes)) {
     const stream = splitObjectStream(object.bodyBytes);
     const body = stream ? object.bodyBytes.subarray(0, stream.dictEnd) : object.bodyBytes;
     bodies.set(object.objectNumber, body);
@@ -126,8 +137,8 @@ const mayBeEmptyFill = (kind: AnnotationKind) =>
  * PDFium only reports `/Border`, but `/BS /W` is what counts when both are written (#2467),
  * and answers black for an empty `/IC`, which fills nothing (#3474). Its API cannot look inside
  * either, so the dictionaries are read from the file's own bytes, once and only if some
- * annotation needs it. Annotations packed in object streams are not in them; only then, and only
- * for files up to `MAX_RESAVE_BYTES`, PDFium writes an unpacked copy.
+ * annotation needs it. Object streams of an encrypted file cannot be read there; only then, and
+ * only for files up to `MAX_RESAVE_BYTES`, PDFium writes a copy without them.
  * They are matched by `/Rect`; an ambiguous match changes nothing, and so does any failure.
  * Widths below 1pt are stored as a share of the page width, the unit of thin lines.
  *
