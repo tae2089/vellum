@@ -10,8 +10,9 @@ import {
   type ZipReadBudget,
 } from "../office-zip.js";
 import { parseFootnotesXml, resolveWordPath } from "./docx-notes.js";
+import { htmlChunkToWordXml } from "./docx-table/html-chunk.js";
 import type { DocxBlock, DocxPageSetup, DocxRelationship, DocxTable } from "./docx-types.js";
-import { decodeXmlEntities, getXmlAttr, matchTagBlocks, resolveToggle } from "./docx-xml.js";
+import { getXmlAttr, matchTagBlocks, resolveToggle } from "./docx-xml.js";
 
 export type ParsedParagraphResult = {
   blocks: DocxBlock[];
@@ -226,18 +227,8 @@ function escapeXmlChars(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-function htmlChunkToPlainLines(raw: string, isHtml: boolean): string[] {
-  const text = isHtml
-    ? decodeXmlEntities(
-        raw
-          .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
-          .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
-          .replace(/<!--[\s\S]*?-->/g, "")
-          .replace(/<\/(?:p|div|li|tr|h[1-6])>|<br\s*\/?>/gi, "\n")
-          .replace(/<[^>]+>/g, ""),
-      )
-    : raw;
-  return text
+function textChunkLines(raw: string): string[] {
+  return raw
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
@@ -270,7 +261,11 @@ export async function expandDocxAltChunks(
       continue;
     }
     const raw = await readZipEntryText(bytes, entry, { budget });
-    for (const line of htmlChunkToPlainLines(raw, isHtml)) {
+    if (isHtml) {
+      out += htmlChunkToWordXml(raw);
+      continue;
+    }
+    for (const line of textChunkLines(raw)) {
       out += `<w:p><w:r><w:t>${escapeXmlChars(line)}</w:t></w:r></w:p>`;
     }
   }
