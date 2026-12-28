@@ -53,6 +53,8 @@ export interface DocxRunStyle {
 
 export interface DocxTabStop {
   bar?: boolean;
+  /** `w:val="clear"`, only inside style definitions: removes an inherited stop. */
+  clear?: boolean;
   posPt: number;
   align: "left" | "center" | "right" | "decimal";
   leader?: "none" | "dot" | "hyphen" | "underscore";
@@ -336,6 +338,7 @@ export interface DocxStyleDef {
   keepLines?: boolean;
   contextualSpacing?: boolean;
   suppressLineNumbers?: boolean;
+  tabs?: DocxTabStop[];
   paraShading?: string;
   paraBorders?: ParagraphBorderPatch;
   numId?: string;

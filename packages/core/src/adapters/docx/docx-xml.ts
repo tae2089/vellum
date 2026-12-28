@@ -7,7 +7,6 @@ import {
   type DocxPageSetup,
   type DocxRelationship,
   type DocxStyleDef,
-  type DocxTabStop,
 } from "./docx-types.js";
 import { decodeXmlTextWithCdata } from "./docx-xml-utils.js";
 
@@ -283,36 +282,7 @@ export function readTwipsAttr(xml: string, tag: string, attr: string, fallback: 
   return Number.isFinite(num) ? num / 20 : fallback;
 }
 
-function parseSingleTabStop(header: string): DocxTabStop | null {
-  const val = getXmlAttr(header, "w:val")?.toLowerCase() ?? "left";
-  if (val === "clear" || val === "num") return null;
-  const rawPos = parseMeasure(getXmlAttr(header, "w:pos"));
-  if (!Number.isFinite(rawPos) || rawPos <= 0) return null;
-  const align: DocxTabStop["align"] =
-    val === "center" || val === "right" || val === "decimal" ? val : "left";
-  const rawLeader = getXmlAttr(header, "w:leader")?.toLowerCase();
-  const leader: DocxTabStop["leader"] =
-    rawLeader === "dot" || rawLeader === "hyphen" || rawLeader === "underscore"
-      ? rawLeader
-      : "none";
-  return {
-    posPt: rawPos / 20,
-    align,
-    ...(val === "bar" ? { bar: true } : {}),
-    ...(leader !== "none" ? { leader } : {}),
-  };
-}
-
-export function parseTabStops(pPrXml: string): DocxTabStop[] | undefined {
-  const tabsBlock = matchTagBlocks(pPrXml, "w:tabs")[0]?.body;
-  if (!tabsBlock) return undefined;
-  const tabs: DocxTabStop[] = [];
-  for (const tab of matchTagBlocks(tabsBlock, "w:tab")) {
-    const parsed = parseSingleTabStop(tab.header);
-    if (parsed) tabs.push(parsed);
-  }
-  return tabs.length > 0 ? tabs.sort((a, b) => a.posPt - b.posPt) : undefined;
-}
+export { parseTabStops } from "./docx-table/tab-stops.js";
 
 import { parseBorderEdge } from "./docx-style-props.js";
 

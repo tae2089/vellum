@@ -12,6 +12,7 @@ import {
 import { parseComplexScriptProps } from "./docx-table/complex-script.js";
 import { parseBorderPatch } from "./docx-table/paragraph-box.js";
 import type { DocxTablePart } from "./docx-table/style-types.js";
+import { parseTabPatch } from "./docx-table/tab-stops.js";
 import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
 import { DEFAULT_RUN_STYLE } from "./docx-types.js";
 import {
@@ -99,7 +100,9 @@ function parseParaStyleProps(pPr: string): Partial<DocxStyleDef> {
   const paraShading = parseShadingFill(pPr);
   const paraBorders = parseBorderPatch(pPr);
   const lineSpacing = parseLineSpacing(pPr);
+  const tabs = parseTabPatch(pPr);
   return {
+    ...(tabs ? { tabs } : {}),
     ...(align ? { align } : {}),
     ...(Number.isFinite(beforeNum) ? { spaceBefore: beforeNum / 20 } : {}),
     ...(Number.isFinite(afterNum) ? { spaceAfter: afterNum / 20 } : {}),

@@ -1,12 +1,15 @@
+import { mergeTabStops } from "./docx-table/tab-stops.js";
 import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
 
 export const DOCX_MAX_STYLE_DEPTH = 32;
 
 function mergeStyleDef(parent: DocxStyleDef, child: DocxStyleDef): DocxStyleDef {
+  const tabs = mergeTabStops(parent.tabs, child.tabs);
   return {
     ...parent,
     ...child,
     headingLevel: child.headingLevel ?? parent.headingLevel,
+    ...(tabs ? { tabs } : {}),
     // Borders merge side by side: a child style keeps the sides it does not mention.
     ...(parent.paraBorders || child.paraBorders
       ? { paraBorders: { ...parent.paraBorders, ...child.paraBorders } }
