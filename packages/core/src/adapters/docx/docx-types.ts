@@ -22,6 +22,8 @@ export interface DocxParagraphBorders {
 }
 
 export interface DocxRunStyle extends DocxRunEffects {
+  /** Automatic colour made white for a dark page, not by the author (#3442). */
+  pageLit?: boolean;
   inline?: DocxImageBlock | DocxShapeBlock;
   ruby?: { text: string; fontSize: number; raise: number; color: string; fontFamily: string };
   bold: boolean;
