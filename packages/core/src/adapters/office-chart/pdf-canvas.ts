@@ -157,6 +157,10 @@ export class PdfChartCanvas {
   set textBaseline(value: string) {
     this.state.textBaseline = value;
   }
+  set shadowColor(_value: string) {}
+  set shadowBlur(_value: number) {}
+  set shadowOffsetX(_value: number) {}
+  set shadowOffsetY(_value: number) {}
 
   save(): void {
     this.stack.push({ ...this.state });

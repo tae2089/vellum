@@ -67,6 +67,7 @@ export interface OoxmlChartSeries {
   schemeColorXml?: string;
   styleColor?: string;
   noFill?: true;
+  noStyleEffects?: true;
   lineAppearance?: ChartLineAppearance;
   connector?: ChartConnector;
   negativeFillColor?: string;
@@ -90,7 +91,14 @@ export interface OoxmlChart {
   title?: string;
   firstSliceAngle?: number;
   styleId?: number;
-  styleSurface?: { background: string; foreground?: string; plotBackground?: string };
+  styleSurface?: {
+    background: string;
+    foreground?: string;
+    plotBackground?: string;
+    effects?: import("./style-effects.js").ChartStyleEffects;
+    walls3D?: import("./style-effects.js").Chart3DWallsPalette;
+  };
+  surface3D?: import("./style-effects.js").Chart3DSurface;
   displayBlanksAs?: "gap" | "span" | "zero";
   /** Horizontal/vertical bar direction (`bar` or `col`) and grouping (`clustered`, `stacked`, etc.). */
   barDir?: string;

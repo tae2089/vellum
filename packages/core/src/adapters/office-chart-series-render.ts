@@ -6,6 +6,11 @@ import {
   resolveChartPointLabel,
 } from "./office-chart/data-labels.js";
 import { type ChartLineAppearance, traceSmoothChartLine } from "./office-chart/line-appearance.js";
+import {
+  type ChartStyleEffects,
+  paintGlossFill,
+  withChartShadow,
+} from "./office-chart/style-effects.js";
 import type { PlotRect, ValueRange } from "./office-chart-axes.js";
 import type { BarGeometryOptions } from "./office-chart-bar-geometry.js";
 import { estimateTextWidth } from "./office-chart-format.js";
@@ -127,7 +132,7 @@ export function renderBarGroup(
   stacked: boolean,
   percentStacked: boolean,
   valFmt?: string,
-  options?: BarGeometryOptions & { date1904?: boolean },
+  options?: BarGeometryOptions & { date1904?: boolean; effects?: ChartStyleEffects },
 ): void {
   if (items.length === 0) return;
   const { bars } = computeBarGroupGeometry(
@@ -141,12 +146,21 @@ export function renderBarGroup(
   );
   if (stacked) drawChartStackedConnectors(ctx, bars, items, horizontal);
   for (const bar of bars) {
+    const item = items[bar.seriesIndex];
+    const barEffects = item?.series.noStyleEffects ? undefined : options?.effects;
     if (!bar.noFill) {
-      ctx.fillStyle = bar.color;
-      ctx.fillRect(bar.x, bar.y, bar.w, bar.h);
+      withChartShadow(ctx, barEffects?.shadow, () => {
+        ctx.fillStyle = paintGlossFill(
+          ctx,
+          { x: bar.x, y: bar.y, width: bar.w, height: bar.h },
+          bar.color,
+          barEffects?.gloss,
+          horizontal,
+        );
+        ctx.fillRect(bar.x, bar.y, bar.w, bar.h);
+      });
     }
     drawBarOutline(ctx, bar);
-    const item = items[bar.seriesIndex];
     if (!item || (!item.series.showVal && !item.series.dataLabels)) continue;
     const label = resolveChartPointLabel(
       item.series,
@@ -251,6 +265,7 @@ export function strokeSeriesLine(
   midCategory = false,
   reversed = false,
   dropTo = plot.y + plot.h,
+  effects?: ChartStyleEffects,
 ): void {
   const segments = computeLineSegments(item, range, plot, catCount, midCategory, reversed);
   if (segments.length === 0) return;
@@ -272,7 +287,10 @@ export function strokeSeriesLine(
     ctx.clip();
   }
   const appearance = item.series.lineAppearance;
-  drawSeriesLinePaths(ctx, segments, color, appearance);
+  const lineEffects = item.series.noStyleEffects ? undefined : effects;
+  withChartShadow(ctx, lineEffects?.shadow, () =>
+    drawSeriesLinePaths(ctx, segments, color, appearance),
+  );
   if (clipLine) ctx.restore();
   if (drawMarkers && !appearance?.hideMarkers && typeof ctx.arc === "function")
     drawLineMarkers(ctx, visiblePoints, color);
@@ -297,15 +315,24 @@ export function renderPieSeries(
     x: number;
     y: number;
   }> = [];
+  const pieEffects = series.noStyleEffects ? undefined : chart.styleSurface?.effects;
   for (const slice of slices) {
-    ctx.fillStyle = slice.color;
-    ctx.beginPath();
     const x = cx + slice.offsetX;
     const y = cy + slice.offsetY;
-    ctx.moveTo(x, y);
-    ctx.arc(x, y, radius, slice.startAngle, slice.endAngle);
-    ctx.closePath();
-    ctx.fill();
+    withChartShadow(ctx, pieEffects?.shadow, () => {
+      ctx.fillStyle = paintGlossFill(
+        ctx,
+        { x: x - radius, y: y - radius, width: radius * 2, height: radius * 2 },
+        slice.color,
+        pieEffects?.gloss,
+        false,
+      );
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.arc(x, y, radius, slice.startAngle, slice.endAngle);
+      ctx.closePath();
+      ctx.fill();
+    });
     if (slice.sliceAngle >= 0.18 && (series.showVal || series.dataLabels)) {
       const label = resolveChartPointLabel(series, slice.index, slice.rawValue, {
         fmt: valueFormatCode,

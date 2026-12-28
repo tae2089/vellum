@@ -18,7 +18,9 @@ import { parseChartExtras } from "./office-chart/extras/index.js";
 import { parseChartLineAppearance } from "./office-chart/line-appearance.js";
 import { parseManualChartLayout } from "./office-chart/manual-layout.js";
 import {
+  CHART_PLOT_TAGS,
   horizontalComboPlots,
+  mapPlotTagToType,
   selectSupportedChartPlots,
   unsupportedChartFeatures,
 } from "./office-chart/plot-support.js";
@@ -65,29 +67,8 @@ interface ChartParseBudget {
   totalPoints: number;
 }
 
-const CHART_PLOT_TAGS = [
-  "c:barChart",
-  "c:lineChart",
-  "c:pieChart",
-  "c:pie3DChart",
-  "c:doughnutChart",
-  "c:areaChart",
-  "c:scatterChart",
-  "c:bubbleChart",
-  "c:radarChart",
-] as const;
-
 function extractFirstTagBody(xml: string, tag: string): string | undefined {
   return extractAllTagBodies(xml, tag)[0];
-}
-
-function mapPlotTagToType(tag: string): { type: OoxmlChartType; unsupported?: string } {
-  if (tag === "c:barChart") return { type: "bar" };
-  if (tag === "c:lineChart") return { type: "line" };
-  if (tag === "c:areaChart") return { type: "area" };
-  if (tag === "c:scatterChart") return { type: "scatter" };
-  if (tag === "c:pieChart") return { type: "pie" };
-  return { type: "unsupported", unsupported: tag.slice(2) };
 }
 
 function parsePointIndex(attrs: string, fallbackIdx: number): number {
