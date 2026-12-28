@@ -1,3 +1,4 @@
+import type { ChartCartesianPlan } from "../office-chart-geometry.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import type { OoxmlChart } from "./chart-types.js";
 
@@ -56,7 +57,7 @@ export function unsupportedChartFeatures(xml: string, plotArea: string, plots: P
   return features;
 }
 
-export function chartNotice(chart: OoxmlChart): string | undefined {
+function unsupportedNotice(chart: OoxmlChart): string | undefined {
   const series = chart.omittedPlots ?? [];
   const features = chart.omittedFeatures ?? [];
   if (series.length && features.length)
@@ -64,4 +65,15 @@ export function chartNotice(chart: OoxmlChart): string | undefined {
   if (series.length) return `Unsupported chart series: ${series.join(", ")}`;
   if (features.length) return `Unsupported chart features: ${features.join(", ")}`;
   return undefined;
+}
+
+export function chartNotice(chart: OoxmlChart, plan?: ChartCartesianPlan): string | undefined {
+  const unsupported = unsupportedNotice(chart);
+  const fallback =
+    plan?.stacked &&
+    ((chart.valAxis?.logBase && !plan.primaryRange.logBase) ||
+      (chart.secondaryValAxis?.logBase && plan.secondaryRange && !plan.secondaryRange.logBase));
+  if (!fallback) return unsupported;
+  const label = "Log scale unavailable for this stacked chart";
+  return unsupported ? `${unsupported} · ${label}` : label;
 }

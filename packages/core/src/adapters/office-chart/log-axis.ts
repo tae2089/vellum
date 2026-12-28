@@ -33,6 +33,43 @@ export function resolveLogRange(
   return { minVal, maxVal, logBase: base };
 }
 
+function summarizePositiveStacks(
+  series: readonly OoxmlChartSeries[],
+): { totals: number[]; smallest: number } | undefined {
+  const totals: number[] = [];
+  let smallest = Infinity;
+  for (const item of series) {
+    for (const [i, value] of item.values.entries()) {
+      if (!Number.isFinite(value) || value === 0) continue;
+      if (value < 0) return undefined;
+      const total = (totals[i] ?? 0) + value;
+      if (!Number.isFinite(total)) return undefined;
+      totals[i] = total;
+      smallest = Math.min(smallest, value);
+    }
+  }
+  return Number.isFinite(smallest) ? { totals, smallest } : undefined;
+}
+
+export function resolvePositiveStackedBarLog(
+  series: readonly OoxmlChartSeries[],
+  chartType: OoxmlChartSeries["seriesType"],
+  axis?: OoxmlChartAxis,
+): ValueRange | undefined {
+  if (!axis?.logBase || series.some((item) => (item.seriesType ?? chartType) !== "bar"))
+    return undefined;
+  const group = summarizePositiveStacks(series);
+  if (!group) return undefined;
+  const { totals, smallest } = group;
+  const automaticMin = snapToPower(smallest, axis.logBase, Math.floor);
+  const lower =
+    automaticMin >= smallest ? automaticMin / axis.logBase || automaticMin : automaticMin;
+  return resolveLogRange([{ name: "", categories: [], values: [lower, ...totals] }], {
+    ...axis,
+    min: axis.min ?? lower,
+  });
+}
+
 function snapToPower(value: number, base: number, round: (value: number) => number): number {
   const exponent = Math.log(value) / Math.log(base);
   const nearest = Math.round(exponent);

@@ -6,7 +6,7 @@ import {
 import { drawAxisLines } from "./office-chart/axis-lines.js";
 import { drawVerticalAxisTitles } from "./office-chart/axis-titles.js";
 import type { DateCategoryScale } from "./office-chart/date-categories.js";
-import { resolveLogRange } from "./office-chart/log-axis.js";
+import { resolveLogRange, resolvePositiveStackedBarLog } from "./office-chart/log-axis.js";
 import { markChartCategoryTicks, markChartValueTicks } from "./office-chart/major-tick-marks.js";
 import {
   drawHorizontalValueTicks,
@@ -186,7 +186,9 @@ export function computeAxisRange(
   chartType: OoxmlChart["type"],
   axisMeta?: OoxmlChartAxis,
 ): ValueRange {
-  const logRange = stacked ? undefined : resolveLogRange(series, axisMeta);
+  const logRange = stacked
+    ? resolvePositiveStackedBarLog(series, chartType, percentStacked ? undefined : axisMeta)
+    : resolveLogRange(series, axisMeta);
   if (logRange) return logRange;
   let base: ValueRange;
   const lineOnly = series.every((s) => (s.seriesType ?? chartType) === "line");
