@@ -115,7 +115,8 @@ export function renderLinkLayer(
               type="button"
               class="pdf-link"
               data-dest-page=${destPage}
-              aria-label=${`Go to page ${destPage + 1}`}
+              aria-label=${link.tooltip || `Go to page ${destPage + 1}`}
+              title=${link.tooltip || nothing}
               ${linkStyle(link, rotation)}
               @click=${(event: MouseEvent) => {
                 const viewport =
@@ -136,10 +137,10 @@ export function renderLinkLayer(
             <a
               class="pdf-link"
               href=${link.uri}
-              title=${link.uri}
+              title=${link.tooltip || link.uri}
               target=${isHttp ? "_blank" : nothing}
               rel=${isHttp ? "noopener noreferrer" : nothing}
-              aria-label=${link.uri}
+              aria-label=${link.tooltip || link.uri}
               ${linkStyle(link, rotation)}
               @click=${(e: Event) => handleExternalClick(link, e, options)}
               @auxclick=${(e: MouseEvent) => {
