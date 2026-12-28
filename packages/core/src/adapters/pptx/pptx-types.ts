@@ -119,7 +119,17 @@ export interface PptxCustomGeom {
 /** A dash preset name or custom dash and gap lengths relative to line width. */
 export type PptxDashStyle = string | readonly number[];
 
+export interface SlideBackgroundFill {
+  width: number;
+  height: number;
+  color: string;
+  gradient?: PptxGradientFill;
+  imagePath?: string;
+  imageTile?: PictureTile;
+}
+
 export interface PptxTextBox extends PptxResolvedLink {
+  useSlideBackground?: SlideBackgroundFill;
   strokeGeometry?: StrokeGeometry;
   shadow?: PptxShadow;
   x: number;

@@ -10,6 +10,7 @@ import type {
   PptxParsedPresentation,
   PptxSlide,
   PptxTextBox,
+  SlideBackgroundFill,
 } from "./pptx-types.js";
 
 function polyPath(
@@ -328,27 +329,58 @@ export function collectSlideMediaPaths(slide: PptxSlide): string[] {
   return [...paths];
 }
 
+function paintBackgroundOverlay(
+  ctx: CanvasRenderingContext2D,
+  { width, height, gradient, imagePath, imageTile }: Omit<SlideBackgroundFill, "color">,
+  bitmaps: Map<string, ImageBitmap | null>,
+): void {
+  const bitmap = imagePath ? bitmaps.get(imagePath) : undefined;
+  if (bitmap) {
+    if (!paintImageTile(ctx, bitmap, { x: 0, y: 0, width, height }, imageTile)) {
+      ctx.drawImage(bitmap, 0, 0, width, height);
+    }
+  } else if (gradient) {
+    ctx.fillStyle = resolveLinearGradientFill(ctx, gradient, 0, 0, width, height);
+    ctx.fillRect(0, 0, width, height);
+  }
+}
+
 export function drawSlideBackground(
   ctx: CanvasRenderingContext2D,
   slide: PptxSlide,
   pres: PptxParsedPresentation,
   bitmapByPath: Map<string, ImageBitmap | null>,
 ): void {
-  const bgBmp = slide.backgroundImagePath ? bitmapByPath.get(slide.backgroundImagePath) : undefined;
-  if (bgBmp) {
-    const frame = { x: 0, y: 0, width: pres.slideWidthPt, height: pres.slideHeightPt };
-    if (!paintImageTile(ctx, bgBmp, frame, slide.backgroundImageTile)) {
-      ctx.drawImage(bgBmp, 0, 0, frame.width, frame.height);
-    }
-  } else if (slide.backgroundGradient) {
-    ctx.fillStyle = resolveLinearGradientFill(
-      ctx,
-      slide.backgroundGradient,
-      0,
-      0,
-      pres.slideWidthPt,
-      pres.slideHeightPt,
-    );
-    ctx.fillRect(0, 0, pres.slideWidthPt, pres.slideHeightPt);
+  paintBackgroundOverlay(
+    ctx,
+    {
+      width: pres.slideWidthPt,
+      height: pres.slideHeightPt,
+      gradient: slide.backgroundGradient,
+      imagePath: slide.backgroundImagePath,
+      imageTile: slide.backgroundImageTile,
+    },
+    bitmapByPath,
+  );
+}
+
+/** Shape path already clipped by the caller; sample the slide in its own coordinates. */
+export function paintPptxSlideBackgroundFill(
+  ctx: CanvasRenderingContext2D,
+  box: PptxTextBox,
+  bitmaps: Map<string, ImageBitmap | null>,
+): void {
+  const bg = box.useSlideBackground;
+  if (!bg) return;
+  if (box.rot || box.flipH || box.flipV) {
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    ctx.translate(cx, cy);
+    ctx.scale(box.flipH ? -1 : 1, box.flipV ? -1 : 1);
+    if (box.rot) ctx.rotate((-box.rot * Math.PI) / 180);
+    ctx.translate(-cx, -cy);
   }
+  ctx.fillStyle = bg.color;
+  ctx.fillRect(0, 0, bg.width, bg.height);
+  paintBackgroundOverlay(ctx, bg, bitmaps);
 }

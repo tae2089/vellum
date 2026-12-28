@@ -32,6 +32,7 @@ import {
   loadPptxCharts,
   loadReferencedMedia,
 } from "./pptx-parser-media.js";
+import { shapeSlideBackgroundFill } from "./pptx-shape/background-style.js";
 import { type PlaceholderBoxMap, type SlideElements, walkShapeTree } from "./pptx-shapes.js";
 import {
   consumeShapeBudget,
@@ -122,8 +123,13 @@ function buildSlideObject(p: BuildSlideParams): { slide: PptxSlide; parserPath: 
     getCachedPartBackground(cache, "layout", ancestors.layout, ancestors.master.key, theme) ??
     getCachedPartBackground(cache, "master", ancestors.master, ancestors.master.key, theme);
   const bg = bgStyle?.color ?? "#ffffff";
+  const slideBackgroundFill = shapeSlideBackgroundFill(
+    p.slideXml,
+    () => parseSlideSize(p.presXml),
+    bgStyle,
+  );
   const ancestorsHaveShapes = showMaster && hasVisibleAncestorShapes(ancestors);
-  if (!ancestorsHaveShapes && !hasOverride) {
+  if (!ancestorsHaveShapes && !hasOverride && !slideBackgroundFill) {
     const wasmSlide = tryParsePptxSlideWithWasm(
       p.slideIndex,
       p.slideXml,
@@ -190,6 +196,7 @@ function buildSlideObject(p: BuildSlideParams): { slide: PptxSlide; parserPath: 
     masterBoxes: ancestors.master.boxes,
     layoutRels: ancestors.layout.rels,
     masterRels: ancestors.master.rels,
+    slideBackgroundFill,
     styleCascade,
     shapeBudget,
     parseStats: stats,
