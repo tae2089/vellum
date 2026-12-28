@@ -9,6 +9,14 @@ import { parseTableBorderEdge } from "./docx-styles.js";
 import { contrastRuns } from "./docx-table/auto-contrast.js";
 import { type RowProperties, rowProperties } from "./docx-table/row-exception.js";
 import {
+  parseGridBefore,
+  parseRowHeight,
+  parseTableFloatProps,
+  parseTableHeaderFlag,
+  parseTableIndentPt,
+  tableWidthRatio,
+} from "./docx-table/table-props.js";
+import {
   cellParagraphStyle,
   cellRegion,
   parseTableLookFlags,
@@ -28,7 +36,6 @@ import type {
   DocxStyleDef,
   DocxTable,
   DocxTableCell,
-  DocxTableFloatProps,
   DocxTableRowHeight,
   DocxTableStyleDef,
   DocxTableStyleRegion,
@@ -39,7 +46,6 @@ import {
   normalizeHexColor,
   parseAlign,
   parseMeasure,
-  readToggle,
   resolveToggle,
 } from "./docx-xml.js";
 
@@ -81,80 +87,6 @@ function collectCellBlocks(
     }
   }
   return { paragraphs, media, nestedTables };
-}
-
-function parseTwipsAttrOpt(header: string, attr: string): number | undefined {
-  const num = parseMeasure(getXmlAttr(header, attr));
-  return Number.isFinite(num) ? num / 20 : undefined;
-}
-
-// OOXML uses fiftieths of a percent, or explicit percentages in strict documents.
-function tableWidthRatio(tblPr: string) {
-  const width = matchTagBlocks(tblPr, "w:tblW")[0];
-  if (!width || getXmlAttr(width.header, "w:type") !== "pct") return;
-  const raw = getXmlAttr(width.header, "w:w")?.trim() ?? "";
-  const ratio = raw.endsWith("%") ? Number(raw.slice(0, -1)) / 100 : Number(raw) / 5000;
-  return Number.isFinite(ratio) && ratio > 0 ? Math.min(1, ratio) : undefined;
-}
-
-function parseTableIndentPt(tblPr: string): number | undefined {
-  const ind = matchTagBlocks(tblPr, "w:tblInd")[0];
-  if (!ind) return undefined;
-  const type = getXmlAttr(ind.header, "w:type")?.toLowerCase();
-  if (type === "pct" || type === "nil") return undefined;
-  return parseTwipsAttrOpt(ind.header, "w:w");
-}
-
-function parseAnchorKind(raw: string | null): "page" | "margin" | "text" | undefined {
-  const lower = raw?.toLowerCase();
-  if (lower === "page" || lower === "margin" || lower === "text") return lower;
-  return undefined;
-}
-
-function parseTableFloatProps(tblPr: string): DocxTableFloatProps | undefined {
-  const p = matchTagBlocks(tblPr, "w:tblpPr")[0];
-  if (!p) return undefined;
-  const xPt = parseTwipsAttrOpt(p.header, "w:tblpX") ?? 0;
-  const yPt = parseTwipsAttrOpt(p.header, "w:tblpY") ?? 0;
-  const horzAnchor = parseAnchorKind(getXmlAttr(p.header, "w:horzAnchor"));
-  const vertAnchor = parseAnchorKind(getXmlAttr(p.header, "w:vertAnchor"));
-  const leftFromTextPt = parseTwipsAttrOpt(p.header, "w:leftFromText");
-  const rightFromTextPt = parseTwipsAttrOpt(p.header, "w:rightFromText");
-  const topFromTextPt = parseTwipsAttrOpt(p.header, "w:topFromText");
-  const bottomFromTextPt = parseTwipsAttrOpt(p.header, "w:bottomFromText");
-  return {
-    xPt,
-    yPt,
-    ...(horzAnchor ? { horzAnchor } : {}),
-    ...(vertAnchor ? { vertAnchor } : {}),
-    ...(leftFromTextPt !== undefined ? { leftFromTextPt } : {}),
-    ...(rightFromTextPt !== undefined ? { rightFromTextPt } : {}),
-    ...(topFromTextPt !== undefined ? { topFromTextPt } : {}),
-    ...(bottomFromTextPt !== undefined ? { bottomFromTextPt } : {}),
-  };
-}
-
-function parseRowHeight(trPr: string): DocxTableRowHeight | undefined {
-  const trH = matchTagBlocks(trPr, "w:trHeight")[0];
-  if (!trH) return undefined;
-  const heightPt = parseTwipsAttrOpt(trH.header, "w:val");
-  if (heightPt === undefined || heightPt <= 0) return undefined;
-  const ruleRaw = getXmlAttr(trH.header, "w:hRule")?.toLowerCase();
-  const rule: DocxTableRowHeight["rule"] =
-    ruleRaw === "exact" ? "exact" : ruleRaw === "auto" ? "auto" : "atLeast";
-  return { heightPt, rule };
-}
-
-function parseGridBefore(trPr: string): number {
-  const gb = matchTagBlocks(trPr, "w:gridBefore")[0];
-  if (!gb) return 0;
-  const raw = Number.parseInt(getXmlAttr(gb.header, "w:val") ?? "0", 10);
-  if (!Number.isFinite(raw) || raw <= 0) return 0;
-  return Math.min(raw, DOCX_MAX_TABLE_COLS);
-}
-
-function parseTableHeaderFlag(trPr: string): boolean {
-  return readToggle(trPr, "w:tblHeader") ?? false;
 }
 
 interface TableParseCtx extends RowProperties {
@@ -218,6 +150,15 @@ function cellShading(tcPr: string, inherited: string | undefined): string | unde
   return normalizeHexColor(fill ?? null) ?? inherited;
 }
 
+function parseCellWidth(tcPr: string): { widthPt?: number } {
+  const header = matchTagBlocks(tcPr, "w:tcW")[0]?.header ?? "";
+  const type = getXmlAttr(header, "w:type");
+  const raw = getXmlAttr(header, "w:w");
+  if ((type && type !== "dxa") || raw?.endsWith("%")) return {};
+  const twips = parseMeasure(raw);
+  return twips > 0 ? { widthPt: twips / 20 } : {};
+}
+
 function parseVerticalAlign(tcPr: string, inherited?: string): DocxTableCell["vAlign"] {
   const own = matchTagBlocks(tcPr, "w:vAlign")[0];
   const value = own ? getXmlAttr(own.header, "w:val") : inherited;
@@ -266,6 +207,7 @@ function parseTableCell(
     ...(margins ? { margins } : {}),
     ...(textDirection ? { textDirection } : {}),
     ...(vAlign ? { vAlign } : {}),
+    ...parseCellWidth(tcPr),
   };
 }
 

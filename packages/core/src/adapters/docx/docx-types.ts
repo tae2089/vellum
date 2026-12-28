@@ -178,6 +178,8 @@ export interface DocxTableCell {
   borders?: DocxTableBorders;
   textDirection?: DocxTextDirection;
   vAlign?: "center" | "bottom";
+  /** Preferred width of the cell (`w:tcW` in twips, #2732). */
+  widthPt?: number;
 }
 
 export interface DocxTable {
