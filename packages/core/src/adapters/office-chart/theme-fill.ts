@@ -3,6 +3,7 @@ import type { OoxmlChart, OoxmlChartSeries } from "../office-chart-parser.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import { resolveDrawingColor } from "../pptx/pptx-theme.js";
 import { resolveChartFrameTheme } from "./chart-frame.js";
+import { resolveChartExtrasTheme } from "./extras/index.js";
 import { builtInChartPalette, builtInChartSurface } from "./series-styles.js";
 
 type SeriesPaint = Pick<OoxmlChartSeries, "color" | "schemeColor" | "schemeColorXml" | "noFill">;
@@ -103,11 +104,12 @@ function resolveSeriesSchemeColor(
   return resolveDrawingColor(series.schemeColorXml, new Map([[slot, base]])) ?? base;
 }
 
-/** Resolves series scheme colors in the owning slide/workbook, without mutating shared chart parts. */
+/** Resolves scheme colors in the owning document without mutating shared chart parts. */
 export function resolveChartTheme(
-  chart: OoxmlChart,
+  input: OoxmlChart,
   theme: ReadonlyMap<string, string>,
 ): OoxmlChart {
+  const chart = resolveChartExtrasTheme(input, theme);
   if (
     !chart.styleId &&
     !chart.frame?.gradientXml &&
