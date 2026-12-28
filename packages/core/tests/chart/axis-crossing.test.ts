@@ -10,7 +10,7 @@ test("#2907 shares the explicit category crossing between the axis and column ba
     <c:cat><c:strLit><c:pt idx="0"><c:v>First</c:v></c:pt><c:pt idx="1"><c:v>Second</c:v></c:pt></c:strLit></c:cat>
     <c:val><c:numLit><c:pt idx="0"><c:v>5</c:v></c:pt><c:pt idx="1"><c:v>1</c:v></c:pt></c:numLit></c:val>
     </c:ser></c:barChart><c:catAx><c:crossesAt val="2"/></c:catAx>
-    <c:valAx><c:crosses val="max"/></c:valAx></c:plotArea></c:chart>`);
+    <c:valAx><c:scaling><c:min val="0"/><c:max val="5"/></c:scaling><c:crosses val="max"/></c:valAx></c:plotArea></c:chart>`);
   const ctx = {
     save: vi.fn(),
     restore: vi.fn(),

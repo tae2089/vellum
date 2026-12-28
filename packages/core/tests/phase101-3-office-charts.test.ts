@@ -379,7 +379,7 @@ describe("Phase 101-3: #1599 combo chart secondary axis", () => {
           <c:axId val="3"/><c:axId val="4"/>
         </c:lineChart>
         <c:catAx><c:axId val="1"/><c:axPos val="b"/></c:catAx>
-        <c:valAx><c:axId val="2"/><c:axPos val="l"/></c:valAx>
+        <c:valAx><c:axId val="2"/><c:scaling><c:min val="0"/><c:max val="1200"/></c:scaling><c:axPos val="l"/></c:valAx>
         <c:catAx><c:axId val="3"/><c:axPos val="t"/></c:catAx>
         <c:valAx><c:axId val="4"/><c:axPos val="r"/></c:valAx>
       </c:plotArea>

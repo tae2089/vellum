@@ -8,7 +8,7 @@ test("#2715 leaves an ink-free gutter between a vertical title and currency tick
   const canvas = await openChart(
     page,
     `<c:barChart>${chartSeries([1000, 3000, 2000])}</c:barChart>
-    <c:valAx><c:numFmt formatCode='#,##0&quot; WON PER YEAR&quot;'/><c:title><a:t>Annual Revenue</a:t></c:title></c:valAx>`,
+    <c:valAx><c:scaling><c:min val="0"/><c:max val="3000"/></c:scaling><c:numFmt formatCode='#,##0&quot; WON PER YEAR&quot;'/><c:title><a:t>Annual Revenue</a:t></c:title></c:valAx>`,
   );
   const marks = await canvas.evaluate((c: HTMLCanvasElement) => {
     const ctx = c.getContext("2d");
