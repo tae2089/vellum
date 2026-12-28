@@ -27,8 +27,20 @@ const HANZI_UNITS: ReadonlyArray<[number, string]> = [
 /** ECMA-376 `thaiLetters` and the Hebrew alphabet without final forms. */
 const THAI_LETTERS = [..."กขคงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรลวศษสหฬอฮ"];
 const HEBREW_LETTERS = [..."אבגדהוזחטיכלמנסעפצקרשת"];
+const HINDI_VOWELS = [..."अआइईउऊऋएऐओऔ"];
+const HINDI_CONSONANTS = [..."कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह"];
+/** `arabic1Minus` counts in alphabetical order, `arabic2Minus` in abjad order. */
+const ARABIC_ALPHABET = [..."أبتثجحخدذرزسشصضطظعغفقكلمنهوي"];
+const ARABIC_ABJAD = [..."أبجدهوزحطيكلمنسعفصقرشتثخذضظغ"];
+const LETTER_LISTS: ReadonlyArray<[string, readonly string[]]> = [
+  ["hindiAlpha1", HINDI_CONSONANTS],
+  ["hindiAlphaP", HINDI_VOWELS],
+  ["arabic1", ARABIC_ALPHABET],
+  ["arabic2", ARABIC_ABJAD],
+  ["thaiAlpha", THAI_LETTERS],
+];
 const SUPPORTED_TYPE =
-  /^((alpha|roman)(Lc|Uc)(ParenBoth|ParenR|Period)|arabic(ParenBoth|ParenR|Period|Plain|DbPeriod|DbPlain)|circleNum(DbPlain|WdBlackPlain|WdWhitePlain)|ea1(Chs|Cht|JpnKor)(Period|Plain)|ea1JpnChsDbPeriod|thai(Alpha|Num)(ParenBoth|ParenR|Period)|hindiNum(ParenR|Period)|hebrew2Minus)$/;
+  /^((alpha|roman)(Lc|Uc)(ParenBoth|ParenR|Period)|arabic(ParenBoth|ParenR|Period|Plain|DbPeriod|DbPlain)|circleNum(DbPlain|WdBlackPlain|WdWhitePlain)|ea1(Chs|Cht|JpnKor)(Period|Plain)|ea1JpnChsDbPeriod|thai(Alpha|Num)(ParenBoth|ParenR|Period)|hindiNum(ParenR|Period)|hindiAlpha1?Period|arabic[12]Minus|hebrew2Minus)$/;
 
 export const PPTX_MIN_START_AT = 1;
 export const PPTX_MAX_START_AT = 32_767;
@@ -222,10 +234,11 @@ function toHebrew(num: number): string {
   return "ת".repeat(full) + (HEBREW_LETTERS[index % 22] ?? "");
 }
 
-function toThaiLetter(num: number): string {
+/** Past the last letter the letter repeats, as the Latin lists do. */
+function toLetter(num: number, letters: readonly string[]): string {
   const index = Math.max(0, num - 1);
-  const count = Math.min(Math.floor(index / THAI_LETTERS.length) + 1, PPTX_MAX_ALPHA_REPEAT);
-  return (THAI_LETTERS[index % THAI_LETTERS.length] ?? "").repeat(count);
+  const count = Math.min(Math.floor(index / letters.length) + 1, PPTX_MAX_ALPHA_REPEAT);
+  return (letters[index % letters.length] ?? "").repeat(count);
 }
 
 /** Writes the decimal digits of `num` in the block that starts at `zero`. */
@@ -236,7 +249,8 @@ function toDigits(num: number, zero: number): string {
 /** The number itself for script formats, or undefined for Latin and unknown ones. */
 function formatScriptNumber(num: number, type: string): string | undefined {
   if (type.startsWith("ea1")) return toHanzi(num);
-  if (type.startsWith("thaiAlpha")) return toThaiLetter(num);
+  const letters = LETTER_LISTS.find(([prefix]) => type.startsWith(prefix))?.[1];
+  if (letters) return toLetter(num, letters);
   if (type.startsWith("thaiNum")) return toDigits(num, 0x0e50);
   if (type.startsWith("hindiNum")) return toDigits(num, 0x0966);
   if (type.startsWith("hebrew2")) return toHebrew(num);

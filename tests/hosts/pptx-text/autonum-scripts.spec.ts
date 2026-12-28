@@ -18,7 +18,7 @@ test("PPTX draws script auto-numbers and warns about unsupported ones #2814", as
   const canvas = await openSlide(
     p,
     TYPES.map((type, i) => textBox(40, 20 + i * 50, 200, 40, numbered(type, 1, 2))).join("") +
-      textBox(280, 20, 200, 40, numbered("hindiAlphaPeriod", 1, 2)),
+      textBox(280, 20, 200, 40, numbered("madeUpPeriod", 1, 2)),
   );
   const banner = p.getByTestId("document-warnings-banner");
   await expect(banner).toBeVisible();
