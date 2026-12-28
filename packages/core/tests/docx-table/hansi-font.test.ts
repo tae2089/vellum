@@ -28,3 +28,12 @@ describe("DOCX hAnsi font (#3450)", () => {
     ]);
   });
 });
+
+describe("DOCX hAnsi font and combining marks (#3450)", () => {
+  it("keeps an accented letter whole, composed or not", () => {
+    expect(pieces('w:ascii="Courier New" w:hAnsi="Arial"', "é\u00e9e\u0301e")).toEqual([
+      ["é\u00e9e\u0301", "Arial"],
+      ["e", "Courier New"],
+    ]);
+  });
+});
