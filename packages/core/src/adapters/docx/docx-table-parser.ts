@@ -66,7 +66,11 @@ function styledParagraph(
 ): DocxParagraph {
   // A paragraph with its own fill already chose its text colour against it.
   const lit = paragraph.shading ? paragraph : contrastParagraph(paragraph, fill);
-  return { ...lit, ...format };
+  const { listIndentLeft, ...own } = format ?? {};
+  // A numbering level that indents leaves the paragraph with an indent already.
+  const bare = !lit.indentLeft && !lit.firstLineIndent;
+  const list = listIndentLeft !== undefined && bare ? { indentLeft: listIndentLeft } : {};
+  return { ...lit, ...own, ...list };
 }
 
 function collectCellBlocks(
