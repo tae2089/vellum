@@ -58,8 +58,9 @@ export interface OoxmlChartSeries {
   pointExplosions?: Readonly<Record<number, number>>;
   /** Value axis binding (`"primary"` or `"secondary"`) for combo charts (#1599). */
   axis?: "primary" | "secondary";
-  /** X values for scatter charts when present. */
+  /** X values and numeric axis reference for scatter charts. */
   xValues?: number[];
+  scatterXId?: string;
   /** Explicit series fill/line color (`c:ser > c:spPr`) (#1601). */
   color?: string;
   schemeColor?: string;
@@ -116,6 +117,7 @@ export interface OoxmlChart {
   /** Parsed secondary value axis metadata (#1601). */
   secondaryValAxis?: OoxmlChartAxis;
   scatterXAxis?: OoxmlChartAxis;
+  scatterXAxes?: ReadonlyMap<string, OoxmlChartAxis>;
   /** Non-fatal warnings emitted while parsing this chart (e.g. data limit exceeded, #1390). */
   warnings?: string[];
   omittedPlots?: string[];

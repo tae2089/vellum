@@ -8,7 +8,16 @@ export function extractAxIds(block: string): string[] {
   return ids;
 }
 
-export function resolveSecondaryValAxIds(plotArea: string, scatterXId?: string): Set<string> {
+export function plotAxisBinding(plot: string, scatter: boolean, secondary: ReadonlySet<string>) {
+  const ids = extractAxIds(plot);
+  const scatterXId = scatter ? ids.shift() : undefined;
+  return { isSecondary: ids.some((id) => secondary.has(id)), scatterXId };
+}
+
+export function resolveSecondaryValAxIds(
+  plotArea: string,
+  scatterXIds: ReadonlySet<string>,
+): Set<string> {
   const valAxes = matchBalancedTags(plotArea, ["c:valAx"]);
   const secondary = new Set<string>();
   if (valAxes.length < 2) return secondary;
@@ -18,7 +27,8 @@ export function resolveSecondaryValAxIds(plotArea: string, scatterXId?: string):
       pos: /<c:axPos\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(ax.body)?.[1]?.toLowerCase(),
     }))
     .filter(
-      (ax): ax is { id: string; pos: string | undefined } => Boolean(ax.id) && ax.id !== scatterXId,
+      (ax): ax is { id: string; pos: string | undefined } =>
+        ax.id !== undefined && !scatterXIds.has(ax.id),
     );
   if (parsed.length < 2) return secondary;
   const primary = parsed.find((ax) => ax.pos === "l" || ax.pos === "b") ?? parsed[0];
@@ -28,11 +38,14 @@ export function resolveSecondaryValAxIds(plotArea: string, scatterXId?: string):
   return secondary;
 }
 
-export function readScatterXAxisId(
-  plots: ReturnType<typeof matchBalancedTags>,
-): string | undefined {
-  const scatter = plots.find(({ tag }) => tag === "c:scatterChart");
-  return scatter ? extractAxIds(scatter.body)[0] : undefined;
+export function readScatterXAxisIds(plots: ReturnType<typeof matchBalancedTags>): Set<string> {
+  const ids = new Set<string>();
+  for (const { tag, body } of plots) {
+    if (tag !== "c:scatterChart") continue;
+    const [id] = extractAxIds(body);
+    if (id) ids.add(id);
+  }
+  return ids;
 }
 
 export function resolveOrthogonalValAxIds(

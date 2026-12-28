@@ -7,7 +7,7 @@ import { lineSeriesForAxis, stackChartLines } from "./office-chart/line-stack.js
 import { applyManualChartRect, insetOuterChartPlot } from "./office-chart/manual-layout.js";
 import { chartNoticeName, isHorizontalLineCombo } from "./office-chart/plot-support.js";
 import { prepareAreaSeries } from "./office-chart/plots/area.js";
-import { resolveScatterXRange } from "./office-chart/plots/scatter.js";
+import { resolveScatterPlan, type ScatterXGroup } from "./office-chart/plots/scatter.js";
 import {
   type CategoryLabelLayout,
   computeAxisRange,
@@ -99,6 +99,7 @@ export interface ChartCartesianPlan {
   primaryBars: IndexedChartSeries[];
   secondaryBars: IndexedChartSeries[];
   scatterXRange?: ValueRange;
+  scatterXGroups?: ScatterXGroup[];
   primaryScatters?: IndexedChartSeries[];
   secondaryScatters?: IndexedChartSeries[];
   primaryAreas?: IndexedChartSeries[];
@@ -278,11 +279,6 @@ export function resolveChartCartesianPlan(chart: OoxmlChart): ChartCartesianPlan
   const sBars = secondary.filter((it) => (it.series.seriesType ?? chart.type) === "bar");
   const pLines = primary.filter((it) => (it.series.seriesType ?? chart.type) === "line");
   const sLines = secondary.filter((it) => (it.series.seriesType ?? chart.type) === "line");
-  const pScatter = primary.filter(({ series }) => (series.seriesType ?? chart.type) === "scatter");
-  const sScatter = secondary.filter(
-    ({ series }) => (series.seriesType ?? chart.type) === "scatter",
-  );
-  const scatterXRange = resolveScatterXRange(chart, [...pScatter, ...sScatter]);
   const isPureLine =
     pBars.length === 0 &&
     sBars.length === 0 &&
@@ -302,9 +298,7 @@ export function resolveChartCartesianPlan(chart: OoxmlChart): ChartCartesianPlan
     secondaryRange,
     primaryBars: pBars,
     secondaryBars: sBars,
-    ...(scatterXRange
-      ? { scatterXRange, primaryScatters: pScatter, secondaryScatters: sScatter }
-      : {}),
+    ...resolveScatterPlan(chart, indexed),
     primaryAreas: primary.filter(({ series }) => (series.seriesType ?? chart.type) === "area"),
     secondaryAreas: secondary.filter(({ series }) => (series.seriesType ?? chart.type) === "area"),
     primaryLines: isPureLine ? primary : pLines,

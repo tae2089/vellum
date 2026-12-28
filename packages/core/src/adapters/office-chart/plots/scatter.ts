@@ -5,7 +5,7 @@ import type {
   IndexedChartSeries,
 } from "../../office-chart-geometry.js";
 import { resolveSeriesColor } from "../../office-chart-legend.js";
-import type { OoxmlChart, OoxmlChartSeries } from "../../office-chart-parser.js";
+import type { OoxmlChart, OoxmlChartAxis, OoxmlChartSeries } from "../../office-chart-parser.js";
 import { axisValueFraction, valueAxisCoordinate } from "../axis-crossing.js";
 import { traceSmoothChartLine } from "../line-appearance.js";
 import { formatValueAxisTick, valueAxisTicks } from "../value-axis-ticks.js";
@@ -30,8 +30,14 @@ export function parseScatterStyle(xml: string): ChartScatterStyle {
   }
 }
 
-export function resolveScatterXRange(
-  chart: OoxmlChart,
+export interface ScatterXGroup {
+  axis?: OoxmlChartAxis;
+  items: IndexedChartSeries[];
+  range: ValueRange;
+}
+
+function resolveScatterXRange(
+  axis: OoxmlChartAxis | undefined,
   items: readonly IndexedChartSeries[],
 ): ValueRange | undefined {
   if (!items.length) return undefined;
@@ -40,7 +46,40 @@ export function resolveScatterXRange(
     seriesType: "line" as const,
     values: series.xValues ?? [],
   }));
-  return computeAxisRange(input, false, false, "line", chart.scatterXAxis ?? {});
+  return computeAxisRange(input, false, false, "line", axis);
+}
+
+function resolveScatterXGroups(
+  chart: OoxmlChart,
+  items: readonly IndexedChartSeries[],
+): ScatterXGroup[] | undefined {
+  if (!chart.scatterXAxes) return undefined;
+  const byId = new Map<string | undefined, IndexedChartSeries[]>();
+  for (const item of items) {
+    const id = item.series.scatterXId;
+    const current = byId.get(id);
+    if (current) current.push(item);
+    else byId.set(id, [item]);
+  }
+  return Array.from(byId, ([id, entries]) => {
+    const axis = id ? chart.scatterXAxes?.get(id) : undefined;
+    const range = resolveScatterXRange(axis, entries);
+    return range ? [{ axis, items: entries, range }] : [];
+  }).flat();
+}
+
+export function resolveScatterPlan(chart: OoxmlChart, indexed: readonly IndexedChartSeries[]) {
+  const items = indexed.filter(({ series }) => (series.seriesType ?? chart.type) === "scatter");
+  const scatterXGroups = resolveScatterXGroups(chart, items);
+  const scatterXRange =
+    scatterXGroups?.[0]?.range ?? resolveScatterXRange(chart.scatterXAxis, items);
+  if (!scatterXRange) return {};
+  return {
+    scatterXRange,
+    ...(scatterXGroups?.length ? { scatterXGroups } : {}),
+    primaryScatters: items.filter(({ series }) => series.axis !== "secondary"),
+    secondaryScatters: items.filter(({ series }) => series.axis === "secondary"),
+  };
 }
 
 export function scatterSeriesPoints(
@@ -115,11 +154,12 @@ function drawScatterXAxis(
   chart: OoxmlChart,
   plot: PlotRect,
   range: ValueRange,
+  axis: OoxmlChartAxis | undefined,
+  top: boolean,
+  offset = 0,
 ): void {
-  const axis = chart.scatterXAxis;
   if (axis?.deleted) return;
-  const top = chart.type !== "scatter";
-  const baseline = top ? plot.y : plot.y + plot.h;
+  const baseline = top ? plot.y - offset : plot.y + plot.h;
   ctx.strokeStyle = "#cbd5e1";
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -144,6 +184,20 @@ function drawScatterXAxis(
   }
 }
 
+function drawScatterAxesGroup(
+  ctx: CanvasRenderingContext2D,
+  plan: ChartCartesianPlan,
+  group: ScatterXGroup,
+  plot: PlotRect,
+): void {
+  const primary = group.items.filter(({ series }) => series.axis !== "secondary");
+  drawScatterGroup(ctx, primary, group.range, plan.primaryRange, plot);
+  if (plan.secondaryRange) {
+    const secondary = group.items.filter(({ series }) => series.axis === "secondary");
+    drawScatterGroup(ctx, secondary, group.range, plan.secondaryRange, plot);
+  }
+}
+
 export function drawChartScatters(
   ctx: CanvasRenderingContext2D,
   chart: OoxmlChart,
@@ -153,12 +207,24 @@ export function drawChartScatters(
   const x = plan.scatterXRange;
   if (!x) return;
   ctx.save();
-  drawScatterXAxis(ctx, chart, plot, x);
+  const groups = plan.scatterXGroups;
+  if (groups) {
+    for (const [i, group] of groups.entries()) {
+      const topIndex = chart.type === "scatter" ? i - 1 : i;
+      drawScatterXAxis(ctx, chart, plot, group.range, group.axis, topIndex >= 0, topIndex * 14);
+    }
+  } else {
+    drawScatterXAxis(ctx, chart, plot, x, chart.scatterXAxis, chart.type !== "scatter");
+  }
   ctx.beginPath();
   ctx.rect(plot.x, plot.y, plot.w, plot.h);
   ctx.clip();
-  drawScatterGroup(ctx, plan.primaryScatters ?? [], x, plan.primaryRange, plot);
-  if (plan.secondaryRange)
-    drawScatterGroup(ctx, plan.secondaryScatters ?? [], x, plan.secondaryRange, plot);
+  if (groups) {
+    for (const group of groups) drawScatterAxesGroup(ctx, plan, group, plot);
+  } else {
+    drawScatterGroup(ctx, plan.primaryScatters ?? [], x, plan.primaryRange, plot);
+    if (plan.secondaryRange)
+      drawScatterGroup(ctx, plan.secondaryScatters ?? [], x, plan.secondaryRange, plot);
+  }
   ctx.restore();
 }
