@@ -108,14 +108,16 @@ function pack(
   let col = 0,
     y = 0;
   for (const entry of entries) {
-    const needed = entry.gap + entry.line.height;
-    if (needed > height) return Number.POSITIVE_INFINITY;
-    if (y + needed > height) {
+    let { gap } = entry;
+    if (gap + entry.line.height > height) return Number.POSITIVE_INFINITY;
+    if (y + gap + entry.line.height > height) {
       col++;
       y = 0;
+      // Paragraph spacing does not push down the top of a new column (#2902).
+      gap = 0;
     }
-    position?.(entry, col, y + entry.gap);
-    y += needed;
+    position?.(entry, col, y + gap);
+    y += gap + entry.line.height;
   }
   return col + 1;
 }
