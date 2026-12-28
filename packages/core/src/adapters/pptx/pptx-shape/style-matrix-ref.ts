@@ -17,7 +17,12 @@ export interface PptxStyleRefs {
 }
 
 type Kind = "fill" | "line" | "effect";
-function parseFormatRef(style: string, tag: string, kind: Kind, theme: PptxThemeColors) {
+export function parseThemeFormatRef(
+  style: string,
+  tag: string,
+  kind: Kind,
+  theme: PptxThemeColors,
+) {
   const node = matchTagBlocks(style, tag)[0];
   if (!node) return {};
   const idx = Number(getXmlAttr(node.header, "idx"));
@@ -31,9 +36,9 @@ function parseFormatRef(style: string, tag: string, kind: Kind, theme: PptxTheme
 export function parsePStyleRefs(spXml: string, theme: PptxThemeColors): PptxStyleRefs {
   const style = matchTagBlocks(spXml, "p:style")[0]?.body;
   if (!style) return {};
-  const fill = parseFormatRef(style, "a:fillRef", "fill", theme);
-  const line = parseFormatRef(style, "a:lnRef", "line", theme);
-  const effect = parseFormatRef(style, "a:effectRef", "effect", theme).format;
+  const fill = parseThemeFormatRef(style, "a:fillRef", "fill", theme);
+  const line = parseThemeFormatRef(style, "a:lnRef", "line", theme);
+  const effect = parseThemeFormatRef(style, "a:effectRef", "effect", theme).format;
   const fontColor = resolveDrawingColor(matchTagBlocks(style, "a:fontRef")[0]?.body ?? "", theme);
   const shadow = effect ? parseOuterShadow(effect.xml, effect.theme) : undefined;
   return {
