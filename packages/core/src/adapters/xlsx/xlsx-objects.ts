@@ -1,4 +1,3 @@
-import { documentWarnings } from "../../document-warnings.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { applyConditionalRuleDetails } from "./xlsx-cf-rules.js";
@@ -10,7 +9,7 @@ import { applyPivotStyles } from "./xlsx-page/pivot-tables.js";
 import { readSheetBackground } from "./xlsx-page/sheet-background.js";
 import { parseXlsxPrintSettings } from "./xlsx-print-settings.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
-import { hasXlsxFrozenPanes } from "./xlsx-sheet-meta.js";
+import { readXlsxFrozenPane } from "./xlsx-sheet-meta.js";
 import { parseXlsxSparklines } from "./xlsx-sparkline.js";
 import { applyWorkbookSheetTables } from "./xlsx-tables.js";
 import type { XlsxFormControl, XlsxSheet } from "./xlsx-types.js";
@@ -248,9 +247,7 @@ export async function applyWorkbookSheetExtras(
   parseXlsxSparklines(sheetXml, sheet, themeSlots);
   await applyWorkbookSheetControls(bytes, entries, sheetPath, sheetXml, sheet, warnings, budget);
   if (wbXml) parseXlsxPrintSettings(wbXml, sheetXml, sheet, warnings, themeSlots);
-  if (!warnings.includes(documentWarnings.xlsxFrozenPanes) && hasXlsxFrozenPanes(sheetXml)) {
-    warnings.push(documentWarnings.xlsxFrozenPanes);
-  }
+  sheet.frozenPane = readXlsxFrozenPane(sheetXml);
   await applyInCellImages(bytes, entries, sheetXml, sheet, warnings, budget);
   warnings.push(...formulaResultWarnings(sheet));
 }

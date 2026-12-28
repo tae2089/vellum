@@ -26,6 +26,7 @@ import {
   type XlsxLayoutStats,
 } from "./xlsx-caps.js";
 import { appendDrawingLinks } from "./xlsx-overlays.js";
+import { applyXlsxFrozenPanePages } from "./xlsx-page/frozen-pane.js";
 import { paginateXlsxForPrint, type XlsxPaperPage } from "./xlsx-page/print-pagination.js";
 import { buildSheetPages, type SheetPageState } from "./xlsx-page/sheet-pages.js";
 import { buildXlsxPageLinks } from "./xlsx-page-links.js";
@@ -185,6 +186,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       );
       const paperPages = paginateXlsxForPrint(nextPages, source.fileName);
       const mergedWarnings = [...(wb.warnings ?? []), ...clamped.warnings];
+      applyXlsxFrozenPanePages(nextPages, clamped.pages, mergedWarnings);
       if (nextPages.length === 0) mergedWarnings.push(documentWarnings.officeNoVisiblePages);
       const info: DocumentInfo = {
         title: wb.title,
