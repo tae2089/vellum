@@ -21,7 +21,7 @@ import {
   resolveShapeBox,
 } from "./pptx-shape/box-transform.js";
 import type { PptxTableStyleCatalog } from "./pptx-shape/custom-table-style.js";
-import { parsePictureFillRect } from "./pptx-shape/picture-paint.js";
+import { parsePictureLayers } from "./pptx-shape/picture-paint.js";
 import { pictureMediaPath } from "./pptx-shape/picture-relationship.js";
 import { resolvePlaceholderPaint } from "./pptx-shape/placeholder-paint.js";
 import {
@@ -35,10 +35,8 @@ import {
   isLineShape,
   isPptxNodeHidden,
   lineShapeHasStroke,
-  parseBlipOpacity,
   parsePptxConnector,
   parseShapeFillStroke,
-  parseSrcRect,
   parseTransformMeta,
   resolveGroupFill,
   stripPptxAlternateContent,
@@ -264,24 +262,20 @@ function walkPicture(
   group: GroupTransform | null,
   out: SlideElements,
 ): void {
-  const blip = matchTagBlocks(body, "a:blip")[0];
+  const { blip, ...layers } = parsePictureLayers(body, ctx.rels);
   const mediaPath = pictureMediaPath(body, blip?.header, ctx.rels);
   if (!mediaPath) return;
   const meta = applyGroupMeta(
     parseTransformMeta(matchTagBlocks(body, "p:spPr")[0]?.body ?? body),
     group,
   );
-  const srcRect = parseSrcRect(body);
-  const fillRect = parsePictureFillRect(body);
   const st = parseShapeFillStroke(body, ctx.theme, ctx.rels);
-  const opacity = parseBlipOpacity(body);
   const img: PptxImage = {
     ...resolveShapeBox(body, ctx.layoutBoxes, ctx.masterBoxes, group),
     mediaPath,
     ...parseObjectLink(body, ctx.rels),
     ...meta,
-    ...(srcRect ? { srcRect } : {}),
-    ...(fillRect ? { fillRect } : {}),
+    ...layers,
     ...(st.fillColor ? { fillColor: st.fillColor } : {}),
     ...(st.fillGradient ? { fillGradient: st.fillGradient } : {}),
     ...(st.fillPattern ? { fillPattern: st.fillPattern } : {}),
@@ -293,7 +287,6 @@ function walkPicture(
     ...(st.doubleStroke ? { doubleStroke: true } : {}),
     ...(st.strokeGeometry ? { strokeGeometry: st.strokeGeometry } : {}),
     ...pictureEffects(blip?.body, ctx.theme),
-    ...(opacity !== undefined ? { opacity } : {}),
   };
   out.images.push(img);
   out.elements.push({ kind: "image", item: img });
