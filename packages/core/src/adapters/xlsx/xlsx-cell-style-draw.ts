@@ -1,3 +1,4 @@
+import { fillPathGradient } from "./xlsx-cell/path-gradient.js";
 import { fillXlsxPattern } from "./xlsx-pattern-fill.js";
 import type { XlsxBandStyle, XlsxBorderSide, XlsxCell, XlsxCellBorders } from "./xlsx-types.js";
 
@@ -197,6 +198,7 @@ export function fillXlsxCellBackground(
 ): void {
   if (patternFill && fillXlsxPattern(ctx, rect, patternFill)) return;
   if (gradient && gradient.stops.length >= 2 && typeof ctx.createLinearGradient === "function") {
+    if (fillPathGradient(ctx, rect, gradient)) return;
     const rad = ((gradient.degree ?? 0) * Math.PI) / 180;
     const dx = Math.cos(rad) * rect.w;
     const dy = Math.sin(rad) * rect.h;
