@@ -9,6 +9,7 @@ import { clipExactRows } from "./docx-table/exact-clip.js";
 import { spreadMergedHeights } from "./docx-table/merged-height.js";
 import { widenForNoWrap } from "./docx-table/no-wrap-widths.js";
 import { emitSplitRow } from "./docx-table/split-row.js";
+import { onTableGrid } from "./docx-table/table-grid.js";
 import { isVerticalTextDirection } from "./docx-table-borders.js";
 import {
   emitRepeatedHeaderRows,
@@ -94,6 +95,7 @@ function layoutCellContent(
           recordLines: (ls) => lines.push(...ls),
           positionMedia: (m) => media.push(m),
           layoutParagraph: cb.layoutParagraph,
+          pageSetup: cb.pageSetup,
         },
       );
     }
@@ -114,7 +116,8 @@ function layoutCellContent(
             cell,
             p,
             isVertical ? innerW : wide,
-            (q, w) => cb.layoutParagraph(q, from, at, w),
+            (q, w) =>
+              onTableGrid(cb.layoutParagraph(q, from, at, w), cb.pageSetup?.(), q.lineSpacing),
             isVertical || keepLine,
           );
         return rewrapBelow(para, fit(para, y, left, room), y, clearOf, (rest, at) => {

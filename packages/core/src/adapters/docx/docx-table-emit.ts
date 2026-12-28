@@ -12,6 +12,7 @@ import type { ShadingPattern } from "./docx-table/shading-pattern-props.js";
 import type { FloatTableRect } from "./docx-table-float.js";
 import type {
   DocxCellMediaBlock,
+  DocxPageSetup,
   DocxParagraph,
   DocxTableBorders,
   DocxTextDirection,
@@ -68,6 +69,8 @@ export interface TableLayoutCallbacks {
   getStartX?: () => number;
   /** Whether the current page is an even one of a document with mirrored margins. */
   mirroredPage?: () => boolean;
+  /** The section being laid out, whose grid cells may follow (#3427). */
+  pageSetup?: () => DocxPageSetup;
   /** Areas already taken by floating tables and frames on the current page. */
   floatRects?: () => FloatTableRect[];
   contentWidth: number;
