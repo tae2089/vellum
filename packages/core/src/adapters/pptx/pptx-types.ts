@@ -211,7 +211,7 @@ export interface PptxImage extends PptxResolvedLink {
 }
 
 export interface PptxTableBorderSide {
-  dashStyle?: string;
+  dashStyle?: PptxDashStyle;
   color: string;
   width: number;
 }
