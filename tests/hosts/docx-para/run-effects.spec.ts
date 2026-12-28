@@ -26,3 +26,25 @@ test("DOCX run shading shows the foreground pattern over the background #2560", 
   expect(red).toBeLessThan(yellow);
   await captureTable(page, info, 2560);
 });
+
+test("DOCX uses solid text fill and renders a colored halo #2491", async ({ page }, info) => {
+  const canvas = await openTable(
+    page,
+    '<w:p><w:r><w:rPr><w:sz w:val="96"/><w:color w:val="000000"/><w14:textFill><w14:solidFill><w14:srgbClr w14:val="DB1020"/></w14:solidFill></w14:textFill><w14:glow w14:rad="101600"><w14:srgbClr w14:val="00C000"/></w14:glow></w:rPr><w:t>Red letters, green glow</w:t></w:r></w:p>',
+  );
+  const [red, green] = await canvas.evaluate((el) => {
+    const canvas = el as HTMLCanvasElement;
+    const data =
+      canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data ?? [];
+    let red = 0;
+    let green = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] > 185 && data[i + 1] < 65 && data[i + 2] < 85) red++;
+      if (data[i + 1] > data[i] + 45 && data[i + 1] > data[i + 2] + 45) green++;
+    }
+    return [red, green];
+  });
+  expect(red).toBeGreaterThan(100);
+  expect(green).toBeGreaterThan(100);
+  await captureTable(page, info, 2491);
+});
