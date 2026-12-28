@@ -1,5 +1,6 @@
-import type { DocxLayoutPage } from "./docx-layout-types.js";
+import type { DocxLayoutPage, LayoutCell } from "./docx-layout-types.js";
 import type { WrapSide } from "./docx-page/float-segments.js";
+import { isVisibleBorderSide } from "./docx-table-borders.js";
 import type { DocxBlock } from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks } from "./docx-xml.js";
 
@@ -131,10 +132,20 @@ function verticalPlace(a: DocxAnchor | undefined, frame: Frame, height: number):
   return start + (position.align ? 0 : position.offset);
 }
 
-function coversText(
-  page: DocxLayoutPage,
-  box: { x: number; y: number; width: number; height: number },
-): boolean {
+type Box = { x: number; y: number; width: number; height: number };
+
+const overlaps = (a: Box, b: Box) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/** A cell without stated borders is drawn with the default ones. */
+function isPaintedCell(cell: LayoutCell): boolean {
+  if (cell.shading || !cell.borders) return true;
+  return Object.values(cell.borders).some((side) => side && isVisibleBorderSide(side));
+}
+
+function coversText(page: DocxLayoutPage, box: Box): boolean {
+  // A cell that paints a fill or a line must not be covered either, text or not (#3496).
+  if (page.cells.some((cell) => isPaintedCell(cell) && overlaps(cell, box))) return true;
   const lines = [...page.lines, ...page.cells.flatMap((cell) => cell.lines)];
   return lines.some(
     (line) =>
