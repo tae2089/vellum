@@ -1,3 +1,4 @@
+import type { VellumLocale } from "./i18n.js";
 import type { Rotation } from "./types.js";
 
 /** Where the page as shown on screen lies on the printed canvas, in canvas pixels. */
@@ -33,4 +34,6 @@ export interface RenderOptions {
    * it can draw are then left out of the bitmap. Unset, the page is painted whole (#2537).
    */
   hideOverlayText?: boolean;
+  /** The viewer's language, for text a renderer draws into the page, such as chart notices. */
+  locale?: VellumLocale;
 }
