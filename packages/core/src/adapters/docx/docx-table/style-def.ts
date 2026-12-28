@@ -1,9 +1,10 @@
 import type { DocxAlign, DocxBorderEdge, DocxLineSpacing, DocxTabStop } from "../docx-types.js";
 import type { AutoSpaceFlags } from "./flow-flags.js";
 import type { ParagraphBorderPatch } from "./paragraph-box.js";
+import type { DocxRelativeParaProps } from "./relative-style-props.js";
 import type { DocxRunEffects } from "./run-effects.js";
 
-export interface DocxStyleDef extends DocxRunEffects, AutoSpaceFlags {
+export interface DocxStyleDef extends DocxRunEffects, AutoSpaceFlags, DocxRelativeParaProps {
   textAlignment?: "top" | "center" | "bottom" | "baseline" | "auto";
   headingLevel: number | null;
   fontSize?: number;
