@@ -17,6 +17,7 @@ import { drawUpright } from "./docx-page/upright-text.js";
 import { verticalFrame } from "./docx-page/vertical-cell.js";
 import { paintDocxShading } from "./docx-para/shading-pattern.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
+import { type BorderSide, strokeBevelEdge } from "./docx-table/border-3d.js";
 import { lightInkOverDarkPictures } from "./docx-table/ink-on-picture.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
 import type { DocxParsedDocument } from "./docx-types.js";
@@ -122,7 +123,12 @@ function drawPageBorders(
   const plan = pageBorderPlan(ps, page.width, page.height, number);
   if (!plan) return;
   ctx.save();
-  for (const line of Object.values(plan)) drawBorderLine(ctx, line);
+  for (const [name, line] of Object.entries(plan)) {
+    const side = name as BorderSide;
+    const edge = ps.pageBorders?.[side];
+    const ends = [...line.from, ...line.to] as [number, number, number, number];
+    if (!edge || !strokeBevelEdge(ctx, edge, ends, side)) drawBorderLine(ctx, line);
+  }
   ctx.restore();
 }
 
