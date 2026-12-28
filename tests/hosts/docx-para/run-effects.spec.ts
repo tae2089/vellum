@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { captureTable, openTable } from "../docx-table-fixture";
+import { readTextPaint, recordTextPaint } from "./paint-fixture";
 
 test("DOCX run shading shows the foreground pattern over the background #2560", async ({
   page,
@@ -47,4 +48,26 @@ test("DOCX uses solid text fill and renders a colored halo #2491", async ({ page
   expect(red).toBeGreaterThan(100);
   expect(green).toBeGreaterThan(100);
   await captureTable(page, info, 2491);
+});
+
+test("DOCX shows combined two-line text and upright vertical text #2490", async ({
+  page,
+}, info) => {
+  const row = (value: string, attrs: string) =>
+    `<w:p><w:r><w:rPr><w:sz w:val="60"/><w:eastAsianLayout ${attrs}/></w:rPr><w:t>${value}</w:t></w:r></w:p>`;
+  await recordTextPaint(page);
+  await openTable(
+    page,
+    row("한글모양", 'w:combine="1" w:combineBrackets="round"') + row("세로쓰기", 'w:vert="1"'),
+  );
+  const paint = await readTextPaint(page);
+  const top = paint.find(({ text }) => text === "한글");
+  const bottom = paint.find(({ text }) => text === "모양");
+  expect(top?.font).toContain("15px");
+  expect((bottom?.y ?? 0) - (top?.y ?? 0)).toBeGreaterThan(9);
+  expect(paint.some(({ text }) => text === "(")).toBe(true);
+  const vertical = ["세", "로", "쓰", "기"].map((unit) => paint.find(({ text }) => text === unit));
+  expect(vertical.every(Boolean)).toBe(true);
+  expect((vertical[3]?.y ?? 0) - (vertical[0]?.y ?? 0)).toBeGreaterThan(75);
+  await captureTable(page, info, 2490);
 });

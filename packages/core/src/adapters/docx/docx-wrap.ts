@@ -1,6 +1,7 @@
 import { graphemes } from "../../graphemes.js";
 import { inlineHeight } from "./docx-inline.js";
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
+import { eastAsianBoxHeight, isEastAsianBox } from "./docx-para/east-asian-layout.js";
 import { groupOfficeLineUnits } from "./docx-para/office-line-break.js";
 import { rubyExtra } from "./docx-ruby.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
@@ -90,7 +91,12 @@ function flushWrapLine(st: WrapLineState, explicitBreak = false, emptyFont?: num
     runs: st.curRuns,
     width: st.curX,
     height: st.curRuns.reduce(
-      (h, r) => Math.max(h, inlineHeight(r)),
+      (h, r) =>
+        Math.max(
+          h,
+          inlineHeight(r),
+          st.lineSpacing?.rule === "exact" ? 0 : eastAsianBoxHeight(r.text, r.style),
+        ),
       computeDocxLineHeight(font, st.lineSpacing) + rubyExtra(st.curRuns),
     ),
     joinBefore: st.curJoinBefore,
@@ -117,6 +123,7 @@ function appendRunFragment(st: WrapLineState, text: string, width: number, run: 
   const last = st.curRuns.at(-1);
   if (
     last &&
+    !isEastAsianBox(run.style) &&
     last.style === run.style &&
     last.bookmarks === run.bookmarks &&
     last.hyperlink === run.hyperlink &&
@@ -187,6 +194,11 @@ function processWrapToken(st: WrapLineState, token: string, run: DocxRun): void 
   }
   const tokenW = estimateTextWidth(token, run.style);
   const safeMax = currentSafeMax(st);
+  if (isEastAsianBox(run.style)) {
+    if (st.curX + tokenW > safeMax && st.curRuns.length > 0) flushWrapLine(st);
+    appendRunFragment(st, token, tokenW, run);
+    return;
+  }
   if (!st.wordWrap && !run.style.ruby && token.length > 1 && st.curX + tokenW > safeMax) {
     breakOversizedGroup(st, [{ text: token, run }]);
     return;
@@ -219,12 +231,16 @@ function* wrapTokens(runs: DocxRun[]): Iterable<WrapToken> {
   for (const source of runs) {
     const run = fitRun(source);
     if (run.style.inline || run.style.ruby) yield { text: run.text, run };
-    else for (const text of tokenizeWrapText(run.text)) yield { text, run };
+    else if (isEastAsianBox(run.style)) {
+      for (const text of run.text.split(/([\n\t])/u)) if (text) yield { text, run };
+    } else for (const text of tokenizeWrapText(run.text)) yield { text, run };
   }
 }
 
 function lineEdgeText({ text, run }: WrapToken): string {
-  return run.style.inline || text === "\n" || text === "\t" ? "" : text;
+  return run.style.inline || isEastAsianBox(run.style) || text === "\n" || text === "\t"
+    ? ""
+    : text;
 }
 
 function processWrapGroup(st: WrapLineState, tokens: WrapToken[]): void {

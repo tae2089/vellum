@@ -1,6 +1,7 @@
 import { graphemes } from "../../graphemes.js";
 import type { LayoutLine } from "./docx-layout.js";
 import { getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
+import { isEastAsianBox, paintEastAsianBox } from "./docx-para/east-asian-layout.js";
 import { strokeDocxRunBorder } from "./docx-para/edge-stroke.js";
 import { docxShadingFill } from "./docx-para/shading-pattern.js";
 
@@ -263,8 +264,21 @@ export function drawRunTextAndMarks(
   ctx.fillStyle = fillCol;
   ctx.strokeStyle = fillCol;
   ctx.lineWidth = Math.max(0.6, effSize / 20);
-  const draw = (dx: number, dy: number) =>
-    drawScaledOrSpacedText(ctx, display, rx + dx, ry + dy, scaleX, spacing, Boolean(style.outline));
+  const draw = (dx: number, dy: number) => {
+    if (isEastAsianBox(style)) {
+      paintEastAsianBox(ctx, display, rx + dx, ry + dy, run.width, effSize, style);
+    } else {
+      drawScaledOrSpacedText(
+        ctx,
+        display,
+        rx + dx,
+        ry + dy,
+        scaleX,
+        spacing,
+        Boolean(style.outline),
+      );
+    }
+  };
   if (style.shadow || style.emboss || style.imprint) {
     ctx.save();
     const d = Math.max(0.6, effSize / 18) * (style.imprint ? -1 : 1);
