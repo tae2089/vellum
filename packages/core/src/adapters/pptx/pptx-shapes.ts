@@ -1,4 +1,5 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { resolveChartTheme } from "../office-chart/theme-fill.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
 import { assertOfficeXmlDepth } from "../office-limits.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
@@ -210,7 +211,7 @@ function walkGraphicFrame(
   const target = rId ? ctx.rels.get(rId)?.toLowerCase() : undefined;
   const chart = target ? ctx.chartMap.get(target) : undefined;
   if (chart) {
-    const chItem: PptxChart = { ...box, chart };
+    const chItem: PptxChart = { ...box, chart: resolveChartTheme(chart, ctx.theme) };
     out.charts.push(chItem);
     out.elements.push({ kind: "chart", item: chItem });
     return;
