@@ -1,6 +1,6 @@
 import { VellumError } from "../../errors.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import { attachChartUserShapes } from "../office-chart/extras/index.js";
+import { attachChartUserShapes, chartDrawingPictures } from "../office-chart/extras/index.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
 import {
@@ -266,30 +266,66 @@ export async function loadReferencedMedia(
   return { media, warnings };
 }
 
-async function chartDrawingXml(
+interface ChartDrawingPart {
+  path: string;
+  xml: string;
+}
+
+/** Finds a chart drawing relative to its chart, not to the slide containing the chart. */
+async function readChartDrawingPart(
   chartXml: string,
   chartPath: string,
   entries: ZipEntryMeta[],
   bytes: Uint8Array,
   budget: ZipReadBudget,
-): Promise<string> {
+): Promise<ChartDrawingPart | undefined> {
   const userShapes = matchTagBlocks(chartXml, "c:userShapes")[0];
   const id = userShapes && getXmlAttr(userShapes.header, "r:id");
-  if (!id) return "";
+  if (!id) return;
   const slash = chartPath.lastIndexOf("/");
   const dir = chartPath.slice(0, slash);
   const relsEntry = findEntry(entries, `${dir}/_rels/${chartPath.slice(slash + 1)}.rels`);
-  if (!relsEntry) return "";
+  if (!relsEntry) return;
   const xml = await readZipEntryText(bytes, relsEntry, { budget });
   const rel = matchTagBlocks(xml, "Relationship").find(
     (node) => getXmlAttr(node.header, "Id") === id,
   );
-  if (!rel || getXmlAttr(rel.header, "TargetMode")?.toLowerCase() === "external") return "";
-  if (!getXmlAttr(rel.header, "Type")?.endsWith("/chartUserShapes")) return "";
+  if (!rel || getXmlAttr(rel.header, "TargetMode")?.toLowerCase() === "external") return;
+  if (!getXmlAttr(rel.header, "Type")?.endsWith("/chartUserShapes")) return;
   const path = parsePptxRels(xml, dir).get(id);
-  if (!path || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(path)) return "";
+  if (!path || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(path)) return;
   const drawing = findEntry(entries, path);
-  return drawing ? readZipEntryText(bytes, drawing, { budget }) : "";
+  return drawing
+    ? { path: drawing.name, xml: await readZipEntryText(bytes, drawing, { budget }) }
+    : undefined;
+}
+
+async function chartPictureRelationships(
+  drawing: ChartDrawingPart,
+  entries: ZipEntryMeta[],
+  bytes: Uint8Array,
+  budget: ZipReadBudget,
+): Promise<Map<string, string> | undefined> {
+  const ids = new Set(chartDrawingPictures(drawing.xml));
+  if (!ids.size) return;
+  const slash = drawing.path.lastIndexOf("/");
+  const dir = drawing.path.slice(0, slash);
+  const relsEntry = findEntry(entries, `${dir}/_rels/${drawing.path.slice(slash + 1)}.rels`);
+  if (!relsEntry) return;
+  const relsXml = await readZipEntryText(bytes, relsEntry, { budget });
+  const rels = parsePptxRels(relsXml, dir);
+  const pictures = new Map<string, string>();
+  for (const { header } of matchTagBlocks(relsXml, "Relationship")) {
+    const id = getXmlAttr(header, "Id");
+    if (!id || !ids.has(id) || !getXmlAttr(header, "Type")?.endsWith("/image")) continue;
+    const mode = getXmlAttr(header, "TargetMode")?.toLowerCase();
+    if (mode && mode !== "internal") continue;
+    const path = rels.get(id);
+    if (!path || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(path)) continue;
+    const target = findEntry(entries, path);
+    if (target) pictures.set(id, target.name);
+  }
+  return pictures.size ? pictures : undefined;
 }
 
 export async function loadPptxCharts(
@@ -304,8 +340,11 @@ export async function loadPptxCharts(
     if (!/^ppt\/charts\/.*\.xml$/.test(lower)) continue;
     const xml = await readZipEntryText(bytes, entry, { budget });
     const chart = parseOoxmlChartXml(xml);
-    const drawing = await chartDrawingXml(xml, entry.name, entries, bytes, budget);
-    const parsed = drawing ? attachChartUserShapes(chart, drawing) : chart;
+    const drawing = await readChartDrawingPart(xml, entry.name, entries, bytes, budget);
+    const pictures = drawing
+      ? await chartPictureRelationships(drawing, entries, bytes, budget)
+      : undefined;
+    const parsed = drawing ? attachChartUserShapes(chart, drawing.xml, pictures) : chart;
     for (const w of parsed.warnings ?? []) {
       chartWarnings.push(`Chart skipped (${entry.name}): ${w}`);
     }
