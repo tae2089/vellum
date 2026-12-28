@@ -227,6 +227,7 @@ export interface PptxTable {
   bandCol?: boolean;
   bandRow?: boolean;
   tableStyleId?: string;
+  tableStyleAccent?: string;
 }
 
 export interface PptxChart {

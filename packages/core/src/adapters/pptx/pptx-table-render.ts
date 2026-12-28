@@ -1,6 +1,11 @@
 import { applyLineDash, resolveLinearGradientFill } from "./pptx-geometry.js";
 import { clampPptxTableSpan } from "./pptx-helpers.js";
 import {
+  DEFAULT_TABLE_PALETTE,
+  type PptxTablePalette,
+  resolvePptxTablePalette,
+} from "./pptx-shape/table-styles.js";
+import {
   buildPptxTableCellTextBox,
   DEFAULT_PPTX_CELL_FONT_SIZE,
   drawPptxTableCellText,
@@ -19,74 +24,7 @@ import {
 
 export { resolvePptxTableGeometry } from "./pptx-table-geometry.js";
 
-interface PptxTablePalette {
-  headerFill: string;
-  headerText: string;
-  bandFill: string;
-  defaultFill: string;
-  borderColor: string;
-}
-
-const BUILTIN_TABLE_PALETTES = new Map<string, PptxTablePalette>([
-  // Medium Style 2 - Accent 1
-  [
-    "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}",
-    {
-      headerFill: "#2563eb",
-      headerText: "#ffffff",
-      bandFill: "#dbeafe",
-      defaultFill: "#eff6ff",
-      borderColor: "#ffffff",
-    },
-  ],
-  // Medium Style 2 - Accent 2
-  [
-    "{21E4AEA4-8DFA-4A89-87EB-49C32662AFE0}",
-    {
-      headerFill: "#ea580c",
-      headerText: "#ffffff",
-      bandFill: "#ffedd5",
-      defaultFill: "#fff7ed",
-      borderColor: "#ffffff",
-    },
-  ],
-  // Medium Style 2 - Accent 3
-  [
-    "{F5AB1C69-6EDB-4FF4-983F-18BD219EF322}",
-    {
-      headerFill: "#64748b",
-      headerText: "#ffffff",
-      bandFill: "#e2e8f0",
-      defaultFill: "#f8fafc",
-      borderColor: "#ffffff",
-    },
-  ],
-  // Medium Style 2 - Accent 6 (Green)
-  [
-    "{93296810-A885-4BE3-A3E7-6D5BEEA58F35}",
-    {
-      headerFill: "#16a34a",
-      headerText: "#ffffff",
-      bandFill: "#dcfce7",
-      defaultFill: "#f0fdf4",
-      borderColor: "#ffffff",
-    },
-  ],
-]);
-
-const DEFAULT_TABLE_PALETTE: PptxTablePalette = {
-  headerFill: "#dbeafe",
-  headerText: "#0f172a",
-  bandFill: "#f1f5f9",
-  defaultFill: "#ffffff",
-  borderColor: "#cbd5e1",
-};
-
-/** Resolves a built-in PowerPoint table style GUID palette (#1596). */
-export function resolvePptxTablePalette(tableStyleId: string | undefined): PptxTablePalette {
-  if (!tableStyleId) return DEFAULT_TABLE_PALETTE;
-  return BUILTIN_TABLE_PALETTES.get(tableStyleId.trim().toUpperCase()) ?? DEFAULT_TABLE_PALETTE;
-}
+export { resolvePptxTablePalette };
 
 function drawCellBorderSide(
   ctx: CanvasRenderingContext2D,
@@ -206,7 +144,7 @@ export function drawPptxTable(
     table,
     createPptxTextMeasurer(ctx, fontStack),
   );
-  const palette = resolvePptxTablePalette(table.tableStyleId);
+  const palette = resolvePptxTablePalette(table.tableStyleId, table.tableStyleAccent);
   if (table.backgroundColor) {
     ctx.fillStyle = table.backgroundColor;
     ctx.fillRect(

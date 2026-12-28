@@ -1,6 +1,7 @@
 import { VellumError } from "../../errors.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import type { ZipEntryMeta } from "../office-zip.js";
+import { resolveTableStyleAccent } from "./pptx-shape/table-styles.js";
 import {
   type PptxRichTableCell,
   parsePptxTableCellMargins,
@@ -308,6 +309,7 @@ export function parseGraphicTable(
   const backgroundColor = parseTableBackground(tblPr?.body ?? "", theme);
   const styleIdBlock = tblPr ? matchTagBlocks(tblPr.body, "a:tableStyleId")[0] : undefined;
   const tableStyleId = styleIdBlock ? decodeXmlEntities(styleIdBlock.body.trim()) : undefined;
+  const tableStyleAccent = resolveTableStyleAccent(tableStyleId, theme);
   const grid = matchTagBlocks(tbl.body, "a:tblGrid")[0];
   const gridCols = grid ? matchTagBlocks(grid.body, "a:gridCol") : [];
   assertTableCellLimit(gridCols.length);
@@ -343,6 +345,7 @@ export function parseGraphicTable(
     ...tableStyleFlags(tblPr?.header ?? ""),
     ...(backgroundColor ? { backgroundColor } : {}),
     ...(tableStyleId ? { tableStyleId } : {}),
+    ...(tableStyleAccent ? { tableStyleAccent } : {}),
     ...(colWidths.some((w) => w > 0) ? { colWidths } : {}),
     ...(rowHeights.some((h) => h > 0) ? { rowHeights } : {}),
   };
