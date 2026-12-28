@@ -6,24 +6,56 @@ import type { PptxParagraph } from "../pptx-types.js";
 /** A parsed paragraph with the layout values only the text layout reads. */
 export type PptxFlowParagraph = PptxParagraph & { marginRight?: number };
 
-function parseSpacingValue(
-  pPrBody: string,
-  tag: string,
-  refFontSize: number,
-): { pts?: number; pct?: number } {
-  const blk = matchTagBlocks(pPrBody, tag)[0];
-  if (!blk) return {};
-  const ptsBlk = matchTagBlocks(blk.body, "a:spcPts")[0];
-  if (ptsBlk) {
-    const val = Number.parseInt(getXmlAttr(ptsBlk.header, "val") ?? "", 10);
-    if (Number.isFinite(val)) return { pts: val / 100 };
-  }
-  const pctBlk = matchTagBlocks(blk.body, "a:spcPct")[0];
-  if (pctBlk) {
-    const val = Number.parseInt(getXmlAttr(pctBlk.header, "val") ?? "", 10);
-    if (Number.isFinite(val)) return { pct: val / 100000, pts: (val / 100000) * refFontSize };
-  }
-  return {};
+/** A spacing as written: points, or a fraction of the font size or line. */
+export interface PptxSpacing {
+  pts?: number;
+  pct?: number;
+}
+
+export interface PptxParaSpacing {
+  lineSpacing?: PptxSpacing;
+  spaceBefore?: PptxSpacing;
+  spaceAfter?: PptxSpacing;
+}
+
+function parseSpacingValue(body: string, tag: string): PptxSpacing | undefined {
+  const blk = matchTagBlocks(body, tag)[0];
+  if (!blk) return undefined;
+  const read = (name: string, scale: number) => {
+    const child = matchTagBlocks(blk.body, name)[0];
+    const val = Number.parseInt((child && getXmlAttr(child.header, "val")) ?? "", 10);
+    return Number.isFinite(val) ? val / scale : undefined;
+  };
+  const pts = read("a:spcPts", 100);
+  if (pts !== undefined) return { pts };
+  const pct = read("a:spcPct", 100000);
+  return pct === undefined ? undefined : { pct };
+}
+
+/** Reads the spacing of a paragraph or list level; absent kinds stay inherited. */
+export function parseParaSpacing(body: string): PptxParaSpacing {
+  const lineSpacing = parseSpacingValue(body, "a:lnSpc");
+  const spaceBefore = parseSpacingValue(body, "a:spcBef");
+  const spaceAfter = parseSpacingValue(body, "a:spcAft");
+  return {
+    ...(lineSpacing ? { lineSpacing } : {}),
+    ...(spaceBefore ? { spaceBefore } : {}),
+    ...(spaceAfter ? { spaceAfter } : {}),
+  };
+}
+
+function resolveSpacingProps(spacing: PptxParaSpacing, refFontSize: number) {
+  const { lineSpacing: line, spaceBefore, spaceAfter } = spacing;
+  const points = (value: PptxSpacing | undefined) =>
+    value?.pts ?? (value?.pct === undefined ? undefined : value.pct * refFontSize);
+  const before = points(spaceBefore);
+  const after = points(spaceAfter);
+  return {
+    ...(line?.pct !== undefined ? { lineSpacingPct: line.pct } : {}),
+    ...(line?.pts !== undefined ? { lineSpacingPts: line.pts } : {}),
+    ...(before !== undefined ? { spaceBefore: before } : {}),
+    ...(after !== undefined ? { spaceAfter: after } : {}),
+  };
 }
 
 function parseParaAlign(
@@ -63,9 +95,6 @@ export function resolveParaLayoutProps(
   inherited: PptxLevelStyle,
   refFontSize: number,
 ) {
-  const lnSpc = pPr ? parseSpacingValue(pPr.body, "a:lnSpc", refFontSize) : {};
-  const spcBef = pPr ? parseSpacingValue(pPr.body, "a:spcBef", refFontSize) : {};
-  const spcAft = pPr ? parseSpacingValue(pPr.body, "a:spcAft", refFontSize) : {};
   const marginRight = parseIntAttrOrUndefined(pPr?.header, "marR") ?? inherited.marginRight ?? 0;
   return {
     align: parseParaAlign(pPr, inherited.align),
@@ -73,10 +102,7 @@ export function resolveParaLayoutProps(
     indent: parseIntAttrOrUndefined(pPr?.header, "indent") ?? inherited.indent,
     spacing: {
       ...(marginRight > 0 ? { marginRight } : {}),
-      ...(lnSpc.pct !== undefined ? { lineSpacingPct: lnSpc.pct } : {}),
-      ...(lnSpc.pct === undefined && lnSpc.pts !== undefined ? { lineSpacingPts: lnSpc.pts } : {}),
-      ...(spcBef.pts !== undefined ? { spaceBefore: spcBef.pts } : {}),
-      ...(spcAft.pts !== undefined ? { spaceAfter: spcAft.pts } : {}),
+      ...resolveSpacingProps({ ...inherited, ...parseParaSpacing(pPr?.body ?? "") }, refFontSize),
       ...resolveTabProps(pPr, inherited),
     },
   };
