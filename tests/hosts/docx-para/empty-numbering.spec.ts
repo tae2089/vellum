@@ -41,3 +41,27 @@ test("DOCX paints empty list items in the body and table sequence cells #2840", 
   expect(Math.abs((markers[3]?.y ?? 0) - (firstRow?.y ?? 0))).toBeLessThan(3);
   await captureTable(page, info, 2840);
 });
+
+test("DOCX numbered list skips fully hidden and deleted items #2837", async ({ page }, info) => {
+  const props = (mark: string) =>
+    `<w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:rPr>${mark}</w:rPr></w:pPr>`;
+  const deleted = `<w:p>${props('<w:del w:id="1"/>')}<w:del w:id="2"><w:r><w:delText>Deleted item</w:delText></w:r></w:del></w:p>`;
+  const hidden = `<w:p>${props("<w:vanish/>")}<w:r><w:rPr><w:vanish/></w:rPr><w:t>Hidden item</w:t></w:r></w:p>`;
+  const body = [
+    item(1, 0, "First visible"),
+    deleted,
+    item(1, 0, "Second visible"),
+    hidden,
+    item(1, 0, "Third visible"),
+  ].join("");
+  await recordTextPaint(page);
+  await openNumbering(page, definition(1, level(0, "decimal", "%1.", 6)) + instance(1), body);
+  const paint = await readTextPaint(page);
+  const last = paint.findIndex(({ text }) => text === "Third visible");
+  expect(last).toBeGreaterThan(0);
+  const firstRender = paint.slice(0, last + 1).map(({ text }) => text);
+  expect(firstRender.filter((text) => /^\d+\.$/.test(text))).toEqual(["6.", "7.", "8."]);
+  expect(firstRender).not.toContain("Deleted item");
+  expect(firstRender).not.toContain("Hidden item");
+  await captureTable(page, info, 2837);
+});

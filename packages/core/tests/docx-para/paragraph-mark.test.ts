@@ -2,10 +2,12 @@ import { expect, test } from "vitest";
 import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
 
-async function parseBody(body: string) {
+async function parseBody(body: string, numbering = "") {
   const xml = `<w:document><w:body>${body}</w:body></w:document>`;
+  const encode = new TextEncoder();
   const archive = buildStoredZip([
-    { name: "word/document.xml", data: new TextEncoder().encode(xml) },
+    { name: "word/document.xml", data: encode.encode(xml) },
+    ...(numbering ? [{ name: "word/numbering.xml", data: encode.encode(numbering) }] : []),
   ]);
   return parseDocxArchive(archive, "paragraph-mark.docx");
 }
@@ -19,4 +21,27 @@ test("#2842 uses the current paragraph mark font size for empty paragraphs", asy
     block.kind === "paragraph" ? [block.defaultFontSize] : [],
   );
   expect(sizes).toEqual([36, 2, 11, 11, 11]);
+});
+
+test("#2837 only fully hidden list items stop consuming numbers", async () => {
+  const row = (mark: string, runs = "") =>
+    `<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:rPr>${mark}</w:rPr></w:pPr>${runs}</w:p>`;
+  const visible = "<w:r><w:t>Visible</w:t></w:r>";
+  const deleted = '<w:del w:id="1"/>';
+  const vanished = "<w:vanish/>";
+  const parsed = await parseBody(
+    [
+      row("", visible),
+      row(deleted, '<w:del w:id="2"><w:r><w:delText>Deleted</w:delText></w:r></w:del>'),
+      row(""),
+      row(vanished, "<w:r><w:rPr><w:vanish/></w:rPr><w:t>Hidden</w:t></w:r>"),
+      row(vanished, visible),
+      row('<w:vanish w:val="0"/>'),
+      row("<w:rPrChange><w:rPr><w:vanish/></w:rPr></w:rPrChange>"),
+    ].join(""),
+    '<w:numbering><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"/></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>',
+  );
+  expect(
+    parsed.blocks.flatMap((block) => (block.kind === "paragraph" ? (block.listMarker ?? []) : [])),
+  ).toEqual(["1.", "2.", "3.", "4.", "5."]);
 });
