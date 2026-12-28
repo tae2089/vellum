@@ -71,11 +71,43 @@ const WINGDINGS_3: Record<number, string> = {
   ...from(0x81, "▴▾◂▸"),
   ...from(0xd1, "←→↑↓↖↗↙↘"),
 };
+// The rest of the two picture fonts, read off their glyphs the same way (#3550).
+const WINGDINGS_REST: Record<number, string> = {
+  ...from(0x23, "✁👓🔔📖🕯"),
+  ...from(0x2b, "🖃📪📫📬📭📁📂📄🗏🗐🗄⌛🖮🖰🖲🖳🖴🖫🖬✇✍🖎✌👌👍👎☜☞☝☟🖐"),
+  ...from(0x4d, "💣☠🏳🏱✈☼💧❄🕆✞🕈✠✡☪☯ॐ☸"),
+  ...from(0x5e, "♈♉♊♋♌♍♎♏♐♑♒♓"),
+  ...from(0x70, "◻ ❒⬧⧫  ⬥⌧⮹⌘🏵🏶"),
+  ...from(0x80, "⓪①②③④⑤⑥⑦⑧⑨⑩⓿❶❷❸❹❺❻❼❽❾❿"),
+  ...from(0x9e, "·"),
+  ...from(0xa0, "▪○⭕◉◉◎"),
+  ...from(0xb5, "✪✰🕐🕑🕒🕓🕔🕕🕖🕗🕘🕙🕚🕛"),
+  ...from(0xd5, "⌫⌦⮘"),
+  ...from(0xd9, "⮙⮛"),
+  ...from(0xe3, "↖↗↙↘⬅"),
+  ...from(0xe9, "⬆⬇↖↗↙↘⇦"),
+  ...from(0xf1, "⇧⇩⬄⇳"),
+};
+const WEBDINGS_REST: Record<number, string> = {
+  ...from(0x21, "🕷🕸🚯"),
+  ...from(0x28, "🗨🗩🗯🗱🌶🎗"),
+  ...from(0x80, "🚹🚺"),
+  ...from(0xa0, "🕵🕰"),
+  ...from(0xa4, "📋🗒🗓📖📚🗞"),
+  ...from(0xae, "🎭🎵🎹🎙🎧💿🎞📷🎟🎬📽📹"),
+  ...from(0xbb, "📻🎚🎛📺💻"),
+  ...from(0xc3, "🕹🎮📞📟📱☎🖨🖩📁💾"),
+  ...from(0xce, "🔒"),
+  ...from(0xe0, "🌙🌡🛋🛏🍽🍸🛎🛍🅿♿"),
+  ...from(0xeb, "📌🎓"),
+  ...from(0xf1, "✈🐿🐦🐟🐕🐈"),
+  ...from(0xfb, "🗺🌍🌎🌏🕊"),
+};
 const DINGBATS: Record<string, Record<number, string>> = {
-  wingdings: WINGDINGS,
+  wingdings: { ...WINGDINGS_REST, ...WINGDINGS },
   "wingdings 2": WINGDINGS_2,
   "wingdings 3": WINGDINGS_3,
-  webdings: WEBDINGS,
+  webdings: { ...WEBDINGS_REST, ...WEBDINGS },
 };
 
 /** Stand-ins for private use codes that no table above covers, whatever the font. */
