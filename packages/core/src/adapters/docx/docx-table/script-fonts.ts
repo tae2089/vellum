@@ -1,16 +1,24 @@
 import { isCjkCodePoint } from "../docx-metrics.js";
 import type { DocxRun } from "../docx-types.js";
 
-/** Text split where it changes between East Asian and other characters; spaces do not switch. */
-function scriptPieces(text: string): Array<{ text: string; eastAsian: boolean }> {
-  const pieces: Array<{ text: string; eastAsian: boolean }> = [];
+type Script = "ascii" | "hAnsi" | "eastAsia";
+
+function scriptOf(char: string, last: Script): Script {
+  if (/\s/.test(char)) return last;
+  const code = char.codePointAt(0) ?? 0;
+  if (isCjkCodePoint(code)) return "eastAsia";
+  return code < 0x80 ? "ascii" : "hAnsi";
+}
+
+/** Text split where it changes the font slot it takes; spaces do not switch. */
+function scriptPieces(text: string, slots: ReadonlySet<Script>) {
+  const pieces: Array<{ text: string; script: Script }> = [];
   for (const char of text) {
     const last = pieces.at(-1);
-    const eastAsian = /\s/.test(char)
-      ? (last?.eastAsian ?? false)
-      : isCjkCodePoint(char.codePointAt(0) ?? 0);
-    if (last && last.eastAsian === eastAsian) last.text += char;
-    else pieces.push({ text: char, eastAsian });
+    const found = scriptOf(char, last?.script ?? "ascii");
+    const script = slots.has(found) ? found : "ascii";
+    if (last && last.script === script) last.text += char;
+    else pieces.push({ text: char, script });
   }
   return pieces;
 }
@@ -22,23 +30,30 @@ function splittable(run: DocxRun): boolean {
 }
 
 function splitRun(run: DocxRun): DocxRun[] {
-  const { eastAsiaFontFamily, ...latin } = run.style;
-  if (!eastAsiaFontFamily) return [run];
-  const eastAsian = { ...latin, fontFamily: eastAsiaFontFamily };
+  const { eastAsiaFontFamily, hAnsiFontFamily, ...latin } = run.style;
+  const fonts = { ascii: latin.fontFamily, hAnsi: hAnsiFontFamily, eastAsia: eastAsiaFontFamily };
+  const slots = new Set<Script>(["ascii"]);
+  if (eastAsiaFontFamily) slots.add("eastAsia");
+  if (hAnsiFontFamily) slots.add("hAnsi");
+  if (slots.size === 1) return [run];
+  const styled = (script: Script) => ({ ...latin, fontFamily: fonts[script] ?? latin.fontFamily });
+  const found = scriptPieces(run.text, slots);
   if (!splittable(run)) {
-    const isEast = scriptPieces(run.text).some((piece) => piece.eastAsian);
-    return [{ ...run, style: isEast ? eastAsian : latin }];
+    const script = found.find((piece) => piece.script !== "ascii")?.script ?? "ascii";
+    return [{ ...run, style: styled(script) }];
   }
   const { bookmarks, ...rest } = run;
-  return scriptPieces(run.text).map((piece, i) => ({
+  return found.map((piece, i) => ({
     ...rest,
     ...(i === 0 && bookmarks ? { bookmarks } : {}),
     text: piece.text,
-    style: piece.eastAsian ? eastAsian : latin,
+    style: styled(piece.script),
   }));
 }
 
-/** Gives East Asian characters their own font (`w:rFonts w:eastAsia`, #2753). */
+/** Gives East Asian and extended Latin characters their own fonts (#2753, #3450). */
 export function splitScriptFonts(runs: DocxRun[]): DocxRun[] {
-  return runs.some((run) => run.style.eastAsiaFontFamily) ? runs.flatMap(splitRun) : runs;
+  return runs.some((run) => run.style.eastAsiaFontFamily || run.style.hAnsiFontFamily)
+    ? runs.flatMap(splitRun)
+    : runs;
 }
