@@ -7,6 +7,7 @@ import type {
 } from "./docx-layout.js";
 import type { LayoutClip } from "./docx-layout-types.js";
 import { VERTICAL_CELL_PAD } from "./docx-page/vertical-cell.js";
+import { pageAnchoredY } from "./docx-table/cell-float.js";
 import type { ShadingPattern } from "./docx-table/shading-pattern-props.js";
 import type { FloatTableRect } from "./docx-table-float.js";
 import type {
@@ -156,7 +157,10 @@ export function emitCellMedia(
 ): void {
   for (const m of items) {
     const x = m.relX + colShift;
-    const y = pageY + m.relY;
+    const anchor = "anchor" in m.block ? m.block.anchor : undefined;
+    // A nested table's list keeps the cell position; the outer row settles the page one.
+    const fixed = anchor && !cb.positionMedia ? pageAnchoredY(anchor, cb.marginTop) : undefined;
+    const y = fixed ?? pageY + m.relY;
     const clip = m.clip && { ...m.clip, x: m.clip.x + colShift, y: pageY + m.clip.y };
     if (cb.positionMedia) {
       cb.positionMedia({ ...m, relX: x, relY: y, clip });
