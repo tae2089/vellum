@@ -107,6 +107,21 @@ export function drawRunDecoration(
 
 export { drawParagraphBoxes } from "./docx-paragraph-borders.js";
 
+function drawEmphasisComma(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+  // A rounded head with a descending, tapered tail; independent of the document font.
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(r, r);
+  ctx.moveTo(-0.7, -0.45);
+  ctx.bezierCurveTo(-0.7, -1.45, 1.05, -1.45, 0.93, -0.18);
+  ctx.bezierCurveTo(0.85, 0.68, 0.12, 1.09, -0.5, 1.2);
+  ctx.bezierCurveTo(-0.12, 0.77, 0.13, 0.31, 0.06, 0.19);
+  ctx.bezierCurveTo(-0.31, 0.38, -0.7, 0.08, -0.7, -0.45);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawEmphasisMarks(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -134,6 +149,8 @@ function drawEmphasisMarks(
       if (em === "circle") {
         ctx.arc(mx, my, r * 1.15, 0, Math.PI * 2);
         ctx.stroke();
+      } else if (em === "comma") {
+        drawEmphasisComma(ctx, mx, my, r);
       } else {
         ctx.arc(mx, my, r, 0, Math.PI * 2);
         ctx.fill();
