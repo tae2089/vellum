@@ -35,6 +35,10 @@ test("PPTX shadowed shape keeps a translucent line even and overlaps clean #3488
   const [outer = 0] = await pixel(canvas, [140, 55]);
   const [inner = 0] = await pixel(canvas, [140, 65]);
   expect(Math.abs(outer - inner)).toBeLessThan(6);
+  // The outer half of the bottom line, where the shadow would fall, matches its top (#3738).
+  const [bottom = 0, bottomGreen = 0] = await pixel(canvas, [140, 265]);
+  expect(Math.abs(bottom - outer)).toBeLessThan(6);
+  expect(Math.abs(bottomGreen - outer)).toBeLessThan(6);
   // The middle of the overlap is white, with no shadow showing through.
   const [, green = 0] = await pixel(canvas, [500, 160]);
   expect(green).toBeGreaterThan(245);

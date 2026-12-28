@@ -26,7 +26,7 @@ export function paintShadowedShape(
     return;
   }
   ctx.save();
-  clipOutsideOutline(ctx, box);
+  clipOutsideOutline(ctx, withOutline(box));
   withPptxShapeShadow(ctx, box, () => paintShadowOnly(ctx, draw));
   ctx.restore();
   draw();
@@ -40,6 +40,22 @@ function paintShadowOnly(ctx: CanvasRenderingContext2D, draw: () => void): void 
   ctx.translate(-ASIDE, 0);
   draw();
   ctx.translate(ASIDE, 0);
+}
+
+/**
+ * The box grown by half its line, so that no shadow lies under the outer half of a translucent
+ * line (#3738). For shapes that are not convex this is close, not exact.
+ */
+function withOutline(box: PptxTextBox): PptxTextBox {
+  if (!box.strokeColor) return box;
+  const half = (box.strokeWidth ?? 1) / 2;
+  return {
+    ...box,
+    x: box.x - half,
+    y: box.y - half,
+    width: box.width + half * 2,
+    height: box.height + half * 2,
+  };
 }
 
 /** Clips to the outside of every filled path, one by one, so that overlaps stay outside too. */
