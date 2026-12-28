@@ -44,5 +44,9 @@ export function placePictureBullet(page: DocxLayoutPage, line: LayoutLine): void
     y: line.y + baseline - image.heightPt,
     width: image.widthPt,
     height: image.heightPt,
+    pictureBulletFallback: {
+      color: line.listMarkerStyle?.color ?? "#111827",
+      fontSize: line.listMarkerStyle?.fontSize ?? line.runs[0]?.style.fontSize ?? 11,
+    },
   });
 }
