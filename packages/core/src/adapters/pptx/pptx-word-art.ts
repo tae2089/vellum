@@ -16,6 +16,8 @@ export interface BodyTextOptions {
   rtlCol?: boolean;
   /** `vertOverflow="clip"`: text outside the box is not painted. */
   clip?: boolean;
+  /** `upright`: the text stays level when the shape is rotated. */
+  upright?: boolean;
 }
 export function bodyTextOptions(header: string, body: string): BodyTextOptions | undefined {
   const isSet = (name: string) => ["true", "1"].includes(getXmlAttr(header, name) ?? "");
@@ -26,8 +28,13 @@ export function bodyTextOptions(header: string, body: string): BodyTextOptions |
   const warp = matchTagBlocks(body, "a:prstTxWarp")[0];
   const arch = Boolean(warp && getXmlAttr(warp.header, "prst") === "textArchUp");
   const clip = getXmlAttr(header, "vertOverflow") === "clip";
-  if (!(anchorCenter || rotation || arch || rtlCol || clip)) return undefined;
-  const flags = { ...(rtlCol ? { rtlCol } : {}), ...(clip ? { clip } : {}) };
+  const upright = isSet("upright");
+  if (!(anchorCenter || rotation || arch || rtlCol || clip || upright)) return undefined;
+  const flags = {
+    ...(rtlCol ? { rtlCol } : {}),
+    ...(clip ? { clip } : {}),
+    ...(upright ? { upright } : {}),
+  };
   return { anchorCenter, rotation, arch, ...flags };
 }
 
@@ -130,8 +137,26 @@ export function placeBodyText(
  * turns its text by half a turn, as PowerPoint does (#2484).
  */
 export function textFrame(box: PptxTextBox): PptxTextBox {
+  if (box.bodyText?.upright) return { ...box, flipH: false, flipV: false, rot: 0 };
   const rot = box.flipV ? ((box.rot ?? 0) + 180) % 360 : box.rot;
   return { ...box, flipH: false, flipV: false, ...(rot === undefined ? {} : { rot }) };
+}
+
+/**
+ * The box text is laid out in. Upright text in a shape turned by about a quarter fills the
+ * shape as it looks, so width and height trade places around the same center.
+ */
+export function textLayoutBox(box: PptxTextBox): PptxTextBox {
+  const turn = (((box.rot ?? 0) % 180) + 180) % 180;
+  if (!box.bodyText?.upright || turn <= 45 || turn > 135) return box;
+  const shift = (box.width - box.height) / 2;
+  return {
+    ...box,
+    x: box.x + shift,
+    y: box.y - shift,
+    width: box.height,
+    height: box.width,
+  };
 }
 
 /** Degrees by which laid-out text is turned about the box center. */
