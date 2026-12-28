@@ -251,6 +251,7 @@ function dispatchDocxBlock(st: LayoutState, index: number): void {
       tableIndex: st.tableCount++,
       startX: columnLeft(st),
       getStartX: () => columnLeft(st),
+      mirroredPage: () => pageSetupFor(st.pageSetup, st.displayPageNumber) !== st.pageSetup,
       contentWidth: st.columnWidth,
       get marginTop() {
         return st.marginTop;
@@ -363,7 +364,6 @@ function layoutPass(
 
   sections.begin(st, -1);
   for (let i = 0; i < doc.blocks.length; i++) dispatchDocxBlock(st, i);
-
   st.balance.finish(st);
   sections.end(st);
   addColumnRules(st);
