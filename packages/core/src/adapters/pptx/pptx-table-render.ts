@@ -135,6 +135,31 @@ function drawCellBorders(
   drawCellBorderSide(ctx, cell.borders.left, fallbackColor, 0.75, x, y, x, y + h);
 }
 
+function drawCellFill(
+  ctx: CanvasRenderingContext2D,
+  cell: PptxTableCell,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fallback: string | undefined,
+  bitmapByPath?: ReadonlyMap<string, ImageBitmap | null>,
+): void {
+  if (cell.noFill) return;
+  const image = cell.fillImagePath ? bitmapByPath?.get(cell.fillImagePath) : undefined;
+  if (image) {
+    ctx.drawImage(image, x, y, w, h);
+    return;
+  }
+  const fill = cell.fillGradient
+    ? resolveLinearGradientFill(ctx, cell.fillGradient, x, y, w, h)
+    : (cell.fillColor ?? fallback);
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fillRect(x, y, w, h);
+  }
+}
+
 function drawOneTableCell(
   ctx: CanvasRenderingContext2D,
   cell: PptxTableCell,
@@ -146,6 +171,7 @@ function drawOneTableCell(
   isBanded: boolean,
   palette: PptxTablePalette,
   fontStack: string,
+  useFallbackFill: boolean,
   bitmapByPath?: ReadonlyMap<string, ImageBitmap | null>,
 ): void {
   const richCell = cell as PptxRichTableCell;
@@ -159,14 +185,7 @@ function drawOneTableCell(
     : isBanded
       ? palette.bandFill
       : palette.defaultFill;
-  const image = cell.fillImagePath ? bitmapByPath?.get(cell.fillImagePath) : undefined;
-  if (image) ctx.drawImage(image, x, y, w, h);
-  else if (!cell.noFill) {
-    ctx.fillStyle = cell.fillGradient
-      ? resolveLinearGradientFill(ctx, cell.fillGradient, x, y, w, h)
-      : (cell.fillColor ?? defaultFill);
-    ctx.fillRect(x, y, w, h);
-  }
+  drawCellFill(ctx, cell, x, y, w, h, useFallbackFill ? defaultFill : undefined, bitmapByPath);
   drawCellBorders(ctx, cell, x, y, w, h, palette.borderColor);
   const fallbackText = isHeader ? palette.headerText : "#0f172a";
   const textColor = hasParas ? fallbackText : (cell.color ?? fallbackText);
@@ -188,6 +207,17 @@ export function drawPptxTable(
     createPptxTextMeasurer(ctx, fontStack),
   );
   const palette = resolvePptxTablePalette(table.tableStyleId);
+  if (table.backgroundColor) {
+    ctx.fillStyle = table.backgroundColor;
+    ctx.fillRect(
+      table.x,
+      table.y,
+      sumSpan(colWs, 0, colWs.length, 60),
+      sumSpan(rowHs, 0, rowHs.length, 24),
+    );
+  }
+  // A synthetic palette for unstyled cells must not hide an explicit table background.
+  const useFallbackFill = !table.backgroundColor || palette !== DEFAULT_TABLE_PALETTE;
   ctx.textBaseline = "top";
   ctx.textAlign = "left";
   for (let r = 0; r < table.rows.length; r++) {
@@ -210,6 +240,7 @@ export function drawPptxTable(
         isBanded,
         palette,
         fontStack,
+        useFallbackFill,
         bitmapByPath,
       );
     }

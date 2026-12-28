@@ -207,6 +207,7 @@ export interface PptxTableCell {
 }
 
 export interface PptxTable {
+  backgroundColor?: string;
   x: number;
   y: number;
   width: number;
