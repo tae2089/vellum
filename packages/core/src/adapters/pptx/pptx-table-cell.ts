@@ -1,8 +1,10 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
-import { buildPptxFontStack, getThemeFontScheme } from "./pptx-font-utils.js";
+import { getThemeFontScheme } from "./pptx-font-utils.js";
+import { drawCellRun, runFont } from "./pptx-shape/table-cell-run.js";
+import { drawEastAsianRun } from "./pptx-text/east-asian-run.js";
 import { parsePptxParagraph } from "./pptx-text-parse.js";
-import { createPptxTextMeasurer, drawSingleRun } from "./pptx-text-render.js";
+import { createPptxTextMeasurer } from "./pptx-text-render.js";
 import { isVerticalTextBox, parseXmlBool } from "./pptx-text-styles.js";
 import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
 import type {
@@ -12,11 +14,7 @@ import type {
   PptxTableCell,
   PptxTextBox,
 } from "./pptx-types.js";
-import {
-  layoutPptxTextBoxLines,
-  type PptxLaidOutLine,
-  type PptxPositionedRun,
-} from "./pptx-wrap.js";
+import { layoutPptxTextBoxLines, type PptxLaidOutLine } from "./pptx-wrap.js";
 
 export const DEFAULT_PPTX_CELL_MARGIN_PT = 5;
 export const DEFAULT_PPTX_CELL_FONT_SIZE = 11;
@@ -242,61 +240,6 @@ export function resolveCellVertAngle(vert: string | undefined): number {
   return vert === "vert270" ? -Math.PI / 2 : 0;
 }
 
-function runFont(sz: number, bold: boolean, italic: boolean | undefined, stack: string): string {
-  return `${italic ? "italic " : ""}${bold ? "700" : "400"} ${sz}px ${stack}`;
-}
-
-function drawCellRun(
-  ctx: CanvasRenderingContext2D,
-  run: PptxPositionedRun,
-  x: number,
-  lineBaselineY: number,
-  fontStack: string,
-  extraGap: number,
-): number {
-  if (run.paint || run.letterSpacingPt) {
-    return drawSingleRun(ctx, run, x, lineBaselineY, fontStack, extraGap);
-  }
-  const isSup = (run.baseline ?? 0) > 0;
-  const isSub = (run.baseline ?? 0) < 0;
-  const sz = isSup || isSub ? run.fontSize * 0.65 : run.fontSize;
-  const y = isSup
-    ? lineBaselineY - run.fontSize * 0.35
-    : isSub
-      ? lineBaselineY + run.fontSize * 0.2
-      : lineBaselineY;
-  const resolvedStack =
-    run.fontFamily || run.eastAsiaFont
-      ? buildPptxFontStack(run.fontFamily, run.eastAsiaFont, run.text, fontStack)
-      : fontStack;
-  ctx.font = runFont(sz, run.bold, run.italic, resolvedStack);
-  const measure = (s: string) =>
-    typeof ctx.measureText === "function" ? ctx.measureText(s).width : run.width;
-  const w = measure(run.text) + extraGap * (run.text.match(/ /g)?.length ?? 0);
-  if (run.highlightColor) {
-    ctx.fillStyle = run.highlightColor;
-    ctx.fillRect(x, y - sz * 0.88, w, sz * 1.18);
-  }
-  ctx.fillStyle = run.color;
-  if (extraGap > 0 && run.text.includes(" ")) {
-    let cx = x;
-    const parts = run.text.split(" ");
-    parts.forEach((part, idx) => {
-      if (part) {
-        ctx.fillText(part, cx, y);
-        cx += measure(part);
-      }
-      if (idx < parts.length - 1) cx += measure(" ") + extraGap;
-    });
-  } else {
-    ctx.fillText(run.text, x, y);
-  }
-  const strokeH = Math.max(0.75, sz * 0.06);
-  if (run.underline) ctx.fillRect(x, y + Math.max(1.2, sz * 0.14), w, strokeH);
-  if (run.strike) ctx.fillRect(x, y - sz * 0.28, w, strokeH);
-  return w;
-}
-
 function enterCellTransform(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -332,6 +275,7 @@ function drawCellLine(
   defaultFontSize: number,
   defaultColor: string,
   fontStack: string,
+  eastAsianVert: boolean,
 ): void {
   const baselineY = line.y + maxFont * 0.85;
   if (line.listMarker && line.markerX !== undefined) {
@@ -352,7 +296,9 @@ function drawCellLine(
       : 0;
   let runX = line.x;
   for (const run of line.runs) {
-    runX += drawCellRun(ctx, run, runX, baselineY, fontStack, extraGap);
+    runX += eastAsianVert
+      ? drawEastAsianRun(ctx, run, runX, baselineY, fontStack, extraGap, drawCellRun)
+      : drawCellRun(ctx, run, runX, baselineY, fontStack, extraGap);
   }
 }
 
@@ -390,7 +336,15 @@ export function drawPptxTableCellText(
   for (const line of lines) {
     const maxFont = Math.max(1, ...line.runs.map((r) => r.fontSize));
     if (line.y + maxFont > oy + layH + 2) break;
-    drawCellLine(ctx, line, maxFont, defaultFontSize, defaultColor, fontStack);
+    drawCellLine(
+      ctx,
+      line,
+      maxFont,
+      defaultFontSize,
+      defaultColor,
+      fontStack,
+      cell.vert === "eaVert",
+    );
   }
   ctx.textBaseline = prevBaseline;
   if (saved) ctx.restore();
