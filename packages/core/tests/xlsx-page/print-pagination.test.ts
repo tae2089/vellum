@@ -149,3 +149,15 @@ test("unspecified XLSX stock stays at printer default and fit-to-page ignores th
   expect(info.printPages?.length).toBeGreaterThan(1);
   expect(info.printPages?.[0]?.paperSize).toBeUndefined();
 });
+
+test("XLSX warns when nonempty print headers or footers will be omitted #2945", async () => {
+  const { info } = await open(
+    10,
+    "<headerFooter><oddHeader>&amp;CMonthly report</oddHeader><oddFooter>&amp;P / &amp;N</oddFooter></headerFooter>",
+  );
+  expect(info.warnings).toEqual([
+    "XLSX print headers and footers are not supported and will be omitted.",
+  ]);
+  const { info: empty } = await open(10, "<headerFooter><oddHeader> </oddHeader></headerFooter>");
+  expect(empty.warnings ?? []).toHaveLength(0);
+});

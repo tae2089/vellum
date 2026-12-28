@@ -5,6 +5,8 @@ export const koreanWarnings = {
   [documentWarnings.pptxAutoNum]:
     "일부 PPTX 목록 번호 형식을 지원하지 않아 아라비아 숫자로 표시합니다.",
   [documentWarnings.pptxPreset]: "지원하지 않는 PPTX 도형 일부를 사각형으로 표시합니다.",
+  [documentWarnings.xlsxHeaderFooter]:
+    "XLSX 인쇄 머리글과 바닥글은 지원되지 않아 인쇄에서 빠집니다.",
   [documentWarnings.omittedPageLinks]:
     "대상 쪽을 선택하지 않아 추출한 사본에서 일부 링크를 제외했습니다.",
   [documentWarnings.fontIntegrity]:

@@ -153,3 +153,18 @@ test("mixed worksheet stocks use different paper sizes in the same print job #29
   await expect(pages.nth(2)).toHaveAttribute("data-paper", "portrait");
   await captureSheet(p, info, 2946);
 });
+
+test("worksheet warns visibly about omitted print headers and footers #2945", async ({
+  page: p,
+}, info) => {
+  await openStyledSheet(
+    p,
+    styles,
+    `${numericRows(5, 2)}<headerFooter><oddHeader>&amp;CMonthly report</oddHeader><oddFooter>&amp;P / &amp;N</oddFooter></headerFooter>`,
+  );
+  await p.getByRole("button", { name: "Show details" }).click({ timeout: 7000 });
+  await expect(
+    p.getByText("XLSX print headers and footers are not supported and will be omitted."),
+  ).toBeVisible();
+  await captureSheet(p, info, 2945);
+});
