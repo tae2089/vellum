@@ -66,6 +66,7 @@ function resolvePlotPadding(
           chart.date1904 ?? false,
           ctx,
           chart.catAxis?.tickLblSkip,
+          chart.catAxis?.tickLabelRotation,
         )
       : undefined;
   return {

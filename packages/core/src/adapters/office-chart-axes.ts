@@ -300,7 +300,15 @@ export function drawVerticalAxes(
     const stride = options?.categoryAxis?.tickLblSkip;
     const layout =
       options?.catLayout ??
-      planCategoryLabelLayout(cats, w, options?.catFmt, options?.date1904 ?? false, ctx, stride);
+      planCategoryLabelLayout(
+        cats,
+        w,
+        options?.catFmt,
+        options?.date1904 ?? false,
+        ctx,
+        stride,
+        options?.categoryAxis?.tickLabelRotation,
+      );
     drawVerticalCategoryLabels(
       ctx,
       plot,

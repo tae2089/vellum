@@ -40,6 +40,7 @@ export interface OoxmlChartAxis {
   displayUnit?: number;
   deleted?: true;
   tickLblSkip?: number;
+  tickLabelRotation?: number;
 }
 
 export interface OoxmlChartSeries {
