@@ -15,6 +15,7 @@ import {
   setThemeFontScheme,
 } from "./pptx-font-utils.js";
 import { parseGradientPath, parseGradientTiling } from "./pptx-gradient-path.js";
+import { parseDrawingPercent } from "./pptx-shape/drawing-percent.js";
 import { linearToSrgb, parseScrgbChannels, srgbToLinear } from "./pptx-shape/linear-color.js";
 import { resolveSystemColor } from "./pptx-shape/system-color.js";
 import type { PptxGradientFill, PptxGradientStop, PptxPatternFill } from "./pptx-types.js";
@@ -131,8 +132,10 @@ function applyColorModifiers(base: string | Rgb, body: string) {
   let alpha = 1;
   for (const node of matchBalancedTags(body, modifiers)) {
     const raw = getXmlAttr(node.attrs, "val") ?? "";
-    const scale = node.tag === "a:hueOff" ? 21600000 : raw.endsWith("%") ? 100 : 100000;
-    const amount = Number.parseFloat(raw) / scale;
+    const amount =
+      node.tag === "a:hueOff"
+        ? Number.parseFloat(raw) / 21600000
+        : (parseDrawingPercent(raw) ?? Number.NaN);
     if (node.tag === "a:alpha" && Number.isFinite(amount)) alpha = amount;
     else rgb = transformColor(rgb, node.tag, amount);
   }
@@ -310,10 +313,9 @@ export function parseGradientFill(xml: string, theme: PptxThemeColors): PptxGrad
   if (!grad) return null;
   const stops: PptxGradientStop[] = [];
   for (const gs of matchTagBlocks(grad.body, "a:gs")) {
-    const posRaw = getXmlAttr(gs.header, "pos");
-    const posNum = posRaw !== null ? Number.parseFloat(posRaw) : 0;
+    const pos = parseDrawingPercent(getXmlAttr(gs.header, "pos")) ?? 0;
     const color = resolveDrawingColor(gs.body, theme);
-    if (color) stops.push({ pos: clamp01(Number.isFinite(posNum) ? posNum / 100000 : 0), color });
+    if (color) stops.push({ pos: clamp01(pos), color });
   }
   if (stops.length === 0) return null;
   stops.sort((a, b) => a.pos - b.pos);

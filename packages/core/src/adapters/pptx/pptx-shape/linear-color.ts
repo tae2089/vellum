@@ -1,3 +1,5 @@
+import { parseDrawingPercent } from "./drawing-percent.js";
+
 type Rgb = [number, number, number];
 
 export function srgbToLinear(channel: number): number {
@@ -14,9 +16,9 @@ export function parseScrgbChannels(
   gRaw: string | null,
   bRaw: string | null,
 ): Rgb | null {
-  const r = rRaw !== null ? Number.parseFloat(rRaw) : Number.NaN;
-  const g = gRaw !== null ? Number.parseFloat(gRaw) : Number.NaN;
-  const b = bRaw !== null ? Number.parseFloat(bRaw) : Number.NaN;
-  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return null;
-  return [linearToSrgb(r / 100000), linearToSrgb(g / 100000), linearToSrgb(b / 100000)];
+  const r = parseDrawingPercent(rRaw);
+  const g = parseDrawingPercent(gRaw);
+  const b = parseDrawingPercent(bRaw);
+  if (r === undefined || g === undefined || b === undefined) return null;
+  return [linearToSrgb(r), linearToSrgb(g), linearToSrgb(b)];
 }

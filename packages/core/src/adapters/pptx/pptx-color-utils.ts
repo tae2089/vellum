@@ -1,3 +1,4 @@
+import { parseDrawingPercent } from "./pptx-shape/drawing-percent.js";
 import { parseScrgbChannels } from "./pptx-shape/linear-color.js";
 import { patternTile } from "./pptx-shape/pattern-tile.js";
 import type { PptxPatternFill } from "./pptx-types.js";
@@ -240,11 +241,11 @@ export function resolveHslColor(
   lumRaw: string | null,
 ): string | null {
   const hue = hueRaw !== null ? Number.parseFloat(hueRaw) : Number.NaN;
-  const sat = satRaw !== null ? Number.parseFloat(satRaw) : Number.NaN;
-  const lum = lumRaw !== null ? Number.parseFloat(lumRaw) : Number.NaN;
-  if (!Number.isFinite(hue) || !Number.isFinite(sat) || !Number.isFinite(lum)) return null;
+  const sat = parseDrawingPercent(satRaw);
+  const lum = parseDrawingPercent(lumRaw);
+  if (!Number.isFinite(hue) || sat === undefined || lum === undefined) return null;
   const h = ((((hue / 60000) % 360) + 360) % 360) / 360;
-  const [r, g, b] = hslToRgb(h, clamp01(sat / 100000), clamp01(lum / 100000));
+  const [r, g, b] = hslToRgb(h, clamp01(sat), clamp01(lum));
   return toHex(r, g, b);
 }
 
