@@ -62,6 +62,7 @@ function stripFormatLiterals(formatCode: string): string {
   return formatCode
     .replace(/"[^"]*"/g, "")
     .replace(/\\./g, "")
+    .replace(/_./g, "")
     .replace(/\[[^\]]*\]/g, "");
 }
 
@@ -169,10 +170,13 @@ function countFractionDigits(section: string): number {
 
 function extractAffixes(section: string): { prefix: string; suffix: string } {
   const noBrackets = section.replace(/\[[^\]]*\]/g, "");
-  const clean = noBrackets.replace(/"([^"]*)"/g, "$1").replace(/\\(.)/g, "$1");
+  const clean = noBrackets.replace(
+    /"([^"]*)"|\\(.)|_./g,
+    (_token, literal, escaped) => literal ?? escaped ?? " ",
+  );
   const numStart = clean.search(/[0#?]/);
   if (numStart < 0) return { prefix: "", suffix: "" };
-  const prefix = clean.slice(0, numStart).replace(/-$/, "");
+  const prefix = clean.slice(0, numStart);
   let numEnd = numStart;
   while (numEnd < clean.length && /[0#?.,]/.test(clean[numEnd] ?? "")) numEnd++;
   const suffix = clean.slice(numEnd).replace(/%/g, "");
@@ -220,8 +224,7 @@ function formatWithPattern(value: number, formatCode: string, step: number | und
   const keepFixed = fmtDecimals >= 0 && decimals === baseDecimals;
   const body = keepFixed ? absScaled.toFixed(decimals) : formatTrimmedDecimal(absScaled, decimals);
   const { prefix, suffix } = extractAffixes(section);
-  const sign = explicitNeg ? "-" : "";
-  return `${sign}${prefix}${formatWithGrouping(body, useGrouping)}${isPercent ? "%" : ""}${suffix}`;
+  return `${prefix}${formatWithGrouping(body, useGrouping)}${isPercent ? "%" : ""}${suffix}`;
 }
 
 /** Formats a numeric value using an optional OOXML `numFmt` code, preserving tick precision when `step` is provided. */
