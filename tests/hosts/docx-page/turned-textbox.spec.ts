@@ -21,3 +21,17 @@ for (const [name, rot, vert] of [
     expect(new Set(tops.map(Math.round)).size).toBe(4);
   });
 }
+
+test("#3414 DOCX rotated vertical text box keeps its search boxes on the page", async ({
+  page: p,
+}) => {
+  const turned = box(' rot="5400000"', ' vert="eaVert"', "세로글자");
+  await openFloats(p, `<w:p>${anchor(turned, {})}<w:r><w:t>body</w:t></w:r></w:p>`);
+  const letters = async () => (await spans(p)).filter((s) => "세로글자".includes(s.text));
+  await expect.poll(async () => (await letters()).length).toBe(4);
+  // The anchor stands at the top left of the text column.
+  for (const { x, y } of await letters()) {
+    expect(x).toBeGreaterThan(40);
+    expect(y).toBeGreaterThan(40);
+  }
+});
