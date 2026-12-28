@@ -5,7 +5,7 @@ import {
   type PptxTextMeasurer,
 } from "../pptx-text-layout.js";
 import { computeAlignedLineX } from "../pptx-text-styles.js";
-import type { PptxParagraph, PptxRun } from "../pptx-types.js";
+import type { PptxParagraph, PptxRun, PptxTabStop } from "../pptx-types.js";
 import type { PptxLaidOutLine } from "../pptx-wrap.js";
 import { wrapPptxRuns } from "./wrap-runs.js";
 
@@ -36,7 +36,7 @@ function buildWrappedLine(
   const tabbed = applyTabStopsToRuns(
     entry.runs,
     geom.textLeft - geom.innerX,
-    para.tabStops,
+    idx === 0 ? firstLineTabStops(para) : para.tabStops,
     para.defTabSz ?? DEFAULT_PPTX_TAB_INTERVAL_PT,
     geom.measure,
   );
@@ -68,6 +68,14 @@ function buildWrappedLine(
   };
 }
 
+/** A hanging first line also tabs to the left margin, where the lines below it start. */
+function firstLineTabStops(para: PptxParagraph): PptxTabStop[] | undefined {
+  const margin = para.marginLeft ?? 0;
+  if ((para.indent ?? 0) >= 0 || margin <= 0) return para.tabStops;
+  const stops = [...(para.tabStops ?? []), { posPt: margin, align: "l" as const }];
+  return stops.sort((a, b) => a.posPt - b.posPt);
+}
+
 /** Horizontal position of the first line and of the lines below it. */
 function paragraphEdges(para: PptxParagraph, innerX: number, markerOffset: number) {
   const margin = Math.max(0, para.marginLeft ?? 0);
@@ -75,8 +83,8 @@ function paragraphEdges(para: PptxParagraph, innerX: number, markerOffset: numbe
     const left = innerX + Math.max(margin, markerOffset);
     return { first: left, rest: left };
   }
-  const indent = Math.max(0, para.indent ?? 0);
-  return { first: innerX + margin + indent, rest: innerX + margin };
+  const first = Math.max(0, margin + (para.indent ?? 0));
+  return { first: innerX + first, rest: innerX + margin };
 }
 
 export function pushParagraphLines(
