@@ -37,3 +37,37 @@ describe("PPTX vertOverflow ellipsis #3487", () => {
     expect(painted("<a:bodyPr/>", 5)).toHaveLength(5);
   });
 });
+
+describe("PPTX ellipsis overflow in columns #3748", () => {
+  const columns = (count: number) =>
+    layoutPptxTextBoxLines(
+      {
+        x: 0,
+        y: 0,
+        width: 320,
+        height: 70,
+        numCol: 2,
+        paragraphs: Array.from({ length: count }, (_, i) => ({
+          text: `line ${i}`,
+          fontSize: 20,
+          bold: false,
+          color: "#000000",
+        })),
+        bodyText: parseBodyPr('<a:bodyPr vertOverflow="ellipsis"/>').bodyText,
+      },
+      (text) => text.length * 10,
+    );
+
+  it("ends the last column with an ellipsis and hides what follows", () => {
+    const lines = columns(7);
+    expect(lines.filter((line) => !line.hidden)).toHaveLength(4);
+    const last = lines.filter((line) => !line.hidden).at(-1);
+    expect(last?.paintRuns?.at(-1)?.text).toBe("…");
+    for (const line of lines.filter((l) => !l.hidden))
+      expect(line.y + line.height).toBeLessThan(70);
+  });
+
+  it("leaves columns that fit", () => {
+    expect(columns(4).every((line) => !line.hidden && !line.paintRuns)).toBe(true);
+  });
+});

@@ -65,9 +65,7 @@ export function layoutPptxTextBoxLines(
   } else {
     contentH = placeBodyText(box, out, f, measure) ?? cursorY - f.startY;
   }
-  if (box.bodyText?.ellipsis && f.cols === 1) {
-    contentH = ellipsizeOverflow(out, f, measure) ?? contentH;
-  }
+  if (box.bodyText?.ellipsis) contentH = ellipsizeOverflow(out, f, measure) ?? contentH;
   // Text that overflows keeps its anchor: upward from the bottom, both ways from the middle.
   const room = f.innerH - contentH;
   const shift = box.anchor === "ctr" ? room / 2 : box.anchor === "b" ? room : 0;

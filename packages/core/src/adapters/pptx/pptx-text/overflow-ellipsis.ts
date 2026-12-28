@@ -28,7 +28,7 @@ function withEllipsis(line: PptxLaidOutLine, width: number, measure: PptxTextMea
  */
 export function ellipsizeOverflow(
   lines: PptxLaidOutLine[],
-  frame: { startY: number; innerH: number; colW: number },
+  frame: { startY: number; innerH: number; colW: number; cols: number },
   measure: PptxTextMeasurer,
 ): number | undefined {
   const bottom = frame.startY + frame.innerH + 0.5;
@@ -38,5 +38,6 @@ export function ellipsizeOverflow(
   const last = lines[first - 1];
   if (!last) return;
   withEllipsis(last, frame.colW, measure);
-  return last.y + last.height - frame.startY;
+  // In columns only the last one overflows, and the box is anchored by its full height.
+  return frame.cols > 1 ? frame.innerH : last.y + last.height - frame.startY;
 }
