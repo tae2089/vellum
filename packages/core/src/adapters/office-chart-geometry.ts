@@ -3,7 +3,7 @@ import { categoryGroupPadding } from "./office-chart/category-levels.js";
 import { resolveDateCategoryScale } from "./office-chart/date-categories.js";
 import type { ChartLineOverlay } from "./office-chart/horizontal-line-overlay.js";
 import { lineSeriesForAxis, stackChartLines } from "./office-chart/line-stack.js";
-import { applyManualChartRect } from "./office-chart/manual-layout.js";
+import { applyManualChartRect, insetOuterChartPlot } from "./office-chart/manual-layout.js";
 import { isHorizontalLineCombo } from "./office-chart/plot-support.js";
 import { prepareAreaSeries } from "./office-chart/plots/area.js";
 import { resolveScatterXRange } from "./office-chart/plots/scatter.js";
@@ -196,12 +196,21 @@ export function computeChartPlotRect(
     computeChartBottomPadding(chart, isBoxedPlot, horizontal, hasLegend, bounds.height, catLayout) +
     (side?.legendExtraBottom ?? 0);
   const fitted = compactPlotInsets(bounds.height, padTop, padBot);
-  const rect = applyManualChartRect(chart.plotLayout, bounds, {
+  const manual = applyManualChartRect(chart.plotLayout, bounds, {
     x: bounds.x + padLeft,
     y: bounds.y + fitted.top,
     w: plotW,
     h: Math.max(1, bounds.height - fitted.top - fitted.bottom),
   });
+  const rect =
+    isBoxedPlot && chart.plotLayout?.target === "outer"
+      ? insetOuterChartPlot(manual, {
+          left: padLeft,
+          right: padRight,
+          top: 12,
+          bottom: computeChartBottomPadding(chart, true, horizontal, false, manual.h, catLayout),
+        })
+      : manual;
   const dateScale = resolveDateCategoryScale(chart);
   return dateScale ? { ...rect, dateScale } : rect;
 }

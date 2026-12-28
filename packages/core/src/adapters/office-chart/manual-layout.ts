@@ -3,6 +3,7 @@ import type { ChartBounds } from "../office-chart-geometry.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 
 export interface ManualChartLayout {
+  target?: "inner" | "outer";
   x?: number;
   y?: number;
   w?: number;
@@ -25,6 +26,7 @@ export function parseManualChartLayout(container: string): ManualChartLayout | u
     "c:h",
     "c:wMode",
     "c:hMode",
+    "c:layoutTarget",
     "c:extLst",
   ]);
   const val = (tag: string) =>
@@ -35,6 +37,8 @@ export function parseManualChartLayout(container: string): ManualChartLayout | u
     if (Number.isFinite(value)) parsed[field] = value;
   }
   if (Object.keys(parsed).length === 0) return undefined;
+  const target = val("c:layoutTarget");
+  if (target === "outer" || target === "inner") parsed.target = target;
   if (val("c:wMode") === "edge") parsed.widthAsEdge = true;
   if (val("c:hMode") === "edge") parsed.heightAsEdge = true;
   return parsed;
@@ -44,6 +48,7 @@ export function manualPlotWidth(
   layout: ManualChartLayout,
   bounds: ChartBounds,
   fallback: PlotRect,
+  insets?: { padLeft: number; padRight: number },
 ): { x: number; w: number } {
   const [x, w] = resolveDimension(
     bounds.x,
@@ -54,7 +59,9 @@ export function manualPlotWidth(
     layout.w,
     layout.widthAsEdge,
   );
-  return { x, w };
+  return layout.target === "outer" && insets
+    ? { x, w: Math.max(1, w - insets.padLeft - insets.padRight) }
+    : { x, w };
 }
 
 function resolveDimension(
@@ -89,4 +96,24 @@ export function applyManualChartRect(
     layout.heightAsEdge,
   );
   return { x, y, w, h };
+}
+
+function fitInsets(total: number, start: number, end: number): [number, number] {
+  const factor = Math.min(1, Math.max(0, total - 1) / Math.max(1, start + end));
+  return [start * factor, end * factor];
+}
+
+export function insetOuterChartPlot(
+  outer: PlotRect,
+  pad: { top: number; right: number; bottom: number; left: number },
+): PlotRect {
+  const [left, right] = fitInsets(outer.w, pad.left, pad.right);
+  const [top, bottom] = fitInsets(outer.h, pad.top, pad.bottom);
+  return {
+    x: outer.x + left,
+    y: outer.y + top,
+    w: outer.w - left - right,
+    h: outer.h - top - bottom,
+    layoutBounds: { x: outer.x, y: outer.y, width: outer.w, height: outer.h },
+  };
 }
