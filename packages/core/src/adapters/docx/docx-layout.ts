@@ -238,6 +238,7 @@ function dispatchDocxBlock(st: LayoutState, index: number): void {
   else if (block.kind === "chart") layoutChartBlock(st, block, advanceFlow);
   else if (block.kind === "paragraph") layoutParagraphBlock(st, block, index);
   else {
+    const mark = st.balance.startTable(st);
     layoutDocxTable(block, {
       tableIndex: st.tableCount++,
       startX: columnLeft(st),
@@ -272,6 +273,7 @@ function dispatchDocxBlock(st: LayoutState, index: number): void {
       layoutParagraph: layoutParagraphIntoLines,
       floatRects: () => collectFloatRectsFromCells(st.current),
     });
+    st.balance.endTable(st, mark);
   }
   recordMaxY(st);
 }
