@@ -1,5 +1,6 @@
 import { resolveCellTextX } from "./xlsx-alignment.js";
 import { fitGeneralNumber, type XlsxDisplayCell } from "./xlsx-cell/general-fit.js";
+import { scriptRunSize } from "./xlsx-cell/script-run.js";
 import { computeVertStartY } from "./xlsx-cell-style-draw.js";
 import {
   anchorPieces,
@@ -61,7 +62,7 @@ function buildSegments(cell: XlsxCell, source: string, fontStack: string): XlsxT
     const look = { bold: run.bold ?? bold, italic: run.italic ?? italic };
     const segment = { start, end, size, ...look, run };
     start = end;
-    return resizeSegment(segment, run.fontSize ?? size, fontStack);
+    return resizeSegment(segment, scriptRunSize(run, run.fontSize ?? size), fontStack);
   });
 }
 
