@@ -1,4 +1,5 @@
 import type { PageInfo, Rotation } from "@vellum/core";
+import { paintXlsxFrozenPane } from "../components/xlsx-frozen-pane.js";
 
 export const MAX_CACHED_METADATA_PAGES = 64;
 export const MAX_CACHED_THUMBS = 48;
@@ -124,6 +125,8 @@ export async function renderSlotWithEngine(
     await engine.renderPageTiles(pageIndex, canvas, bounds, options);
   } else {
     await engine.renderPage(pageIndex, canvas, options);
+    if (!signal.aborted && slot.querySelector("[data-xlsx-frozen]"))
+      paintXlsxFrozenPane(slot, canvas);
   }
 }
 

@@ -123,17 +123,20 @@ export function parseColMeta(
   };
 }
 
-export function hasXlsxFrozenPanes(xml: string): boolean {
-  if (!xml.includes("pane")) return false;
+export function readXlsxFrozenPane(xml: string): { rows: number; columns: number } | undefined {
+  if (!xml.includes("pane")) return undefined;
   const view = matchTagBlocks(xml, "sheetView")[0];
   const pane = view && matchTagBlocks(view.body, "pane")[0];
-  if (!pane) return false;
+  if (!pane) return undefined;
   const state = getXmlAttr(pane.header, "state");
-  if (state !== "frozen" && state !== "frozenSplit") return false;
-  return ["xSplit", "ySplit"].some((axis) => {
+  if (state !== "frozen" && state !== "frozenSplit") return undefined;
+  const read = (axis: string) => {
     const value = Number(getXmlAttr(pane.header, axis));
-    return Number.isFinite(value) && value > 0;
-  });
+    return Number.isSafeInteger(value) && value > 0 ? value : 0;
+  };
+  const rows = read("ySplit");
+  const columns = read("xSplit");
+  return rows || columns ? { rows, columns } : undefined;
 }
 
 export function parseSheetViewFlags(

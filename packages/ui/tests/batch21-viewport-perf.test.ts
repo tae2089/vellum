@@ -139,6 +139,7 @@ describe("Phase 31 Batch 21 — Viewport, Cache & O(1) Controller Perf", () => {
     };
     const slot = {
       closest: (sel: string) => (sel === ".viewport" ? viewport : null),
+      querySelector: () => null,
       getBoundingClientRect: () => ({
         left: 0,
         top: -100,

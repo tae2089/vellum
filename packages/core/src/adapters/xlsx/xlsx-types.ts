@@ -281,6 +281,7 @@ export interface XlsxPrintSettings {
 
 export interface XlsxSheet {
   name: string;
+  frozenPane?: { rows: number; columns: number };
   /** Dedicated chartsheet, without a cell grid. */
   chartSheet?: boolean;
   /** ZIP media path for a repeating on-screen worksheet backdrop. */

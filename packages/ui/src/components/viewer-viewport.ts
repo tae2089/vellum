@@ -9,7 +9,7 @@ import type {
   ViewerState,
 } from "@vellum/core";
 import { formatErrorMessage, getMessages } from "@vellum/core";
-import { html, type TemplateResult } from "lit";
+import { html, nothing, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import type { AnnotationController } from "../controllers/annotation-controller.js";
 import type { AnnotationEdits } from "../controllers/annotation-edits.js";
@@ -23,6 +23,7 @@ import { markupClick, markupPress } from "./markup-selection.js";
 import { renderSearchHighlightLayer } from "./search-highlight-layer.js";
 import { renderTextLayer } from "./text-layer.js";
 import type { ViewMode } from "./viewer-toolbar.js";
+import { renderXlsxFrozenPane } from "./xlsx-frozen-pane.js";
 
 export interface ViewportAnnotationHandlers {
   onSelectAnnotation: (id: string | null) => void;
@@ -289,6 +290,7 @@ export function renderViewerViewport(
           @click=${markupClick(props.annotationHandlers.onSelectAnnotation)}
           @auxclick=${markupClick(props.annotationHandlers.onSelectAnnotation)}>
           <canvas width="0" height="0"></canvas>
+          ${st.rotation === 0 ? renderXlsxFrozenPane(page) : nothing}
           ${renderSearchHighlightLayer(
             search.getMatchesForPage(page.pageIndex),
             search.activeIndex,
