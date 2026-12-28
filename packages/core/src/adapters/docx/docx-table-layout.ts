@@ -100,8 +100,12 @@ function layoutCellContent(
       para,
       { x, top: cy, width, vertical: isVertical },
       (y) =>
-        fitCellParagraph(cell, para, isVertical ? innerW : width, (p, w) =>
-          cb.layoutParagraph(p, x, y, w),
+        fitCellParagraph(
+          cell,
+          para,
+          isVertical ? innerW : width,
+          (p, w) => cb.layoutParagraph(p, x, y, w),
+          isVertical,
         ),
       nested,
     );
