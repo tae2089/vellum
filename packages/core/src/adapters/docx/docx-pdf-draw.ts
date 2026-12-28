@@ -143,6 +143,42 @@ export function pushEachClipped<T extends { clip?: PdfClip }>(
 }
 
 /** One picture where it sits, cut at its `clip`. */
+/** Crop, turn, flips and outline as the screen paints them, `y` the box's bottom (#3557). */
+function pushStyledPicturePdf(cmds: string[], img: LayoutImage, y: number, name: string): void {
+  const style = img.pictureStyle;
+  const { x, width, height } = img;
+  const box = `${x.toFixed(2)} ${y.toFixed(2)} ${width.toFixed(2)} ${height.toFixed(2)} re`;
+  cmds.push("q");
+  if (style?.rot || style?.flipH || style?.flipV) cmds.push(turnedAroundMiddle(img, y, style));
+  const crop = style?.crop;
+  const wide = width / (1 - (crop?.l ?? 0) - (crop?.r ?? 0));
+  const tall = height / (1 - (crop?.t ?? 0) - (crop?.b ?? 0));
+  const left = x - (crop?.l ?? 0) * wide;
+  const bottom = y - (crop?.b ?? 0) * tall;
+  if (crop) cmds.push(`${box} W n`);
+  cmds.push(
+    `q ${wide.toFixed(2)} 0 0 ${tall.toFixed(2)} ${left.toFixed(2)} ${bottom.toFixed(2)} cm /${name} Do Q`,
+  );
+  const edge = style?.border;
+  if (edge) cmds.push(`${rgbOperands(edge.color)} RG ${edge.width.toFixed(2)} w ${box} S`);
+  cmds.push("Q");
+}
+
+/** Turn (clockwise on screen) and flips about the middle of the box, as one `cm`. */
+function turnedAroundMiddle(
+  { x, width, height }: LayoutImage,
+  y: number,
+  style: NonNullable<LayoutImage["pictureStyle"]>,
+): string {
+  const turn = ((style.rot ?? 0) * Math.PI) / 180;
+  const [c, s] = [Math.cos(turn), Math.sin(turn)];
+  const [sx, sy] = [style.flipH ? -1 : 1, style.flipV ? -1 : 1];
+  const [a, b, d, e] = [c * sx, -s * sx, s * sy, c * sy];
+  const [cx, cy] = [x + width / 2, y + height / 2];
+  const matrix = [a, b, d, e].map((v) => v.toFixed(4)).join(" ");
+  return `${matrix} ${(cx - a * cx - d * cy).toFixed(2)} ${(cy - b * cx - e * cy).toFixed(2)} cm`;
+}
+
 export function pushImagePdf(
   cmds: string[],
   img: LayoutImage,
@@ -153,10 +189,7 @@ export function pushImagePdf(
   pushClippedPdf(cmds, img.clip, pageH, () => {
     const y = pageH - img.y - img.height;
     const name = names.get(img.mediaPath);
-    if (name)
-      cmds.push(
-        `q ${img.width.toFixed(2)} 0 0 ${img.height.toFixed(2)} ${img.x.toFixed(2)} ${y.toFixed(2)} cm /${name} Do Q`,
-      );
+    if (name) pushStyledPicturePdf(cmds, img, y, name);
     else
       drawMissingImagePdfPlaceholder(
         cmds,
