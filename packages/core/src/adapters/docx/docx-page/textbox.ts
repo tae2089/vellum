@@ -14,6 +14,7 @@ import { resolveBodyFields } from "./body-fields.js";
 import { contrastTextbox } from "./dark-page.js";
 import { localizeMonths } from "./month-name.js";
 import { expandGroup } from "./shape-group.js";
+import { stackedContent } from "./stacked-textbox.js";
 import { verticalContent } from "./vertical-textbox.js";
 
 type Rels = ReadonlyMap<string, DocxRelationship>;
@@ -107,7 +108,7 @@ export function parseTextbox(wsp: string, color?: string, rels?: Rels): TextboxC
   const direction = vert === "vert270" ? "btLr" : turned ? "tbRl" : undefined;
   return {
     ...(direction ? { vertical: { direction, sideways: vert === "vert" } } : {}),
-    // Letters stacked upright stay the one-line label of the shape, drawn down it.
+    // Letters stacked upright, one under the other.
     ...(vert === "wordArtVert" ? { stacked: true } : {}),
     paragraphs,
     tableXml,
@@ -200,6 +201,14 @@ function textboxContent(page: DocxLayoutPage, shape: LayoutShape, textbox: Textb
   return { lines, cells };
 }
 
+/** The lines and cells of a box: upright, turned a quarter, or its letters stacked. */
+function boxContent(page: DocxLayoutPage, shape: LayoutShape, textbox: TextboxContent) {
+  if (textbox.stacked) return { lines: stackedContent(shape, textbox), cells: [] };
+  const upright = (box: LayoutShape, content: TextboxContent) => textboxContent(page, box, content);
+  if (textbox.vertical) return { lines: [], cells: verticalContent(shape, textbox, upright) };
+  return upright(shape, textbox);
+}
+
 /** Wraps the text of every text box into lines inside its shape (#2594). */
 export function layoutTextboxes(pages: DocxLayoutPage[], pageBackground?: string): void {
   for (const page of pages) {
@@ -208,7 +217,7 @@ export function layoutTextboxes(pages: DocxLayoutPage[], pageBackground?: string
     page.images.push(...page.shapes.flatMap((shape) => shape.picture ?? []));
     for (const shape of page.shapes) {
       const own = (shape as LayoutShape & { textbox?: TextboxContent }).textbox;
-      if (!own || own.stacked) continue;
+      if (!own) continue;
       localizeMonths(own.paragraphs);
       const textbox = contrastTextbox(page, shape, own, pageBackground);
       const context = {
@@ -216,11 +225,7 @@ export function layoutTextboxes(pages: DocxLayoutPage[], pageBackground?: string
         totalPages: pages.length,
         format: page.pageSetup?.pageNumberFormat,
       };
-      const upright = (box: LayoutShape, content: TextboxContent) =>
-        textboxContent(page, box, content);
-      const { lines, cells } = textbox.vertical
-        ? { lines: [], cells: verticalContent(shape, textbox, upright) }
-        : upright(shape, textbox);
+      const { lines, cells } = boxContent(page, shape, textbox);
       const resolve = (line: LayoutLine) => resolveBodyFields(line, context);
       shape.lines = lines.map(resolve);
       for (const cell of cells) cell.lines = cell.lines.map(resolve);
