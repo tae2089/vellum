@@ -1,6 +1,7 @@
 import { VellumError } from "../errors.js";
 import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "../worker/binary-wasm-bridge.js";
 import { inflateRawWithWasm } from "../worker/binary-wasm-extra.js";
+import { normalizeOfficeXmlPrefixes } from "./office-xml-normalize.js";
 
 const EOCD_SIGNATURE = 0x06054b50;
 const CD_SIGNATURE = 0x02014b50;
@@ -258,7 +259,7 @@ export async function readZipEntryText(
         ? utf16BeDecoder
         : textDecoder;
   const text = decoder.decode(data);
-  return text.includes("<![CDATA[") && /\.(?:xml|rels|vml)$/i.test(entry.name)
-    ? normalizeOfficeCdata(text)
-    : text;
+  if (!/\.(?:xml|rels|vml)$/i.test(entry.name)) return text;
+  const xml = text.includes("<![CDATA[") ? normalizeOfficeCdata(text) : text;
+  return normalizeOfficeXmlPrefixes(xml);
 }
