@@ -20,7 +20,7 @@ import {
   resolveDocxListMarker,
   resolveDocxListSuffix,
 } from "./docx-numbering.js";
-import { paragraphMarkFontSize } from "./docx-para/paragraph-mark.js";
+import { isSuppressedParagraphMark, paragraphMarkFontSize } from "./docx-para/paragraph-mark.js";
 import { rubyRunXml } from "./docx-ruby.js";
 import { createDocxRunBudget, type DocxRunBudget } from "./docx-run-limits.js";
 import {
@@ -219,13 +219,6 @@ function buildParagraphMeta(
         styleDef.fontSize ?? ctx.docDefaults.fontSize ?? 11,
       ),
       listSuffix: resolveDocxListSuffix(pPr, styleDef, ctx.numbering),
-      listMarker: resolveDocxListMarker(
-        pPr,
-        styleDef,
-        ctx.numbering,
-        ctx.listCounters,
-        ctx.warnings,
-      ),
     },
   };
 }
@@ -245,11 +238,17 @@ function parseParagraphBlocks(
     ctx,
     mergedStyle,
   );
-  const blocks = buildParagraphBlocksFromSegments(
-    segments,
-    meta,
-    preBreakExtras.length > 0 || postBreakExtras.length > 0,
-  );
+  const hasExtras = preBreakExtras.length > 0 || postBreakExtras.length > 0;
+  if (segments.length > 0 || hasExtras || !isSuppressedParagraphMark(pPr)) {
+    meta.listMarker = resolveDocxListMarker(
+      pPr,
+      styleDef,
+      ctx.numbering,
+      ctx.listCounters,
+      ctx.warnings,
+    );
+  }
+  const blocks = buildParagraphBlocksFromSegments(segments, meta, hasExtras);
   const stampAlign = (arr: DocxBlock[]) =>
     arr.map((b) =>
       b.kind === "image" && !b.floating && meta.align !== "left" ? { ...b, align: meta.align } : b,
