@@ -7,7 +7,7 @@ import { pageFieldToken } from "./body-fields.js";
 export interface NotePiece {
   text: string;
   rPr: string;
-  /** `r:id` of the hyperlink around the text. */
+  /** `r:id` of the hyperlink around the text, or `#name` of the bookmark it goes to. */
   linkId?: string;
   /** Token of a `PAGE`/`NUMPAGES` field; `text` is what it saved. */
   pageField?: string;
@@ -78,9 +78,17 @@ function readField(reader: Reader, token: string) {
   }
 }
 
+/** An external link by its relationship, else the bookmark `w:anchor` names (#3417). */
+function linkOf(token: string): string | undefined {
+  const id = /\br:id="([^"]+)"/.exec(token)?.[1];
+  if (id) return id;
+  const anchor = /\bw:anchor=(["'])(.*?)\1/.exec(token)?.[2];
+  return anchor ? `#${anchor}` : undefined;
+}
+
 /** Run boundaries, table depth and the separator the next text starts with. */
 function readStructure(reader: Reader, token: string, rPr = "", end = "") {
-  if (token.startsWith("<w:hyperlink")) reader.linkId = /\br:id="([^"]+)"/.exec(token)?.[1];
+  if (token.startsWith("<w:hyperlink")) reader.linkId = linkOf(token);
   else if (token === "</w:hyperlink>") reader.linkId = undefined;
   else if (token.startsWith("<w:rPr")) reader.rPr = rPr;
   else if (token.startsWith("<w:tbl")) reader.tables++;
