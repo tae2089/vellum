@@ -2,6 +2,7 @@ import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { createEmptyDocxPage } from "./docx-layout-extras.js";
 import type { NoteSetup } from "./docx-page/note-settings.js";
 import { noteOnPage } from "./docx-page/note-text.js";
+import { type GridNote, pushNoteCells, wrapGridNote } from "./docx-page/notes/grid.js";
 import { continuedNumber, noteFields, numberedPush } from "./docx-page/notes/page-numbers.js";
 import type { DocxFootnote, DocxPageSetup, DocxRunStyle } from "./docx-types.js";
 import { wrapRuns } from "./docx-wrap.js";
@@ -26,6 +27,11 @@ function wrapNotesToLines(notes: DocxFootnote[], contentWidth: number): LayoutLi
     const label = note.label ?? `[${note.id}]`;
     const prefix =
       note.label && !label.startsWith("[") && note.text.startsWith(label) ? "" : `${label} `;
+    const { grid } = note as GridNote;
+    if (grid) {
+      out.push(...wrapGridNote(grid, prefix, NOTE_FONT_STYLE, safeW, NOTE_LINE_HEIGHT));
+      continue;
+    }
     const wrapped = wrapRuns(
       note.runs
         ? [{ text: prefix, style: NOTE_FONT_STYLE }, ...note.runs]
@@ -95,6 +101,7 @@ function pushNoteLineOnPage(
 ): void {
   const positioned: LayoutLine = { ...template, x: marginLeft, y };
   page.lines.push(positioned);
+  pushNoteCells(page, positioned);
   texts.push(pushLineArtifacts(page, positioned, textCursor, linkCounter));
 }
 

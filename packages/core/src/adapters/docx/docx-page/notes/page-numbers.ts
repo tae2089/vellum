@@ -18,14 +18,13 @@ export function continuedNumber(page: DocxLayoutPage | undefined, after: number)
 export function noteFields(note: DocxFootnote): DocxFootnote {
   const runs = note.runs as Array<DocxRun & { pageField?: string }> | undefined;
   if (!runs?.some((run) => run.pageField)) return note;
-  return {
-    ...note,
-    runs: runs.map((run) => {
-      if (!run.pageField) return run;
-      const style: FieldStyle = { ...run.style, pageField: run.pageField };
-      return { ...run, style };
-    }),
-  };
+  // In place: the cells of a note table hold these same runs.
+  for (const run of runs) {
+    if (!run.pageField) continue;
+    const style: FieldStyle = { ...run.style, pageField: run.pageField };
+    run.style = style;
+  }
+  return note;
 }
 
 /** Writes the page numbers into a line as it is put on its page, before it is indexed. */
