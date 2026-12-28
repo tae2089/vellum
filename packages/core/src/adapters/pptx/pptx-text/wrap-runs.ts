@@ -1,3 +1,4 @@
+import { graphemes } from "../../../graphemes.js";
 import {
   applyTabStopsToRuns,
   measurePptxRunText,
@@ -47,7 +48,8 @@ function tokenizeWrap(text: string): string[] {
       word = "";
     }
   };
-  for (const ch of text) {
+  // One token or break unit per grapheme cluster, so emoji and jamo stay whole (#2888).
+  for (const ch of graphemes(text)) {
     if (ch === "\n" || ch === " " || ch === "\t") {
       flush();
       tokens.push(ch);
@@ -196,7 +198,7 @@ function breakLongToken(st: ParaWrapState, token: string, run: PptxRun): void {
   const sz = runMeasureSize(run);
   const tabExtra = () => (tabbedLine(st, st.curRuns)?.width ?? st.curX) - st.curX;
   let extra = tabExtra();
-  for (const ch of token) {
+  for (const ch of graphemes(token)) {
     const chW = measurePptxRunText(ch, sz, run, st.measure);
     if (st.curX + extra + bufW + chW > lineLimit(st) && (st.curRuns.length > 0 || buf.length > 0)) {
       pushFragment(st, buf, bufW, run);
