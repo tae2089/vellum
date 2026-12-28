@@ -39,3 +39,27 @@ test("DOCX paints a real picture bullet and still draws a dot for a missing imag
   const dots = new Set(paint.filter(({ text }) => text === "•").map(({ x, y }) => `${x}:${y}`));
   expect(dots.size).toBe(1);
 });
+
+test("DOCX uses a dot only for a picture bullet that fails image decoding #3728", async ({
+  page,
+}) => {
+  const pic =
+    '<w:pict xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><v:shape style="width:18pt;height:14pt"><v:imagedata r:id="rBroken"/></v:shape></w:pict>';
+  const numbering = `<w:numbering><w:numPicBullet w:numPicBulletId="1">${pic}</w:numPicBullet><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlPicBulletId w:val="1"/><w:pPr><w:ind w:left="600" w:hanging="600"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`;
+  const body = `<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Decode fallback</w:t></w:r></w:p><w:p><w:r>${pic}</w:r></w:p>`;
+  const rel =
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rBroken" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/broken.png"/></Relationships>';
+  const enc = new TextEncoder();
+  await recordTextPaint(page);
+  await openDocx(page, body, "", [
+    { name: "word/numbering.xml", data: enc.encode(numbering) },
+    { name: "word/_rels/numbering.xml.rels", data: enc.encode(rel) },
+    { name: "word/_rels/document.xml.rels", data: enc.encode(rel) },
+    { name: "word/media/broken.png", data: redPng().slice(0, 24) },
+  ]);
+  const paint = await readTextPaint(page);
+  const label = paint.find(({ text }) => text === "Decode fallback");
+  const dots = paint.filter(({ text }) => text === "•");
+  expect(new Set(dots.map(({ x, y }) => `${x}:${y}`)).size).toBe(1);
+  expect(dots[0]?.x).toBeLessThan(label?.x ?? 0);
+});
