@@ -17,7 +17,13 @@ import {
   slideColorContext,
 } from "./pptx-ancestor-cache.js";
 import { readCommentAuthors, readSlideComments } from "./pptx-comments.js";
-import { hasAncestorEffects, hasUnsupportedEffects } from "./pptx-effects.js";
+import {
+  appendPptxSummaryWarnings,
+  appendUnsupportedPptxWarnings,
+  hasAncestorEffects,
+  hasUnsupportedEffects,
+  markUnsupportedMedia,
+} from "./pptx-effects.js";
 import { supportedShape } from "./pptx-extra-presets.js";
 import { collectSlidePathsWithCount, parseSlideSize } from "./pptx-helpers.js";
 import { parsePptxRels, resolvePptxSlideJumpTargets } from "./pptx-links.js";
@@ -213,17 +219,6 @@ function buildSlideObject(p: BuildSlideParams): { slide: PptxSlide; parserPath: 
   };
 }
 
-function appendPptxSummaryWarnings(
-  warnings: string[],
-  chartWarnings: readonly string[],
-  duplicateCount: number,
-  hiddenCount: number,
-): void {
-  warnings.push(...chartWarnings);
-  if (hiddenCount > 0) warnings.push(`Skipped ${hiddenCount} hidden slide(s).`);
-  if (duplicateCount > 0) warnings.push(`Skipped ${duplicateCount} duplicate slide reference(s).`);
-}
-
 async function parseSingleSlide(params: {
   authors: ReadonlyMap<string, string>;
   size: { width: number; height: number };
@@ -299,6 +294,7 @@ async function parseSingleSlide(params: {
     (inherited && [ancestors.layout, ancestors.master].some(hasAncestorEffects))
   )
     built.slide.hasUnsupportedEffects = true;
+  markUnsupportedMedia(built.slide, slideXml);
   const comments = await readSlideComments(
     (path) => getCachedZipXml(params.bytes, params.entries, path, params.cache.xml, params.budget),
     relsXml,
@@ -379,8 +375,7 @@ export async function parsePptxArchive(
   resolvePptxSlideJumpTargets(slides, visibleIndexByPath);
   const { media, warnings } = await loadReferencedMedia(bytes, entries, slides, budget);
   appendPptxSummaryWarnings(warnings, chartWarnings, duplicateCount, hiddenCount);
-  if (slides.some((slide) => slide.hasUnsupportedEffects))
-    warnings.push(documentWarnings.pptxEffects);
+  appendUnsupportedPptxWarnings(warnings, slides);
   if (slides.some((s) => [...s.textBoxes, ...s.images].some((b) => !supportedShape(b.shapeType))))
     warnings.push(documentWarnings.pptxPreset);
   return {

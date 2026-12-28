@@ -267,6 +267,7 @@ export type PptxLayerElement =
 
 export interface PptxSlide {
   hasUnsupportedEffects?: boolean;
+  hasUnsupportedMedia?: boolean;
   comments?: Annotation[];
   slideIndex: number;
   title: string;
