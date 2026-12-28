@@ -3,7 +3,7 @@ import { paintGlyph, paintTextFill, paintUnderline, type RunPaint } from "./pptx
 import type { PptxRichTableCell } from "./pptx-table-cell.js";
 import { countCodePoints } from "./pptx-text-layout.js";
 import type { PptxSlide, PptxTextBox } from "./pptx-types.js";
-import { textRotation } from "./pptx-word-art.js";
+import { textRotation, verticalTurn } from "./pptx-word-art.js";
 import {
   estimatePptxTextWidth,
   layoutPptxTextBoxLines,
@@ -141,12 +141,6 @@ export function drawSingleRun(
   return w;
 }
 
-function resolveVertAngle(vert: string | undefined): number {
-  if (vert === "vert" || vert === "eaVert" || vert === "mongolianVert") return Math.PI / 2;
-  if (vert === "vert270") return -Math.PI / 2;
-  return 0;
-}
-
 function computeJustifyExtraGap(line: {
   justifyTargetWidth?: number;
   text: string;
@@ -245,7 +239,8 @@ export function drawPptxBoxTextLines(
   bitmapByPath?: Map<string, ImageBitmap | null>,
 ): void {
   const lines = layoutPptxTextBoxLines(box, createPptxTextMeasurer(ctx, fontStack));
-  const vertAngle = resolveVertAngle(box.vert) + ((box.bodyText?.rotation ?? 0) * Math.PI) / 180;
+  const turn = verticalTurn(box.vert) + (box.bodyText?.rotation ?? 0);
+  const vertAngle = (turn * Math.PI) / 180;
   ctx.save();
   if (box.bodyText?.clip) clipVertically(ctx, box);
   if (vertAngle !== 0) {
