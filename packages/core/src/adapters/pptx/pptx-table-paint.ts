@@ -1,5 +1,6 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
+import { parseDashStyle } from "./pptx-shape/line-dash.js";
 import {
   type PptxThemeColors,
   parseBlipFillImagePath,
@@ -20,8 +21,7 @@ export function parseTableBorder(
   const color = solid ? resolveDrawingColor(solid.body, palette) : null;
   const rawWidth = Number.parseFloat(getXmlAttr(ln.header, "w") ?? "0");
   const w = Number.isFinite(rawWidth) ? rawWidth / 12700 : 0;
-  const dash = matchTagBlocks(ln.body, "a:prstDash")[0];
-  const dashStyle = dash ? getXmlAttr(dash.header, "val") : null;
+  const dashStyle = parseDashStyle(ln.body, true);
   if (!color && w <= 0 && !dashStyle) return undefined;
   return {
     ...(dashStyle ? { dashStyle } : {}),

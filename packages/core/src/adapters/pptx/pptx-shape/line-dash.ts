@@ -9,12 +9,15 @@ function dashRatio(raw: string | null): number | null {
 }
 
 /** Parses either a preset name or the custom dash/gap pairs in line-width units. */
-export function parseDashStyle(lnBody: string | undefined): PptxDashStyle | undefined {
+export function parseDashStyle(
+  lnBody: string | undefined,
+  preserveSolid = false,
+): PptxDashStyle | undefined {
   if (!lnBody) return undefined;
   const preset = matchTagBlocks(lnBody, "a:prstDash")[0];
   if (preset) {
     const val = getXmlAttr(preset.header, "val");
-    return val && val !== "solid" ? val : undefined;
+    return val && (preserveSolid || val !== "solid") ? val : undefined;
   }
   const custom = matchTagBlocks(lnBody, "a:custDash")[0];
   if (!custom) return undefined;
