@@ -1,7 +1,9 @@
 import type { LayoutCell, LayoutLine } from "../docx-layout-types.js";
 import {
   buildLayoutCell,
+  continueMergedCell,
   emitCellMedia,
+  openMergedCell,
   type PendingCell,
   type PendingRow,
   type PositionedCellMedia,
@@ -29,23 +31,27 @@ function emitSplitRowSlice(
   sliceH: number,
   offsets: number[],
   cb: TableLayoutCallbacks,
+  activeVMerge: Map<number, LayoutCell>,
 ): void {
   for (let i = 0; i < row.cells.length; i++) {
     const c = row.cells[i];
     const slice = slices[i];
-    if (!c || !slice || c.vMerge === "continue") continue;
+    if (!c || !slice) continue;
+    // A merge running through this row keeps its box on every page of it (#3432).
+    if (c.vMerge === "continue") {
+      continueMergedCell(c, sliceH, y, colShift, cb, activeVMerge);
+      continue;
+    }
     // Nested boxes of other pages would show up empty here; one that is still running
     // from the page before reaches past the first line of this one.
     const nested = c.nested?.filter(
       (n) => n.y + n.height > slice.start && n.y - slice.shift < slice.limit,
     );
-    pushWithNested(
-      { ...c, nested },
-      buildLayoutCell(c, y, sliceH, colShift, slice.lines),
-      cb,
-      (offsets[i] ?? 0) - slice.lines.length,
-      slice.shift,
-    );
+    const box = buildLayoutCell(c, y, sliceH, colShift, slice.lines);
+    // The rows below go on from the box of the last page.
+    if (c.vMerge === "restart") openMergedCell(c, box, activeVMerge);
+    else activeVMerge.delete(c.colStart);
+    pushWithNested({ ...c, nested }, box, cb, (offsets[i] ?? 0) - slice.lines.length, slice.shift);
     cb.recordLines(slice.lines);
     const media = slice.media.map((m) => ({ ...m, relY: m.relY - slice.shift }));
     emitCellMedia(media, y, colShift, cb);
@@ -167,7 +173,6 @@ export function emitSplitRow(
   activeVMerge: Map<number, LayoutCell>,
   onPageBreak?: () => void,
 ): void {
-  activeVMerge.clear();
   const offsets = row.cells.map(() => 0);
   const shown = row.cells.map(() => new Set<PositionedCellMedia>());
   const hasMore = (): boolean =>
@@ -176,7 +181,12 @@ export function emitSplitRow(
         c.vMerge !== "continue" &&
         ((offsets[i] ?? 0) < c.lines.length || (shown[i]?.size ?? 0) < c.media.length),
     );
-  const breakPage = () => (onPageBreak ? onPageBreak() : cb.newPage());
+  // Boxes stay behind on the page they are on.
+  const breakPage = () => {
+    if (onPageBreak) onPageBreak();
+    else cb.newPage();
+    activeVMerge.clear();
+  };
 
   const pageHeight = cb.bottomLimit - cb.marginTop - cellPad;
   // Pages in a row that showed nothing; after two, drawings are cut through instead of moved.
@@ -192,7 +202,7 @@ export function emitSplitRow(
     empty = slices.some((slice) => slice.lines.length || slice.media.length) ? 0 : empty + 1;
     const more = hasMore();
     const sliceH = more ? availH : Math.max(22, maxBottom + cellPad);
-    emitSplitRowSlice(row, slices, y, colShift, sliceH, offsets, cb);
+    emitSplitRowSlice(row, slices, y, colShift, sliceH, offsets, cb, activeVMerge);
     cb.setY(y + sliceH);
     if (more) breakPage();
   }
