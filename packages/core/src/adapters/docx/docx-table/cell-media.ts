@@ -7,6 +7,8 @@ export type PlacedCellMedia = DocxCellMediaBlock & {
   align?: DocxAlign;
   indentPt?: number;
   indentRightPt?: number;
+  /** Index of the cell paragraph the block comes before. */
+  before?: number;
 };
 
 export function placeInParagraph(
