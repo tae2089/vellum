@@ -32,7 +32,8 @@ export function paginateXlsxForPrint(
   for (const [sourcePageIndex, { sheet, layout }] of pages.entries()) {
     if (!layout) continue;
     const contentWidth = measureXlsxPrintWidth(sheet, layout);
-    const landscape = contentWidth > LETTER_SHORT;
+    const orientation = sheet.printSettings?.orientation;
+    const landscape = orientation ? orientation === "landscape" : contentWidth > LETTER_SHORT;
     const width = landscape ? LETTER_LONG : LETTER_SHORT;
     const height = landscape ? LETTER_SHORT : LETTER_LONG;
     const contentScale = Math.min(1, width / contentWidth);

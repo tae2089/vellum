@@ -38,3 +38,27 @@ test("300-row sheet prints over multiple readable pages without an explicit brea
   expect(painted.filter(({ red }) => red > 20)).toEqual([painted.at(-1)]);
   await captureSheet(p, info, 2946);
 });
+
+test("print-ready pages follow the workbook orientation rather than sheet shape #2947", async ({
+  page: p,
+}, info) => {
+  await showPrintProof(p);
+  for (const [rows, cols, orientation] of [
+    [40, 6, "landscape"],
+    [6, 20, "portrait"],
+  ] as const) {
+    await openStyledSheet(
+      p,
+      styles,
+      `${numericRows(rows, cols)}<pageSetup orientation="${orientation}"/>`,
+    );
+    const proof = await printFromToolbar(p);
+    for (const canvas of await proof.all()) {
+      await expect(canvas).toHaveAttribute("data-orientation", orientation);
+      const width = Number(await canvas.getAttribute("data-source-width"));
+      const height = Number(await canvas.getAttribute("data-source-height"));
+      expect(width > height ? "landscape" : "portrait").toBe(orientation);
+    }
+  }
+  await captureSheet(p, info, 2947);
+});

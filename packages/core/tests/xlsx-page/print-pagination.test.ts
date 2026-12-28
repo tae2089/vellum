@@ -4,8 +4,10 @@ import { XlsxDocumentAdapter } from "../../src/adapters/xlsx/xlsx-adapter.js";
 import type { PrintPageArea } from "../../src/render-options.js";
 import { fixtureWorkbookBytes, visibleCanvas } from "../xlsx-workbook-fixture.js";
 
-async function open(rowCount: number, tail = "") {
-  const rows = Array.from({ length: rowCount }, (_, r) => [`Row ${r + 1}`]);
+async function open(rowCount: number, tail = "", colCount = 1) {
+  const rows = Array.from({ length: rowCount }, (_, r) =>
+    Array.from({ length: colCount }, () => `Row ${r + 1}`),
+  );
   const adapter = new XlsxDocumentAdapter();
   const bytes = fixtureWorkbookBytes([{ name: "Data", rows, tail }]);
   const info = await adapter.load({ bytes, fileName: "data.xlsx", mimeType: "" }, {});
@@ -67,4 +69,14 @@ test("an annotation on the source page maps into just its own paper slice #2946"
     }
     expect(visible).toBe(1);
   }
+});
+
+test("XLSX print orientation overrides proportions and ignores saved custom views #2947", async () => {
+  const customView =
+    '<customSheetViews><customSheetView guid="{0}"><pageSetup orientation="landscape"/></customSheetView></customSheetViews>';
+  const { info: narrow } = await open(45, '<pageSetup orientation="landscape"/>');
+  const { info: wide } = await open(6, `${customView}<pageSetup orientation="portrait"/>`, 20);
+  expect(narrow.printPages?.length).toBeGreaterThan(1);
+  expect(narrow.printPages?.every((page) => page.width > page.height)).toBe(true);
+  expect(wide.printPages?.every((page) => page.width < page.height)).toBe(true);
 });

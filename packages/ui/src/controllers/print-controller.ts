@@ -117,6 +117,7 @@ function createHiddenPrintIframe(): HTMLIFrameElement {
 async function printInHiddenIframe(args: {
   images: EncodedPrintImage[];
   title: string;
+  explicitPaperOrientation: boolean;
   isSameDoc: () => boolean;
   options?: PrintDocumentOptions;
 }): Promise<{ status: PrintResultStatus; releasedAssets: number }> {
@@ -143,6 +144,7 @@ async function printInHiddenIframe(args: {
         images.map((item) => item.url),
         title,
         images.map((item) => item.orientation),
+        args.explicitPaperOrientation,
       ),
     );
     frameDoc.close();
@@ -301,6 +303,7 @@ export async function printDocumentHighDpi(
   const outcome = await printInHiddenIframe({
     images: rendered.images,
     title: resolvePrintTitle(doc.title, options),
+    explicitPaperOrientation: Boolean(doc.printPages),
     isSameDoc,
     options,
   });

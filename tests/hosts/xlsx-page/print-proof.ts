@@ -30,7 +30,13 @@ export async function showPrintProof(p: Page) {
               const canvas = document.createElement("canvas");
               canvas.width = 200;
               canvas.height = Math.max(1, Math.round((img.naturalHeight * 200) / img.naturalWidth));
-              canvas.dataset.orientation = img.closest(".landscape") ? "landscape" : "portrait";
+              canvas.dataset.orientation = img
+                .closest(".landscape, .portrait")
+                ?.classList.contains("landscape")
+                ? "landscape"
+                : img.closest(".portrait")
+                  ? "portrait"
+                  : "printer-default";
               canvas.dataset.sourceWidth = String(img.naturalWidth);
               canvas.dataset.sourceHeight = String(img.naturalHeight);
               canvas.style.cssText = "width:100%;max-width:200px;border:1px solid #8899aa";
