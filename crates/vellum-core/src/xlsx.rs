@@ -5,14 +5,13 @@ pub mod binary_meta;
 pub mod cell_map;
 pub mod cf;
 pub mod cf_x14;
-pub mod chart;
-pub mod chart_series;
-pub mod chart_user_shapes;
+mod chart_part;
 pub mod colors;
 pub mod comments;
 pub mod controls;
 pub mod drawing;
 pub mod drawing_anchor;
+mod drawing_group;
 pub mod drawing_shape;
 pub mod header_pictures;
 pub mod in_cell_images;
@@ -20,14 +19,19 @@ pub mod links;
 pub mod links_resolve;
 pub mod media;
 pub mod numfmt;
+mod numfmt_body;
 pub mod numfmt_date;
+mod numfmt_date_name_data;
+mod numfmt_date_names;
+pub mod numfmt_elapsed;
+mod numfmt_locale;
 pub mod numfmt_round;
+pub mod numfmt_section;
 pub mod pivot;
 pub mod pivot_grid;
 pub mod pivot_presets;
 pub mod print;
 pub mod print_apply;
-pub mod shape_bullets;
 pub mod shared_strings;
 pub mod sheet;
 pub mod sheet_cell;
@@ -156,14 +160,10 @@ pub fn parse_xlsx_workbook(
 
     let mut hidden_summary = XlsxHiddenSummary::default();
     let mut warnings: Vec<String> = Vec::new();
-    let rejected_numfmts = styles
-        .custom_formats
-        .values()
-        .filter(|code| !numfmt_round::is_valid_numfmt_code(code))
-        .count();
+    let rejected_numfmts = styles.rejected_num_fmts;
     if rejected_numfmts > 0 {
         warnings.push(format!(
-            "Skipped {rejected_numfmts} over-limit custom number format(s); affected cells use default formatting."
+            "Skipped {rejected_numfmts} number format(s) exceeding Excel limits (max length 255, max int/frac digits 30/30)."
         ));
     }
     let mut budgets = SheetParseBudgets {
@@ -214,7 +214,7 @@ pub fn parse_xlsx_workbook(
         budgets.remaining_cells = prev_remaining.saturating_sub(consumed);
         if parsed.omitted_cells > 0 {
             warnings.push(format!(
-                "Sheet \"{}\": omitted {} cell(s) (cell limit reached).",
+                "Sheet \"{}\" truncated: omitted {} cell(s) beyond display limit.",
                 sref.name, parsed.omitted_cells
             ));
         }
@@ -355,6 +355,7 @@ pub fn parse_xlsx_workbook(
         title: derive_title(file_name),
         sheets,
         hidden_summary,
+        theme_slots: styles.theme_slots,
         shared_strings: (!shared.strings.is_empty()).then_some(shared.strings),
         media,
         warnings: (!warnings.is_empty()).then_some(warnings),

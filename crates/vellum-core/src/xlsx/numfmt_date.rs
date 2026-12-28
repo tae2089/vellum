@@ -1,380 +1,355 @@
-//! Excel 1900/1904 date serial conversion and date/time numFmt formatting (#3872).
+//! Excel 1900/1904 date serials and date/time number formats (#706, #3872).
 
 use std::fmt::Write as _;
 
-pub use crate::xlsx::numfmt_round::parse_iso_date_to_serial;
+use crate::xlsx::numfmt_date_names::{DateNames, locale_tag, pick, resolve_date_names};
+use crate::xlsx::numfmt_elapsed::{format_elapsed_time, has_elapsed_token};
+use crate::xlsx::numfmt_locale::era_token;
 use crate::xlsx::numfmt_round::{civil_from_days, days_from_civil};
+use crate::xlsx::numfmt_section::{Literal, read_literal};
 
-const MONTH_SHORT: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-const MONTH_LONG: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-const DAY_SHORT: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const DAY_LONG: [&str; 7] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-];
-const KO_DAY_SHORT: [&str; 7] = ["일", "월", "화", "수", "목", "금", "토"];
-const KO_DAY_LONG: [&str; 7] = [
-    "일요일",
-    "월요일",
-    "화요일",
-    "수요일",
-    "목요일",
-    "금요일",
-    "토요일",
-];
+/// The first serial after December 31, 9999, where Excel's dates end.
+const END_OF_DATES: f64 = 2_958_466.0;
+const OUT_OF_RANGE: &str = "####";
 
-#[derive(Debug, Clone)]
-enum DateToken {
-    Lit(String),
-    Code { raw: String, lower: String },
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AmPm {
+    Korean,
+    Long { lower: bool },
+    Short { lower: bool },
 }
 
-#[must_use]
-pub fn is_date_or_time_format(num_fmt_id: u32, stripped: &str, section: &str) -> bool {
-    if matches!(num_fmt_id, 14..=22 | 27..=36 | 45..=47 | 50..=58) {
-        return true;
-    }
-    let lower_sec = section.to_ascii_lowercase();
-    if lower_sec.contains("[h]") || lower_sec.contains("[m]") || lower_sec.contains("[s]") {
-        return true;
-    }
-    if stripped.chars().any(|c| matches!(c, '0' | '#' | '?')) {
-        return false;
-    }
-    let lower = stripped.to_ascii_lowercase();
-    lower.contains('y')
-        || lower.contains('m')
-        || lower.contains('d')
-        || lower.contains('h')
-        || lower.contains('s')
+#[derive(Debug)]
+pub(crate) enum DateToken<'a> {
+    Lit(&'a str),
+    /// A run of one letter, such as `yyyy`, in lower case.
+    Code(u8, usize),
+    /// `.0`, `.00` or `.000`, with the number of digits.
+    Fraction(usize),
+    /// `[h]`, `[mm]` or `[s]`.
+    Elapsed(u8, usize),
+    AmPm(AmPm),
 }
 
-fn tokenize_date_format(section: &str) -> Vec<DateToken> {
+const AM_PM: [(&str, AmPm); 5] = [
+    ("오전/오후", AmPm::Korean),
+    ("AM/PM", AmPm::Long { lower: false }),
+    ("am/pm", AmPm::Long { lower: true }),
+    ("A/P", AmPm::Short { lower: false }),
+    ("a/p", AmPm::Short { lower: true }),
+];
+
+/// The letter and length of `[h]`, `[mm]` and the like.
+fn elapsed_unit(inner: &str) -> Option<DateToken<'_>> {
+    let first = inner.bytes().next()?.to_ascii_lowercase();
+    (matches!(first, b'h' | b'm' | b's') && inner.bytes().all(|b| b.eq_ignore_ascii_case(&first)))
+        .then_some(DateToken::Elapsed(first, inner.len()))
+}
+
+pub(crate) fn tokenize(section: &str) -> Vec<DateToken<'_>> {
     let mut tokens = Vec::new();
-    let chars: Vec<char> = section.chars().collect();
-    let mut i = 0usize;
-    while i < chars.len() {
-        let ch = chars[i];
-        if ch == '['
-            && let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == ']')
-        {
-            let raw: String = chars[i..=i + 1 + rel_end].iter().collect();
-            let lower = raw.to_ascii_lowercase();
-            let inner = &lower[1..lower.len() - 1];
-            if !inner.is_empty()
-                && (inner.chars().all(|c| c == 'h')
-                    || inner.chars().all(|c| c == 'm')
-                    || inner.chars().all(|c| c == 's'))
-            {
-                tokens.push(DateToken::Code { raw, lower });
-            }
-            i = i + 2 + rel_end;
-            continue;
-        }
-        if ch == '"' {
-            if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '"') {
-                let lit: String = chars[i + 1..i + 1 + rel_end].iter().collect();
-                if !lit.is_empty() {
-                    tokens.push(DateToken::Lit(lit));
+    let mut i = 0;
+    while i < section.len() {
+        let rest = &section[i..];
+        if let Some((literal, len)) = read_literal(rest) {
+            i += len;
+            match literal {
+                Literal::Quoted(text) | Literal::Escaped(text) if !text.is_empty() => {
+                    tokens.push(DateToken::Lit(text));
                 }
-                i = i + 2 + rel_end;
-                continue;
+                Literal::Gap => tokens.push(DateToken::Lit(" ")),
+                Literal::Bracket(inner) => tokens.extend(elapsed_unit(inner)),
+                _ => {}
             }
-            let lit: String = chars[i + 1..].iter().collect();
-            if !lit.is_empty() {
-                tokens.push(DateToken::Lit(lit));
-            }
-            break;
-        }
-        if ch == '\\' {
-            if let Some(&next_ch) = chars.get(i + 1) {
-                tokens.push(DateToken::Lit(next_ch.to_string()));
-            }
-            i = (i + 2).min(chars.len());
             continue;
         }
-        if ch == '_' {
-            tokens.push(DateToken::Lit(" ".to_string()));
-            i = (i + 2).min(chars.len());
+        if let Some((text, kind)) = AM_PM.iter().find(|(text, _)| rest.starts_with(text)) {
+            tokens.push(DateToken::AmPm(*kind));
+            i += text.len();
             continue;
         }
-        if ch == '*' {
-            i = (i + 2).min(chars.len());
-            continue;
+        let first = rest.as_bytes()[0];
+        let lower = first.to_ascii_lowercase();
+        let run = |from: usize, b: u8| {
+            rest.bytes()
+                .skip(from)
+                .take_while(|c| c.eq_ignore_ascii_case(&b))
+                .count()
+        };
+        if first == b'.' && run(1, b'0') > 0 {
+            let digits = run(1, b'0');
+            tokens.push(DateToken::Fraction(digits.min(3)));
+            i += 1 + digits;
+        } else if matches!(lower, b'y' | b'm' | b'd' | b'h' | b's' | b'a' | b'g' | b'e') {
+            let len = run(0, lower);
+            tokens.push(DateToken::Code(lower, len));
+            i += len;
+        } else {
+            let len = rest.chars().next().map_or(1, char::len_utf8);
+            tokens.push(DateToken::Lit(&rest[..len]));
+            i += len;
         }
-        let rest: String = chars[i..].iter().collect();
-        if let Some(ampm) = ["오전/오후", "AM/PM", "am/pm", "A/P", "a/p"]
-            .iter()
-            .find(|&&p| rest.starts_with(p))
-        {
-            tokens.push(DateToken::Code {
-                raw: (*ampm).to_string(),
-                lower: ampm.to_ascii_lowercase(),
-            });
-            i += ampm.chars().count();
-            continue;
-        }
-        if ch == '.' && chars.get(i + 1) == Some(&'0') {
-            let mut j = i + 1;
-            while j < chars.len() && chars[j] == '0' {
-                j += 1;
-            }
-            let raw: String = chars[i..j].iter().collect();
-            tokens.push(DateToken::Code {
-                lower: raw.clone(),
-                raw,
-            });
-            i = j;
-            continue;
-        }
-        let lc = ch.to_ascii_lowercase();
-        if matches!(lc, 'y' | 'm' | 'd' | 'h' | 's' | 'a' | 'g' | 'e') {
-            let mut j = i + 1;
-            while j < chars.len() && chars[j].to_ascii_lowercase() == lc {
-                j += 1;
-            }
-            let raw: String = chars[i..j].iter().collect();
-            tokens.push(DateToken::Code {
-                lower: raw.to_ascii_lowercase(),
-                raw,
-            });
-            i = j;
-            continue;
-        }
-        tokens.push(DateToken::Lit(ch.to_string()));
-        i += 1;
     }
     tokens
 }
 
-fn is_minute_context(tokens: &[DateToken], idx: usize) -> bool {
-    for tok in tokens[..idx].iter().rev() {
-        if let DateToken::Code { lower, .. } = tok {
-            if lower.starts_with('h') || lower.starts_with("[h") {
-                return true;
-            }
-            break;
-        }
-    }
-    for tok in &tokens[idx + 1..] {
-        if let DateToken::Code { lower, .. } = tok {
-            if lower.starts_with('s') || lower.starts_with("[s") {
-                return true;
-            }
-            break;
-        }
-    }
-    false
+fn letters_end(bytes: &[u8], from: usize, letter: u8) -> usize {
+    from + bytes[from..]
+        .iter()
+        .take_while(|b| b.eq_ignore_ascii_case(&letter))
+        .count()
 }
 
-struct DateParts {
-    days: i64,
-    year: i64,
-    month: u32,
-    day: u32,
-    weekday: usize,
-    hour24: u32,
-    hour12: u32,
-    minute: u32,
-    second: u32,
-    millis: u32,
-    has_ampm: bool,
+/// Whether one to four `e` that no other letter follows start at `from`.
+fn is_era_year(bytes: &[u8], from: usize) -> bool {
+    let end = letters_end(bytes, from, b'e');
+    (1..=4).contains(&(end - from)) && !bytes.get(end).is_some_and(u8::is_ascii_alphabetic)
 }
 
-fn emit_date_token(out: &mut String, tokens: &[DateToken], idx: usize, p: &DateParts) {
-    match &tokens[idx] {
-        DateToken::Lit(s) => out.push_str(s),
-        DateToken::Code { raw, lower } => match lower.as_str() {
-            "오전/오후" => out.push_str(if p.hour24 < 12 { "오전" } else { "오후" }),
-            "am/pm" | "a/p" => {
-                let lbl = match (lower.as_str(), p.hour24 < 12) {
-                    ("am/pm", true) => "AM",
-                    ("am/pm", false) => "PM",
-                    (_, true) => "A",
-                    (_, false) => "P",
-                };
-                if raw == lower {
-                    out.push_str(&lbl.to_ascii_lowercase());
-                } else {
-                    out.push_str(lbl);
-                }
-            }
-            s if s.starts_with(".0") => {
-                let digits = (s.len() - 1).min(3);
-                let ms_str = format!("{:03}", p.millis);
-                out.push('.');
-                out.push_str(&ms_str[..digits]);
-            }
-            s if s.starts_with("[h") => {
-                let total_h = p.days * 24 + i64::from(p.hour24);
-                let width = s.len().saturating_sub(2);
-                let _ = write!(out, "{total_h:0width$}");
-            }
-            s if s.starts_with("[m") => {
-                let total_m = (p.days * 24 + i64::from(p.hour24)) * 60 + i64::from(p.minute);
-                let width = s.len().saturating_sub(2);
-                let _ = write!(out, "{total_m:0width$}");
-            }
-            s if s.starts_with("[s") => {
-                let elapsed_sec = ((p.days * 24 + i64::from(p.hour24)) * 60 + i64::from(p.minute))
-                    * 60
-                    + i64::from(p.second);
-                let width = s.len().saturating_sub(2);
-                let _ = write!(out, "{elapsed_sec:0width$}");
-            }
-            s if s.starts_with('y') => {
-                if s.len() <= 2 {
-                    let _ = write!(out, "{:02}", p.year.rem_euclid(100));
-                } else {
-                    let _ = write!(out, "{:04}", p.year);
-                }
-            }
-            s if s.starts_with('m') => {
-                if is_minute_context(tokens, idx) {
-                    if s.len() >= 2 {
-                        let _ = write!(out, "{:02}", p.minute);
-                    } else {
-                        let _ = write!(out, "{}", p.minute);
-                    }
-                } else {
-                    let m_idx = (p.month.saturating_sub(1) as usize).min(11);
-                    match s.len() {
-                        1 => {
-                            let _ = write!(out, "{}", p.month);
-                        }
-                        2 => {
-                            let _ = write!(out, "{:02}", p.month);
-                        }
-                        3 => out.push_str(MONTH_SHORT[m_idx]),
-                        4 => out.push_str(MONTH_LONG[m_idx]),
-                        _ => out.push_str(&MONTH_LONG[m_idx][..1]),
-                    }
-                }
-            }
-            s if s.starts_with('d') => match s.len() {
-                1 => {
-                    let _ = write!(out, "{}", p.day);
-                }
-                2 => {
-                    let _ = write!(out, "{:02}", p.day);
-                }
-                3 => out.push_str(DAY_SHORT[p.weekday]),
-                _ => out.push_str(DAY_LONG[p.weekday]),
-            },
-            "aaa" => out.push_str(KO_DAY_SHORT[p.weekday]),
-            "aaaa" => out.push_str(KO_DAY_LONG[p.weekday]),
-            s if s.starts_with('h') => {
-                let h = if p.has_ampm { p.hour12 } else { p.hour24 };
-                if s.len() >= 2 {
-                    let _ = write!(out, "{h:02}");
-                } else {
-                    let _ = write!(out, "{h}");
-                }
-            }
-            s if s.starts_with('s') => {
-                if s.len() >= 2 {
-                    let _ = write!(out, "{:02}", p.second);
-                } else {
-                    let _ = write!(out, "{}", p.second);
-                }
-            }
-            _ => out.push_str(raw),
-        },
+/// `e` years that come first, as in `ggge"年"`, before any digit or other letter.
+fn starts_with_era(stripped: &str) -> bool {
+    let bytes = stripped.as_bytes();
+    let letters = bytes
+        .iter()
+        .position(|&b| matches!(b, b'#' | b'0' | b'?' | b'%') || b.is_ascii_alphabetic());
+    letters.is_some_and(|at| {
+        let year = letters_end(bytes, at, b'g');
+        year - at <= 3 && is_era_year(bytes, year)
+    })
+}
+
+fn has_era(codes: &str) -> bool {
+    let bytes = codes.as_bytes();
+    (0..bytes.len()).any(|i| {
+        if !bytes[i].eq_ignore_ascii_case(&b'g')
+            || (i > 0 && bytes[i - 1].is_ascii_alphabetic())
+            || letters_end(bytes, i, b'g') - i > 3
+        {
+            return false;
+        }
+        let after = letters_end(bytes, i, b'g');
+        bytes[after..]
+            .iter()
+            .position(u8::is_ascii_alphabetic)
+            .is_some_and(|gap| is_era_year(bytes, after + gap))
+    })
+}
+
+/// The section without `General` and without the `.0` of fractional seconds.
+fn date_codes(stripped: &str) -> String {
+    let lower = stripped.to_ascii_lowercase().replace("general", "");
+    let mut out = String::with_capacity(lower.len());
+    let mut rest = lower.as_str();
+    while let Some(at) = rest.find(".0") {
+        out.push_str(&rest[..at]);
+        rest = rest[at + 1..].trim_start_matches('0');
     }
+    out + rest
 }
 
 #[must_use]
-#[allow(clippy::cast_possible_truncation)]
-pub fn format_excel_date(serial: f64, section: &str, date1904: bool) -> String {
-    if !serial.is_finite() || serial < 0.0 {
-        return "########".to_string();
+pub fn is_date_or_time_format(num_fmt_id: u32, stripped: &str, section: &str) -> bool {
+    if matches!(num_fmt_id, 14..=22 | 27..=36 | 45..=47 | 50..=58)
+        || starts_with_era(stripped)
+        || has_elapsed_token(section)
+    {
+        return true;
     }
-    let tokens = tokenize_date_format(section);
-    let has_seconds = tokens.iter().any(|t| {
-        matches!(t, DateToken::Code { lower, .. } if lower.starts_with('s') || lower.starts_with(".0") || lower.starts_with("[s"))
-    });
-    let frac_prec = tokens.iter().find_map(|t| match t {
-        DateToken::Code { lower, .. } if lower.starts_with(".0") => Some((lower.len() - 1).min(3)),
+    let codes = date_codes(stripped);
+    if codes.contains("aaa") || codes.contains("오전/오후") {
+        return true;
+    }
+    // `E+` and `E-` make a number scientific; any other `e` is the year of an era (#2898).
+    if codes.contains(['#', '0', '?', '%']) || codes.contains("e+") || codes.contains("e-") {
+        return false;
+    }
+    codes.contains(['y', 'm', 'd', 'h', 's']) || has_era(&codes)
+}
+
+fn is_minute_context(tokens: &[DateToken<'_>], idx: usize) -> bool {
+    let code = |t: &DateToken<'_>| match t {
+        DateToken::Lit(_) => None,
+        DateToken::Code(b, _) => Some(*b),
+        _ => Some(0),
+    };
+    tokens[..idx].iter().rev().find_map(code) == Some(b'h')
+        || tokens[idx + 1..].iter().find_map(code) == Some(b's')
+}
+
+struct DateParts {
+    year: i64,
+    month: u32,
+    /// Kept apart from the calendar: the 1900 system has a January 0 and a February 29.
+    day: u32,
+    weekday: usize,
+    /// The day a calendar has, for the era.
+    civil: (i64, u32, u32),
+    hour: u32,
+    minute: u32,
+    second: u32,
+    millis: u32,
+}
+
+fn number(out: &mut String, value: impl std::fmt::Display, len: usize) {
+    let _ = write!(out, "{value:0width$}", width = len.min(2));
+}
+
+fn write_am_pm(out: &mut String, kind: AmPm, morning: bool, korean: bool) {
+    let (label, lower) = match kind {
+        AmPm::Korean => (if morning { "오전" } else { "오후" }, false),
+        AmPm::Long { .. } if korean => (if morning { "오전" } else { "오후" }, false),
+        AmPm::Long { lower } => (if morning { "AM" } else { "PM" }, lower),
+        AmPm::Short { lower } => (if morning { "A" } else { "P" }, lower),
+    };
+    if lower {
+        out.push_str(&label.to_ascii_lowercase());
+    } else {
+        out.push_str(label);
+    }
+}
+
+/// How the locale prefix and the other codes of a format change its tokens.
+struct Style {
+    names: DateNames,
+    korean: bool,
+    japanese: bool,
+    twelve_hours: bool,
+}
+
+fn write_month(out: &mut String, names: &DateNames, month: u32, len: usize) {
+    let index = month as usize - 1;
+    match len {
+        1 | 2 => number(out, month, len),
+        3 => out.push_str(pick(names.month_short, index)),
+        4 => out.push_str(pick(names.month_long, index)),
+        _ => out.extend(pick(names.month_long, index).chars().next()),
+    }
+}
+
+fn write_code(out: &mut String, style: &Style, p: &DateParts, code: (u8, usize), minute: bool) {
+    let len = code.1;
+    match code.0 {
+        b'y' if len <= 2 => number(out, p.year.rem_euclid(100), 2),
+        b'y' => {
+            let _ = write!(out, "{}", p.year);
+        }
+        b'm' if minute => number(out, p.minute, len),
+        b'm' => write_month(out, &style.names, p.month, len),
+        b'd' if len <= 2 => number(out, p.day, len),
+        b'd' if len == 3 => out.push_str(pick(style.names.day_short, p.weekday)),
+        b'd' => out.push_str(pick(style.names.day_long, p.weekday)),
+        b'h' if style.twelve_hours => number(out, (p.hour + 11) % 12 + 1, len),
+        b'h' => number(out, p.hour, len),
+        b's' => number(out, p.second, len),
+        b'a' if len == 3 || len == 4 => {
+            out.push_str(style.names.east_asian_day(p.weekday, len == 4));
+        }
+        letter @ (b'e' | b'g') => {
+            let token = char::from(letter).to_string().repeat(len);
+            out.push_str(&era_token(&token, p.civil, style.japanese));
+        }
+        letter => out.extend(std::iter::repeat_n(char::from(letter), len)),
+    }
+}
+
+/// Rounds to the smallest part of a second the format shows, so that rounding up carries into
+/// seconds, minutes and the date (#2838). Times without seconds are cut off, as they are.
+fn round_to_shown_seconds(serial: f64, tokens: &[DateToken<'_>]) -> f64 {
+    let digits = tokens.iter().find_map(|t| match t {
+        DateToken::Fraction(digits) => i32::try_from(*digits).ok(),
         _ => None,
     });
-    let adj_serial = if has_seconds {
-        let exp = i32::try_from(frac_prec.unwrap_or(0)).unwrap_or(0);
-        let scale = 10_f64.powi(exp);
-        (serial * 86_400.0 * scale).round() / scale / 86_400.0
-    } else {
-        serial
-    };
+    let has_seconds = tokens.iter().any(|t| matches!(t, DateToken::Code(b's', _)));
+    if digits.is_none() && !has_seconds {
+        return serial;
+    }
+    let scale = 10_f64.powi(digits.unwrap_or(0));
+    (serial * 86_400.0 * scale).round() / scale / 86_400.0
+}
 
-    let total_ms = (adj_serial * 86_400_000.0).round() as i64;
-    let days = total_ms / 86_400_000;
-    let day_ms = (total_ms - days * 86_400_000).max(0).cast_unsigned();
-    let (year, month, day, weekday) = if date1904 {
-        let z = days_from_civil(1904, 1, 1) + days;
-        let (y, m, d) = civil_from_days(z);
-        let wd = usize::try_from((z + 4).rem_euclid(7)).unwrap_or(0);
-        (y, m, d, wd)
+/// Resolves a non-negative serial. The 1900 system counts from the display-only "January 0"
+/// (serial 0) and includes February 29, 1900 (serial 60); its weekdays run unbroken through both.
+#[allow(clippy::cast_possible_truncation)]
+fn resolve_serial(serial: f64, date1904: bool) -> DateParts {
+    let total_ms = (serial * 86_400_000.0).round() as i64;
+    let days = total_ms.div_euclid(86_400_000);
+    let ms = u32::try_from(total_ms.rem_euclid(86_400_000)).unwrap_or(0);
+    let real = if date1904 {
+        days_from_civil(1904, 1, 1) + days
     } else {
-        let wd = usize::try_from((days + 6).rem_euclid(7)).unwrap_or(0);
-        if days == 0 {
-            (1900, 1, 0, wd)
-        } else if days == 60 {
-            (1900, 2, 29, wd)
+        let day = match days {
+            0 => 1,
+            60.. => days - 1,
+            _ => days,
+        };
+        days_from_civil(1899, 12, 31) + day
+    };
+    let civil = civil_from_days(real);
+    let weekday = if date1904 { real + 4 } else { days + 6 };
+    DateParts {
+        year: civil.0,
+        month: civil.1,
+        day: match days {
+            0 if !date1904 => 0,
+            60 if !date1904 => 29,
+            _ => civil.2,
+        },
+        weekday: usize::try_from(weekday.rem_euclid(7)).unwrap_or(0),
+        civil,
+        hour: ms / 3_600_000,
+        minute: ms / 60_000 % 60,
+        second: ms / 1_000 % 60,
+        millis: ms % 1_000,
+    }
+}
+
+/// Whether a format's locale prefix is the given language id or tag.
+fn asks_for(code: &str, lcid: &str, tag: &str) -> bool {
+    locale_tag(code).is_some_and(|found| {
+        found.trim_start_matches('0').eq_ignore_ascii_case(lcid) || found.eq_ignore_ascii_case(tag)
+    })
+}
+
+#[must_use]
+pub fn format_excel_date(serial: f64, section: &str, date1904: bool) -> String {
+    if serial < 0.0 {
+        // Excel has no negative dates or times in the 1900 system; the 1904 system signs them.
+        return if date1904 {
+            format!("-{}", format_excel_date(-serial, section, date1904))
         } else {
-            let real_day = if days > 60 { days - 1 } else { days };
-            let z = days_from_civil(1899, 12, 31) + real_day;
-            let (y, m, d) = civil_from_days(z);
-            (y, m, d, wd)
-        }
+            OUT_OF_RANGE.to_string()
+        };
+    }
+    if serial >= END_OF_DATES {
+        return OUT_OF_RANGE.to_string();
+    }
+    let tokens = tokenize(section);
+    if has_elapsed_token(section) {
+        return format_elapsed_time(serial, &tokens);
+    }
+    let parts = resolve_serial(round_to_shown_seconds(serial, &tokens), date1904);
+    let style = Style {
+        names: resolve_date_names(section),
+        korean: asks_for(section, "412", "ko-KR"),
+        japanese: asks_for(section, "411", "ja-JP")
+            || tokens.iter().any(|t| matches!(t, DateToken::Code(b'g', _))),
+        twelve_hours: tokens.iter().any(|t| matches!(t, DateToken::AmPm(_))),
     };
-
-    let hour24 = u32::try_from(day_ms / 3_600_000).unwrap_or(0);
-    let minute = u32::try_from((day_ms % 3_600_000) / 60_000).unwrap_or(0);
-    let second = u32::try_from((day_ms % 60_000) / 1_000).unwrap_or(0);
-    let millis = u32::try_from(day_ms % 1_000).unwrap_or(0);
-    let has_ampm = tokens.iter().any(|t| {
-        matches!(t, DateToken::Code { lower, .. } if matches!(lower.as_str(), "am/pm" | "a/p" | "오전/오후"))
-    });
-    let hour12 = match hour24 % 12 {
-        0 => 12,
-        h => h,
-    };
-    let parts = DateParts {
-        days,
-        year,
-        month,
-        day,
-        weekday,
-        hour24,
-        hour12,
-        minute,
-        second,
-        millis,
-        has_ampm,
-    };
-
     let mut out = String::new();
-    for idx in 0..tokens.len() {
-        emit_date_token(&mut out, &tokens, idx, &parts);
+    for (idx, token) in tokens.iter().enumerate() {
+        match token {
+            DateToken::Lit(text) => out.push_str(text),
+            DateToken::AmPm(kind) => write_am_pm(&mut out, *kind, parts.hour < 12, style.korean),
+            DateToken::Fraction(digits) => {
+                out.push('.');
+                out.push_str(&format!("{:03}", parts.millis)[..*digits]);
+            }
+            DateToken::Elapsed(..) => {}
+            DateToken::Code(letter, len) => {
+                let minute = *letter == b'm' && is_minute_context(&tokens, idx);
+                write_code(&mut out, &style, &parts, (*letter, *len), minute);
+            }
+        }
     }
     out
 }

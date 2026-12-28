@@ -1,7 +1,7 @@
 //! Built-in Excel numFmt table, General number formatter, and half-up decimal rounding (#3872).
 
 /// Validates an Excel number format code against the length (255) and per-section
-/// integer (32) / fractional (32) digit caps (#1388).
+/// integer (30) / fractional (30) digit caps (#1388).
 #[must_use]
 pub fn is_valid_numfmt_code(code: &str) -> bool {
     if code.encode_utf16().count() > 255 {
@@ -34,12 +34,12 @@ pub fn is_valid_numfmt_code(code: &str) -> bool {
             b'0' | b'#' | b'?' => {
                 if seen_dot {
                     frac_d += 1;
-                    if frac_d > 32 {
+                    if frac_d > 30 {
                         return false;
                     }
                 } else {
                     int_d += 1;
-                    if int_d > 32 {
+                    if int_d > 30 {
                         return false;
                     }
                 }
@@ -94,17 +94,52 @@ pub fn builtin_numfmt(id: u32) -> Option<&'static str> {
     }
 }
 
-fn expand_plain_decimal(abs_val: f64) -> (String, String) {
-    let raw = format!("{abs_val:.14e}");
-    let Some((mantissa, exp_str)) = raw.split_once('e') else {
-        return ("0".to_string(), String::new());
+/// The digits and exponent of a value with `decimals` digits after the first, rounded half up.
+pub(crate) fn to_exponential(value: f64, decimals: usize) -> (String, i32) {
+    let split = |raw: &str| {
+        let (mantissa, exponent) = raw.split_once('e').unwrap_or((raw, "0"));
+        (mantissa.replace('.', ""), exponent.parse().unwrap_or(0))
     };
-    let exp: i32 = exp_str.parse().unwrap_or(0);
-    let trimmed_mant = mantissa.trim_end_matches('0').trim_end_matches('.');
-    let (lead, rest) = trimmed_mant.split_once('.').unwrap_or((trimmed_mant, ""));
-    let digits = format!("{lead}{rest}");
-    let lead_len = i32::try_from(lead.len()).unwrap_or(0);
-    let shift = lead_len.saturating_add(exp);
+    if decimals < 15 {
+        // Rust rounds a tie to even. A tie shows as one more digit, a 5, in the shortest form.
+        let (mut digits, exponent) = split(&format!("{value:e}"));
+        if digits.len() <= decimals + 1 {
+            digits.extend(std::iter::repeat_n('0', decimals + 1 - digits.len()));
+            return (digits, exponent);
+        }
+        if digits.len() > decimals + 2 || !digits.ends_with('5') {
+            return split(&format!("{value:.decimals$e}"));
+        }
+    }
+    // Forty more digits than needed, so that rounding looks at the value itself.
+    let (digits, exponent) = split(&format!("{value:.*e}", decimals + 40));
+    let mut digits = digits.into_bytes();
+    let up = digits.get(decimals + 1).is_some_and(|&d| d >= b'5');
+    digits.truncate(decimals + 1);
+    let longer = up && round_up(&mut digits);
+    digits.truncate(decimals + 1);
+    let text = String::from_utf8_lossy(&digits).into_owned();
+    (text, exponent + i32::from(longer))
+}
+
+/// Adds one to the last digit; `true` when the number got one digit longer.
+fn round_up(digits: &mut Vec<u8>) -> bool {
+    for digit in digits.iter_mut().rev() {
+        if *digit < b'9' {
+            *digit += 1;
+            return false;
+        }
+        *digit = b'0';
+    }
+    digits.insert(0, b'1');
+    true
+}
+
+fn expand_plain_decimal(abs_val: f64) -> (String, String) {
+    let (digits, exp) = to_exponential(abs_val, 14);
+    let trimmed = digits.trim_end_matches('0');
+    let digits = if trimmed.is_empty() { "0" } else { trimmed };
+    let shift = exp.saturating_add(1);
     if shift <= 0 {
         let zeros = "0".repeat(usize::try_from(-shift).unwrap_or(0));
         ("0".to_string(), format!("{zeros}{digits}"))
@@ -132,20 +167,8 @@ pub fn round_decimal_half_up(abs_val: f64, max_decimals: usize) -> (String, Stri
     }
     let mut all: Vec<u8> = int_digits.bytes().collect();
     all.extend_from_slice(&padded_frac.as_bytes()[..max_decimals]);
-    let round_digit = padded_frac.as_bytes()[max_decimals].saturating_sub(b'0');
-    if round_digit >= 5 {
-        let mut carry = 1u8;
-        for b in all.iter_mut().rev() {
-            if carry == 0 {
-                break;
-            }
-            let sum = (*b - b'0') + carry;
-            *b = b'0' + (sum % 10);
-            carry = u8::from(sum >= 10);
-        }
-        if carry > 0 {
-            all.insert(0, b'1');
-        }
+    if padded_frac.as_bytes()[max_decimals] >= b'5' {
+        round_up(&mut all);
     }
     let split_idx = all.len().saturating_sub(max_decimals);
     let raw_int = String::from_utf8_lossy(&all[..split_idx]);
@@ -171,17 +194,25 @@ fn trim_trailing_zeros(s: &str) -> String {
 }
 
 fn format_general_scientific(abs_val: f64) -> String {
-    let raw = format!("{abs_val:.5e}");
-    let Some((mant, exp_str)) = raw.split_once('e') else {
-        return raw;
-    };
-    let exp: i32 = exp_str.parse().unwrap_or(0);
+    let (digits, exp) = to_exponential(abs_val, 5);
     let sign = if exp < 0 { '-' } else { '+' };
-    format!(
-        "{}E{sign}{:02}",
-        trim_trailing_zeros(mant),
-        exp.unsigned_abs()
-    )
+    let mantissa = trim_trailing_zeros(&format!("{}.{}", &digits[..1], &digits[1..]));
+    format!("{mantissa}E{sign}{:02}", exp.unsigned_abs())
+}
+
+/// Every one of the 15 digits Excel keeps, with an exponent only for very large or small numbers.
+pub(crate) fn general_number(abs_val: f64) -> String {
+    if abs_val == 0.0 {
+        return "0".to_string();
+    }
+    let (digits, exp) = to_exponential(abs_val, 14);
+    if (-6..21).contains(&exp) {
+        let (int, frac) = expand_plain_decimal(abs_val);
+        return trim_trailing_zeros(&format!("{int}.{frac}"));
+    }
+    let sign = if exp < 0 { '-' } else { '+' };
+    let mantissa = trim_trailing_zeros(&format!("{}.{}", &digits[..1], &digits[1..]));
+    format!("{mantissa}E{sign}{:02}", exp.unsigned_abs())
 }
 
 #[must_use]
@@ -204,11 +235,7 @@ pub fn format_general_number(value: f64) -> String {
             int_val.to_string()
         };
     }
-    let exp_raw = format!("{abs_val:.14e}");
-    let exp: i32 = exp_raw
-        .split_once('e')
-        .and_then(|(_, e)| e.parse().ok())
-        .unwrap_or(0);
+    let exp = to_exponential(abs_val, 14).1;
     let body = if exp >= 11 {
         format_general_scientific(abs_val)
     } else if exp < -4 {
@@ -241,54 +268,6 @@ pub fn format_general_number(value: f64) -> String {
     format!("{sign}{body}")
 }
 
-pub(crate) fn split_format_sections(code: &str) -> Vec<&str> {
-    let mut sections = Vec::new();
-    let mut start = 0usize;
-    let mut in_quotes = false;
-    for (i, ch) in code.char_indices() {
-        if ch == '"' {
-            in_quotes = !in_quotes;
-        } else if ch == ';' && !in_quotes {
-            sections.push(&code[start..i]);
-            start = i + 1;
-        }
-    }
-    sections.push(&code[start..]);
-    sections
-}
-
-pub(crate) fn strip_format_directives(section: &str) -> String {
-    let mut out = String::with_capacity(section.len());
-    let chars: Vec<char> = section.chars().collect();
-    let mut i = 0usize;
-    while i < chars.len() {
-        match chars[i] {
-            '[' => {
-                if let Some(rel) = chars[i + 1..].iter().position(|&c| c == ']') {
-                    i += rel + 2;
-                } else {
-                    break;
-                }
-            }
-            '"' => {
-                if let Some(rel) = chars[i + 1..].iter().position(|&c| c == '"') {
-                    i += rel + 2;
-                } else {
-                    break;
-                }
-            }
-            '\\' | '_' | '*' => {
-                i = (i + 2).min(chars.len());
-            }
-            ch => {
-                out.push(ch);
-                i += 1;
-            }
-        }
-    }
-    out
-}
-
 /// Howard Hinnant's civil-from-days algorithm (days since 1970-01-01 -> (year, month 1..12, day 1..31)).
 pub(crate) fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
@@ -317,40 +296,4 @@ pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe.cast_signed() - 719_468
-}
-
-#[must_use]
-#[allow(clippy::cast_precision_loss)]
-pub fn parse_iso_date_to_serial(raw: &str, date1904: bool) -> Option<f64> {
-    let s = raw.trim();
-    if s.len() < 10 {
-        return None;
-    }
-    let bytes = s.as_bytes();
-    if bytes[4] != b'-' || bytes[7] != b'-' {
-        return None;
-    }
-    let year: i64 = s[0..4].parse().ok()?;
-    let month: u32 = s[5..7].parse().ok()?;
-    let day: u32 = s[8..10].parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    let mut frac = 0.0;
-    if s.len() >= 19 && (bytes[10] == b'T' || bytes[10] == b' ') {
-        let h: f64 = s[11..13].parse().ok()?;
-        let m: f64 = s[14..16].parse().ok()?;
-        let sec: f64 = s[17..19].parse().ok()?;
-        frac = (h * 3600.0 + m * 60.0 + sec) / 86_400.0;
-    }
-    let days = days_from_civil(year, month, day);
-    if date1904 {
-        let epoch = days_from_civil(1904, 1, 1);
-        Some((days - epoch) as f64 + frac)
-    } else {
-        let epoch = days_from_civil(1899, 12, 31);
-        let diff = days - epoch;
-        let serial_days = if diff >= 60 { diff + 1 } else { diff };
-        Some(serial_days as f64 + frac)
-    }
 }

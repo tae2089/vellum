@@ -157,6 +157,8 @@ function formatAmPm(raw: string, lower: string, hour24: number): string | null {
 }
 
 const DAY_MS = 86_400_000;
+/** The first serial after December 31, 9999, where Excel's dates end. */
+const END_OF_DATES = 2_958_466;
 
 /** `day` and `weekday` are kept apart from `dt` because the 1900 system has days no calendar has. */
 interface SerialDate {
@@ -340,6 +342,7 @@ export function formatExcelDate(serial: number, code: string, date1904: boolean)
     // Excel has no negative dates or times in the 1900 system; the 1904 system signs them.
     return date1904 ? `-${formatExcelDate(-serial, code, date1904)}` : "####";
   }
+  if (serial >= END_OF_DATES) return "####";
   const lowerBracket = code.toLowerCase();
   if (/\[h+\]|\[m+\]|\[s+\]/.test(lowerBracket)) {
     return formatElapsedTime(serial, code);

@@ -258,6 +258,12 @@ function officeDecoder(data: Uint8Array, isXml: boolean): TextDecoder {
   return textDecoder;
 }
 
+/** Gives Office XML the usual prefixes and plain text, whatever program wrote it. */
+export function normalizeOfficeXml(text: string): string {
+  const xml = text.includes("<![CDATA[") ? normalizeOfficeCdata(text) : text;
+  return normalizeOfficeXmlPrefixes(xml);
+}
+
 export async function readZipEntryText(
   bytes: Uint8Array,
   entry: ZipEntryMeta,
@@ -268,6 +274,5 @@ export async function readZipEntryText(
   const isXml = /\.(?:xml|rels|vml)$/i.test(entry.name);
   const text = officeDecoder(data, isXml).decode(data);
   if (!isXml) return text;
-  const xml = text.includes("<![CDATA[") ? normalizeOfficeCdata(text) : text;
-  return normalizeOfficeXmlPrefixes(xml);
+  return normalizeOfficeXml(text);
 }

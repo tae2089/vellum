@@ -5,7 +5,7 @@ use crate::xlsx::styles_parts::{
     FillBuilder, FillEntry, FontEntry, get_border_side_mut, is_enabled_flag, parse_underline_attr,
     set_border_side,
 };
-use crate::xlsx::types::{XlsxBorderSide, XlsxCellBorders, XlsxGradientStop};
+use crate::xlsx::types::{XlsxBorderSide, XlsxCellBorders, XlsxGradientBox, XlsxGradientStop};
 use crate::xml_stream::{decode_entities_bounded, find_attr};
 
 #[allow(clippy::too_many_arguments)]
@@ -65,6 +65,23 @@ pub(crate) fn handle_font_start(
     }
 }
 
+/// A fraction attribute between 0 and 1; anything unreadable counts as 0.
+fn unit_attr(attrs: &str, name: &str) -> f64 {
+    find_attr(attrs, name)
+        .and_then(|raw| raw.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .map_or(0.0, |v| v.clamp(0.0, 1.0))
+}
+
+pub(crate) fn read_gradient_box(attrs: &str) -> XlsxGradientBox {
+    XlsxGradientBox {
+        left: unit_attr(attrs, "left"),
+        right: unit_attr(attrs, "right"),
+        top: unit_attr(attrs, "top"),
+        bottom: unit_attr(attrs, "bottom"),
+    }
+}
+
 pub(crate) fn handle_fill_start(
     fills: &mut Vec<FillEntry>,
     cur_fill: &mut Option<FillBuilder>,
@@ -104,10 +121,13 @@ pub(crate) fn handle_fill_start(
         "gradientFill" => {
             fl.grad_degree = find_attr(attrs, "degree")
                 .and_then(|s| s.parse::<f64>().ok())
+                .filter(|v| v.is_finite())
                 .or(Some(0.0));
+            fl.grad_path =
+                (find_attr(attrs, "type") == Some("path")).then(|| read_gradient_box(attrs));
         }
         "stop" => {
-            fl.cur_stop_pos = find_attr(attrs, "position").and_then(|s| s.parse::<f64>().ok());
+            fl.cur_stop_pos = Some(unit_attr(attrs, "position"));
         }
         "color" => {
             if let (Some(pos), Some(color)) = (

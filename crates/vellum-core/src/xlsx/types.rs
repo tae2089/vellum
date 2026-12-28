@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::xlsx::cell_map::XlsxCellMap;
+use crate::xlsx::numfmt_section::XlsxFillText;
 use crate::xlsx::types_extra::{
     XlsxCellRef, XlsxComment, XlsxConditionalRule, XlsxDxfStyle, XlsxFrozenPane, XlsxPrintArea,
     XlsxTableStyleCatalog,
@@ -87,11 +88,22 @@ pub struct XlsxGradientStop {
     pub color: String,
 }
 
+/// The inner rectangle a path gradient spreads from, as fractions of the cell (#2944).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct XlsxGradientBox {
+    pub left: f64,
+    pub right: f64,
+    pub top: f64,
+    pub bottom: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct XlsxGradientFill {
     pub degree: f64,
     pub stops: Vec<XlsxGradientStop>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<XlsxGradientBox>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
@@ -175,6 +187,8 @@ pub struct XlsxCell {
     pub has_cached_value: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub general_format: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_text: Option<XlsxFillText>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checkbox: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -358,6 +372,8 @@ pub struct XlsxSheetModel {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct XlsxWorkbookModel {
+    /// Theme colours charts and SmartArt refer to by scheme name.
+    pub theme_slots: Vec<String>,
     pub title: String,
     pub sheets: Vec<XlsxSheetModel>,
     pub hidden_summary: XlsxHiddenSummary,

@@ -7,6 +7,13 @@ use serde::Serialize;
 
 use crate::xlsx::types::{XlsxCellBorders, XlsxUnderline};
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct XlsxDxfNumFmt {
+    pub id: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct XlsxDxfStyle {
@@ -29,7 +36,7 @@ pub struct XlsxDxfStyle {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub borders: Option<XlsxCellBorders>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub num_fmt: Option<String>,
+    pub num_fmt: Option<XlsxDxfNumFmt>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]

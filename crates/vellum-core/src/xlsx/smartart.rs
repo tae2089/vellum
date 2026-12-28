@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use serde_json::{Map, Value};
 
 use crate::xlsx::drawing_anchor::{AnchorGeom, find_tag_blocks};
-use crate::xlsx::drawing_shape::{json_f64, parse_shape_fields};
+use crate::xlsx::drawing_group::hidden_starts;
+use crate::xlsx::drawing_shape::{json_f64, shape_part};
 use crate::xlsx::links::parse_sheet_rels;
 use crate::xlsx::smartart_process::rebuild_linear_process;
 use crate::xlsx::zip::{ZipEntryMeta, ZipReadBudget, read_zip_entry_text};
@@ -110,43 +111,10 @@ fn saved_drawing_entry<'a>(
     None
 }
 
-fn resolve_scheme_colors(xml: &str, theme_slots: &[String]) -> String {
-    if !xml.contains("schemeClr") || theme_slots.is_empty() {
-        return xml.to_string();
-    }
-    let mut out = xml.to_string();
-    let pairs = [
-        ("lt1", 0),
-        ("bg1", 0),
-        ("dk1", 1),
-        ("tx1", 1),
-        ("lt2", 2),
-        ("bg2", 2),
-        ("dk2", 3),
-        ("tx2", 3),
-        ("accent1", 4),
-        ("accent2", 5),
-        ("accent3", 6),
-        ("accent4", 7),
-        ("accent5", 8),
-        ("accent6", 9),
-    ];
-    for (name, idx) in pairs {
-        if let Some(hex) = theme_slots.get(idx).and_then(|s| s.strip_prefix('#')) {
-            let pat1 = format!("<a:schemeClr val=\"{name}\"/>");
-            let pat2 = format!("<a:schemeClr val='{name}'/>");
-            let rep = format!("<a:srgbClr val=\"{hex}\"/>");
-            out = out.replace(&pat1, &rep).replace(&pat2, &rep);
-        }
-    }
-    out
-}
-
 fn parse_saved_shapes(
     xml: &str,
     geom: &AnchorGeom,
     entries: &[ZipEntryMeta],
-    theme_slots: &[String],
 ) -> Vec<(AnchorGeom, Value)> {
     let Some(tree) = find_tag_blocks(xml, "spTree").into_iter().next() else {
         return Vec::new();
@@ -193,23 +161,26 @@ fn parse_saved_shapes(
     if !(frame[2] > 0.0 && frame[3] > 0.0) {
         return Vec::new();
     }
+    let hidden = hidden_starts(tree_body);
     let empty_rels = HashMap::new();
     let mut out = Vec::new();
     for (sp_xml, r) in boxes {
-        let resolved = resolve_scheme_colors(sp_xml, theme_slots);
-        if let Some(mut fields) = parse_shape_fields(&resolved, &empty_rels, entries) {
-            geom.write_into(&mut fields);
-            fields.insert(
-                "anchorRegion".into(),
-                make_region(
-                    (r[0] - frame[0]) / frame[2],
-                    (r[1] - frame[1]) / frame[3],
-                    r[2] / frame[2],
-                    r[3] / frame[3],
-                ),
-            );
-            out.push((geom.clone(), Value::Object(fields)));
+        if hidden.contains(&(sp_xml.as_ptr() as usize - tree_body.as_ptr() as usize)) {
+            continue;
         }
+        let mut fields = shape_part(xml, sp_xml, &empty_rels, entries);
+        geom.write_into(&mut fields);
+        fields.insert("smartArt".into(), Value::String("saved".into()));
+        fields.insert(
+            "anchorRegion".into(),
+            make_region(
+                (r[0] - frame[0]) / frame[2],
+                (r[1] - frame[1]) / frame[3],
+                r[2] / frame[2],
+                r[3] / frame[3],
+            ),
+        );
+        out.push((geom.clone(), Value::Object(fields)));
     }
     out
 }
@@ -245,7 +216,7 @@ pub fn read_saved_xlsx_smartart(
         saved_drawing_entry(bytes, entries, data_entry, &data_xml, draw_rels, budget)
         && let Ok(draw_xml) = read_zip_entry_text(bytes, draw_entry, budget)
     {
-        let saved = parse_saved_shapes(&draw_xml, geom, entries, theme_slots);
+        let saved = parse_saved_shapes(&draw_xml, geom, entries);
         if !saved.is_empty() {
             return saved;
         }
@@ -254,7 +225,7 @@ pub fn read_saved_xlsx_smartart(
         && let Some(lo_entry) = local_entry(entries, draw_rels.get(lo_id).map(String::as_str))
         && let Ok(lo_xml) = read_zip_entry_text(bytes, lo_entry, budget)
     {
-        return rebuild_linear_process(&data_xml, &lo_xml, geom, entries, theme_slots);
+        return rebuild_linear_process(&data_xml, &lo_xml, geom, theme_slots);
     }
     Vec::new()
 }

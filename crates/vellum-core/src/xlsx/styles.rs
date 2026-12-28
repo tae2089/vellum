@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use crate::xlsx::colors::{default_indexed_colors, normalize_argb, parse_theme_slots};
+use crate::xlsx::numfmt_round::is_valid_numfmt_code;
 use crate::xlsx::styles_dxf::{DxfAcc, TableStylesAcc};
 use crate::xlsx::styles_handlers::{handle_border_start, handle_fill_start, handle_font_start};
 use crate::xlsx::styles_parts::{FillBuilder, apply_xf_alignment, build_xf_from_attrs};
@@ -31,6 +32,7 @@ enum Section {
 
 struct StyleParseState {
     custom_formats: HashMap<u32, String>,
+    rejected_num_fmts: usize,
     fonts: Vec<FontEntry>,
     fills: Vec<FillEntry>,
     borders: Vec<Option<XlsxCellBorders>>,
@@ -95,8 +97,10 @@ impl StyleParseState {
                 {
                     let code = decode_entities_bounded(code_raw, &mut self.entity_budget)
                         .unwrap_or_else(|_| code_raw.to_string());
-                    if code.len() <= 256 {
+                    if is_valid_numfmt_code(&code) {
                         self.custom_formats.insert(id, code);
+                    } else {
+                        self.rejected_num_fmts += 1;
                     }
                 }
             }
@@ -270,6 +274,7 @@ pub fn parse_xlsx_styles(styles_xml: Option<&str>, theme_xml: Option<&str>) -> P
 
     let mut st = StyleParseState {
         custom_formats: HashMap::new(),
+        rejected_num_fmts: 0,
         fonts: Vec::new(),
         fills: Vec::new(),
         borders: Vec::new(),
@@ -313,6 +318,7 @@ pub fn parse_xlsx_styles(styles_xml: Option<&str>, theme_xml: Option<&str>) -> P
     ParsedStyles {
         xfs: st.xfs,
         custom_formats: st.custom_formats,
+        rejected_num_fmts: st.rejected_num_fmts,
         theme_slots: st.theme_slots,
         indexed_colors: st.indexed_colors,
         dxfs: st.dxfs,
