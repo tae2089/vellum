@@ -315,6 +315,16 @@ pub struct XlsxSheetModel {
     pub frozen_pane: Option<XlsxFrozenPane>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_only_cells: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chart_sheet: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub images: Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shapes: Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charts: Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sparklines: Option<Vec<serde_json::Value>>,
     pub print_settings: BTreeMap<String, serde_json::Value>,
 }
 
@@ -326,6 +336,9 @@ pub struct XlsxWorkbookModel {
     pub hidden_summary: XlsxHiddenSummary,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shared_strings: Option<Vec<String>>,
+    /// Raw `xl/media/*` bytes — never serialized into JSON; transferred in a separate binary buffer.
+    #[serde(skip)]
+    pub media: BTreeMap<String, Vec<u8>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warnings: Option<Vec<String>>,
 }

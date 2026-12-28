@@ -110,10 +110,28 @@ pub(crate) struct BinSheetMeta<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link_only_cells: &'a Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub chart_sheet: &'a Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub images: &'a Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shapes: &'a Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charts: &'a Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sparklines: &'a Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cell_extras: Option<BTreeMap<String, serde_json::Value>>,
     pub print_settings: &'a BTreeMap<String, serde_json::Value>,
     pub visible_cell_count: usize,
     pub hidden_cell_count: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BinMediaEntry<'a> {
+    pub path: &'a str,
+    pub offset: usize,
+    pub length: usize,
 }
 
 #[derive(Serialize)]
@@ -126,6 +144,8 @@ pub(crate) struct BinOkMeta<'a> {
     pub shared_strings: &'a Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warnings: &'a Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_entries: Option<Vec<BinMediaEntry<'a>>>,
     pub styles: Vec<serde_json::Value>,
     pub runs_table: Vec<Vec<XlsxTextRun>>,
     pub sheets: Vec<BinSheetMeta<'a>>,
@@ -198,6 +218,11 @@ pub(crate) fn build_sheet_meta(sh: &XlsxSheetModel) -> BinSheetMeta<'_> {
         print_area: &sh.print_area,
         frozen_pane: &sh.frozen_pane,
         link_only_cells: &sh.link_only_cells,
+        chart_sheet: &sh.chart_sheet,
+        images: &sh.images,
+        shapes: &sh.shapes,
+        charts: &sh.charts,
+        sparklines: &sh.sparklines,
         cell_extras: collect_cell_extras(sh),
         print_settings: &sh.print_settings,
         visible_cell_count: sh.cells.len(),

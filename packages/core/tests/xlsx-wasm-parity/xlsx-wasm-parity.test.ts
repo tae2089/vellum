@@ -144,22 +144,23 @@ describe("#3869 XLSX TS vs Rust WASM parity harness", () => {
     console.info("[#3869 Rust vs TS XLSX parity gaps]", JSON.stringify(gapSummary, null, 2));
   });
 
-  it("#3872/#3873 full Rust WASM workbook parser matches all 4 golden baselines with 0 diffs", () => {
+  it("#3872/#3873/#3874 full Rust WASM workbook parser matches all 5 golden baselines with 0 diffs", () => {
     expect(typeof wasm._vellum_rs_parse_xlsx_workbook).toBe("function");
     expect(typeof wasm._vellum_rs_parse_xlsx_workbook_bin).toBe("function");
-    const targetIds = new Set([
-      "cells-styles-numfmt",
-      "merges-hidden",
-      "cf-tables-print",
-      "links-comments",
-    ]);
-    for (const sample of corpus.filter((s) => targetIds.has(s.id))) {
+    for (const sample of corpus) {
       const res = parseXlsxWorkbookWithWasm(sample.bytes, sample.fileName, undefined, wasm);
       expect(res, `[${sample.id}] null WASM result`).not.toBeNull();
       expect(res?.ok, `[${sample.id}] parse failed: ${res && !res.ok ? res.message : ""}`).toBe(
         true,
       );
       if (!res?.ok) continue;
+      if (sample.id === "media-chart-sparkline") {
+        const media = (res.workbook as { media?: unknown }).media;
+        expect(media).toBeInstanceOf(Map);
+        expect((media as Map<string, Uint8Array>).get("xl/media/image1.png")).toBeInstanceOf(
+          Uint8Array,
+        );
+      }
       const actual = normalizeWorkbookForBaseline(
         res.workbook as unknown as Parameters<typeof normalizeWorkbookForBaseline>[0],
       );

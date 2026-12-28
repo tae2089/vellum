@@ -87,14 +87,15 @@ pub(crate) fn parse_raw_hyperlink(attrs: &str, entity_budget: &mut usize) -> Opt
     })
 }
 
+#[must_use]
+pub fn is_safe_external_url(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:")
+}
+
 fn sanitize_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    (lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:"))
-        .then(|| trimmed.to_string())
+    (!trimmed.is_empty() && is_safe_external_url(trimmed)).then(|| trimmed.to_string())
 }
 
 fn parse_hyperlink_formula(formula: &str) -> Option<(String, Option<String>)> {
