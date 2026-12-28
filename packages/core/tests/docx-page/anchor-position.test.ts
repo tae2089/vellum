@@ -36,3 +36,20 @@ describe("#2931 positionV", () => {
     expect(place(x, position("V", "bottomMargin", align("top")))[1]).toBe(788);
   });
 });
+
+describe("#2933 positionH areas and facing-page alignment", () => {
+  const y = position("V", "paragraph", offset(0));
+  it("uses the outer margins", () => {
+    expect(place(position("H", "leftMargin", align("left")), y)[0]).toBe(0);
+    expect(place(position("H", "rightMargin", align("right")), y)[0]).toBe(495);
+    expect(place(position("H", "rightMargin", offset(5)), y)[0]).toBe(546);
+  });
+
+  it("swaps inside and outside between odd and even pages", () => {
+    const inside = position("H", "page", align("inside"));
+    const outside = position("H", "page", align("outside"));
+    expect([place(inside, y)[0], place(outside, y)[0]]).toEqual([0, 495]);
+    expect([place(inside, y, 1)[0], place(outside, y, 1)[0]]).toEqual([495, 0]);
+    expect(place(position("H", "insideMargin", align("left")), y, 1)[0]).toBe(541);
+  });
+});
