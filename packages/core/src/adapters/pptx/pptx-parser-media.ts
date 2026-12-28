@@ -1,4 +1,6 @@
 import { VellumError } from "../../errors.js";
+import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { attachChartUserShapes } from "../office-chart/extras/index.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
 import {
@@ -11,6 +13,7 @@ import {
 } from "../office-zip.js";
 import { collectSlideMediaPaths } from "./pptx-geometry.js";
 import { findEntry } from "./pptx-helpers.js";
+import { parsePptxRels } from "./pptx-links.js";
 import { unavailablePictureLabel } from "./pptx-shape/picture-relationship.js";
 import type { PptxSlide } from "./pptx-types.js";
 
@@ -263,6 +266,32 @@ export async function loadReferencedMedia(
   return { media, warnings };
 }
 
+async function chartDrawingXml(
+  chartXml: string,
+  chartPath: string,
+  entries: ZipEntryMeta[],
+  bytes: Uint8Array,
+  budget: ZipReadBudget,
+): Promise<string> {
+  const userShapes = matchTagBlocks(chartXml, "c:userShapes")[0];
+  const id = userShapes && getXmlAttr(userShapes.header, "r:id");
+  if (!id) return "";
+  const slash = chartPath.lastIndexOf("/");
+  const dir = chartPath.slice(0, slash);
+  const relsEntry = findEntry(entries, `${dir}/_rels/${chartPath.slice(slash + 1)}.rels`);
+  if (!relsEntry) return "";
+  const xml = await readZipEntryText(bytes, relsEntry, { budget });
+  const rel = matchTagBlocks(xml, "Relationship").find(
+    (node) => getXmlAttr(node.header, "Id") === id,
+  );
+  if (!rel || getXmlAttr(rel.header, "TargetMode")?.toLowerCase() === "external") return "";
+  if (!getXmlAttr(rel.header, "Type")?.endsWith("/chartUserShapes")) return "";
+  const path = parsePptxRels(xml, dir).get(id);
+  if (!path || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(path)) return "";
+  const drawing = findEntry(entries, path);
+  return drawing ? readZipEntryText(bytes, drawing, { budget }) : "";
+}
+
 export async function loadPptxCharts(
   entries: ZipEntryMeta[],
   bytes: Uint8Array,
@@ -273,7 +302,10 @@ export async function loadPptxCharts(
   for (const entry of entries) {
     const lower = entry.name.toLowerCase();
     if (!/^ppt\/charts\/.*\.xml$/.test(lower)) continue;
-    const parsed = parseOoxmlChartXml(await readZipEntryText(bytes, entry, { budget }));
+    const xml = await readZipEntryText(bytes, entry, { budget });
+    const chart = parseOoxmlChartXml(xml);
+    const drawing = await chartDrawingXml(xml, entry.name, entries, bytes, budget);
+    const parsed = drawing ? attachChartUserShapes(chart, drawing) : chart;
     for (const w of parsed.warnings ?? []) {
       chartWarnings.push(`Chart skipped (${entry.name}): ${w}`);
     }
