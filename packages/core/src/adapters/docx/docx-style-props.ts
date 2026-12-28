@@ -1,3 +1,4 @@
+import { contrastRuns } from "./docx-table/auto-contrast.js";
 import { parseBorderPatch, resolveBorders } from "./docx-table/paragraph-box.js";
 import type {
   DocxBorderEdge,
@@ -327,7 +328,7 @@ export function createParagraphFromMeta(
   return {
     ...rest,
     kind: "paragraph",
-    runs,
+    runs: contrastRuns(runs, meta.shading),
     headingLevel: isFirst ? headingLevel : null,
     spaceBefore: isFirst ? spaceBefore : 0,
     ...(isFirst && firstLineIndent !== 0 ? { firstLineIndent } : {}),
