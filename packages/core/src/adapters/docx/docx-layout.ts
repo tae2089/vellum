@@ -278,6 +278,15 @@ function dispatchDocxBlock(st: LayoutState, index: number): void {
   recordMaxY(st);
 }
 
+/** The lines of text boxes, their tables, and the header and footer. */
+function detachedLines(page: DocxLayoutPage): LayoutLine[] {
+  const boxed = page.shapes.flatMap((shape) => [
+    ...(shape.cells ?? []).flatMap((cell) => cell.lines),
+    ...(shape.lines ?? []),
+  ]);
+  return [...boxed, ...(page.headerFooter ?? [])];
+}
+
 /** Text boxes and headers follow the body, so that body offsets stay as they were (#2590). */
 function addDetachedText(
   pages: DocxLayoutPage[],
@@ -287,7 +296,7 @@ function addDetachedText(
   for (const page of pages) {
     page.headerFooter = headerFooterLines(page, doc, pages.length);
     const textCursor = { value: page.fullText.length };
-    for (const line of [...page.shapes.flatMap((s) => s.lines ?? []), ...page.headerFooter])
+    for (const line of detachedLines(page))
       page.fullText += pushLineArtifacts(page, line, textCursor, linkCounter);
   }
 }

@@ -176,6 +176,23 @@ function drawVerticalCellLines(
   ctx.restore();
 }
 
+function drawCell(
+  ctx: CanvasRenderingContext2D,
+  cell: DocxLayoutPage["cells"][number],
+  fontOptions?: DocxFontRenderOptions,
+) {
+  if (cell.shading) {
+    ctx.fillStyle = cell.shading;
+    ctx.fillRect(cell.x, cell.y, cell.width, cell.height);
+  }
+  drawCellBordersCanvas(ctx, cell);
+  if (isVerticalTextDirection(cell.textDirection)) {
+    drawVerticalCellLines(ctx, cell, fontOptions);
+  } else {
+    for (const line of cell.lines) drawStyledLine(ctx, line, fontOptions);
+  }
+}
+
 function drawShapes(
   ctx: CanvasRenderingContext2D,
   page: DocxLayoutPage,
@@ -190,6 +207,7 @@ function drawShapes(
     ctx.beginPath();
     ctx.rect(shape.x, shape.y, shape.width, shape.height);
     ctx.clip();
+    for (const cell of shape.cells ?? []) drawCell(ctx, cell, fontOptions);
     for (const line of shape.lines) drawStyledLine(ctx, line, fontOptions);
     ctx.restore();
   }
@@ -206,18 +224,7 @@ function drawPageLayers(
     ctx.fillStyle = "#111827";
     ctx.fillRect(rule.x - 0.375, rule.top, 0.75, rule.bottom - rule.top);
   }
-  for (const cell of page.cells) {
-    if (cell.shading) {
-      ctx.fillStyle = cell.shading;
-      ctx.fillRect(cell.x, cell.y, cell.width, cell.height);
-    }
-    drawCellBordersCanvas(ctx, cell);
-    if (isVerticalTextDirection(cell.textDirection)) {
-      drawVerticalCellLines(ctx, cell, fontOptions);
-    } else {
-      for (const line of cell.lines) drawStyledLine(ctx, line, fontOptions);
-    }
-  }
+  for (const cell of page.cells) drawCell(ctx, cell, fontOptions);
   for (const line of page.lines) drawStyledLine(ctx, line, fontOptions);
   drawShapes(ctx, page, false, fontOptions);
   for (const ch of page.charts ?? []) {

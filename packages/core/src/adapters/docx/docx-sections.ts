@@ -62,9 +62,18 @@ function toParsedSection(
   };
 }
 
+/** Parses the tables each text box of the new blocks holds (#2596). */
+function attachBoxTables(blocks: unknown, parse: (tblXml: string) => DocxTable): void {
+  if (!blocks || typeof blocks !== "object" || ArrayBuffer.isView(blocks)) return;
+  const { textbox } = blocks as { textbox?: { tableXml: string[]; tables?: DocxTable[] } };
+  if (textbox?.tableXml.length) textbox.tables = textbox.tableXml.map(parse);
+  for (const child of Object.values(blocks)) attachBoxTables(child, parse);
+}
+
 function isPaintedBox(drawing: string): boolean {
-  const spPr = matchTagBlocks(drawing, "wps:spPr")[0]?.body ?? "";
-  return /<a:(?:solidFill|gradFill)\b/.test(spPr);
+  return matchTagBlocks(drawing, "wps:spPr").some((spPr) =>
+    /<a:(?:solidFill|gradFill)\b/.test(spPr.body),
+  );
 }
 
 function splitParagraphWithTableTextboxes(pXml: string): {
@@ -76,7 +85,7 @@ function splitParagraphWithTableTextboxes(pXml: string): {
   const txbxContents: string[] = [];
   for (const c of containers) {
     const boxes = matchBalancedTags(c.body, ["w:txbxContent"]);
-    // A box with its own fill or outline stays whole; it lays its table out itself (#2596).
+    // A box that paints a fill or an outline stays whole and lays its table out inside (#2596).
     if (isPaintedBox(c.body)) continue;
     const withTbl = boxes.filter((b) => /<w:tbl\b/.test(b.body));
     if (withTbl.length === 0) continue;
@@ -127,6 +136,10 @@ export function parseBodySections(
     pFull: string,
   ): { sectPr?: DocxPageSetup & { sectionType?: string }; sectPrXml?: string } => {
     const { blocks, sectPr, sectPrXml } = parseParagraph(prepareParagraphXml(pFull));
+    attachBoxTables(blocks, (tblXml) => {
+      countTable();
+      return parseTable(tblXml, countTable);
+    });
     currentBlocks.push(...blocks);
     totalBlocks += blocks.length;
     if (totalBlocks > DOCX_MAX_BLOCKS) {
