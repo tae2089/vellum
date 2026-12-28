@@ -14,6 +14,7 @@ import {
   drawPresetShapePath,
   drawSlideBackground,
   paintPictureBackground,
+  paintPptxSlideBackgroundFill,
   paintTiledPicture,
   resolveLinearGradientFill,
   withPptxShapeShadow,
@@ -37,6 +38,13 @@ function paintShapeFill(
   box: PptxTextBox,
   bitmapByPath: Map<string, ImageBitmap | null>,
 ): void {
+  if (box.useSlideBackground) {
+    ctx.save();
+    if (typeof ctx.clip === "function") ctx.clip();
+    paintPptxSlideBackgroundFill(ctx, box, bitmapByPath);
+    ctx.restore();
+    return;
+  }
   const fillBmp = box.fillImagePath ? bitmapByPath.get(box.fillImagePath) : undefined;
   if (fillBmp) {
     ctx.save();
@@ -132,6 +140,7 @@ function drawShapeBackground(
     return;
   }
   if (
+    !box.useSlideBackground &&
     !box.fillColor &&
     !box.fillGradient &&
     !box.fillPattern &&
