@@ -1,0 +1,63 @@
+import { applyExtraRunProps } from "../docx-style-props.js";
+import { DEFAULT_RUN_STYLE, type DocxRunStyle, type DocxStyleDef } from "../docx-types.js";
+import {
+  getXmlAttr,
+  matchTagBlocks,
+  normalizeHexColor,
+  parseMeasure,
+  readTwipsAttr,
+  resolveToggle,
+} from "../docx-xml.js";
+
+function resolveVertAlign(
+  rPrXml: string,
+  inherited: DocxRunStyle["vertAlign"],
+): DocxRunStyle["vertAlign"] {
+  const vaBlock = matchTagBlocks(rPrXml, "w:vertAlign")[0];
+  const vaRaw = vaBlock ? getXmlAttr(vaBlock.header, "w:val")?.toLowerCase() : null;
+  if (vaRaw === "superscript" || vaRaw === "subscript") return vaRaw;
+  if (vaRaw === "baseline") return undefined;
+  return inherited;
+}
+
+function resolveRunFontFamily(rPrXml: string, styleDef?: DocxStyleDef): string {
+  const fontBlock = matchTagBlocks(rPrXml, "w:rFonts")[0];
+  return (
+    (fontBlock &&
+      (getXmlAttr(fontBlock.header, "w:eastAsia") ??
+        getXmlAttr(fontBlock.header, "w:ascii") ??
+        getXmlAttr(fontBlock.header, "w:hAnsi"))) ||
+    styleDef?.fontFamily ||
+    DEFAULT_RUN_STYLE.fontFamily
+  );
+}
+
+export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunStyle {
+  const szRaw = getXmlAttr(matchTagBlocks(rPrXml, "w:sz")[0]?.header ?? "", "w:val");
+  const parsedSize = parseMeasure(szRaw, 2) / 2;
+  const colorRaw = getXmlAttr(matchTagBlocks(rPrXml, "w:color")[0]?.header ?? "", "w:val");
+  const vertAlign = resolveVertAlign(rPrXml, styleDef?.vertAlign);
+  const caps = resolveToggle(rPrXml, "w:caps", Boolean(styleDef?.caps));
+  const smallCaps = resolveToggle(rPrXml, "w:smallCaps", Boolean(styleDef?.smallCaps));
+  const extra = applyExtraRunProps(rPrXml, styleDef);
+  const fit = readTwipsAttr(rPrXml, "w:fitText", "w:val", 0);
+  return {
+    ...extra,
+    ...(fit > 0 && fit <= 1584 ? { fitWidthPt: fit } : {}),
+    bold: resolveToggle(rPrXml, "w:b", Boolean(styleDef?.bold)),
+    italic: resolveToggle(rPrXml, "w:i", Boolean(styleDef?.italic)),
+    underline: extra.underline ?? Boolean(styleDef?.underline),
+    strike: extra.strike ?? Boolean(styleDef?.strike),
+    fontSize:
+      Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : (styleDef?.fontSize ?? 11),
+    color:
+      colorRaw === "auto"
+        ? DEFAULT_RUN_STYLE.color
+        : (normalizeHexColor(colorRaw) ?? styleDef?.color ?? DEFAULT_RUN_STYLE.color),
+    highlight: extra.highlight ?? null,
+    fontFamily: resolveRunFontFamily(rPrXml, styleDef),
+    ...(vertAlign ? { vertAlign } : {}),
+    ...(caps ? { caps: true } : {}),
+    ...(smallCaps ? { smallCaps: true } : {}),
+  };
+}
