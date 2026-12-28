@@ -1,4 +1,5 @@
 import { resolveOfficeAlternates } from "../office-alternates.js";
+import { type FieldStyle, pageFieldToken } from "./docx-page/body-fields.js";
 import { symbolChar, symbolText } from "./docx-page/symbol-fonts.js";
 import { parseRuby } from "./docx-ruby.js";
 import type { DocxRunBudget } from "./docx-run-limits.js";
@@ -17,6 +18,9 @@ export interface ParagraphFieldFrame {
   fallback?: string;
   /** `w:checkBox/w:size` in points; `w:sizeAuto` follows the surrounding text. */
   fallbackSize?: number;
+  /** A `PAGE`/`NUMPAGES` field: its saved result is replaced during layout (#2743). */
+  pageField?: string;
+  saved?: string;
 }
 
 function decodeSymbolChar(attrs: string): string {
@@ -153,6 +157,7 @@ function handleFldCharToken(
     const top = fieldState?.at(-1);
     if (top) {
       top.inResult = true;
+      top.pageField = pageFieldToken(top.instr);
       const rawHref = parseHyperlinkFieldInstr(top.instr);
       top.href = rawHref && budget ? budget.internHyperlink(rawHref) : rawHref;
     }
@@ -160,6 +165,9 @@ function handleFldCharToken(
     const frame = fieldState?.at(-1);
     const href = hyperlink ?? activeFieldHyperlink(fieldState);
     appendRunText(textParts, style, href, getCurrentRuns(), budget);
+    // Inside another field's instruction the number is not shown (#2629).
+    if (!fieldState?.slice(0, -1).some((outer) => !outer.inResult))
+      appendPageField(frame, style, href, getCurrentRuns, budget);
     if (frame?.fallback) {
       const sized = frame.fallbackSize ? { ...style, fontSize: frame.fallbackSize } : style;
       appendRunText([frame.fallback], sized, href, getCurrentRuns(), budget);
@@ -168,11 +176,29 @@ function handleFldCharToken(
   }
 }
 
+function appendPageField(
+  frame: ParagraphFieldFrame | undefined,
+  style: DocxRunStyle,
+  href: string | undefined,
+  getCurrentRuns: () => DocxRun[],
+  budget?: DocxRunBudget,
+): void {
+  // A field without a saved result has no `separate` to classify it.
+  const pageField = frame?.inResult ? frame.pageField : pageFieldToken(frame?.instr ?? "");
+  if (!pageField) return;
+  const fieldStyle: FieldStyle = { ...style, pageField };
+  appendRunText([frame?.saved || "1"], fieldStyle, href, getCurrentRuns(), budget);
+}
+
 /** Keeps the characters a field shows; a saved result replaces the form settings. */
 function pushSimpleText(text: string, textParts: string[], fieldState?: ParagraphFieldFrame[]) {
   // Before its separator a field holds only its instruction, nested results included (#2629).
   if (fieldState?.some((frame) => !frame.inResult)) return;
   const field = fieldState?.at(-1);
+  if (field?.pageField) {
+    field.saved = `${field.saved ?? ""}${text}`;
+    return;
+  }
   if (field && text) field.fallback = undefined;
   textParts.push(text);
 }
