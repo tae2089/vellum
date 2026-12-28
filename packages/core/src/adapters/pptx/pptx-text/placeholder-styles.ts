@@ -10,6 +10,7 @@ export interface PptxPlaceholderStyle {
   anchor?: "t" | "ctr" | "b";
   bodyText?: BodyTextOptions;
   insets?: PptxBoxInsets;
+  writtenInsets?: Partial<PptxBoxInsets>;
   vert?: string;
 }
 
@@ -37,6 +38,15 @@ function masterType(type: string | null): string {
   return "body";
 }
 
+/** A body's own insets replace the inherited ones only on the sides it writes (#3456). */
+export function inheritInsets(
+  own: { insets?: PptxBoxInsets; writtenInsets?: Partial<PptxBoxInsets> },
+  inherited: PptxBoxInsets | undefined,
+): { insets?: PptxBoxInsets } {
+  if (!own.insets) return inherited ? { insets: inherited } : {};
+  return { insets: inherited ? { ...inherited, ...own.writtenInsets } : own.insets };
+}
+
 function inheritPlaceholder(
   master: PptxPlaceholderStyle | undefined,
   own: PptxPlaceholderStyle,
@@ -47,6 +57,7 @@ function inheritPlaceholder(
     ...own,
     levels: mergeLevelMaps(master.levels, own.levels),
     bodyText: own.bodyText ?? master.bodyText,
+    ...inheritInsets(own, master.insets),
   };
 }
 
