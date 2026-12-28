@@ -70,17 +70,32 @@ export function drawVerticalValueTicks(
   range: ValueRange,
   ticks: ReturnType<typeof valueAxisTicks>,
   x: number,
-  options: { axis?: OoxmlChartAxis | undefined; percentStacked: boolean; fmt?: string | undefined },
+  options: {
+    axis?: OoxmlChartAxis | undefined;
+    percentStacked: boolean;
+    fmt?: string | undefined;
+    bounds?: { x: number; width: number } | undefined;
+  },
 ): void {
+  const bounds = options.bounds;
+  const available =
+    bounds && (ctx.textAlign === "left" ? bounds.x + bounds.width - x : x - bounds.x);
+  const maxWidth =
+    available === undefined ? undefined : Math.max(1, available - (options.axis?.title ? 20 : 4));
   for (let i = ticks.values.length - 1; i >= 0; i--) {
     const value = ticks.values[i];
     if (value === undefined) continue;
     const fraction = axisValueFraction(range, value);
-    ctx.fillText(
-      formatValueAxisTick(value, ticks.step, options.axis, options.percentStacked, options.fmt),
-      x,
-      plot.y + (1 - fraction) * plot.h + fraction * 6,
+    const text = formatValueAxisTick(
+      value,
+      ticks.step,
+      options.axis,
+      options.percentStacked,
+      options.fmt,
     );
+    const y = plot.y + (1 - fraction) * plot.h + fraction * 6;
+    if (maxWidth === undefined) ctx.fillText(text, x, y);
+    else ctx.fillText(text, x, y, maxWidth);
   }
 }
 

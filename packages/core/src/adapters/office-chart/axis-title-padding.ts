@@ -5,17 +5,17 @@ import { AXIS_LABEL_FONT_SIZE } from "../office-chart-labels.js";
 import type { OoxmlChart, OoxmlChartAxis } from "../office-chart-parser.js";
 import { formatValueAxisTick, valueAxisTicks } from "./value-axis-ticks.js";
 
-function titleAndTicksWidth(
+function axisTicksWidth(
   ctx: CanvasRenderingContext2D,
   axis: OoxmlChartAxis | undefined,
   range: ValueRange,
   percent: boolean,
   fmt: string | undefined,
 ): number {
-  if (!axis?.title || axis.deleted || axis.tickLblPos === "none") return 0;
+  if (axis?.deleted || axis?.tickLblPos === "none") return 0;
   const { values: ticks, step } = valueAxisTicks(range);
   return (
-    24 +
+    (axis?.title ? 24 : 8) +
     Math.max(
       ...ticks.map((v) =>
         estimateTextWidth(
@@ -28,17 +28,17 @@ function titleAndTicksWidth(
   );
 }
 
-export function reserveAxisTitlePadding(
+export function reserveAxisTickPadding(
   ctx: CanvasRenderingContext2D,
   chart: OoxmlChart,
   plan: ChartCartesianPlan,
   side: { padLeft: number; padRight: number },
   width: number,
 ): { padLeft: number; padRight: number } {
-  if (plan.horizontal || (!chart.valAxis?.title && !chart.secondaryValAxis?.title)) return side;
+  if (plan.horizontal) return side;
   ctx.save();
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
-  const main = titleAndTicksWidth(
+  const main = axisTicksWidth(
     ctx,
     chart.valAxis,
     plan.primaryRange,
@@ -46,7 +46,7 @@ export function reserveAxisTitlePadding(
     plan.valFmt,
   );
   const secondary = plan.secondaryRange
-    ? titleAndTicksWidth(ctx, chart.secondaryValAxis, plan.secondaryRange, false, plan.secValFmt)
+    ? axisTicksWidth(ctx, chart.secondaryValAxis, plan.secondaryRange, false, plan.secValFmt)
     : 0;
   ctx.restore();
   const atRight = chart.valAxis?.crosses === "max" && !plan.hasSecondary;
