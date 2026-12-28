@@ -3,7 +3,6 @@ import { parseDocxArchive } from "../adapters/docx/docx-parser.js";
 import type { DocxParsedDocument } from "../adapters/docx/docx-types.js";
 import { parsePptxArchive } from "../adapters/pptx/pptx-parser.js";
 import type { PptxParsedPresentation } from "../adapters/pptx/pptx-types.js";
-import { parseXlsxArchive } from "../adapters/xlsx/xlsx-parser.js";
 import type { XlsxParsedWorkbook } from "../adapters/xlsx/xlsx-types.js";
 import { verifiedAsset } from "../asset-integrity.js";
 import {
@@ -15,8 +14,10 @@ import { VellumError } from "../errors.js";
 import type { EngineOptions } from "../types.js";
 import { resolveSafeWasmBaseUrl } from "../url-policy.js";
 import { canUseNodeOfficeWorker, resolveNodeWasmBaseUrl } from "./office-node-worker.js";
+import { getOfficeWasmModule } from "./office-wasm-bridge.js";
 import type { DocxWorkerLayoutResult } from "./office-worker.js";
 import { dispatchOfficeTask } from "./office-worker-session.js";
+import { parseXlsxWorkbookFromWasm } from "./xlsx-wasm-hydrate.js";
 
 export { setOfficeWorkerIdleTimeout } from "./office-worker-session.js";
 
@@ -59,14 +60,15 @@ function runInWorker<T>(
   fallback: (input: Uint8Array) => Promise<T>,
 ): Promise<T> {
   const assetIntegrity = officeIntegrity(options.assetIntegrity);
+  const requireWasm = kind === "xlsx";
   const useNodeWorker = canUseNodeOfficeWorker();
   const wasmBaseUrl = useNodeWorker
     ? resolveNodeWasmBaseUrl(
         options.assetsPath,
         options.allowedAssetOrigins,
-        assetIntegrity !== undefined,
+        assetIntegrity !== undefined || requireWasm,
       )
-    : options.assetsPath || assetIntegrity
+    : options.assetsPath !== undefined || assetIntegrity || requireWasm
       ? resolveSafeWasmBaseUrl(options.assetsPath ?? "/vellum-assets", options.allowedAssetOrigins)
       : undefined;
   if (!canUseSeparateModuleWorker()) {
@@ -123,7 +125,15 @@ export function parseXlsxOffThread(
   fileName: string,
   options: OfficeAssets = {},
 ): Promise<XlsxParsedWorkbook> {
-  const fallback = (input: Uint8Array) => parseXlsxArchive(input, fileName, true);
+  const fallback = async (input: Uint8Array): Promise<XlsxParsedWorkbook> => {
+    if (getOfficeWasmModule() !== null) {
+      return parseXlsxWorkbookFromWasm(input, fileName);
+    }
+    throw new VellumError(
+      "WASM_LOAD_FAILED",
+      "Failed to load Vellum WASM engine. Verify that vellum_core.wasm and vellum_core.mjs are served under assetsPath (default: /vellum-assets).",
+    );
+  };
   return runInWorker<XlsxParsedWorkbook>("xlsx", bytes, fileName, options, fallback);
 }
 

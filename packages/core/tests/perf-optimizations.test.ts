@@ -3,10 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyDicomWindowLevel } from "../src/adapters/dicom-adapter.js";
 import { parseDxfEntities } from "../src/adapters/dxf-parser.js";
 import {
-  parseXlsxSharedStringsWithFallback,
   tryParseDocxStreamWithWasm,
   tryParsePptxSlideWithWasm,
-  tryParseXlsxSheetWithWasm,
 } from "../src/adapters/office-wasm-helpers.js";
 import { decodeTiffPageDescriptor } from "../src/adapters/tiff-adapter.js";
 import { diffPageTexts } from "../src/document-diff.js";
@@ -87,40 +85,8 @@ afterEach(() => {
 });
 
 describe("Office WASM adapter helpers", () => {
-  it("routes large sharedStrings XML to WASM and falls back below threshold", () => {
+  it("routes large DOCX body and PPTX slide XML via WASM with clean fallbacks", () => {
     const heap = createMockWasmHeap();
-    const parseSs = vi.fn(() => heap.writeString(JSON.stringify(["wasm-alpha", "wasm-beta"])));
-    setOfficeWasmModule({
-      ...heap,
-      _vellum_rs_parse_xlsx_shared_strings_xml: parseSs,
-    } as unknown as OoxmlWasmExports);
-
-    const small = "<sst><si><t>local</t></si></sst>";
-    expect(parseXlsxSharedStringsWithFallback(small)).toEqual(["local"]);
-    expect(parseSs).not.toHaveBeenCalled();
-
-    const large = `<sst>${"<si><t>x</t></si>".repeat(5000)}</sst>`;
-    expect(large.length).toBeGreaterThanOrEqual(DEFAULT_OOXML_WASM_THRESHOLD_BYTES);
-    expect(parseXlsxSharedStringsWithFallback(large)).toEqual(["wasm-alpha", "wasm-beta"]);
-    expect(parseSs).toHaveBeenCalledTimes(1);
-  });
-
-  it("routes large XLSX sheet, DOCX body, and PPTX slide XML via WASM with clean fallbacks", () => {
-    const heap = createMockWasmHeap();
-    const sheetFn = vi.fn(() =>
-      heap.writeString(
-        JSON.stringify({
-          rows: 4,
-          cols: 1,
-          cells: [{ row: 0, col: 0, ref: "A1", value: "42", rawType: "n" }],
-          merges: [],
-          hiddenRows: [1, 2],
-          rowHeights: [[0, 40]],
-          truncatedCells: false,
-          omittedCellCount: 0,
-        }),
-      ),
-    );
     const docxFn = vi.fn(() =>
       heap.writeString(
         JSON.stringify({
@@ -173,40 +139,11 @@ describe("Office WASM adapter helpers", () => {
     );
     setOfficeWasmModule({
       ...heap,
-      _vellum_rs_parse_xlsx_sheet_xml: sheetFn,
       _vellum_rs_parse_docx_stream_xml: docxFn,
       _vellum_rs_parse_pptx_slide_xml: pptxFn,
     } as unknown as OoxmlWasmExports);
 
     const pad = " ".repeat(DEFAULT_OOXML_WASM_THRESHOLD_BYTES);
-    const ws = tryParseXlsxSheetWithWasm(
-      "Sheet1",
-      `<worksheet>${pad}</worksheet>`,
-      [],
-      { xfs: [], customFormats: new Map() },
-      false,
-      1000,
-      { widths: new Map(), widthRanges: [], hiddenCols: new Set(), hiddenRanges: [] },
-    );
-    expect(ws?.sheet.cells.get("0:0")?.value).toBe("42");
-    expect(sheetFn).toHaveBeenCalledTimes(1);
-
-    // Hidden rows and custom row heights now route directly through Rust WASM
-    const summary = { hiddenSheets: [], hiddenRowCount: 0, hiddenColCount: 0 };
-    const wsHidden = tryParseXlsxSheetWithWasm(
-      "Sheet1",
-      `<worksheet><row hidden="1"/>${pad}</worksheet>`,
-      [],
-      { xfs: [], customFormats: new Map() },
-      false,
-      1000,
-      { widths: new Map(), widthRanges: [], hiddenCols: new Set(), hiddenRanges: [] },
-      summary,
-    );
-    expect(wsHidden?.sheet.hiddenRows).toEqual(new Set([1, 2]));
-    expect(wsHidden?.sheet.rowHeights?.get(0)).toBe(40);
-    expect(summary.hiddenRowCount).toBe(2);
-
     const rels = new Map([
       ["rIdLink", { target: "https://example.com", type: "hyperlink" }],
       ["rIdImg1", { target: "media/img1.png", type: "image" }],

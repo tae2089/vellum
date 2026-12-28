@@ -60,6 +60,7 @@ const assetsPath = `${baseUrl.replace(/\/$/, "")}/vellum-assets`;
 
 - **Root deployment (`/`)**: build with `base: "/"` and serve files at `/vellum-assets/wasm/*` (`assetsPath="/vellum-assets"`).
 - **Subpath deployment (`/vellum/`)**: build with `base: "/vellum/"` and serve files at `/vellum/vellum-assets/wasm/*` (`assetsPath="/vellum/vellum-assets"`).
+- **XLSX requires `vellum_core.wasm` + `vellum_core.mjs` (`#3875`)**: XLSX workbooks are parsed exclusively via Rust WASM (`VXW1`) inside the Office Worker using `assetsPath` (default: `/vellum-assets`). If those files are missing or unreachable, XLSX opens fail with `VellumError("WASM_LOAD_FAILED")` rather than falling back to a TypeScript parser.
 
 ## 4. Required Cross-Origin Isolation Headers
 

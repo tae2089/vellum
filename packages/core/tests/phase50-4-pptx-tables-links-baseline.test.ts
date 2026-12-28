@@ -9,8 +9,8 @@ import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
 import { drawPptxTable, resolvePptxTablePalette } from "../src/adapters/pptx/pptx-table-render.js";
 import { drawPptxBoxTextLines } from "../src/adapters/pptx/pptx-text-render.js";
 import { XlsxDocumentAdapter } from "../src/adapters/xlsx/xlsx-adapter.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
 import { type OoxmlWasmExports, setOfficeWasmModule } from "../src/worker/office-wasm-bridge.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const enc = new TextEncoder();
 const PAD = `<!-- ${"x".repeat(66_000)} -->`;

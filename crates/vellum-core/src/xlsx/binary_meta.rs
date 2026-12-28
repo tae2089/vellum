@@ -108,9 +108,19 @@ pub(crate) struct BinSheetMeta<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frozen_pane: &'a Option<XlsxFrozenPane>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub link_only_cells: &'a Option<Vec<String>>,
+    pub link_only_cells: &'a Option<Vec<XlsxCell>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chart_sheet: &'a Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_picture: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_cell_images: &'a Option<BTreeMap<String, BTreeMap<String, String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub controls: &'a Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated_cells: &'a Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub omitted_cell_count: &'a Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub images: &'a Option<Vec<serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -219,6 +229,11 @@ pub(crate) fn build_sheet_meta(sh: &XlsxSheetModel) -> BinSheetMeta<'_> {
         frozen_pane: &sh.frozen_pane,
         link_only_cells: &sh.link_only_cells,
         chart_sheet: &sh.chart_sheet,
+        background_picture: &sh.background_picture,
+        in_cell_images: &sh.in_cell_images,
+        controls: &sh.controls,
+        truncated_cells: &sh.truncated_cells,
+        omitted_cell_count: &sh.omitted_cell_count,
         images: &sh.images,
         shapes: &sh.shapes,
         charts: &sh.charts,

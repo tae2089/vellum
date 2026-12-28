@@ -5,9 +5,9 @@ import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
 import { findPageTextMatches } from "../src/adapters/office-adapter.js";
 import { listZipEntries, readZipEntryBytes } from "../src/adapters/office-zip.js";
 import { XlsxDocumentAdapter } from "../src/adapters/xlsx/xlsx-adapter.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
 import { buildXlsxPageSpans, computeXlsxGridLayout } from "../src/adapters/xlsx/xlsx-renderer.js";
 import type { WebFontLoader } from "../src/fonts/font-loader.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const enc = new TextEncoder();
 

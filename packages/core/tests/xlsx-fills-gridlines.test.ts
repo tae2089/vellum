@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
 import type { XlsxSheet } from "../src/adapters/xlsx/xlsx-types.js";
 import { drawCells } from "./helpers/xlsx-drawing.js";
 import { buildXlsx } from "./helpers/xlsx-package.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const STYLES = `<styleSheet><fonts><font/></fonts>
   <fills><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>

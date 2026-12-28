@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
 import { createUnstoredCell, resolveXlsxBandStyle } from "../../src/adapters/xlsx/xlsx-cols.js";
 import { parseXlsxStyles } from "../../src/adapters/xlsx/xlsx-format.js";
-import { parseXlsxArchive } from "../../src/adapters/xlsx/xlsx-parser.js";
 import { parseXlsxCellBlock } from "../../src/adapters/xlsx/xlsx-rich-text.js";
+import { parseXlsxArchive } from ".././xlsx-test-parse.js";
 
 const styles = parseXlsxStyles(
   '<styleSheet><fonts><font><b/><sz val="16"/><color rgb="FFFF0000"/></font></fonts><fills><fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/></patternFill></fill></fills><cellXfs><xf numFmtId="4"><alignment horizontal="center" vertical="top" wrapText="1"/></xf></cellXfs></styleSheet>',

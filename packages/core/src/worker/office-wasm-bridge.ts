@@ -13,14 +13,6 @@ export interface OoxmlWasmExports extends WasmHeapModule {
   // biome-ignore lint/style/useNamingConvention: Rust C ABI export
   _vellum_rs_free_bytes?(ptr: number, len: number): void;
   // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-  _vellum_rs_parse_xlsx_shared_strings_xml?(xmlPtr: number): number;
-  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-  _vellum_rs_parse_xlsx_sheet_xml?(
-    xmlPtr: number,
-    sharedStringsJsonPtr: number,
-    maxCells: number,
-  ): number;
-  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
   _vellum_rs_parse_xlsx_workbook?(
     bytesPtr: number,
     bytesLen: number,
@@ -39,30 +31,6 @@ export interface OoxmlWasmExports extends WasmHeapModule {
   _vellum_rs_parse_docx_stream_xml?(titlePtr: number, xmlPtr: number): number;
   // biome-ignore lint/style/useNamingConvention: Rust C ABI export
   _vellum_rs_parse_pptx_slide_xml?(slideIndex: number, xmlPtr: number): number;
-}
-
-export interface WasmXlsxStreamCell {
-  row: number;
-  col: number;
-  ref: string;
-  value: string;
-  rawType: "s" | "n" | "b" | "str" | "inlineStr";
-  styleIndex?: number;
-  formula?: string;
-}
-
-export interface WasmXlsxStreamSheet {
-  rows: number;
-  cols: number;
-  cells: WasmXlsxStreamCell[];
-  merges: Array<{ startRow: number; startCol: number; endRow: number; endCol: number }>;
-  hiddenRows?: number[];
-  rowHeights?: Array<[number, number]>;
-  truncatedCells: boolean;
-  omittedCellCount: number;
-  omittedMergeCount?: number;
-  overlappingMergeCount?: number;
-  totalMergedCells?: number;
 }
 
 export interface WasmDocxStreamRun {
@@ -205,36 +173,6 @@ function readAndFreeJson<T>(mod: OoxmlWasmExports, outPtr: number): T | null {
   }
 }
 
-export function parseXlsxSharedStringsWithWasm(
-  xml: string,
-  mod: OoxmlWasmExports | null = registeredModule,
-): string[] | null {
-  if (!mod?._vellum_rs_parse_xlsx_shared_strings_xml) return null;
-  const xmlPtr = allocUtf8Checked(mod, xml, "xlsx-shared-strings");
-  try {
-    const outPtr = mod._vellum_rs_parse_xlsx_shared_strings_xml(xmlPtr);
-    return readAndFreeJson<string[]>(mod, outPtr);
-  } finally {
-    mod._free(xmlPtr);
-  }
-}
-
-export function parseXlsxSheetWithWasm(
-  xml: string,
-  sharedStrings: readonly string[],
-  maxCells = 200_000,
-  mod: OoxmlWasmExports | null = registeredModule,
-): WasmXlsxStreamSheet | null {
-  const parse = mod?._vellum_rs_parse_xlsx_sheet_xml;
-  if (!mod || !parse) return null;
-  return withWasmBuffers(mod, ({ utf8 }) => {
-    const xmlPtr = utf8(xml, "xlsx-sheet");
-    const ssPtr = utf8(JSON.stringify(sharedStrings), "xlsx-shared-strings-json");
-    const outPtr = parse.call(mod, xmlPtr, ssPtr, maxCells);
-    return readAndFreeJson<WasmXlsxStreamSheet>(mod, outPtr);
-  });
-}
-
 export interface WasmXlsxWorkbookOptions {
   maxTotalCellChars?: number;
   maxSharedStringsChars?: number;
@@ -248,6 +186,7 @@ export function parseXlsxWorkbookWithWasm(
   fileName: string,
   options?: WasmXlsxWorkbookOptions,
   mod: OoxmlWasmExports | null = registeredModule,
+  useMaps = false,
 ): WasmXlsxWorkbookEnvelope | null {
   if (!mod) return null;
   const parseBin = mod._vellum_rs_parse_xlsx_workbook_bin;
@@ -266,7 +205,7 @@ export function parseXlsxWorkbookWithWasm(
         4,
       ).getUint32(0, true);
       try {
-        return decodeXlsxWorkbookBinary(mod.HEAPU8.subarray(outPtr, outPtr + outLen));
+        return decodeXlsxWorkbookBinary(mod.HEAPU8.subarray(outPtr, outPtr + outLen), useMaps);
       } finally {
         freeBytes.call(mod, outPtr, outLen);
       }

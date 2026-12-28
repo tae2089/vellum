@@ -1,11 +1,12 @@
-//! Excel 2010+ `<x14:conditionalFormattings>` extension accumulator (#3873).
+//! Excel 2010+ `<x14:conditionalFormattings>` extension accumulator (#3873, #3875).
 
 use std::collections::HashMap;
 
 use crate::xlsx::cf::{parse_bar_attrs, parse_cfvo};
 use crate::xlsx::colors::resolve_color_attrs;
+use crate::xlsx::sheet_meta::{is_falsy_attr, is_truthy_attr};
 use crate::xlsx::types_extra::{
-    XlsxCfBarDetails, XlsxCfDetails, XlsxCfThreshold, XlsxConditionalRule,
+    XlsxCfBarDetails, XlsxCfDetails, XlsxCfExtendedBar, XlsxCfThreshold, XlsxConditionalRule,
 };
 use crate::xml_stream::find_attr;
 
@@ -19,6 +20,16 @@ pub struct X14RuleAcc {
     cfvos: Vec<XlsxCfThreshold>,
     resolved_colors: Vec<String>,
     bar: Option<XlsxCfBarDetails>,
+    gradient: bool,
+    direction: String,
+    axis_position: String,
+    border: bool,
+    same_neg_fill: bool,
+    same_neg_border: bool,
+    border_color: Option<String>,
+    neg_fill_color: Option<String>,
+    neg_border_color: Option<String>,
+    axis_color: Option<String>,
     has_data_bar: bool,
     in_cfvo: bool,
     in_formula: bool,
@@ -33,6 +44,19 @@ pub struct X14CfState {
     cur_sqref: String,
     cur_rule: Option<X14RuleAcc>,
     rules: Vec<X14RuleAcc>,
+}
+
+fn opt_flag(attrs: &str, name: &str, default: bool) -> bool {
+    match find_attr(attrs, name) {
+        None => default,
+        Some(v) => {
+            if default {
+                !is_falsy_attr(Some(v))
+            } else {
+                is_truthy_attr(Some(v))
+            }
+        }
+    }
 }
 
 impl X14CfState {
@@ -72,6 +96,21 @@ impl X14CfState {
                 if let Some(r) = self.cur_rule.as_mut() {
                     r.has_data_bar = true;
                     r.bar = Some(parse_bar_attrs(attrs));
+                    r.gradient = opt_flag(attrs, "gradient", true);
+                    r.direction = match find_attr(attrs, "direction") {
+                        Some("leftToRight") => "leftToRight".to_string(),
+                        Some("rightToLeft") => "rightToLeft".to_string(),
+                        _ => "context".to_string(),
+                    };
+                    r.axis_position = match find_attr(attrs, "axisPosition") {
+                        Some("middle" | "midpoint") => "middle".to_string(),
+                        Some("none") => "none".to_string(),
+                        _ => "automatic".to_string(),
+                    };
+                    r.border = opt_flag(attrs, "border", false);
+                    r.same_neg_fill = opt_flag(attrs, "negativeBarColorSameAsPositive", false);
+                    r.same_neg_border =
+                        opt_flag(attrs, "negativeBarBorderColorSameAsPositive", true);
                 }
             }
             "cfvo" => {
@@ -96,23 +135,23 @@ impl X14CfState {
                 }
             }
             "borderColor" => {
-                if let Some(b) = self.cur_rule.as_mut().and_then(|r| r.bar.as_mut()) {
-                    b.border_color = resolve_color_attrs(attrs, theme_slots, indexed_colors);
+                if let Some(r) = self.cur_rule.as_mut() {
+                    r.border_color = resolve_color_attrs(attrs, theme_slots, indexed_colors);
                 }
             }
             "negativeFillColor" => {
-                if let Some(b) = self.cur_rule.as_mut().and_then(|r| r.bar.as_mut()) {
-                    b.negative_fill = resolve_color_attrs(attrs, theme_slots, indexed_colors);
+                if let Some(r) = self.cur_rule.as_mut() {
+                    r.neg_fill_color = resolve_color_attrs(attrs, theme_slots, indexed_colors);
                 }
             }
             "negativeBorderColor" => {
-                if let Some(b) = self.cur_rule.as_mut().and_then(|r| r.bar.as_mut()) {
-                    b.negative_border = resolve_color_attrs(attrs, theme_slots, indexed_colors);
+                if let Some(r) = self.cur_rule.as_mut() {
+                    r.neg_border_color = resolve_color_attrs(attrs, theme_slots, indexed_colors);
                 }
             }
             "axisColor" => {
-                if let Some(b) = self.cur_rule.as_mut().and_then(|r| r.bar.as_mut()) {
-                    b.axis_color = resolve_color_attrs(attrs, theme_slots, indexed_colors);
+                if let Some(r) = self.cur_rule.as_mut() {
+                    r.axis_color = resolve_color_attrs(attrs, theme_slots, indexed_colors);
                 }
             }
             _ => {}
@@ -189,38 +228,69 @@ impl X14CfState {
             if !xr.has_data_bar && xr.raw_type != "dataBar" {
                 continue;
             }
-            let bar_details = XlsxCfDetails {
-                thresholds: xr.cfvos,
-                colors: xr.resolved_colors,
-                bar: xr.bar,
-                extended: Some(true),
+            let base_pos_color = xr
+                .id
+                .as_deref()
+                .and_then(|id| by_id.get(id))
+                .and_then(|&idx| rules.get(idx))
+                .and_then(|r| r.details.as_ref())
+                .and_then(|d| d.colors.first().cloned());
+            let positive_color = xr.resolved_colors.first().cloned().or(base_pos_color);
+            let border_color = xr
+                .border
+                .then(|| xr.border_color.clone().or_else(|| positive_color.clone()))
+                .flatten();
+            let neg_border_color = if xr.border && !xr.same_neg_border {
+                xr.neg_border_color.clone()
+            } else {
+                border_color.clone()
             };
+            let ext_bar = XlsxCfExtendedBar {
+                gradient: xr.gradient,
+                direction: if xr.direction.is_empty() {
+                    "context".to_string()
+                } else {
+                    xr.direction
+                },
+                axis_position: if xr.axis_position.is_empty() {
+                    "automatic".to_string()
+                } else {
+                    xr.axis_position
+                },
+                axis_color: xr.axis_color.unwrap_or_else(|| "#000000".to_string()),
+                negative_color: (!xr.same_neg_fill).then_some(xr.neg_fill_color).flatten(),
+                border_color,
+                negative_border_color: neg_border_color,
+            };
+            let mut bar = xr.bar.unwrap_or_default();
+            bar.extended = Some(ext_bar);
+            let colors = positive_color.map_or_else(Vec::new, |c| vec![c]);
             if let Some(id) = xr.id.as_deref()
                 && let Some(&rule_idx) = by_id.get(id)
             {
                 let target = &mut rules[rule_idx];
-                if let Some(existing) = target.details.as_mut() {
-                    if !bar_details.thresholds.is_empty() {
-                        existing.thresholds = bar_details.thresholds;
-                    }
-                    if !bar_details.colors.is_empty() {
-                        existing.colors = bar_details.colors;
-                    }
-                    if let Some(xb) = bar_details.bar {
-                        existing.bar = Some(xb);
-                    }
-                    existing.extended = Some(true);
-                } else {
-                    target.details = Some(bar_details);
-                }
+                let base_hide = target
+                    .details
+                    .as_ref()
+                    .and_then(|d| d.bar.as_ref())
+                    .is_some_and(|b| b.hide_value);
+                bar.hide_value = bar.hide_value || base_hide;
+                target.details = Some(XlsxCfDetails {
+                    thresholds: xr.cfvos,
+                    colors,
+                    bar: Some(bar),
+                });
             } else if !xr.sqref.is_empty() {
-                let colors = bar_details.colors.clone();
                 rules.push(XlsxConditionalRule {
                     sqref: xr.sqref,
                     rule_type: "dataBar".to_string(),
-                    colors,
+                    colors: colors.clone(),
                     priority: xr.priority,
-                    details: Some(bar_details),
+                    details: Some(XlsxCfDetails {
+                        thresholds: xr.cfvos,
+                        colors,
+                        bar: Some(bar),
+                    }),
                     ..Default::default()
                 });
             }

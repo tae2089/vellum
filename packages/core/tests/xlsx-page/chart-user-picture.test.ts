@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { chartPicturePaths } from "../../src/adapters/office-chart/extras/index.js";
-import { parseXlsxArchive } from "../../src/adapters/xlsx/xlsx-parser.js";
+import { parseXlsxArchive } from ".././xlsx-test-parse.js";
 import { chartUserPictureWorkbook } from "./chart-user-picture-fixture.js";
 
 async function parse(mode: Parameters<typeof chartUserPictureWorkbook>[0]) {

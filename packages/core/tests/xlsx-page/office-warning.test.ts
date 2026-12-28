@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
-import { parseXlsxArchive } from "../../src/adapters/xlsx/xlsx-parser.js";
 import { documentWarnings } from "../../src/document-warnings.js";
 import { getMessages } from "../../src/i18n.js";
+import { parseXlsxArchive } from ".././xlsx-test-parse.js";
 import { connectorWorkbook } from "./office-warning-fixture.js";
 
 test("connector-only drawing emits the translatable Office warning #2462", async () => {

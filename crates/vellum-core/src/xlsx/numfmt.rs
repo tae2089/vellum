@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use crate::xlsx::colors::extract_numfmt_color;
 use crate::xlsx::numfmt_date::{format_excel_date, is_date_or_time_format};
 pub use crate::xlsx::numfmt_round::{builtin_numfmt, format_general_number, round_decimal_half_up};
-use crate::xlsx::numfmt_round::{split_format_sections, strip_format_directives};
+use crate::xlsx::numfmt_round::{
+    is_valid_numfmt_code, split_format_sections, strip_format_directives,
+};
 
 #[derive(Debug, Clone, Default)]
 pub struct FormattedValue {
@@ -258,7 +260,7 @@ pub fn format_xlsx_number<S: std::hash::BuildHasher>(
             color: None,
         };
     };
-    if code.eq_ignore_ascii_case("general") {
+    if code.eq_ignore_ascii_case("general") || !is_valid_numfmt_code(code) {
         return FormattedValue {
             text: format_general_number(num),
             color: None,

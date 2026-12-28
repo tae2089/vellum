@@ -8,7 +8,7 @@ import {
   mergeCfStats,
   singleCfStats,
 } from "./xlsx-cf-aggregate.js";
-import { parseCellRef } from "./xlsx-parser.js";
+import { parseCellRef } from "./xlsx-cols.js";
 import type { XlsxCell, XlsxSheet } from "./xlsx-types.js";
 
 /** Maximum length accepted for XLSX conditional formatting formulas (#1657). */

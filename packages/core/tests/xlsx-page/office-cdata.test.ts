@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
 import { listZipEntries, readZipEntryText } from "../../src/adapters/office-zip.js";
-import { parseXlsxArchive } from "../../src/adapters/xlsx/xlsx-parser.js";
+import { parseXlsxArchive } from ".././xlsx-test-parse.js";
 import { officeChartTitle, officeXmlFixture } from "./office-xml-fixture.js";
 
 test("normalizes ZIP XML CDATA without changing its literal entities or comments #2674", async () => {

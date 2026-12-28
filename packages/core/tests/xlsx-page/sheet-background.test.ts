@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { parseXlsxArchive } from "../../src/adapters/xlsx/xlsx-parser.js";
 import { documentWarnings } from "../../src/document-warnings.js";
+import { parseXlsxArchive } from ".././xlsx-test-parse.js";
 import { sheetBackgroundWorkbook } from "./sheet-background-fixture.js";
 
 test("load the sheet picture as a background, not a cell drawing #2473", async () => {

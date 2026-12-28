@@ -188,6 +188,7 @@ describe("shared Office Worker idle timeout (#1315)", () => {
     const sheet = client.parseXlsxOffThread(bytes, "fixture.xlsx");
     await vi.advanceTimersByTimeAsync(0);
     const [worker] = workers;
+    worker.reply("init-wasm");
     worker.reply("xlsx", false);
     await expect(sheet).rejects.toMatchObject({ code: "DOCUMENT_OPEN_FAILED" });
     await expectIdleTermination(worker, 20);

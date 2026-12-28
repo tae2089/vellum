@@ -1,12 +1,9 @@
 import { VellumError } from "../errors.js";
 import {
   DEFAULT_OOXML_WASM_THRESHOLD_BYTES,
-  getOfficeWasmModule,
   isOfficeWasmPathAllowed,
   parseDocxStreamWithWasm,
   parsePptxSlideWithWasm,
-  parseXlsxSharedStringsWithWasm,
-  parseXlsxSheetWithWasm,
   runOoxmlWithWasmFallback,
   type WasmDocxStreamBlock,
 } from "../worker/office-wasm-bridge.js";
@@ -20,178 +17,17 @@ import type {
   DocxTableCell,
 } from "./docx/docx-types.js";
 import { DEFAULT_RUN_STYLE } from "./docx/docx-types.js";
-import { parseConditionalFormatting } from "./office-charts-omml.js";
-import { XLSX_MAX_COLS, XLSX_MAX_ROWS } from "./office-limits.js";
 import {
   hasUnsupportedDocxWasmFeatures,
   hasUnsupportedPptxWasmFeatures,
 } from "./office-wasm-parity.js";
 import type { PptxSlide, PptxTextBox } from "./pptx/pptx-types.js";
-import {
-  collectCfWarnings,
-  isColHidden,
-  parseSharedStrings,
-  pickCellStyleProps,
-} from "./xlsx/xlsx-cols.js";
-import { formatXlsxNumber, type XlsxParsedStyles } from "./xlsx/xlsx-format.js";
-import { collectMergeCapWarnings, filterAndCapSheetMerges } from "./xlsx/xlsx-merge-caps.js";
-import type {
-  XlsxCell,
-  XlsxColHiddenRange,
-  XlsxHiddenSummary,
-  XlsxMergeRange,
-  XlsxSheet,
-} from "./xlsx/xlsx-types.js";
 
 export {
   hasRichDocxTableContent,
   hasUnsupportedDocxWasmFeatures,
   hasUnsupportedPptxWasmFeatures,
 } from "./office-wasm-parity.js";
-
-export function parseXlsxSharedStringsWithFallback(xml: string): string[] {
-  return runOoxmlWithWasmFallback(
-    xml,
-    (mod) => parseXlsxSharedStringsWithWasm(xml, mod),
-    () => parseSharedStrings(xml),
-  ).data;
-}
-
-export interface WasmXlsxSheetResult {
-  sheet: XlsxSheet;
-  usedCells: number;
-  omittedCells: number;
-  warnings: string[];
-}
-
-function mapWasmXlsxCells(
-  rawCells: ReadonlyArray<import("../worker/office-wasm-bridge.js").WasmXlsxStreamCell>,
-  styles: XlsxParsedStyles,
-  date1904: boolean,
-  colMeta: { hiddenCols: Set<number>; hiddenRanges: XlsxColHiddenRange[] },
-): {
-  cells: Map<string, XlsxCell>;
-  hiddenCells: Map<string, XlsxCell>;
-  maxRow: number;
-  maxCol: number;
-  usedCells: number;
-} {
-  const cells = new Map<string, XlsxCell>();
-  const hiddenCells = new Map<string, XlsxCell>();
-  let maxRow = 0;
-  let maxCol = 0;
-  let usedCells = 0;
-  for (const rc of rawCells) {
-    if (rc.row >= XLSX_MAX_ROWS || rc.col >= XLSX_MAX_COLS) {
-      throw new VellumError(
-        "DOCUMENT_OPEN_FAILED",
-        `XLSX cell "${rc.ref}" exceeds Excel row/column limits.`,
-      );
-    }
-    const style = rc.styleIndex !== undefined ? styles.xfs[rc.styleIndex] : undefined;
-    const rawNumeric = rc.rawType === "n" && rc.value ? Number(rc.value) : Number.NaN;
-    const value =
-      rc.rawType === "n"
-        ? formatXlsxNumber(rc.value, style?.numFmtId, styles.customFormats, date1904)
-        : rc.value;
-    const cell: XlsxCell = {
-      row: rc.row,
-      col: rc.col,
-      ref: rc.ref,
-      value,
-      rawType: rc.rawType,
-      ...(Number.isFinite(rawNumeric) ? { rawNumericValue: rawNumeric } : {}),
-      ...(rc.formula ? { formula: rc.formula } : {}),
-      ...pickCellStyleProps(style),
-    };
-    // Hidden-column cells still count toward the sheet/workbook cell cap (#1392).
-    usedCells += 1;
-    if (isColHidden(colMeta.hiddenCols, colMeta.hiddenRanges, cell.col)) {
-      hiddenCells.set(`${cell.row}:${cell.col}`, cell);
-      continue;
-    }
-    cells.set(`${cell.row}:${cell.col}`, cell);
-    maxRow = Math.max(maxRow, cell.row);
-    maxCol = Math.max(maxCol, cell.col);
-  }
-  return { cells, hiddenCells, maxRow, maxCol, usedCells };
-}
-
-function resolveWasmSheetMerges(
-  name: string,
-  raw: import("../worker/office-wasm-bridge.js").WasmXlsxStreamSheet,
-): { merges: XlsxMergeRange[]; warnings: string[] } {
-  const filtered = filterAndCapSheetMerges(raw.merges);
-  return {
-    merges: filtered.merges,
-    warnings: collectMergeCapWarnings(
-      name,
-      (raw.omittedMergeCount ?? 0) + filtered.omittedMergeCount,
-      (raw.overlappingMergeCount ?? 0) + filtered.overlappingMergeCount,
-    ),
-  };
-}
-
-export function tryParseXlsxSheetWithWasm(
-  name: string,
-  xml: string,
-  sharedStrings: string[],
-  styles: XlsxParsedStyles,
-  date1904: boolean,
-  sheetCap: number,
-  colMeta: {
-    widths: Map<number, number>;
-    widthRanges: XlsxSheet["colWidthRanges"];
-    hiddenCols: Set<number>;
-    hiddenRanges: XlsxColHiddenRange[];
-  },
-  hiddenSummary?: XlsxHiddenSummary,
-): WasmXlsxSheetResult | null {
-  if (!getOfficeWasmModule() || xml.length < DEFAULT_OOXML_WASM_THRESHOLD_BYTES) return null;
-  const routed = runOoxmlWithWasmFallback(
-    xml,
-    (mod) => parseXlsxSheetWithWasm(xml, sharedStrings, sheetCap, mod),
-    () => null,
-  );
-  if (routed.source !== "wasm" || !routed.data) return null;
-
-  const raw = routed.data;
-  const mapped = mapWasmXlsxCells(raw.cells, styles, date1904, colMeta);
-  const { merges, warnings: mergeWarnings } = resolveWasmSheetMerges(name, raw);
-  let { maxRow, maxCol } = mapped;
-  for (const m of merges) {
-    maxRow = Math.max(maxRow, m.endRow);
-    maxCol = Math.max(maxCol, m.endCol);
-  }
-  const hiddenRows = raw.hiddenRows?.length ? new Set(raw.hiddenRows) : null;
-  if (hiddenRows && hiddenSummary) hiddenSummary.hiddenRowCount += hiddenRows.size;
-  const rowHeights = raw.rowHeights?.length ? new Map(raw.rowHeights) : null;
-  const conditionalRules = parseConditionalFormatting(xml);
-  return {
-    usedCells: mapped.usedCells,
-    omittedCells: raw.omittedCellCount,
-    warnings: [...mergeWarnings, ...collectCfWarnings(name, conditionalRules)],
-    sheet: {
-      name,
-      rows: Math.max(1, maxRow + 1),
-      cols: Math.max(1, maxCol + 1),
-      cells: mapped.cells,
-      ...(mapped.hiddenCells.size > 0 ? { hiddenCells: mapped.hiddenCells } : {}),
-      merges,
-      colWidths: colMeta.widths,
-      ...(rowHeights ? { rowHeights } : {}),
-      ...(hiddenRows ? { hiddenRows } : {}),
-      ...(colMeta.hiddenCols.size > 0 ? { hiddenCols: colMeta.hiddenCols } : {}),
-      ...(colMeta.widthRanges?.length ? { colWidthRanges: colMeta.widthRanges } : {}),
-      ...(colMeta.hiddenRanges.length > 0 ? { hiddenColRanges: colMeta.hiddenRanges } : {}),
-      ...(conditionalRules.length > 0 ? { conditionalRules } : {}),
-      ...(styles.dxfs?.length ? { dxfs: styles.dxfs } : {}),
-      ...(raw.truncatedCells
-        ? { truncatedCells: true, omittedCellCount: raw.omittedCellCount }
-        : {}),
-    },
-  };
-}
 
 function mapDocxAlign(raw: string): DocxAlign {
   if (raw === "center" || raw === "right" || raw === "justify") return raw;

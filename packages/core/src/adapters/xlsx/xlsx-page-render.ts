@@ -7,6 +7,7 @@ import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { drawXlsxGridCells } from "./xlsx-cell-draw.js";
 import { drawXlsxSheetHeaders } from "./xlsx-cell-style-draw.js";
 import type { XlsxConditionalStyle } from "./xlsx-cf-eval.js";
+import { colIndexToLetters } from "./xlsx-cols.js";
 import { drawSheetControls, drawSheetSparklines } from "./xlsx-objects.js";
 import {
   buildConditionalFillMap,
@@ -29,7 +30,6 @@ import { prepareShapeBulletBitmaps } from "./xlsx-page/shape-bullets.js";
 import { paintSheetBackground, prepareSheetBackground } from "./xlsx-page/sheet-background.js";
 import { xlsxViewerFontStack } from "./xlsx-page/viewer-font-stack.js";
 import { columnExtent, type XlsxColumnWindow } from "./xlsx-page-columns.js";
-import { colIndexToLetters } from "./xlsx-parser.js";
 import {
   buildXlsxPrintPage,
   drawXlsxPrintHeadings,

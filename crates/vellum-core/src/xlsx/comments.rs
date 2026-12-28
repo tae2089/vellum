@@ -1,12 +1,37 @@
 //! Legacy XLSX comments (`comments*.xml`) parser (#3873).
 
 use crate::xlsx::links::try_parse_cell_ref;
-use crate::xlsx::types::{XlsxCell, XlsxSheetModel};
+use crate::xlsx::types::{XlsxBandStyle, XlsxCell, XlsxSheetModel};
 use crate::xlsx::types_extra::XlsxComment;
 use crate::xlsx_stream::col_index_to_letters;
 use crate::xml_stream::{
     XmlStreamTokenizer, XmlToken, decode_entities_bounded, find_attr, local_name,
 };
+
+fn resolve_band_style(sheet: &XlsxSheetModel, row: u32, col: u32) -> Option<XlsxBandStyle> {
+    if let Some(rs) = sheet
+        .row_styles
+        .as_ref()
+        .and_then(|m| m.get(&row.to_string()))
+    {
+        return Some(rs.clone());
+    }
+    if let Some(cs) = sheet
+        .col_styles
+        .as_ref()
+        .and_then(|m| m.get(&col.to_string()))
+    {
+        return Some(cs.clone());
+    }
+    if let Some(ranges) = &sheet.col_style_ranges {
+        for r in ranges {
+            if col >= r.min_col && col <= r.max_col {
+                return Some(r.style.clone());
+            }
+        }
+    }
+    None
+}
 
 pub fn apply_sheet_comments(sheet: &mut XlsxSheetModel, comments_xml: &str) {
     let Ok(mut tok) = XmlStreamTokenizer::new(comments_xml) else {
@@ -57,13 +82,23 @@ pub fn apply_sheet_comments(sheet: &mut XlsxSheetModel, comments_xml: &str) {
                                 .filter(|a| !a.is_empty())
                                 .cloned();
                             let key = format!("{row}:{col}");
-                            let cell = sheet.cells.entry(key).or_insert_with(|| XlsxCell {
-                                row,
-                                col,
-                                cell_ref: format!("{}{}", col_index_to_letters(col), row + 1),
-                                value: String::new(),
-                                raw_type: "s".to_string(),
-                                ..Default::default()
+                            let band = resolve_band_style(sheet, row, col);
+                            let cell = sheet.cells.entry(key).or_insert_with(|| {
+                                let mut c = XlsxCell {
+                                    row,
+                                    col,
+                                    cell_ref: format!("{}{}", col_index_to_letters(col), row + 1),
+                                    value: String::new(),
+                                    raw_type: "s".to_string(),
+                                    ..Default::default()
+                                };
+                                if let Some(b) = band {
+                                    c.fill = b.fill;
+                                    c.gradient_fill = b.gradient_fill;
+                                    c.pattern_fill = b.pattern_fill;
+                                    c.borders = b.borders;
+                                }
+                                c
                             });
                             cell.comment = Some(XlsxComment {
                                 author,

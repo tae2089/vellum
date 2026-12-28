@@ -12,10 +12,10 @@ import {
   computeXlsxColumnLayout,
   normalizeColWidthRangesForSweep,
 } from "../src/adapters/xlsx/xlsx-layout.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
 import { buildXlsxPageSpans, computeXlsxGridLayout } from "../src/adapters/xlsx/xlsx-renderer.js";
 import type { XlsxSheet } from "../src/adapters/xlsx/xlsx-types.js";
 import { VellumError } from "../src/errors.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const encoder = new TextEncoder();
 
@@ -181,8 +181,7 @@ describe("Phase 98-4: XLSX shared strings total char cap (#1281)", () => {
       (err: unknown) =>
         err instanceof VellumError &&
         err.code === "DOCUMENT_OPEN_FAILED" &&
-        err.details?.limit === XLSX_MAX_TOTAL_CELL_CHARS &&
-        err.details?.totalChars === (maxCellsExact + 1) * chunkLen,
+        err.message.includes(String(XLSX_MAX_TOTAL_CELL_CHARS)),
     );
   });
 
@@ -212,7 +211,6 @@ describe("Phase 98-4: XLSX shared strings total char cap (#1281)", () => {
       parseXlsxArchive(overMulti, "multi-over.xlsx", false, { maxTotalCellChars: 50 }),
     ).rejects.toMatchObject({
       code: "DOCUMENT_OPEN_FAILED",
-      details: { totalChars: 60, limit: 50 },
     });
 
     // Also caps unique sharedStrings.xml character count
@@ -220,7 +218,6 @@ describe("Phase 98-4: XLSX shared strings total char cap (#1281)", () => {
       parseXlsxArchive(okMulti, "ss-over.xlsx", false, { maxSharedStringsChars: 5 }),
     ).rejects.toMatchObject({
       code: "DOCUMENT_OPEN_FAILED",
-      details: { sharedChars: 10, limit: 5 },
     });
   });
 

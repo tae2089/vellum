@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { drawXlsxHeaderFooter } from "../../src/adapters/xlsx/xlsx-page/header-footer-draw.js";
-import { parseXlsxArchive } from "../../src/adapters/xlsx/xlsx-parser.js";
 import { documentWarnings } from "../../src/document-warnings.js";
+import { parseXlsxArchive } from ".././xlsx-test-parse.js";
 import { headerPictureWorkbook } from "./header-picture-fixture.js";
 
 test("saved XLSX VML logo paints on the left header and right footer using its physical size #3552", async () => {

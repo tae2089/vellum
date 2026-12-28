@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { detectOfficeImageMime } from "../src/adapters/office-image-bitmap.js";
 import { XlsxDocumentAdapter } from "../src/adapters/xlsx/xlsx-adapter.js";
 import { drawSheetControls, drawSheetSparklines } from "../src/adapters/xlsx/xlsx-objects.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
 import { computeXlsxGridLayout } from "../src/adapters/xlsx/xlsx-renderer.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 // Valid 1x1 PNG bytes (magic header + IHDR + IDAT + IEND)
 const TINY_PNG = new Uint8Array([

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
 import { XlsxDocumentAdapter } from "../src/adapters/xlsx/xlsx-adapter.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const enc = new TextEncoder();

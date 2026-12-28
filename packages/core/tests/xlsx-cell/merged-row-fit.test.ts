@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { parseXlsxArchive } from "../../src/adapters/xlsx/xlsx-parser.js";
 import { computeXlsxGridLayout } from "../../src/adapters/xlsx/xlsx-renderer.js";
 import { buildXlsxWithTables } from "../helpers/xlsx-package.js";
+import { parseXlsxArchive } from ".././xlsx-test-parse.js";
 
 const STYLES =
   '<styleSheet><cellXfs><xf/><xf><alignment wrapText="1"/></xf></cellXfs></styleSheet>';

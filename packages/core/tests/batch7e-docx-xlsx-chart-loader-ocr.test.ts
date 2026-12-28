@@ -4,9 +4,9 @@ import {
   parseOoxmlChartXml,
   renderOoxmlChartToCanvas,
 } from "../src/adapters/office-charts-omml.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
 import { ProgressivePdfLoader } from "../src/progressive-pdf-loader.js";
 import { LazyWasmOcrProvider } from "../src/searchable-pdf.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const enc = new TextEncoder();
 

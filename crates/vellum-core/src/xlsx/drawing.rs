@@ -5,12 +5,14 @@ use std::collections::HashMap;
 use serde_json::{Map, Value};
 
 use crate::xlsx::chart::parse_ooxml_chart_xml;
+use crate::xlsx::chart_user_shapes::attach_chart_user_shapes;
 use crate::xlsx::drawing_anchor::{
     AnchorGeom, compute_max_anchor_row, find_tag_blocks, keep_anchor_for_sheet, parse_anchor_geom,
 };
 use crate::xlsx::drawing_shape::{parse_picture_style, parse_shape_fields};
 use crate::xlsx::links::parse_sheet_rels;
 use crate::xlsx::sheet_meta::is_truthy_attr;
+use crate::xlsx::smartart::read_saved_xlsx_smartart;
 use crate::xlsx::types::XlsxSheetModel;
 use crate::xlsx::zip::{ZipEntryMeta, ZipReadBudget, read_zip_entry_text};
 use crate::xlsx_stream::{XLSX_MAX_COLS, XLSX_MAX_ROWS};
@@ -125,7 +127,20 @@ fn parse_chart_anchor(
             && let Some(centry) = find_entry(entries, cpath)
             && let Ok(cxml) = read_zip_entry_text(bytes, centry, zip_budget)
         {
-            let parsed = parse_ooxml_chart_xml(&cxml, theme_slots);
+            let mut parsed = parse_ooxml_chart_xml(&cxml, theme_slots);
+            if let Some(chart_obj) = parsed.as_object_mut()
+                && let Some(rid_val) = chart_obj.remove("_userShapesRid")
+                && let Some(us_rid) = rid_val.as_str()
+            {
+                attach_chart_user_shapes(
+                    bytes,
+                    entries,
+                    &centry.name,
+                    us_rid,
+                    chart_obj,
+                    zip_budget,
+                );
+            }
             let has_vals = parsed
                 .get("series")
                 .and_then(Value::as_array)
@@ -174,7 +189,11 @@ fn parse_chart_anchor(
             "fallbackLabel".into(),
             Value::String("Unsupported SmartArt".into()),
         );
-        warnings.push("SmartArt diagrams are not rendered in spreadsheet view.".into());
+        let msg =
+            "SmartArt diagrams are not supported and are shown as placeholders in this workbook.";
+        if !warnings.iter().any(|w| w == msg) {
+            warnings.push(msg.into());
+        }
     }
     (cg, Value::Object(obj))
 }
@@ -206,7 +225,7 @@ fn filter_and_expand(
 }
 
 /// Parses a worksheet's `<drawing r:id="..."/>` part into `sheet.images`, `sheet.shapes`, and `sheet.charts`.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn apply_sheet_drawing(
     bytes: &[u8],
     entries: &[ZipEntryMeta],
@@ -271,7 +290,31 @@ pub fn apply_sheet_drawing(
             continue;
         }
         let (chart_rid, smartart) = find_chart_rid_or_smartart(anchor_xml);
-        if chart_rid.is_some() || smartart {
+        if smartart {
+            let smart_shapes = read_saved_xlsx_smartart(
+                bytes,
+                entries,
+                anchor_xml,
+                &geom,
+                &draw_rels,
+                theme_slots,
+                zip_budget,
+            );
+            if smart_shapes.is_empty() {
+                charts.push(parse_chart_anchor(
+                    bytes,
+                    entries,
+                    &geom,
+                    None,
+                    &draw_rels,
+                    theme_slots,
+                    warnings,
+                    zip_budget,
+                ));
+            } else {
+                shapes.extend(smart_shapes);
+            }
+        } else if chart_rid.is_some() {
             charts.push(parse_chart_anchor(
                 bytes,
                 entries,
@@ -309,9 +352,15 @@ pub fn apply_sheet_drawing(
             if is_drawing_hidden(sp_xml) {
                 continue;
             }
-            if let Some(mut fields) = parse_shape_fields(sp_xml, &draw_rels) {
+            if let Some(mut fields) = parse_shape_fields(sp_xml, &draw_rels, entries) {
                 geom.write_into(&mut fields);
                 shapes.push((geom.clone(), Value::Object(fields)));
+            }
+        }
+        if !find_tag_blocks(anchor_xml, "cxnSp").is_empty() {
+            let msg = "Sheet contains an unsupported connector drawing object.";
+            if !warnings.iter().any(|w| w == msg) {
+                warnings.push(msg.into());
             }
         }
     }

@@ -38,6 +38,14 @@ pub fn unescape_ooxml_hex(text: &str) -> String {
         {
             if ch == '\r' {
                 out.push('\n');
+                if text[i + 7..].starts_with("_x000A_") || text[i + 7..].starts_with("_x000a_") {
+                    i += 14;
+                    continue;
+                }
+                if bytes.get(i + 7) == Some(&b'\n') {
+                    i += 8;
+                    continue;
+                }
             } else {
                 out.push(ch);
             }
@@ -71,7 +79,7 @@ fn is_run_styled(run: &XlsxTextRun) -> bool {
         || run.vert_align.is_some()
 }
 
-fn apply_run_prop(
+pub(crate) fn apply_run_prop(
     run: &mut XlsxTextRun,
     ln: &str,
     attrs: &str,

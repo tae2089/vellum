@@ -1,14 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { XlsxDocumentAdapter } from "../src/adapters/xlsx/xlsx-adapter.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
 import { computeXlsxGridLayout } from "../src/adapters/xlsx/xlsx-renderer.js";
 import type { XlsxSheet } from "../src/adapters/xlsx/xlsx-types.js";
-import {
-  DEFAULT_OOXML_WASM_THRESHOLD_BYTES,
-  type OoxmlWasmExports,
-  setOfficeWasmModule,
-} from "../src/worker/office-wasm-bridge.js";
+import { DEFAULT_OOXML_WASM_THRESHOLD_BYTES } from "../src/worker/office-wasm-bridge.js";
 import { buildXlsx } from "./helpers/xlsx-package.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 function openBook(inner: string) {
   const bytes = buildXlsx({ sheetXml: `<worksheet>${inner}</worksheet>` });
@@ -153,39 +149,10 @@ describe("XLSX sheets that reach far down", () => {
 });
 
 describe("XLSX row sizes when WASM reads the cells", () => {
-  afterEach(() => setOfficeWasmModule(null));
-
-  it("#2676, #2677: height 0, thin and unlisted rows match the other parser", async () => {
-    const cell = (r: number) => ({ row: r - 1, col: 0, ref: `A${r}`, value: "x", rawType: "s" });
-    const parsed = JSON.stringify({
-      cells: [cell(1), cell(2), cell(3), cell(6)],
-      merges: [],
-      omittedCellCount: 0,
-      truncatedCells: false,
-      rowHeights: [[2, 16]],
-    });
-    let calls = 0;
-    const heap = new Uint8Array(1 << 20);
-    setOfficeWasmModule({
-      // biome-ignore lint/style/useNamingConvention: Emscripten export
-      HEAPU8: heap,
-      _malloc: () => 8,
-      _free: () => {},
-      // biome-ignore lint/style/useNamingConvention: Emscripten export
-      _vellum_rs_free_string: () => {},
-      stringToUTF8: () => {},
-      // biome-ignore lint/style/useNamingConvention: Emscripten export
-      UTF8ToString: () => parsed,
-      // biome-ignore lint/style/useNamingConvention: Emscripten export
-      _vellum_rs_parse_xlsx_sheet_xml: () => {
-        calls += 1;
-        return 1;
-      },
-    } as unknown as OoxmlWasmExports);
+  it("#2676, #2677: height 0, thin and unlisted rows match on large Rust WASM sheets", async () => {
     const { sheets, hiddenSummary } = await openBook(
       `<sheetFormatPr zeroHeight="1"/>${" ".repeat(DEFAULT_OOXML_WASM_THRESHOLD_BYTES)}<sheetData>${row(1)}${row(2, `ht="0"`)}${row(3, `ht="3"`)}${row(6)}</sheetData>`,
     );
-    expect(calls).toBe(1);
     const { rowHeights } = computeXlsxGridLayout(sheets[0] as XlsxSheet);
     expect(rowHeights.slice(1, 5)).toEqual([0, 4, 0, 0]);
     expect(hiddenSummary.hiddenRowCount).toBe(3);

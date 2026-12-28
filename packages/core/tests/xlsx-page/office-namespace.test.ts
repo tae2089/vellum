@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
 import { listZipEntries, readZipEntryText } from "../../src/adapters/office-zip.js";
 import { XlsxDocumentAdapter } from "../../src/adapters/xlsx/xlsx-adapter.js";
-import { parseXlsxArchive } from "../../src/adapters/xlsx/xlsx-parser.js";
+import { parseXlsxArchive } from ".././xlsx-test-parse.js";
 import { officeChartTitle, officeLink, officeXmlFixture } from "./office-xml-fixture.js";
 
 const ns = "http://schemas.openxmlformats.org";

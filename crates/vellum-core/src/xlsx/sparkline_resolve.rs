@@ -74,15 +74,19 @@ fn resolve_source_range(
     sheet_name: &str,
     defined_names: &HashMap<String, String>,
 ) -> Option<(Option<String>, u32, u32, u32, u32)> {
-    if let Some(r) = parse_range_ref(source) {
-        return Some(r);
+    let mut cur = source.trim().trim_start_matches('=').to_string();
+    for _ in 0..8 {
+        if let Some(r) = parse_range_ref(&cur) {
+            return Some(r);
+        }
+        let local_key = format!("{sheet_name}!{cur}").to_ascii_lowercase();
+        let global_key = format!("!{cur}").to_ascii_lowercase();
+        let next = defined_names
+            .get(&local_key)
+            .or_else(|| defined_names.get(&global_key))?;
+        cur = next.trim().trim_start_matches('=').to_string();
     }
-    let local_key = format!("{sheet_name}!{source}").to_ascii_lowercase();
-    let global_key = format!("!{source}").to_ascii_lowercase();
-    let formula = defined_names
-        .get(&local_key)
-        .or_else(|| defined_names.get(&global_key))?;
-    parse_range_ref(formula.trim_start_matches('='))
+    None
 }
 
 /// Resolves sparkline values across all parsed sheets using cell values and `definedNames`.

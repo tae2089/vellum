@@ -4,9 +4,9 @@ import { XlsxDocumentAdapter } from "../src/adapters/xlsx/xlsx-adapter.js";
 import { drawXlsxGridCells, wrapXlsxCellLines } from "../src/adapters/xlsx/xlsx-cell-draw.js";
 import { buildConditionalFillMap } from "../src/adapters/xlsx/xlsx-cf-eval.js";
 import { collectCfWarnings } from "../src/adapters/xlsx/xlsx-cols.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
 import { computeXlsxGridLayout } from "../src/adapters/xlsx/xlsx-renderer.js";
 import type { XlsxCell, XlsxSheet } from "../src/adapters/xlsx/xlsx-types.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 function storeZip(files: Record<string, string | Uint8Array>): Uint8Array {
   const enc = new TextEncoder();
@@ -301,7 +301,7 @@ describe("Batch F — XLSX images, conditional formatting, CJK wrap & layout (#7
           fileName: `${mode}.xlsx`,
           mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         },
-        { assetsPath: "/" },
+        {},
       );
       const canvas = {
         style: { width: "", height: "" },

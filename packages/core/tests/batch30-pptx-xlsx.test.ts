@@ -5,8 +5,8 @@ import { layoutPptxTextBoxLines } from "../src/adapters/pptx/pptx-wrap.js";
 import { wrapXlsxCellLines } from "../src/adapters/xlsx/xlsx-cell-draw.js";
 import { formatXlsxNumber, parseXlsxStyles } from "../src/adapters/xlsx/xlsx-format.js";
 import { buildConditionalFillMap } from "../src/adapters/xlsx/xlsx-overlays.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
 import { computeXlsxGridLayout } from "../src/adapters/xlsx/xlsx-renderer.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const enc = new TextEncoder();
 

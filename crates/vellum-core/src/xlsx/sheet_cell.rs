@@ -7,27 +7,11 @@ use crate::xlsx::numfmt_date::parse_iso_date_to_serial;
 use crate::xlsx::shared_strings::{ParsedSharedStrings, unescape_ooxml_hex};
 use crate::xlsx::sheet_meta::ColMetaState;
 use crate::xlsx::styles::{ParsedStyles, XlsxStyleInfo};
-use crate::xlsx::types::{XlsxCell, XlsxParseError, XlsxSheetModel};
+use crate::xlsx::types::{XlsxCell, XlsxParseError};
 use crate::xlsx_stream::{XLSX_MAX_COLS, XLSX_MAX_ROWS, col_index_to_letters, parse_cell_ref};
 use crate::xml_stream::find_attr;
 
-#[derive(Debug)]
-pub struct SheetParseBudgets {
-    pub remaining_cells: usize,
-    pub used_cell_chars: usize,
-    pub max_cell_chars: usize,
-}
-
-#[derive(Debug)]
-pub struct ParsedSheetResult {
-    pub sheet: XlsxSheetModel,
-    pub hidden_row_count: usize,
-    pub hidden_col_count: usize,
-    pub raw_links: Vec<crate::xlsx::links::RawHyperlink>,
-    pub table_part_rids: Vec<String>,
-    pub drawing_rids: Vec<String>,
-    pub sparklines: Vec<crate::xlsx::sparkline::ParsedSparkline>,
-}
+pub use crate::xlsx::sheet_finalize::{ParsedSheetResult, SheetParseBudgets};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) enum CellPart {
@@ -39,6 +23,7 @@ pub(crate) enum CellPart {
 }
 
 #[derive(Debug, Default)]
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct CellAcc {
     pub active: bool,
     pub row: u32,
@@ -51,6 +36,10 @@ pub(crate) struct CellAcc {
     pub formula_buf: String,
     pub has_formula: bool,
     pub inline_buf: String,
+    pub inline_runs: Vec<crate::xlsx::types::XlsxTextRun>,
+    pub cur_inline_run: Option<crate::xlsx::types::XlsxTextRun>,
+    pub in_inline_r: bool,
+    pub in_inline_rpr: bool,
     pub rph_depth: usize,
     pub part: CellPart,
 }
@@ -72,15 +61,9 @@ impl CellAcc {
                 "XLSX cell \"{cell_ref}\" exceeds Excel row/column limits."
             )));
         }
-        let raw_type = match find_attr(attrs, "t") {
-            Some("s") => "s",
-            Some("b") => "b",
-            Some("str") => "str",
-            Some("inlineStr") => "inlineStr",
-            Some("d") => "d",
-            Some("e") => "e",
-            _ => "n",
-        };
+        let raw_type = find_attr(attrs, "t")
+            .filter(|t| matches!(*t, "s" | "b" | "str" | "inlineStr" | "d" | "e"))
+            .unwrap_or("n");
         let style_idx = find_attr(attrs, "s")
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or(0);
@@ -95,6 +78,10 @@ impl CellAcc {
         self.formula_buf.clear();
         self.has_formula = false;
         self.inline_buf.clear();
+        self.inline_runs.clear();
+        self.cur_inline_run = None;
+        self.in_inline_r = false;
+        self.in_inline_rpr = false;
         self.rph_depth = 0;
         self.part = CellPart::None;
         Ok(())
@@ -120,12 +107,18 @@ impl CellAcc {
         match self.part {
             CellPart::Value => self.val_buf.push_str(&s),
             CellPart::Formula => self.formula_buf.push_str(&s),
-            CellPart::InlineText if self.rph_depth == 0 => self.inline_buf.push_str(&s),
+            CellPart::InlineText if self.rph_depth == 0 => {
+                self.inline_buf.push_str(&s);
+                if let Some(run) = self.cur_inline_run.as_mut() {
+                    run.text.push_str(&s);
+                }
+            }
             _ => {}
         }
         Ok(())
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn finish(
         &mut self,
         shared: &ParsedSharedStrings,
@@ -162,6 +155,8 @@ impl CellAcc {
         };
         let has_cached_value = if self.raw_type == "inlineStr" {
             !safe_raw.is_empty()
+        } else if self.raw_type == "str" {
+            self.has_val_tag
         } else {
             self.has_val_tag && !self.val_buf.trim().is_empty()
         };
@@ -171,7 +166,7 @@ impl CellAcc {
         } else {
             None
         };
-        let (value, fmt_color, runs) = format_cell_value(
+        let (value, fmt_color, mut runs) = format_cell_value(
             &self.raw_type,
             &safe_raw,
             date_serial,
@@ -181,6 +176,19 @@ impl CellAcc {
             styles,
             date1904,
         );
+        if runs.is_none()
+            && self.raw_type == "inlineStr"
+            && value == safe_raw
+            && !self.inline_runs.is_empty()
+        {
+            let mut finalized = std::mem::take(&mut self.inline_runs);
+            for r in &mut finalized {
+                r.text = unescape_ooxml_hex(&r.text);
+            }
+            if finalized.iter().any(has_run_style) {
+                runs = Some(finalized);
+            }
+        }
 
         let raw_numeric_value = if self.raw_type == "n" && !safe_raw.is_empty() {
             safe_raw
@@ -210,10 +218,14 @@ impl CellAcc {
             raw_type: std::mem::take(&mut self.raw_type),
             shared_string_index,
             raw_numeric_value,
-            formula: self
-                .has_formula
-                .then(|| self.formula_buf.trim().to_string())
-                .filter(|f| !f.is_empty()),
+            formula: self.has_formula.then(|| {
+                let f = self.formula_buf.trim();
+                if f.is_empty() {
+                    "[shared]".to_string()
+                } else {
+                    f.to_string()
+                }
+            }),
             has_cached_value: Some(has_cached_value),
             general_format,
             checkbox: is_checkbox.then_some(true),
@@ -228,6 +240,17 @@ impl CellAcc {
         }
         cell
     }
+}
+
+fn has_run_style(r: &crate::xlsx::types::XlsxTextRun) -> bool {
+    r.bold.is_some()
+        || r.italic.is_some()
+        || r.underline.is_some()
+        || r.strike.is_some()
+        || r.color.is_some()
+        || r.font_size.is_some()
+        || r.font_name.is_some()
+        || r.vert_align.is_some()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -326,7 +349,11 @@ pub(crate) fn commit_cell(
     has_visible_cell: &mut bool,
     budgets: &mut SheetParseBudgets,
 ) -> Result<(), XlsxParseError> {
-    let chars = cell.value.encode_utf16().count();
+    let chars = if cell.value.is_ascii() {
+        cell.value.len()
+    } else {
+        cell.value.encode_utf16().count()
+    };
     let next_chars = budgets.used_cell_chars.saturating_add(chars);
     if next_chars > budgets.max_cell_chars {
         return Err(XlsxParseError::document_open_failed(format!(

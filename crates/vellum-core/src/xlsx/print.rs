@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use crate::xlsx::links::try_parse_cell_ref;
 use crate::xlsx::types_extra::XlsxFrozenPane;
 use crate::xml_stream::{decode_entities_bounded, find_attr};
 
@@ -106,26 +105,16 @@ impl PrintCapture {
         }
         match ln {
             "pane" if self.frozen_pane.is_none() => {
-                let state = find_attr(attrs, "state").map(str::to_ascii_lowercase);
-                if matches!(state.as_deref(), Some("frozen" | "frozensplit")) {
-                    let cols = find_attr(attrs, "xSplit")
-                        .and_then(|s| s.parse::<f64>().ok())
-                        .filter(|v| v.is_finite() && *v > 0.0)
-                        .map_or(0, |v| v.round() as u32);
+                let state = find_attr(attrs, "state");
+                if matches!(state, Some("frozen" | "frozenSplit")) {
+                    let columns = find_attr(attrs, "xSplit")
+                        .and_then(|s| s.parse::<u32>().ok())
+                        .unwrap_or(0);
                     let rows = find_attr(attrs, "ySplit")
-                        .and_then(|s| s.parse::<f64>().ok())
-                        .filter(|v| v.is_finite() && *v > 0.0)
-                        .map_or(0, |v| v.round() as u32);
-                    if rows > 0 || cols > 0 {
-                        let (top_row, left_col) = find_attr(attrs, "topLeftCell")
-                            .and_then(try_parse_cell_ref)
-                            .unwrap_or((rows, cols));
-                        self.frozen_pane = Some(XlsxFrozenPane {
-                            rows,
-                            cols,
-                            top_row,
-                            left_col,
-                        });
+                        .and_then(|s| s.parse::<u32>().ok())
+                        .unwrap_or(0);
+                    if rows > 0 || columns > 0 {
+                        self.frozen_pane = Some(XlsxFrozenPane { rows, columns });
                     }
                 }
             }

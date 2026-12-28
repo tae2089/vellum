@@ -5,8 +5,11 @@ use std::collections::HashMap;
 use serde_json::{Map, Value};
 
 use crate::xlsx::colors::normalize_argb;
+use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::is_safe_external_url;
+use crate::xlsx::shape_bullets::ShapeBulletReader;
 use crate::xlsx::sheet_meta::is_truthy_attr;
+use crate::xlsx::zip::ZipEntryMeta;
 use crate::xml_stream::{
     XmlStreamTokenizer, XmlToken, decode_entities_bounded, find_attr, local_name,
 };
@@ -212,6 +215,7 @@ impl ShapeAcc {
 pub fn parse_shape_fields(
     sp_xml: &str,
     draw_rels: &HashMap<String, String>,
+    entries: &[ZipEntryMeta],
 ) -> Option<Map<String, Value>> {
     let mut acc = ShapeAcc {
         cur_font_size: 12.0,
@@ -322,31 +326,49 @@ pub fn parse_shape_fields(
     if acc.has_no_fill {
         acc.fill = None;
     }
-    let text: String = acc
-        .paragraphs
-        .iter()
-        .map(|runs| {
-            runs.iter()
-                .filter_map(|r| r.get("text").and_then(Value::as_str))
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let tx_body = find_tag_blocks(sp_xml, "txBody")
+        .into_iter()
+        .next()
+        .unwrap_or("");
+    let p_blocks = find_tag_blocks(tx_body, "p");
+    let mut bullet_reader = ShapeBulletReader::new(tx_body, draw_rels, entries);
+    let mut paras: Vec<Value> = Vec::with_capacity(acc.paragraphs.len());
+    let mut text_lines: Vec<String> = Vec::with_capacity(acc.paragraphs.len());
+    for (idx, mut runs) in acc.paragraphs.into_iter().enumerate() {
+        let p_xml = p_blocks.get(idx).copied().unwrap_or("");
+        let (bullet_text, pic_bullet) = bullet_reader.next_for_paragraph(p_xml);
+        let has_runs = !runs.is_empty();
+        if let Some(bt) = bullet_text
+            && !bt.is_empty()
+            && has_runs
+        {
+            let mut prefix_run = runs[0].clone();
+            if let Some(m) = prefix_run.as_object_mut() {
+                m.insert("text".into(), Value::String(format!("{bt} ")));
+            }
+            runs.insert(0, prefix_run);
+        }
+        let line: String = runs
+            .iter()
+            .filter_map(|r| r.get("text").and_then(Value::as_str))
+            .collect();
+        text_lines.push(line);
+        let mut pm = Map::new();
+        pm.insert("runs".into(), Value::Array(runs));
+        if let Some(pb) = pic_bullet
+            && has_runs
+        {
+            pm.insert("pictureBullet".into(), pb);
+        }
+        paras.push(Value::Object(pm));
+    }
+    let text = text_lines.join("\n");
     if text.is_empty() && acc.fill.is_none() && acc.stroke.is_none() {
         return None;
     }
 
     let mut out = Map::new();
     out.insert("text".into(), Value::String(text));
-    let paras: Vec<Value> = acc
-        .paragraphs
-        .into_iter()
-        .map(|runs| {
-            let mut pm = Map::new();
-            pm.insert("runs".into(), Value::Array(runs));
-            Value::Object(pm)
-        })
-        .collect();
     let mut tb = Map::new();
     tb.insert("paragraphs".into(), Value::Array(paras));
     out.insert("textBox".into(), Value::Object(tb));
