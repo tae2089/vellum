@@ -39,7 +39,7 @@ describe("PPTX auto-number scripts #2814", () => {
   });
 
   it("warns for a format it cannot draw, without quoting the document", () => {
-    for (const type of ["hindiAlphaPeriod", "arabic1Minus", "madeUp"]) {
+    for (const type of ["madeUp", "klingonPeriod"]) {
       const paragraph = parse(type);
       expect(paragraph?.listMarker).toMatch(/^2[.-]$/);
       expect(paragraph?.warning).toBe(
