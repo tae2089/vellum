@@ -224,7 +224,7 @@ function buildPageStream(
   ctx: PdfExportCtx,
 ): string {
   const cmds: string[] = [];
-  pushPageBackgroundPdf(cmds, doc.pageBackground, page);
+  pushPageBackgroundPdf(cmds, doc.pageBackground, page, page.pageSetup ?? doc.pageSetup);
   drawHeaderFooterCmds(cmds, page, doc, totalPages, ctx);
   const draw = (lines: readonly LayoutLine[]) => {
     for (const line of lines) drawLineCmds(cmds, line, page.height, ctx);
