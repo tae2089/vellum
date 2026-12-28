@@ -9,6 +9,7 @@ import {
   pushColumnRulesPdf,
   pushEachClipped,
   pushFootnoteDividerPdf,
+  pushImagePdf,
   pushImagesPdf,
   pushLineNumbersPdf,
   pushPageBackgroundPdf,
@@ -241,9 +242,10 @@ function buildPageStream(
   pushColumnRulesPdf(cmds, page.columnRules, page.height);
   for (const cell of page.cells) drawCellCmds(cmds, cell, page.height, ctx);
   const note = (msg: string) => pushUniqueDocWarning(doc, msg);
-  pushEachClipped(cmds, page.shapes, page.height, (shape) =>
-    drawShapeCmds(cmds, shape, page.height, ctx),
-  );
+  pushEachClipped(cmds, page.shapes, page.height, (shape) => {
+    if (shape.picture) pushImagePdf(cmds, shape.picture, page.height, imageNames, pdfEscapeAscii);
+    else drawShapeCmds(cmds, shape, page.height, ctx);
+  });
   pushEachClipped(cmds, page.charts ?? [], page.height, (ch) =>
     drawChartCmdsPdf(
       cmds,

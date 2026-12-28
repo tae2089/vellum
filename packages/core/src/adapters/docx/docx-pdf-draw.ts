@@ -176,6 +176,34 @@ export function pushEachClipped<T extends { clip?: PdfClip }>(
   for (const item of items) pushClippedPdf(cmds, item.clip, pageH, () => draw(item));
 }
 
+/** One picture where it sits, cut at its `clip`. */
+export function pushImagePdf(
+  cmds: string[],
+  img: LayoutImage,
+  pageH: number,
+  names: ReadonlyMap<string, string>,
+  escapeAscii: (s: string) => string,
+): void {
+  pushClippedPdf(cmds, img.clip, pageH, () => {
+    const y = pageH - img.y - img.height;
+    const name = names.get(img.mediaPath);
+    if (name)
+      cmds.push(
+        `q ${img.width.toFixed(2)} 0 0 ${img.height.toFixed(2)} ${img.x.toFixed(2)} ${y.toFixed(2)} cm /${name} Do Q`,
+      );
+    else
+      drawMissingImagePdfPlaceholder(
+        cmds,
+        img.x,
+        y,
+        img.width,
+        img.height,
+        img.mediaPath,
+        escapeAscii,
+      );
+  });
+}
+
 export function pushImagesPdf(
   cmds: string[],
   images: readonly LayoutImage[],
@@ -185,25 +213,8 @@ export function pushImagesPdf(
   escapeAscii: (s: string) => string,
 ): void {
   for (const img of images) {
-    if (layerOf(img) !== layer) continue;
-    pushClippedPdf(cmds, img.clip, pageH, () => {
-      const y = pageH - img.y - img.height;
-      const name = names.get(img.mediaPath);
-      if (name)
-        cmds.push(
-          `q ${img.width.toFixed(2)} 0 0 ${img.height.toFixed(2)} ${img.x.toFixed(2)} ${y.toFixed(2)} cm /${name} Do Q`,
-        );
-      else
-        drawMissingImagePdfPlaceholder(
-          cmds,
-          img.x,
-          y,
-          img.width,
-          img.height,
-          img.mediaPath,
-          escapeAscii,
-        );
-    });
+    // A group's picture is painted in its turn among the group's shapes (#3431).
+    if (!img.grouped && layerOf(img) === layer) pushImagePdf(cmds, img, pageH, names, escapeAscii);
   }
 }
 
