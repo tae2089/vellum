@@ -154,6 +154,7 @@ function buildPendingCell(
     ...(cell.borders !== undefined ? { borders: cell.borders } : {}),
     ...(cell.textDirection ? { textDirection: cell.textDirection } : {}),
     ...(cell.vAlign && !isVertical ? { vAlign: cell.vAlign } : {}),
+    ...(cell.vAlign && isVertical ? { acrossShare: cell.vAlign === "center" ? 0.5 : 1 } : {}),
     vMerge: cell.vMerge,
     lines,
     nested,
