@@ -12,6 +12,24 @@ type FloatSource = readonly LayoutCell[] | Pick<DocxLayoutPage, "cells" | "frame
 
 const MIN_WRAP_WIDTH_PT = 60;
 
+/**
+ * Left edge of a floating table. `tblpXSpec` aligns it in the margins, or on the
+ * page taking the margins as equal; inside and outside read as left and right.
+ */
+export function floatOriginX(
+  floating: DocxTableFloatProps,
+  area: { startX: number; contentWidth: number },
+  tableWidth: number,
+): number {
+  const onPage = floating.horzAnchor === "page";
+  const left = onPage ? 0 : area.startX;
+  const { xSpec } = floating;
+  if (!xSpec) return left + floating.xPt;
+  const width = onPage ? area.startX * 2 + area.contentWidth : area.contentWidth;
+  const share = xSpec === "center" ? 0.5 : xSpec === "right" || xSpec === "outside" ? 1 : 0;
+  return left + Math.max(0, width - tableWidth) * share;
+}
+
 /** Computes the padded bounding rect for a floating table so body text avoids overlapping it (#1706). */
 export function buildFloatTableRect(
   originX: number,
