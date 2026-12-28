@@ -1,6 +1,7 @@
 import { graphemes } from "../../graphemes.js";
 import { inlineHeight } from "./docx-inline.js";
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
+import { scriptGapAfter, trimTrailingScriptGap } from "./docx-para/auto-script-spacing.js";
 import { eastAsianBoxHeight, isEastAsianBox } from "./docx-para/east-asian-layout.js";
 import { groupOfficeLineUnits } from "./docx-para/office-line-break.js";
 import { rubyExtra } from "./docx-ruby.js";
@@ -17,6 +18,7 @@ export interface PositionedRun {
   hyperlink?: string;
   tooltip?: string;
   heavyTabLeader?: boolean;
+  scriptGapAfter?: number;
   /** Additional vertical shift from paragraph text alignment, in points. */
   baselineShift?: number;
   bookmarks?: string[];
@@ -89,7 +91,7 @@ function flushWrapLine(st: WrapLineState, explicitBreak = false, emptyFont?: num
   const font = st.curRuns.length > 0 ? st.curMaxFont : (emptyFont ?? st.curMaxFont);
   st.lines.push({
     runs: st.curRuns,
-    width: st.curX,
+    width: trimTrailingScriptGap(st.curRuns, st.curX),
     height: st.curRuns.reduce(
       (h, r) =>
         Math.max(
@@ -110,9 +112,7 @@ function flushWrapLine(st: WrapLineState, explicitBreak = false, emptyFont?: num
   st.curJoinBefore = explicitBreak ? "\n" : "";
 }
 
-function appendRunFragment(st: WrapLineState, text: string, width: number, run: DocxRun): void {
-  if (!text) return;
-  st.trailingBreakFont = undefined;
+function trackTrailingSpace(st: WrapLineState, text: string, width: number, run: DocxRun): void {
   if (text === " " && !run.style.ruby && !run.style.inline) {
     st.trailingSpaces.count++;
     st.trailingSpaces.width += width;
@@ -120,9 +120,18 @@ function appendRunFragment(st: WrapLineState, text: string, width: number, run: 
     st.trailingSpaces.count = 0;
     st.trailingSpaces.width = 0;
   }
+}
+
+function appendRunFragment(st: WrapLineState, text: string, width: number, run: DocxRun): void {
+  if (!text) return;
+  st.trailingBreakFont = undefined;
+  trackTrailingSpace(st, text, width, run);
+  const gap = scriptGapAfter(run, text);
   const last = st.curRuns.at(-1);
   if (
     last &&
+    !gap &&
+    !last.scriptGapAfter &&
     !isEastAsianBox(run.style) &&
     last.style === run.style &&
     last.bookmarks === run.bookmarks &&
@@ -137,7 +146,8 @@ function appendRunFragment(st: WrapLineState, text: string, width: number, run: 
     st.curRuns.push({
       text,
       x: st.curX,
-      width,
+      width: width + gap,
+      ...(gap ? { scriptGapAfter: gap } : {}),
       style: run.style,
       ...(run.bookmarks ? { bookmarks: run.bookmarks } : {}),
       ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
@@ -146,7 +156,7 @@ function appendRunFragment(st: WrapLineState, text: string, width: number, run: 
       ...(run.endnoteRefId ? { endnoteRefId: run.endnoteRefId } : {}),
     });
   }
-  st.curX += width;
+  st.curX += width + gap;
   st.curMaxFont = Math.max(st.curMaxFont, run.style.fontSize);
 }
 
@@ -163,9 +173,10 @@ function* tokenGraphemes(tokens: WrapToken[]): Iterable<WrapToken> {
 
 function measureWrapGroup(tokens: WrapToken[]) {
   let width = 0;
-  const measured = tokens.map((token) => {
+  const measured = tokens.map((token, index) => {
     const advance = estimateTextWidth(token.text, token.run.style);
-    width += advance;
+    // The last gap is charged only if another group fits after it.
+    width += advance + (index === tokens.length - 1 ? 0 : scriptGapAfter(token.run, token.text));
     return { ...token, advance };
   });
   return { width, measured };

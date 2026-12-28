@@ -1,6 +1,7 @@
 import { graphemes } from "../../graphemes.js";
 import { inlineHeight } from "./docx-inline.js";
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
+import { scriptGapAfter, trimTrailingScriptGap } from "./docx-para/auto-script-spacing.js";
 import { eastAsianBoxHeight, isEastAsianBox } from "./docx-para/east-asian-layout.js";
 import { groupOfficeLineUnits } from "./docx-para/office-line-break.js";
 import { buildTabLeader } from "./docx-para/tab-leader.js";
@@ -85,7 +86,7 @@ function flushTabLine(st: TabWrapState, hardBreakFont?: number): void {
   const exact = st.lineSpacing?.rule === "exact";
   st.lines.push({
     runs: st.curRuns,
-    width: st.cursorX,
+    width: trimTrailingScriptGap(st.curRuns, st.cursorX),
     height: st.curRuns.reduce(
       (height, run) =>
         Math.max(height, inlineHeight(run), exact ? 0 : eastAsianBoxHeight(run.text, run.style)),
@@ -102,9 +103,12 @@ function flushTabLine(st: TabWrapState, hardBreakFont?: number): void {
 function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): void {
   if (!text) return;
   st.pendingBreakFont = undefined;
+  const gap = scriptGapAfter(run, text);
   const last = st.curRuns.at(-1);
   if (
     last &&
+    !gap &&
+    !last.scriptGapAfter &&
     !run.style.inline &&
     !run.style.ruby &&
     !isEastAsianBox(run.style) &&
@@ -124,7 +128,8 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
     st.curRuns.push({
       text,
       x: st.cursorX,
-      width,
+      width: width + gap,
+      ...(gap ? { scriptGapAfter: gap } : {}),
       style: run.style,
       ...(run.bookmarks ? { bookmarks: run.bookmarks } : {}),
       ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
@@ -133,7 +138,7 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
       ...(run.endnoteRefId ? { endnoteRefId: run.endnoteRefId } : {}),
     });
   }
-  st.cursorX += width;
+  st.cursorX += width + gap;
   st.maxFont = Math.max(st.maxFont, run.style.fontSize);
 }
 
