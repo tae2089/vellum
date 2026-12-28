@@ -40,7 +40,7 @@ export function layoutChartBlock(st: LayoutState, blk: DocxChartBlock, advance: 
     st.current,
     st.curTexts,
     blk,
-    columnLeft(st),
+    columnLeft(st) + toAlignedOffset(blk.align ?? "left", st.columnWidth, blk.widthPt * scale),
     st.y,
     st.widthPt,
     st.heightPt,
