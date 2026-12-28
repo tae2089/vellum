@@ -11,6 +11,7 @@ import {
 } from "./docx-style-resolve.js";
 import { parseComplexScriptProps } from "./docx-table/complex-script.js";
 import { parseBorderPatch } from "./docx-table/paragraph-box.js";
+import { parseRelativeParaProps } from "./docx-table/relative-style-props.js";
 import type { DocxTablePart } from "./docx-table/style-types.js";
 import { parseTabPatch } from "./docx-table/tab-stops.js";
 import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
@@ -109,6 +110,7 @@ function parseParaStyleProps(pPr: string): Partial<DocxStyleDef> {
     ...(lineSpacing ? { lineSpacing } : {}),
     ...parseParaFlowFlags(pPr),
     ...parseParaIndents(pPr),
+    ...parseRelativeParaProps(pPr),
     ...(paraShading !== undefined ? { paraShading } : {}),
     ...(paraBorders ? { paraBorders } : {}),
     ...(numId ? { numId } : {}),
