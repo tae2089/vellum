@@ -50,11 +50,9 @@ function computeMatchSpanRects(
 ): NormalizedRect[] {
   const localStart = Math.max(0, matchStart - span.charStart);
   const localEnd = Math.min(span.text.length, matchEnd - span.charStart);
-  if (localStart === 0 && localEnd === span.text.length) {
-    return [span.rect];
-  }
   const areas = searchRects(span, localStart, localEnd);
   if (areas.length > 0) return areas;
+  if (localStart === 0 && localEnd === span.text.length) return [span.rect];
   const [start, end] = searchOffsets(span, localStart, localEnd);
   return [
     {

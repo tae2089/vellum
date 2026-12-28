@@ -125,7 +125,10 @@ export function registerXlsxCellSearch(
     const { text, measure } = prepare(false);
     return buildXlsxSelectionSpans(span, text, layout, measure);
   });
-  registerSearchRects(area, (start, end) => {
+  registerSearchRects(area, (start, end, wholeSpan) => {
+    // An exact worksheet hit marks the cell. Keep its fast path, including hidden
+    // and clipped values, rather than measuring thousands of whole-cell matches.
+    if (wholeSpan) return [area];
     const { text, measure } = prepare(true);
     // Keep the hit discoverable, but mark the entire cell if the actual text is not painted.
     // Returning no rectangles would let common search invent a character-width approximation.
