@@ -12,6 +12,7 @@ import {
 import { parseComplexScriptProps } from "./docx-table/complex-script.js";
 import { parseBorderPatch } from "./docx-table/paragraph-box.js";
 import { parseRelativeParaProps } from "./docx-table/relative-style-props.js";
+import { tableStyleFill } from "./docx-table/style-shading.js";
 import type { DocxTablePart } from "./docx-table/style-types.js";
 import { parseTabPatch } from "./docx-table/tab-stops.js";
 import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
@@ -204,8 +205,7 @@ function parseRegionAlignment(xml: string, tcPr: string): DocxTableStyleRegion {
 
 function parseTableStyleRegion(xml: string): DocxTableStyleRegion {
   const tcPr = matchTagBlocks(xml, "w:tcPr")[0]?.body ?? "";
-  const shd = matchTagBlocks(tcPr, "w:shd")[0];
-  const shading = normalizeHexColor(shd ? getXmlAttr(shd.header, "w:fill") : null) ?? undefined;
+  const shading = tableStyleFill(tcPr);
   const tcBorders = matchTagBlocks(tcPr, "w:tcBorders")[0]?.body ?? "";
   const tblBorders = matchTagBlocks(xml, "w:tblBorders")[0]?.body ?? "";
   const border = parseTableBorderEdge(tcBorders || tblBorders);
@@ -213,7 +213,7 @@ function parseTableStyleRegion(xml: string): DocxTableStyleRegion {
   const runProps = rPr ? parseRunStyleProps(rPr) : {};
   return {
     ...parseRegionAlignment(xml, tcPr),
-    ...(shading ? { shading } : {}),
+    ...(shading === undefined ? {} : { shading }),
     ...(runProps.bold !== undefined ? { bold: runProps.bold } : {}),
     ...(runProps.italic !== undefined ? { italic: runProps.italic } : {}),
     ...(runProps.color ? { color: runProps.color } : {}),
@@ -272,14 +272,13 @@ function parseTableStyleBlock(block: XmlBlock): DocxTableStyleDef | null {
   const ownXml = conditional.reduce((xml, part) => xml.replace(part.full, ""), block.body);
   const { borderColor: _c, borderSizePt: _s, ...whole } = parseTableStyleRegion(ownXml);
   const tblPr = matchTagBlocks(ownXml, "w:tblPr")[0]?.body ?? "";
-  const shd = matchTagBlocks(tblPr, "w:shd")[0];
-  const shading = normalizeHexColor(shd ? getXmlAttr(shd.header, "w:fill") : null) ?? undefined;
+  const shading = tableStyleFill(tblPr);
   const border = parseTableBorderEdge(matchTagBlocks(tblPr, "w:tblBorders")[0]?.body ?? "");
   const basedOn = getXmlAttr(matchTagBlocks(block.body, "w:basedOn")[0]?.header ?? "", "w:val");
   return {
     id,
     ...(basedOn ? { basedOn } : {}),
-    ...(shading ? { shading } : {}),
+    ...(shading === undefined ? {} : { shading }),
     ...border,
     ...(Object.keys(whole).length > 0 ? { whole } : {}),
     ...parseBandSizes(tblPr),
