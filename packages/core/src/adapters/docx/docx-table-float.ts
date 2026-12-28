@@ -14,11 +14,12 @@ const MIN_WRAP_WIDTH_PT = 60;
 
 /**
  * Left edge of a floating table. `tblpXSpec` aligns it in the margins, or on the
- * page taking the margins as equal; inside and outside read as left and right.
+ * page taking the margins as equal; inside and outside read as left and right, the other
+ * way round on the even pages of a mirrored document (#3448).
  */
 export function floatOriginX(
   floating: DocxTableFloatProps,
-  area: { startX: number; contentWidth: number },
+  area: { startX: number; contentWidth: number; mirroredPage?: () => boolean },
   tableWidth: number,
 ): number {
   const onPage = floating.horzAnchor === "page";
@@ -26,7 +27,8 @@ export function floatOriginX(
   const { xSpec } = floating;
   if (!xSpec) return left + floating.xPt;
   const width = onPage ? area.startX * 2 + area.contentWidth : area.contentWidth;
-  const share = xSpec === "center" ? 0.5 : xSpec === "right" || xSpec === "outside" ? 1 : 0;
+  const far = area.mirroredPage?.() ? "inside" : "outside";
+  const share = xSpec === "center" ? 0.5 : xSpec === "right" || xSpec === far ? 1 : 0;
   return left + Math.max(0, width - tableWidth) * share;
 }
 

@@ -60,6 +60,8 @@ export interface TableLayoutCallbacks {
   tableIndex?: number;
   startX: number;
   getStartX?: () => number;
+  /** Whether the current page is an even one of a document with mirrored margins. */
+  mirroredPage?: () => boolean;
   /** Areas already taken by floating tables and frames on the current page. */
   floatRects?: () => FloatTableRect[];
   contentWidth: number;
