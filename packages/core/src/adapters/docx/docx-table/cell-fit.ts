@@ -22,17 +22,25 @@ function scaled(paragraph: DocxParagraph, share: number): DocxParagraph {
   };
 }
 
-/** The layout of a cell paragraph under `w:tcFitText` (#2479). */
+/**
+ * The layout of a cell paragraph under `w:tcFitText` (#2479) or, where wrapping
+ * would hide text, `w:noWrap` (#3445).
+ */
 export function fitCellParagraph(
-  cell: { fitText?: boolean },
+  cell: { noWrap?: boolean; fitText?: boolean },
   paragraph: DocxParagraph,
   width: number,
   layout: Layout,
+  vertical = false,
 ) {
-  if (!cell.fitText) return layout(paragraph, width);
+  const laid = layout(paragraph, width);
+  // A vertical cell grows along its one column; wrapped columns would be cut at its side.
+  if (!cell.fitText && !(cell.noWrap && vertical)) return laid;
   const unwrapped = layout(paragraph, UNWRAPPED_PT);
   const needed = Math.max(0, ...unwrapped.lines.map((line) => line.width));
-  if (needed <= width) return layout(paragraph, width);
-  // Text that does not fit is squeezed to the cell.
-  return layout(scaled(paragraph, width / needed), width);
+  if (needed <= width) return laid;
+  // Text that does not fit is squeezed to the cell, or laid as wide as it needs.
+  return cell.fitText
+    ? layout(scaled(paragraph, width / needed), width)
+    : layout(paragraph, needed + 1);
 }
