@@ -1,6 +1,11 @@
 import { VellumError } from "../../errors.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { matchBalancedTags } from "../office-xml-balance.js";
 import type { ZipEntryMeta } from "../office-zip.js";
+import {
+  applyPptxTableStyle,
+  type PptxTableStyleCatalog,
+} from "./pptx-shape/custom-table-style.js";
 import { resolveTableStyleAccent } from "./pptx-shape/table-styles.js";
 import {
   type PptxRichTableCell,
@@ -293,8 +298,28 @@ function tableStyleFlags(header: string) {
 }
 
 function parseTableBackground(xml: string, theme: PptxThemeColors | undefined) {
-  const solid = matchTagBlocks(xml, "a:solidFill")[0];
+  const solid = matchBalancedTags(xml, ["a:tableStyle", "a:extLst", "a:solidFill"]).find(
+    (node) => node.tag === "a:solidFill",
+  );
   return solid ? resolveDrawingColor(solid.body, theme ?? new Map()) : null;
+}
+
+function parseTableProperties(tableXml: string, theme?: PptxThemeColors) {
+  const props = matchTagBlocks(tableXml, "a:tblPr")[0];
+  const body = props?.body ?? "";
+  const styleId = matchTagBlocks(body, "a:tableStyleId")[0];
+  const tableStyleId = styleId ? decodeXmlEntities(styleId.body.trim()) : undefined;
+  const tableStyleAccent = resolveTableStyleAccent(tableStyleId, theme);
+  const backgroundColor = parseTableBackground(body, theme);
+  return {
+    body,
+    style: {
+      ...tableStyleFlags(props?.header ?? ""),
+      ...(backgroundColor ? { backgroundColor } : {}),
+      ...(tableStyleId ? { tableStyleId } : {}),
+      ...(tableStyleAccent ? { tableStyleAccent } : {}),
+    },
+  };
 }
 
 export function parseGraphicTable(
@@ -302,14 +327,11 @@ export function parseGraphicTable(
   box: { x: number; y: number; width: number; height: number },
   theme?: PptxThemeColors,
   rels?: ReadonlyMap<string, string>,
+  catalog?: PptxTableStyleCatalog,
 ): PptxTable | null {
   const tbl = matchTagBlocks(frameXml, "a:tbl")[0];
   if (!tbl) return null;
-  const tblPr = matchTagBlocks(tbl.body, "a:tblPr")[0];
-  const backgroundColor = parseTableBackground(tblPr?.body ?? "", theme);
-  const styleIdBlock = tblPr ? matchTagBlocks(tblPr.body, "a:tableStyleId")[0] : undefined;
-  const tableStyleId = styleIdBlock ? decodeXmlEntities(styleIdBlock.body.trim()) : undefined;
-  const tableStyleAccent = resolveTableStyleAccent(tableStyleId, theme);
+  const properties = parseTableProperties(tbl.body, theme);
   const grid = matchTagBlocks(tbl.body, "a:tblGrid")[0];
   const gridCols = grid ? matchTagBlocks(grid.body, "a:gridCol") : [];
   assertTableCellLimit(gridCols.length);
@@ -338,15 +360,13 @@ export function parseGraphicTable(
   }
   assertTableCellLimit(rows.length * colCount);
   clampTableCellSpans(cellsMatrix, colCount);
-  return {
+  const table: PptxTable = {
     ...box,
     rows,
     cells: cellsMatrix,
-    ...tableStyleFlags(tblPr?.header ?? ""),
-    ...(backgroundColor ? { backgroundColor } : {}),
-    ...(tableStyleId ? { tableStyleId } : {}),
-    ...(tableStyleAccent ? { tableStyleAccent } : {}),
+    ...properties.style,
     ...(colWidths.some((w) => w > 0) ? { colWidths } : {}),
     ...(rowHeights.some((h) => h > 0) ? { rowHeights } : {}),
   };
+  return applyPptxTableStyle(table, properties.body, theme ?? FALLBACK_THEME, catalog);
 }

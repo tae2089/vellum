@@ -187,6 +187,8 @@ export interface PptxTableBorders {
 }
 
 export interface PptxTableCell {
+  styleTextColor?: string;
+  styleBold?: boolean;
   /** Suppresses the inherited table style fill, unlike an absent cell fill. */
   noFill?: boolean;
   fillGradient?: PptxGradientFill;
@@ -210,6 +212,7 @@ export interface PptxTableCell {
 }
 
 export interface PptxTable {
+  customStyle?: boolean;
   backgroundColor?: string;
   x: number;
   y: number;

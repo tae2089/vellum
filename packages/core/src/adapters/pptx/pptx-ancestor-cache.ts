@@ -1,5 +1,10 @@
 import type { OoxmlChart } from "../office-charts-omml.js";
 import type { ZipEntryMeta, ZipReadBudget } from "../office-zip.js";
+import { relatedPart } from "./pptx-comments.js";
+import {
+  type PptxTableStyleCatalog,
+  readPptxTableStyleCatalog,
+} from "./pptx-shape/custom-table-style.js";
 import {
   collectPlaceholderBoxes,
   type PlaceholderBoxMap,
@@ -9,6 +14,7 @@ import {
 import {
   type CachedPart,
   consumeShapeBudget,
+  getCachedZipXml,
   loadCachedPart,
   type PptxArchiveCache,
   type PptxParseStats,
@@ -18,7 +24,32 @@ import type { PptxTextStyleCascade } from "./pptx-text-styles.js";
 import type { PptxThemeColors } from "./pptx-theme.js";
 import type { PptxTextBox } from "./pptx-types.js";
 
-export type PptxCache = PptxArchiveCache<PlaceholderBoxMap, SlideElements>;
+export type PptxCache = PptxArchiveCache<PlaceholderBoxMap, SlideElements> & {
+  tableStyles?: PptxTableStyleCatalog;
+};
+
+export async function readTableStyles(
+  bytes: Uint8Array,
+  entries: ZipEntryMeta[],
+  budget: ZipReadBudget,
+  cache: PptxCache,
+  relsXml: string,
+  rels: ReadonlyMap<string, string>,
+): Promise<PptxTableStyleCatalog> {
+  const path = relatedPart(relsXml, rels, "tableStyles") ?? "ppt/tableStyles.xml";
+  return readPptxTableStyleCatalog(await getCachedZipXml(bytes, entries, path, cache.xml, budget));
+}
+
+export function emptyElements(): SlideElements {
+  return { textBoxes: [], images: [], tables: [], charts: [], connectors: [], elements: [] };
+}
+
+export function appendBaseElements(target: SlideElements, src: SlideElements): void {
+  target.textBoxes.push(...src.textBoxes);
+  target.images.push(...src.images);
+  target.connectors.push(...src.connectors);
+  target.elements.push(...src.elements);
+}
 
 const LAYOUT_PATH_RE = /slidelayouts\/slideLayout\d+\.xml$/i;
 const MASTER_PATH_RE = /slidemasters\/slideMaster\d+\.xml$/i;
@@ -130,6 +161,7 @@ export function resolveCachedAncestorElements(params: {
   const walked = walkShapeTree(params.part.xml, {
     rels: params.part.rels,
     chartMap: params.chartMap,
+    tableStyles: params.cache.tableStyles,
     theme: params.theme,
     slideNumber: params.displaySlideNumber,
     styleCascade: params.styleCascade,

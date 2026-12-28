@@ -71,7 +71,7 @@ export const DEFAULT_TABLE_PALETTE: PptxTablePalette = {
 };
 
 // Preset GUIDs also listed in LibreOffice's predefined-table-styles.cxx.
-const NO_STYLE: PptxTablePalette = {
+export const NO_STYLE: PptxTablePalette = {
   headerFill: "",
   headerText: "#000000",
   bandFill: "",

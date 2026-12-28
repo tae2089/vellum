@@ -6,8 +6,11 @@ import { openOfficeArchive } from "../office-parse-limits.js";
 import { tryParsePptxSlideWithWasm } from "../office-wasm-helpers.js";
 import type { ZipEntryMeta, ZipReadBudget } from "../office-zip.js";
 import {
+  appendBaseElements,
+  emptyElements,
   loadSlideAncestors,
   type PptxCache,
+  readTableStyles,
   resolveCachedAncestorElements,
   type SlideAncestors,
 } from "./pptx-ancestor-cache.js";
@@ -72,17 +75,6 @@ function parseFirstSlideNum(presXml: string): number {
   const tag = matchTagBlocks(presXml, "p:presentation")[0];
   const raw = tag ? Number.parseInt(getXmlAttr(tag.header, "firstSlideNum") ?? "1", 10) : 1;
   return Number.isFinite(raw) && raw >= 0 ? raw : 1;
-}
-
-function emptyElements(): SlideElements {
-  return { textBoxes: [], images: [], tables: [], charts: [], connectors: [], elements: [] };
-}
-
-function appendBaseElements(target: SlideElements, src: SlideElements): void {
-  target.textBoxes.push(...src.textBoxes);
-  target.images.push(...src.images);
-  target.connectors.push(...src.connectors);
-  target.elements.push(...src.elements);
 }
 
 function countSlideShapes(slide: PptxSlide): number {
@@ -183,6 +175,7 @@ function buildSlideObject(p: BuildSlideParams): { slide: PptxSlide; parserPath: 
   const own = walkShapeTree(p.slideXml, {
     rels: p.rels,
     chartMap: p.chartMap,
+    tableStyles: cache.tableStyles,
     theme,
     slideNumber: p.displaySlideNumber,
     layoutBoxes: ancestors.layout.boxes,
@@ -324,7 +317,7 @@ export async function parsePptxArchive(
   assertPptxArchiveBudget(entries);
   const title = fileName.replace(/\.pptx$/i, "") || "Presentation";
   const { chartMap, chartWarnings } = await loadPptxCharts(entries, bytes, budget);
-  const cache = createPptxArchiveCache<PlaceholderBoxMap, SlideElements>();
+  const cache: PptxCache = createPptxArchiveCache<PlaceholderBoxMap, SlideElements>();
   const shapeBudget = createShapeBudget(options?.maxShapes ?? PPTX_MAX_SHAPES);
   const stats = options?.stats;
   const presXml = await getCachedZipXml(bytes, entries, "ppt/presentation.xml", cache.xml, budget);
@@ -337,6 +330,7 @@ export async function parsePptxArchive(
     budget,
   );
   const presRels = presRelsXml ? parsePptxRels(presRelsXml, "ppt") : new Map<string, string>();
+  cache.tableStyles = await readTableStyles(bytes, entries, budget, cache, presRelsXml, presRels);
   const authors = await readCommentAuthors(
     bytes,
     entries,
