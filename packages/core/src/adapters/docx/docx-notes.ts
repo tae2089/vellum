@@ -21,12 +21,17 @@ export function resolveWordPath(target: string): string {
   return clean.startsWith("word/") ? clean : `word/${clean}`;
 }
 
+/** `wp:docPr hidden="1"` takes a drawing out of the page (#2832). */
+function isHidden(runXml: string): boolean {
+  return /<wp:docPr\b[^>]*\bhidden="(?:1|true|on)"/.test(runXml);
+}
+
 export function extractImageFromRun(
   runXml: string,
   rels: Map<string, DocxRelationship>,
 ): DocxImageBlock | null {
   const blip = matchTagBlocks(runXml, "a:blip")[0];
-  if (!blip) return null;
+  if (!blip || isHidden(runXml)) return null;
   const embedId = getXmlAttr(blip.header, "r:embed");
   const rel = embedId ? rels.get(embedId) : undefined;
   if (!embedId && !getXmlAttr(blip.header, "r:link")) return null;
@@ -101,7 +106,7 @@ export function extractChartFromRun(
   charts: Map<string, OoxmlChart>,
 ): DocxChartBlock | null {
   const chartTag = /<c:chart\b[^>]*>/.exec(runXml);
-  if (!chartTag) return null;
+  if (!chartTag || isHidden(runXml)) return null;
   const rId = getXmlAttr(chartTag[0], "r:id");
   const extent = matchTagBlocks(runXml, "wp:extent")[0];
   const cx = Number.parseInt(extent ? (getXmlAttr(extent.header, "cx") ?? "0") : "0", 10);
@@ -211,7 +216,7 @@ function readExtentPt(spPr: string, runXml: string): { widthPt: number; heightPt
 
 export function extractShapeFromRun(runXml: string): DocxShapeBlock | null {
   const wsp = matchTagBlocks(runXml, "wps:wsp")[0];
-  if (!wsp) return null;
+  if (!wsp || isHidden(runXml)) return null;
   const prst = matchTagBlocks(wsp.body, "a:prstGeom")[0];
   const rawType = prst ? (getXmlAttr(prst.header, "prst") ?? "rect") : "rect";
   const rawSpPr = matchTagBlocks(wsp.body, "wps:spPr")[0]?.body ?? wsp.body;
