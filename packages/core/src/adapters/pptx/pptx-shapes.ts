@@ -21,6 +21,7 @@ import {
   resolveShapeBox,
 } from "./pptx-shape/box-transform.js";
 import type { PptxTableStyleCatalog } from "./pptx-shape/custom-table-style.js";
+import { resolveEdgeEffects } from "./pptx-shape/edge-effect-style.js";
 import { parsePictureLayers } from "./pptx-shape/picture-paint.js";
 import { pictureMediaPath } from "./pptx-shape/picture-relationship.js";
 import { resolvePlaceholderPaint } from "./pptx-shape/placeholder-paint.js";
@@ -155,6 +156,7 @@ function parseShapeBox(
     ...link,
     paragraphs: hasVisibleText ? paragraphs : [],
     ...style,
+    ...(textOnly ? {} : resolveEdgeEffects(spXml, ctx.theme, ctx)),
     ...(useSlideBackground ? { useSlideBackground } : {}),
     ...meta,
     ...pickBoxLayoutMeta(ownBodyPr, layoutPh, phRef),
@@ -276,6 +278,7 @@ function walkPicture(
     ...parseObjectLink(body, ctx.rels),
     ...meta,
     ...layers,
+    ...resolveEdgeEffects(body, ctx.theme, ctx),
     ...(st.fillColor ? { fillColor: st.fillColor } : {}),
     ...(st.fillGradient ? { fillGradient: st.fillGradient } : {}),
     ...(st.fillPattern ? { fillPattern: st.fillPattern } : {}),

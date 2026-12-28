@@ -2,6 +2,7 @@ import type { Annotation } from "../../annotation-types.js";
 import type { OoxmlChart } from "../office-charts-omml.js";
 import type { PptxResolvedLink } from "./pptx-links.js";
 import type { RunPaint } from "./pptx-run-paint.js";
+import type { PptxEdgeEffects } from "./pptx-shape/edge-effect-style.js";
 import type { PptxLineEndSize } from "./pptx-shape/line-marker.js";
 import type { PictureTile } from "./pptx-shape/picture-tile.js";
 import type { PptxShadow } from "./pptx-shape/shape-shadow.js";
@@ -129,6 +130,7 @@ export interface SlideBackgroundFill {
 }
 
 export interface PptxTextBox extends PptxResolvedLink {
+  edgeEffects?: PptxEdgeEffects;
   useSlideBackground?: SlideBackgroundFill;
   strokeGeometry?: StrokeGeometry;
   shadow?: PptxShadow;
@@ -185,6 +187,7 @@ export interface PptxConnector {
 }
 
 export interface PptxImage extends PptxResolvedLink {
+  edgeEffects?: PptxEdgeEffects;
   strokeGeometry?: StrokeGeometry;
   fillColor?: string;
   fillGradient?: PptxGradientFill;
