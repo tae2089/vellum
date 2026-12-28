@@ -70,6 +70,7 @@ describe("office-charts-omml", () => {
       `<c:pieChart><c:ser><c:val><c:v>30</c:v><c:v>70</c:v></c:val></c:ser></c:pieChart>`,
     );
     expect(pieChart.type).toBe("pie");
+    vi.mocked(ctx.arc).mockClear(); // The line chart above draws its point markers with arcs.
     renderOoxmlChartToCanvas(ctx, pieChart, { x: 0, y: 0, width: 200, height: 200 });
     expect(ctx.arc).toHaveBeenCalledTimes(2);
   });

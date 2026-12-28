@@ -253,6 +253,13 @@ function renderCartesianPlot(
   }
 }
 
+/** Fallback names for ordinary category slots when no category list was saved. */
+function defaultCategoryNames(chart: OoxmlChart): string[] {
+  if (chart.type === "pie" || chart.type === "unsupported") return [];
+  const count = Math.max(0, ...chart.series.map((series) => series.values.length));
+  return Array.from({ length: count }, (_, index) => String(index + 1));
+}
+
 /** Renders a parsed OOXML chart onto a 2D Canvas with pie category legend, series/slice colors, axis bounds/titles/formats, data labels, wrapped/rotated category labels, and aligned line points. */
 export function renderOoxmlChartToCanvas(
   ctx: CanvasRenderingContext2D,
@@ -265,9 +272,9 @@ export function renderOoxmlChartToCanvas(
   const hasSecondary =
     !horizontal &&
     Boolean(chart.hasSecondaryAxis || chart.series.some((s) => s.axis === "secondary"));
-  const catSeries = chart.series.find((s) => s.categories.length > 0);
-  const cats = catSeries?.categories ?? [];
-  const catFmt = chart.catAxis?.numFmt ?? catSeries?.categoryFormatCode;
+  const catSeries = chart.series.find((s) => s.categories.some((name) => name !== ""));
+  const cats = catSeries?.categories ?? defaultCategoryNames(chart);
+  const catFmt = catSeries ? (chart.catAxis?.numFmt ?? catSeries.categoryFormatCode) : undefined;
   const plan =
     chart.type === "pie" || chart.type === "unsupported"
       ? undefined

@@ -8,7 +8,7 @@ import {
 test("#2516 uses major units, display units, gridlines and a mixed-sign zero baseline", () => {
   const chart =
     parseOoxmlChartXml(`<c:chart><c:plotArea><c:barChart><c:ser><c:val><c:v>-1350</c:v><c:v>2500</c:v></c:val></c:ser></c:barChart>
-  <c:valAx><c:majorGridlines/><c:majorUnit val="1000"/><c:dispUnits><c:builtInUnit val="thousands"/></c:dispUnits></c:valAx></c:plotArea></c:chart>`);
+  <c:catAx><c:delete val="1"/></c:catAx><c:valAx><c:majorGridlines/><c:majorUnit val="1000"/><c:dispUnits><c:builtInUnit val="thousands"/></c:dispUnits></c:valAx></c:plotArea></c:chart>`);
   const ctx = {
     save: vi.fn(),
     restore: vi.fn(),
