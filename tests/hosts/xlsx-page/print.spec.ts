@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { fixtureWorkbookBytes } from "../../../packages/core/tests/xlsx-workbook-fixture";
 import { captureSheet, openStyledSheet } from "../xlsx-style-fixture";
 import { printFromToolbar, showPrintProof } from "./print-proof";
 
@@ -85,4 +86,70 @@ test("print dialog explains the per-page ceiling without suggesting oversized pa
   await expect(dialog.getByTestId("print-range-error")).toContainText(/2\.0+MP per-page limit/);
   await expect(dialog.getByRole("button", { name: "Start print" })).toBeDisabled();
   await captureSheet(p, info, 2948);
+});
+
+test("50% workbook print scale preserves the specified white margins around the content #2950", async ({
+  page: p,
+}, info) => {
+  await showPrintProof(p);
+  const bounds = [];
+  for (const settings of [
+    '<pageSetup orientation="portrait"/>',
+    '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75"/><pageSetup scale="50" orientation="portrait"/>',
+  ]) {
+    await openStyledSheet(p, styles, numericRows(10, 4) + settings);
+    const sheets = await printFromToolbar(p);
+    await expect(sheets).toHaveCount(1);
+    bounds.push(
+      await sheets.first().evaluate((canvas: HTMLCanvasElement) => {
+        const data = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+        let left = canvas.width;
+        let right = 0;
+        for (let i = 0; data && i < data.length; i += 4) {
+          if (data[i] <= 190 || data[i + 1] >= 100 || data[i + 2] >= 100) continue;
+          const x = (i / 4) % canvas.width;
+          left = Math.min(left, x);
+          right = Math.max(right, x + 1);
+        }
+        return { left: left / canvas.width, width: (right - left) / canvas.width };
+      }),
+    );
+  }
+  const [base, scaled] = bounds;
+  expect(scaled.width / base.width).toBeCloseTo(0.5, 1);
+  expect(scaled.left).toBeGreaterThan(0.075);
+  expect(scaled.left).toBeLessThan(0.095);
+  await captureSheet(p, info, 2950);
+});
+
+test("mixed worksheet stocks use different paper sizes in the same print job #2946", async ({
+  page: p,
+}, info) => {
+  await showPrintProof(p);
+  await p.goto("/");
+  const bytes = fixtureWorkbookBytes([
+    { name: "A4", rows: [["A4"]], tail: '<pageSetup paperSize="9" orientation="portrait"/>' },
+    {
+      name: "Legal",
+      rows: [["Legal"]],
+      tail: '<pageSetup paperSize="5" orientation="landscape"/>',
+    },
+    {
+      name: "Printer default",
+      rows: [["Printer default"]],
+      tail: '<pageSetup paperSize="999" orientation="portrait"/>',
+    },
+  ]);
+  await p.locator("#file-picker").setInputFiles({
+    name: "mixed-paper.xlsx",
+    mimeType: "application/octet-stream",
+    buffer: Buffer.from(bytes),
+  });
+  await expect(p.getByRole("button", { name: "Page 3" })).toBeVisible();
+  const pages = await printFromToolbar(p);
+  await expect(pages).toHaveCount(3);
+  await expect(pages.nth(0)).toHaveAttribute("data-paper", "a4 portrait");
+  await expect(pages.nth(1)).toHaveAttribute("data-paper", "legal landscape");
+  await expect(pages.nth(2)).toHaveAttribute("data-paper", "portrait");
+  await captureSheet(p, info, 2946);
 });

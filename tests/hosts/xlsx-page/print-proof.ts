@@ -3,6 +3,14 @@ import { expect, type Page } from "@playwright/test";
 /** Display the actual iframe's print bitmaps at thumbnail size, instead of opening a native dialog. */
 export async function showPrintProof(p: Page) {
   await p.addInitScript(() => {
+    function paperOf(frame: Window, image: HTMLImageElement) {
+      const pageStyle = image.parentElement && frame.getComputedStyle(image.parentElement);
+      const pageName = pageStyle?.getPropertyValue("page");
+      const styleText = frame.document.querySelector("style")?.textContent ?? "";
+      return (
+        styleText.match(new RegExp(`@page ${pageName}\\s*\\{\\s*size:\\s*([^;]+);`))?.[1] ?? ""
+      );
+    }
     const descriptor = Object.getOwnPropertyDescriptor(
       HTMLIFrameElement.prototype,
       "contentWindow",
@@ -37,6 +45,7 @@ export async function showPrintProof(p: Page) {
                 : img.closest(".portrait")
                   ? "portrait"
                   : "printer-default";
+              canvas.dataset.paper = paperOf(frame, img);
               canvas.dataset.sourceWidth = String(img.naturalWidth);
               canvas.dataset.sourceHeight = String(img.naturalHeight);
               canvas.style.cssText = "width:100%;max-width:200px;border:1px solid #8899aa";

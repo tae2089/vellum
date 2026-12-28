@@ -1,5 +1,6 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { parseCellRef } from "./xlsx-cols.js";
+import { xlsxPaperStock } from "./xlsx-page/print-paper-stock.js";
 import { parseXlsxDefinedNames } from "./xlsx-range-ref.js";
 import type { XlsxPrintSettings, XlsxSheet } from "./xlsx-types.js";
 
@@ -71,6 +72,36 @@ function withoutCustomViews(sheetXml: string): string {
 
 const isOn = (value: string | null | undefined) => /^(?:1|true)$/i.test(value ?? "");
 
+function printSizeSettings(setup: string, sheetXml: string): Partial<XlsxPrintSettings> {
+  const scale = Number(getXmlAttr(setup, "scale"));
+  const props =
+    scale && sheetXml.includes("pageSetUpPr")
+      ? matchTagBlocks(sheetXml, "pageSetUpPr")[0]?.header
+      : undefined;
+  const useScale =
+    Number.isInteger(scale) &&
+    scale >= 10 &&
+    scale <= 400 &&
+    !isOn(getXmlAttr(props ?? "", "fitToPage"));
+  const margins = sheetXml.includes("pageMargins")
+    ? matchTagBlocks(sheetXml, "pageMargins")[0]?.header
+    : undefined;
+  if (!margins) return useScale ? { scale: scale / 100 } : {};
+  const inches = (side: string) => {
+    const value = Number(getXmlAttr(margins, side));
+    return Number.isFinite(value) ? Math.max(0, value) : 0;
+  };
+  return {
+    ...(useScale ? { scale: scale / 100 } : {}),
+    margins: {
+      left: inches("left"),
+      right: inches("right"),
+      top: inches("top"),
+      bottom: inches("bottom"),
+    },
+  };
+}
+
 function titleAndOptionSettings(titles: PrintArea[], sheetXml: string): Partial<XlsxPrintSettings> {
   const options = matchTagBlocks(sheetXml, "printOptions")[0]?.header ?? "";
   const titleRows = titles.find((t) => t.rows && !t.cols)?.rows;
@@ -105,12 +136,15 @@ export function parseXlsxPrintSettings(wbXml: string, sourceXml: string, sheet: 
   }
   const pageSetup = matchTagBlocks(sheetXml, "pageSetup")[0]?.header ?? "";
   const orientation = getXmlAttr(pageSetup, "orientation");
+  const paperSize = xlsxPaperStock(getXmlAttr(pageSetup, "paperSize"));
   const titles = parsePrintAreas(builtInName(names, sheet.name, "_xlnm.print_titles"));
   sheet.printSettings = {
     ...titleAndOptionSettings(titles, sheetXml),
+    ...printSizeSettings(pageSetup, sheetXml),
     // Several areas share one row range today, so no single column range fits all of them.
     ...(areas.length === 1 && area?.cols ? { cols: area.cols } : {}),
     ...(getXmlAttr(pageSetup, "pageOrder") === "overThenDown" ? { overThenDown: true } : {}),
     ...(orientation === "landscape" || orientation === "portrait" ? { orientation } : {}),
+    ...(paperSize ? { paperSize } : {}),
   };
 }

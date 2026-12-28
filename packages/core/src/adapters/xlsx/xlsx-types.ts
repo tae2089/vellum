@@ -1,5 +1,6 @@
 import type { OoxmlChart, XlsxConditionalRule } from "../office-charts-omml.js";
 import type { PictureStyle } from "../office-picture.js";
+import type { XlsxPaperStock } from "./xlsx-page/print-paper-stock.js";
 import type { ShapeStyle } from "./xlsx-shape.js";
 import type { XlsxSparklineStyle } from "./xlsx-sparkline-style.js";
 
@@ -240,10 +241,22 @@ export interface XlsxTableStyleCatalog {
   normalColor?: string;
 }
 
+export interface XlsxPrintMargins {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
 /** Print settings that change a page. Ranges are zero-based with inclusive ends. */
 export interface XlsxPrintSettings {
+  paperSize?: XlsxPaperStock;
   /** Workbook paper orientation; absent for printer default. */
   orientation?: "portrait" | "landscape";
+  /** Size of the printed content, as a multiplier (1 = 100%). */
+  scale?: number;
+  /** The four content margins, in inches as stored in the workbook. */
+  margins?: XlsxPrintMargins;
   /** Columns of the print area; absent when all columns are printed. */
   cols?: [number, number];
   /** Rows and columns to repeat on every later page. */

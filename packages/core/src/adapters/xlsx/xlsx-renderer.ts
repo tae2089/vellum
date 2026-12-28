@@ -13,7 +13,7 @@ import type { XlsxCell, XlsxMergeRange, XlsxSheet } from "./xlsx-types.js";
 import { visibleCell } from "./xlsx-view-value.js";
 
 export const XLSX_BANNER_H = 34;
-const ROW_H = 26;
+export const XLSX_DEFAULT_ROW_H = 26;
 export const XLSX_DEFAULT_COL_W = 104;
 
 export const XLSX_MAX_ROWS_PER_PAGE = 400;
@@ -128,7 +128,7 @@ export function computeXlsxGridLayout(
   const safeStart = Math.max(0, rowStart);
   const safeEnd = Math.max(safeStart + 1, rowEnd);
   const defaultColW = sheet.defaultColWidth ?? XLSX_DEFAULT_COL_W;
-  const defaultRowH = sheet.defaultRowHeight ?? ROW_H;
+  const defaultRowH = sheet.defaultRowHeight ?? XLSX_DEFAULT_ROW_H;
   const colLayout = sharedColLayout ?? computeXlsxColumnLayout(sheet, defaultColW, layoutBudget);
   const { width, rowHeaderW, colHeaderH, rowHeaderX, colXs, colWidths, truncatedCols } = colLayout;
 
