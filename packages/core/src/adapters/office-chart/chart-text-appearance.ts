@@ -1,8 +1,11 @@
 import { extractSolidFillHex } from "../office-chart-format.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
+import { type PptxThemeColors, resolveDrawingColor } from "../pptx/pptx-theme.js";
+import type { OoxmlChart } from "./chart-types.js";
 
 export interface ChartTextAppearance {
   color?: string;
+  schemeXml?: string;
   size?: number;
   bold?: boolean;
   italic?: boolean;
@@ -29,6 +32,8 @@ export function parseTextAppearanceNode(
   if (!props) return undefined;
   const size = Number(/\bsz\s*=\s*["'](\d+)["']/.exec(props.attrs)?.[1]);
   const color = extractSolidFillHex(props.body);
+  const solid = color ? undefined : matchBalancedTags(props.body, ["a:solidFill"])[0];
+  const scheme = matchBalancedTags(solid?.body ?? "", ["a:schemeClr"])[0];
   const face = /<a:latin\b[^>]*\btypeface\s*=\s*["']([\p{L}\p{N} _-]{1,64})["']/u.exec(
     props.body,
   )?.[1];
@@ -37,9 +42,39 @@ export function parseTextAppearanceNode(
   return {
     ...(Number.isFinite(size) && size > 0 ? { size: size / 100 } : {}),
     ...(color ? { color } : {}),
+    ...(scheme ? { schemeXml: scheme.full } : {}),
     ...(face ? { face } : {}),
     ...(bold === undefined ? {} : { bold }),
     ...(italic === undefined ? {} : { italic }),
+  };
+}
+
+function resolveTextPaint(style: ChartTextAppearance, theme: PptxThemeColors): ChartTextAppearance {
+  const color = style.schemeXml && resolveDrawingColor(style.schemeXml, theme);
+  return color ? { ...style, color } : style;
+}
+
+export function resolveChartTextTheme(
+  chart: OoxmlChart,
+  theme: ReadonlyMap<string, string>,
+): OoxmlChart {
+  const base = chart.textAppearance;
+  const runs = chart.titleRuns;
+  const hasThemedRuns = runs?.some((row) => row.some(({ style }) => style?.schemeXml));
+  if (!theme.size || (!base?.schemeXml && !hasThemedRuns)) return chart;
+  const palette = new Map(theme);
+  return {
+    ...chart,
+    ...(base?.schemeXml ? { textAppearance: resolveTextPaint(base, palette) } : {}),
+    ...(hasThemedRuns
+      ? {
+          titleRuns: runs?.map((row) =>
+            row.map((run) =>
+              run.style?.schemeXml ? { ...run, style: resolveTextPaint(run.style, palette) } : run,
+            ),
+          ),
+        }
+      : {}),
   };
 }
 

@@ -3,6 +3,7 @@ import type { OoxmlChart, OoxmlChartSeries } from "../office-chart-parser.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import { resolveDrawingColor } from "../pptx/pptx-theme.js";
 import { resolveChartFrameTheme } from "./chart-frame.js";
+import { resolveChartTextTheme } from "./chart-text-appearance.js";
 import { resolveChartExtrasTheme } from "./extras/index.js";
 import { builtInChartPalette, builtInChartSurface } from "./series-styles.js";
 
@@ -109,7 +110,7 @@ export function resolveChartTheme(
   input: OoxmlChart,
   theme: ReadonlyMap<string, string>,
 ): OoxmlChart {
-  const chart = resolveChartExtrasTheme(input, theme);
+  const chart = resolveChartTextTheme(resolveChartExtrasTheme(input, theme), theme);
   if (
     !chart.styleId &&
     !chart.frame?.gradientXml &&
