@@ -9,6 +9,7 @@ import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { drawLineNumbers } from "./docx-line-numbers.js";
 import { estimateTextWidth, getEffectiveFontSize } from "./docx-metrics.js";
 import { drawCellLines, drawClipped } from "./docx-page/cell-clip.js";
+import type { OverstrikeStyle } from "./docx-page/display-field.js";
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
 import { drawListMarker, lineBaseline, runBaseline } from "./docx-page/list-marker.js";
 import { drawBorderLine, pageBorderPlan } from "./docx-page/page-borders.js";
@@ -49,6 +50,13 @@ function paintRunText(
   upright: boolean,
 ): void {
   const link = Boolean(run.hyperlink);
+  const { overstrike } = run.style as OverstrikeStyle;
+  if (overstrike) {
+    ctx.fillStyle = link ? "#2563eb" : run.style.color;
+    for (const part of overstrike)
+      ctx.fillText(part, x + (run.width - estimateTextWidth(part, run.style)) / 2, y);
+    return;
+  }
   if (!upright) {
     drawRunTextAndMarks(ctx, run, x, y, size, link);
     return;

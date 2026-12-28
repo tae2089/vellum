@@ -1,6 +1,6 @@
 import { resolveOfficeAlternates } from "../office-alternates.js";
 import { dateElementText, type FieldStyle, pageFieldToken } from "./docx-page/body-fields.js";
-import { displayFieldText } from "./docx-page/display-field.js";
+import { displayFieldText, overstrikeStyle } from "./docx-page/display-field.js";
 import { runLanguage } from "./docx-page/month-name.js";
 import { symbolFallback, symbolText } from "./docx-page/symbol-fonts.js";
 import { parseRuby } from "./docx-ruby.js";
@@ -186,7 +186,10 @@ function appendPageField(
   budget?: DocxRunBudget,
 ): void {
   const shown = frame?.inResult ? "" : displayFieldText(frame?.instr ?? "");
-  if (shown) appendRunText([shown], style, href, getCurrentRuns(), budget);
+  if (shown) {
+    const own = overstrikeStyle(frame?.instr ?? "", style);
+    appendRunText([shown], own, href, getCurrentRuns(), budget);
+  }
   // A field without a saved result has no `separate` to classify it.
   const pageField = frame?.inResult ? frame.pageField : pageFieldToken(frame?.instr ?? "");
   if (!pageField) return;
