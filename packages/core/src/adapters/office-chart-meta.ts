@@ -71,6 +71,20 @@ export function extractFormatCode(block: string | undefined): string | undefined
   return decodeXmlEntities(raw);
 }
 
+function parseAxisCrossing(body: string): Pick<OoxmlChartAxis, "crosses" | "crossesAt"> {
+  const raw = /<c:crossesAt\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(body)?.[1]?.trim();
+  const crossesAt = raw ? Number(raw) : NaN;
+  if (Number.isFinite(crossesAt)) return { crossesAt };
+  const crosses = /<c:crosses\b[^>]*\bval\s*=\s*["'](autoZero|min|max)["']/.exec(body)?.[1];
+  if (crosses === "autoZero" || crosses === "min" || crosses === "max") return { crosses };
+  return {};
+}
+
+function parseCrossBetween(body: string): Pick<OoxmlChartAxis, "crossBetween"> {
+  const crossBetween = /<c:crossBetween\b[^>]*\bval\s*=\s*["'](between|midCat)["']/.exec(body)?.[1];
+  return crossBetween === "midCat" || crossBetween === "between" ? { crossBetween } : {};
+}
+
 function parseSingleAxis(body: string): OoxmlChartAxis {
   const scaling = matchBalancedTags(body, ["c:scaling"])[0]?.body ?? "";
   const orientation = /<c:orientation\b[^>]*\bval\s*=\s*["'](minMax|maxMin)["']/.exec(scaling)?.[1];
@@ -90,6 +104,8 @@ function parseSingleAxis(body: string): OoxmlChartAxis {
       : undefined;
   const tickLblPos = /<c:tickLblPos\b[^>]*\bval\s*=\s*["']none["']/.test(body) ? "none" : undefined;
   return {
+    ...parseAxisCrossing(body),
+    ...parseCrossBetween(body),
     ...(tickLblPos ? { tickLblPos } : {}),
     ...(orientation === "minMax" || orientation === "maxMin" ? { orientation } : {}),
     ...(min !== undefined && Number.isFinite(min) ? { min } : {}),
@@ -107,7 +123,10 @@ function hasAxisMeta(ax: OoxmlChartAxis | undefined): ax is OoxmlChartAxis {
         ax.title !== undefined ||
         ax.numFmt !== undefined ||
         ax.tickLblPos !== undefined ||
-        ax.orientation !== undefined),
+        ax.orientation !== undefined ||
+        ax.crosses !== undefined ||
+        ax.crossesAt !== undefined ||
+        ax.crossBetween !== undefined),
   );
 }
 

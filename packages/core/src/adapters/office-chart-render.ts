@@ -80,6 +80,8 @@ function buildAxisOptions(
     date1904: chart.date1904 ?? false,
     hideCategoryLabels: chart.catAxis?.tickLblPos === "none",
     categoryOrientation: chart.catAxis?.orientation ?? "minMax",
+    categoryAxis: chart.catAxis,
+    valueAxis: chart.valAxis,
     hideValueLabels: chart.valAxis?.tickLblPos === "none",
     hideSecondaryValueLabels: chart.secondaryValAxis?.tickLblPos === "none",
     ...(chart.catAxis?.title ? { catTitle: chart.catAxis.title } : {}),
@@ -155,7 +157,10 @@ function renderCartesianPlot(
     plan.stacked,
     plan.percentStacked,
     plan.valFmt,
-    { categoryOrientation: axisOpts.categoryOrientation },
+    {
+      categoryOrientation: axisOpts.categoryOrientation,
+      ...(chart.catAxis ? { categoryAxis: chart.catAxis } : {}),
+    },
   );
   if (plan.secondaryRange) {
     renderBarGroup(
