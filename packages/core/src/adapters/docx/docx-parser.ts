@@ -42,6 +42,7 @@ import {
 } from "./docx-sections.js";
 import { mergeRunCharStyle } from "./docx-style-props.js";
 import { parseStylesWithDefaults } from "./docx-styles.js";
+import { dropDeletedContent } from "./docx-table/deleted-content.js";
 import { applyDocxTheme } from "./docx-table/theme.js";
 import { parseDocxTable } from "./docx-table-parser.js";
 import type {
@@ -277,7 +278,9 @@ export async function parseDocxArchive(
   };
   const selected = stripAlternateContentFallbacks(applyDocxTheme(docXml, themeXml));
   const rawBodyXml = matchTagBlocks(selected, "w:body")[0]?.body ?? selected;
-  const bodyXml = await expandDocxAltChunks(rawBodyXml, bytes, byName, rels, budget, ctx.warnings);
+  const bodyXml = dropDeletedContent(
+    await expandDocxAltChunks(rawBodyXml, bytes, byName, rels, budget, ctx.warnings),
+  );
   const lastSect = matchTagBlocks(bodyXml, "w:sectPr").at(-1);
   const sectSetup = parseSectPrElement(lastSect?.body ?? "");
   const wasmReady = await waitForOfficeWasmReady();
