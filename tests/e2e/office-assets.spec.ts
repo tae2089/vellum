@@ -82,7 +82,6 @@ async function observeRequests(page: Page) {
 for (const sample of samples) {
   test(`${sample.file} checks the Office asset origin and requires successful integrity verification (#1182, #1159)`, async ({
     page,
-    browserName,
   }) => {
     const { denied, assets, messages } = await observeRequests(page);
     const viewer = page.locator("vellum-viewer");
@@ -165,13 +164,7 @@ for (const sample of samples) {
       });
       await expectOfficeWasm(page);
       const wasmBaseUrl = new URL("/vellum-assets/wasm", page.url()).href;
-      if (browserName !== "webkit") {
-        expect((await messages.jsonValue()).init).toEqual([{ wasmBaseUrl, assetIntegrity }]);
-      } else {
-        for (const file of Object.keys(assetIntegrity)) {
-          expect(assets).toContain(`/vellum-assets/wasm/${file}`);
-        }
-      }
+      expect((await messages.jsonValue()).init).toEqual([{ wasmBaseUrl, assetIntegrity }]);
 
       // A verified session cannot satisfy another load with a different digest.
       // Omitting assetsPath here must still require the default runtime assets.
@@ -182,10 +175,8 @@ for (const sample of samples) {
         loaded: false,
       });
       const { tasks, init } = await messages.jsonValue();
-      expect(tasks.slice(before)).toEqual(browserName === "webkit" ? [] : ["init-wasm"]);
-      if (browserName !== "webkit") {
-        expect(init.at(-1)).toEqual({ wasmBaseUrl, assetIntegrity: sample.rejected });
-      }
+      expect(tasks.slice(before)).toEqual(["init-wasm"]);
+      expect(init.at(-1)).toEqual({ wasmBaseUrl, assetIntegrity: sample.rejected });
       expect(denied).toEqual([]);
     } finally {
       await messages.dispose();
