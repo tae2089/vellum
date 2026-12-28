@@ -270,7 +270,7 @@ export function computeLineSegments(
 export function computePieGeometry(chart: OoxmlChart, plot: PlotRect): ChartPieGeometry | null {
   const series = chart.series[0];
   const rawValues = series?.values ?? [];
-  const values = rawValues.map((v) => (Number.isFinite(v) ? Math.max(0, v) : 0));
+  const values = rawValues.map((v) => (Number.isFinite(v) ? Math.abs(v) : 0));
   const total = values.reduce((acc, v) => acc + v, 0);
   if (total <= 0) return null;
   const cx = plot.x + plot.w / 2;
@@ -279,7 +279,7 @@ export function computePieGeometry(chart: OoxmlChart, plot: PlotRect): ChartPieG
   const slices: ChartPieSlice[] = [];
   let angle = -Math.PI / 2;
   for (let i = 0; i < values.length; i++) {
-    const value = Math.max(0, values[i] ?? 0);
+    const value = values[i] ?? 0;
     const sliceAngle = (value / total) * Math.PI * 2;
     const color = resolvePointColor(series, i);
     slices.push({
