@@ -1,10 +1,9 @@
-import { resolveValueCrossing, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
 import {
-  categoryAbsSum,
-  horizontalCategorySlot,
-  type PlotRect,
-  type ValueRange,
-} from "./office-chart-axes.js";
+  axisValueFraction,
+  resolveValueCrossing,
+  valueAxisCoordinate,
+} from "./office-chart/axis-crossing.js";
+import { categoryAbsSum, type PlotRect, type ValueRange } from "./office-chart-axes.js";
 import type { ChartBarRect, IndexedChartSeries } from "./office-chart-geometry.js";
 import { resolveSeriesColor } from "./office-chart-legend.js";
 import type { OoxmlChartAxis } from "./office-chart-parser.js";
@@ -20,6 +19,7 @@ interface BarGeometryParams {
   percentStacked: boolean;
   baseVal: number;
   span: number;
+  range: ValueRange;
   axisStart: number;
   axisLen: number;
   catStart: number;
@@ -47,8 +47,10 @@ function makeSingleBarRect(
   acc: number,
 ): ChartBarRect {
   const isPos = p.stacked ? normVal >= 0 : normVal - p.baseVal >= 0;
-  const effDelta = p.stacked ? normVal : normVal - p.baseVal;
-  const rawLen = (Math.abs(effDelta) / p.span) * p.axisLen;
+  const fraction = p.range.logBase
+    ? axisValueFraction(p.range, normVal) - axisValueFraction(p.range, p.baseVal)
+    : (p.stacked ? normVal : normVal - p.baseVal) / p.span;
+  const rawLen = Math.abs(fraction) * p.axisLen;
   const offset = (acc / p.span) * p.axisLen;
   const rawStart = p.horizontal
     ? isPos
@@ -98,7 +100,7 @@ function buildBarCategoryRects(
     const rawVal = item?.series.values[catIdx];
     if (!item || rawVal === undefined) continue;
     const normVal = normalizeBarVal(rawVal, p.percentStacked, absSum);
-    if (normVal === null) continue;
+    if (normVal === null || (p.range.logBase && normVal <= 0)) continue;
     const acc = p.stacked ? (normVal >= 0 ? posAcc : Math.abs(negAcc)) : 0;
     out.push(makeSingleBarRect(p, item, catIdx, slotIdx, s, rawVal, normVal, acc));
     if (!p.stacked) continue;
@@ -155,13 +157,14 @@ export function computeBarGroupGeometry(
   const basePos = valueAxisCoordinate(plot, range, baseVal, horizontal);
   const orientation = options?.categoryOrientation;
   // On a bottom-up category axis, the series offsets must increase upwards too.
-  const reverseSeriesSlots = horizontal && orientation === "minMax";
+  const reverseSeriesSlots = orientation === (horizontal ? "minMax" : "maxMin");
   const params: BarGeometryParams = {
     horizontal,
     stacked,
     percentStacked,
     baseVal,
     span,
+    range,
     axisStart: horizontal ? plot.x : plot.y,
     axisLen: horizontal ? plot.w : plot.h,
     catStart: horizontal ? plot.y : plot.x,
@@ -178,7 +181,7 @@ export function computeBarGroupGeometry(
   const bars: ChartBarRect[] = [];
   for (let i = 0; i < count; i++) {
     const absSum = percentStacked ? categoryAbsSum(rawSeries, i) : 1;
-    const slot = horizontal && orientation ? horizontalCategorySlot(i, count, orientation) : i;
+    const slot = reverseSeriesSlots ? count - 1 - i : i;
     buildBarCategoryRects(params, items, i, slot, absSum, bars);
   }
   return { bars, basePos };

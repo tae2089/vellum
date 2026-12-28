@@ -113,6 +113,7 @@ function renderLinesForAxis(
   catCount: number,
   defaultFmt: string | undefined,
   midCategory = false,
+  reversed = false,
 ): void {
   const drawMarkers = catCount > 0;
   for (const item of lines) {
@@ -125,6 +126,7 @@ function renderLinesForAxis(
       drawMarkers,
       item.series.valueFormatCode ?? defaultFmt,
       midCategory,
+      reversed,
     );
   }
 }
@@ -198,6 +200,7 @@ function renderCartesianPlot(
     cats.length,
     plan.valFmt,
     axisOpts.midCategory,
+    axisOpts.categoryOrientation === "maxMin",
   );
   if (plan.secondaryRange) {
     renderLinesForAxis(
@@ -208,6 +211,7 @@ function renderCartesianPlot(
       cats.length,
       plan.secValFmt,
       axisOpts.midCategory,
+      axisOpts.categoryOrientation === "maxMin",
     );
   }
 }

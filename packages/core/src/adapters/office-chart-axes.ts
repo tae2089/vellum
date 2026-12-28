@@ -4,6 +4,7 @@ import {
   valueAxisCoordinate,
 } from "./office-chart/axis-crossing.js";
 import { drawAxisLines } from "./office-chart/axis-lines.js";
+import { axisMidpoint, resolveLogRange } from "./office-chart/log-axis.js";
 import { formatChartNumber } from "./office-chart-format.js";
 import {
   AXIS_LABEL_FONT_SIZE,
@@ -22,6 +23,7 @@ export { planCategoryLabelLayout };
 export interface ValueRange {
   minVal: number;
   maxVal: number;
+  logBase?: number;
 }
 
 export interface PlotRect {
@@ -169,6 +171,8 @@ export function computeAxisRange(
   chartType: OoxmlChart["type"],
   axisMeta?: OoxmlChartAxis,
 ): ValueRange {
+  const logRange = stacked ? undefined : resolveLogRange(series, axisMeta);
+  if (logRange) return logRange;
   let base: ValueRange;
   const lineOnly = series.every((s) => (s.seriesType ?? chartType) === "line");
   if (!stacked) {
@@ -244,7 +248,7 @@ export function drawVerticalAxes(
   const rightTicks = valueCrossing === 1 && !secondaryRange;
   const tickX = valueX + (rightTicks ? 4 : -4);
   const pStep = (primaryRange.maxVal - primaryRange.minVal) / 2;
-  const pMid = (primaryRange.maxVal + primaryRange.minVal) / 2;
+  const pMid = axisMidpoint(primaryRange);
   ctx.fillStyle = "#475569";
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
   if (!options?.hideValueLabels) {
@@ -274,7 +278,7 @@ export function drawVerticalAxes(
 
   if (secondaryRange && !options?.hideSecondaryValueLabels) {
     const sStep = (secondaryRange.maxVal - secondaryRange.minVal) / 2;
-    const sMid = (secondaryRange.maxVal + secondaryRange.minVal) / 2;
+    const sMid = axisMidpoint(secondaryRange);
     ctx.textAlign = "left";
     ctx.fillText(
       formatAxisTick(secondaryRange.maxVal, false, options?.secValFmt, sStep),
@@ -294,7 +298,14 @@ export function drawVerticalAxes(
     const layout =
       options?.catLayout ??
       planCategoryLabelLayout(cats, w, options?.catFmt, options?.date1904 ?? false, ctx, stride);
-    drawVerticalCategoryLabels(ctx, plot, layout, options?.midCategory, stride);
+    drawVerticalCategoryLabels(
+      ctx,
+      plot,
+      layout,
+      options?.midCategory,
+      stride,
+      options?.categoryOrientation === "maxMin",
+    );
   }
   drawVerticalAxisTitles(ctx, plot, options);
   ctx.textAlign = "left";
@@ -322,7 +333,7 @@ export function drawHorizontalAxes(
   });
 
   const step = (range.maxVal - range.minVal) / 2;
-  const mid = (range.maxVal + range.minVal) / 2;
+  const mid = axisMidpoint(range);
   ctx.fillStyle = "#475569";
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
   if (!options?.hideValueLabels) {

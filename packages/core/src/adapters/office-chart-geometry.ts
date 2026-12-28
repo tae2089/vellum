@@ -1,4 +1,4 @@
-import { categoryPointX } from "./office-chart/axis-crossing.js";
+import { categoryPointX, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
 import {
   type CategoryLabelLayout,
   computeAxisRange,
@@ -239,16 +239,16 @@ export function computeLineSegments(
   plot: PlotRect,
   catCount: number,
   midCategory = false,
+  reversed = false,
 ): ChartLinePoint[][] {
   const values = item.series.values;
   if (values.length === 0) return [];
-  const span = range.maxVal - range.minVal;
   const slotCount = Math.max(values.length, catCount);
   const segments: ChartLinePoint[][] = [];
   let current: ChartLinePoint[] = [];
   for (let i = 0; i < values.length; i++) {
     const v = values[i];
-    if (v === undefined || !Number.isFinite(v)) {
+    if (v === undefined || !Number.isFinite(v) || (range.logBase && v <= 0)) {
       if (current.length > 0) {
         segments.push(current);
         current = [];
@@ -256,8 +256,8 @@ export function computeLineSegments(
       continue;
     }
     current.push({
-      x: categoryPointX(plot, i, slotCount, midCategory),
-      y: plot.y + ((range.maxVal - v) / span) * plot.h,
+      x: categoryPointX(plot, i, slotCount, midCategory, reversed),
+      y: valueAxisCoordinate(plot, range, v, false),
       v,
     });
   }

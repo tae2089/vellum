@@ -3,6 +3,7 @@ import { estimateTextWidth } from "../office-chart-format.js";
 import type { ChartCartesianPlan } from "../office-chart-geometry.js";
 import { AXIS_LABEL_FONT_SIZE } from "../office-chart-labels.js";
 import type { OoxmlChart, OoxmlChartAxis } from "../office-chart-parser.js";
+import { axisMidpoint } from "./log-axis.js";
 
 function titleAndTicksWidth(
   ctx: CanvasRenderingContext2D,
@@ -13,7 +14,7 @@ function titleAndTicksWidth(
 ): number {
   if (!axis?.title || axis.deleted || axis.tickLblPos === "none") return 0;
   const step = (range.maxVal - range.minVal) / 2;
-  const ticks = [range.minVal, range.minVal + step, range.maxVal];
+  const ticks = [range.minVal, axisMidpoint(range), range.maxVal];
   return (
     24 +
     Math.max(
