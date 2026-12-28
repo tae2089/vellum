@@ -10,6 +10,7 @@ import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { drawLineNumbers } from "./docx-line-numbers.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
+import { listMarkerFont } from "./docx-page/list-marker.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
 import type { DocxParsedDocument } from "./docx-types.js";
@@ -54,9 +55,9 @@ function drawStyledLine(
     ctx.textAlign = "left";
   }
   if (line.listMarker) {
-    const firstFont = line.runs[0]?.style.fontSize ?? 11;
-    ctx.font = `400 ${firstFont}px sans-serif`;
-    ctx.fillStyle = "#111827";
+    const marker = listMarkerFont(line);
+    ctx.font = marker.font;
+    ctx.fillStyle = marker.color;
     ctx.fillText(line.listMarker, line.x - (line.listMarkerOffset ?? 14), baselineY);
   }
   for (const run of line.runs) {
