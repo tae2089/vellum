@@ -62,7 +62,7 @@ test("#2883 justifies sparse lines with more than 18 extra points in one gap", (
     runs: [{ text: "Alpha beta Supercalifragilistic", style }],
   };
   const [first, ...rest] = layoutParagraphIntoLines(para, 0, 0, avail).lines;
-  const lastWord = first?.runs.at(-1);
+  const lastWord = first?.runs.findLast((run) => run.text.trim());
   expect(lastWord?.text).toBe("beta");
   expect((lastWord?.x ?? 0) + (lastWord?.width ?? 0)).toBeCloseTo(avail);
   expect(rest.at(-1)?.runs[0]?.x).toBe(0);

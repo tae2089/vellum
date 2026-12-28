@@ -331,21 +331,18 @@ function splitRunForJustify(
     out.push({ ...r, x: r.x + stretch.shift });
     return;
   }
-  const parts = r.text.split(" ");
+  const naturalSpace = estimateTextWidth(" ", r.style);
   let localX = r.x + stretch.shift;
-  for (let i = 0; i < parts.length; i++) {
-    const seg = parts[i] ?? "";
-    if (seg) {
-      const w = estimateTextWidth(seg, r.style);
-      out.push({ ...r, text: seg, x: localX, width: w });
-      localX += w;
-    }
-    if (i < parts.length - 1) {
-      const gapExtra = stretch.remaining > 0 ? perSpace : 0;
-      if (stretch.remaining > 0) stretch.remaining--;
-      localX += estimateTextWidth(" ", r.style) + gapExtra;
-      stretch.shift += gapExtra;
-    }
+  for (const [text] of r.text.matchAll(/ +|[^ ]+/g)) {
+    const isSpace = text[0] === " ";
+    const stretchedSpaces = isSpace ? Math.min(stretch.remaining, text.length) : 0;
+    const extra = stretchedSpaces * perSpace;
+    const width = isSpace ? naturalSpace * text.length + extra : estimateTextWidth(text, r.style);
+    // Whitespace still contributes characters, paint, and link area after justification.
+    out.push({ ...r, text, x: localX, width });
+    localX += width;
+    stretch.remaining -= stretchedSpaces;
+    stretch.shift += extra;
   }
 }
 
