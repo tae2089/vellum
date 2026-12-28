@@ -62,11 +62,17 @@ function placeSpan(
   const angle = ((textRotation(box) % 360) + 360) % 360;
   // The text layer lays a quarter or half turned line out along its own direction (#2583).
   if (angle !== 0 && angle % 90 === 0) Object.assign(span, { angle });
-  if (line.hasTabs || line.width <= 0) return;
-  registerSearchWidths(span.rect, () => lineSearchOffsets(line, span, measurer));
+  // A level tabbed line keeps the plain search areas; a turned one needs them per character, or
+  // the hit is cut across the box of the whole line (#3460).
+  if (line.width <= 0 || (line.hasTabs && angle === 0)) return;
+  const offsets = () =>
+    line.hasTabs
+      ? tableTabSearchOffsets(line, span.text, measurer)
+      : lineSearchOffsets(line, span, measurer);
+  registerSearchWidths(span.rect, offsets);
   if (angle === 0) return;
   registerSearchRects(span.rect, (start, end) =>
-    turnedRects(line, box, lineSearchOffsets(line, span, measurer), page, start, end),
+    turnedRects(line, box, offsets(), page, start, end),
   );
 }
 
