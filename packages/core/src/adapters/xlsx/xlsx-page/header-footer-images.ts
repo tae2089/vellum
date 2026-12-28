@@ -4,6 +4,7 @@ import { decodeOfficeImagesBatch } from "../../office-image-bitmap.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../../office-zip.js";
 import { parseSheetRels } from "../xlsx-links.js";
 import type { XlsxHeaderFooter, XlsxHeaderPicture } from "./header-footer.js";
+import { readHeaderPictureStyle } from "./header-picture-effects.js";
 
 async function partRelationships(
   bytes: Uint8Array,
@@ -76,6 +77,7 @@ function parseHeaderFooterPictures(
       path,
       width: pictureSize(style, "width"),
       height: pictureSize(style, "height"),
+      style: readHeaderPictureStyle(image),
     });
   }
   return pictures.size ? pictures : undefined;
