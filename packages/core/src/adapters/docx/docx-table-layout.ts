@@ -15,7 +15,7 @@ import {
   type PositionedCellMedia,
   type TableLayoutCallbacks,
 } from "./docx-table-emit.js";
-import { buildFloatTableRect } from "./docx-table-float.js";
+import { buildFloatTableRect, floatOriginX } from "./docx-table-float.js";
 import type { DocxCellMargins, DocxTable } from "./docx-types.js";
 
 export type { TableLayoutCallbacks } from "./docx-table-emit.js";
@@ -149,10 +149,7 @@ function resolveTableOriginX(
   cb: TableLayoutCallbacks,
   tableWidth: number,
 ): number {
-  if (table.floating) {
-    const anchorX = table.floating.horzAnchor === "page" ? 0 : cb.startX;
-    return anchorX + table.floating.xPt;
-  }
+  if (table.floating) return floatOriginX(table.floating, cb, tableWidth);
   if (table.align === "center") return cb.startX + Math.max(0, (cb.contentWidth - tableWidth) / 2);
   if (table.align === "right") return cb.startX + Math.max(0, cb.contentWidth - tableWidth);
   return cb.startX + (table.indentPt ?? 0);

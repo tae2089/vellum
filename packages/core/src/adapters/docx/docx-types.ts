@@ -159,6 +159,8 @@ export interface DocxTableRowHeight {
 export interface DocxTableFloatProps {
   xPt: number;
   yPt: number;
+  /** `w:tblpXSpec`: aligns the table in its anchor area instead of `xPt` (#2704). */
+  xSpec?: "left" | "center" | "right" | "inside" | "outside";
   horzAnchor?: "page" | "margin" | "text";
   vertAnchor?: "page" | "margin" | "text";
   leftFromTextPt?: number;

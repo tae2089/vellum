@@ -30,6 +30,8 @@ function parseAnchorKind(raw: string | null): "page" | "margin" | "text" | undef
   return undefined;
 }
 
+const X_SPECS = ["left", "center", "right", "inside", "outside"] as const;
+
 export function parseTableFloatProps(tblPr: string): DocxTableFloatProps | undefined {
   const p = matchTagBlocks(tblPr, "w:tblpPr")[0];
   if (!p) return undefined;
@@ -41,9 +43,12 @@ export function parseTableFloatProps(tblPr: string): DocxTableFloatProps | undef
   const rightFromTextPt = parseTwipsAttrOpt(p.header, "w:rightFromText");
   const topFromTextPt = parseTwipsAttrOpt(p.header, "w:topFromText");
   const bottomFromTextPt = parseTwipsAttrOpt(p.header, "w:bottomFromText");
+  const spec = getXmlAttr(p.header, "w:tblpXSpec");
+  const xSpec = X_SPECS.find((value) => value === spec);
   return {
     xPt,
     yPt,
+    ...(xSpec ? { xSpec } : {}),
     ...(horzAnchor ? { horzAnchor } : {}),
     ...(vertAnchor ? { vertAnchor } : {}),
     ...(leftFromTextPt !== undefined ? { leftFromTextPt } : {}),
