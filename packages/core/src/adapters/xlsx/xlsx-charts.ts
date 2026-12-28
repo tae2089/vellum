@@ -1,5 +1,6 @@
 import { documentWarnings } from "../../document-warnings.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { attachChartUserShapes } from "../office-chart/extras/index.js";
 import { resolveChartTheme } from "../office-chart/theme-fill.js";
 import { parseOoxmlChartXml } from "../office-charts-omml.js";
 import { XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
@@ -50,6 +51,27 @@ function hasSmartArt(anchor: string): boolean {
   });
 }
 
+async function readChartUserShapesXml(
+  bytes: Uint8Array,
+  entries: ZipEntryMeta[],
+  chartPath: string,
+  chartXml: string,
+  budget: ZipReadBudget,
+): Promise<string | undefined> {
+  if (!chartXml.includes("userShapes")) return undefined;
+  const shape = matchTagBlocks(chartXml, "c:userShapes")[0];
+  const relId = shape && getXmlAttr(shape.header, "r:id");
+  if (!relId) return undefined;
+  const slash = chartPath.lastIndexOf("/");
+  const dir = chartPath.slice(0, slash);
+  const relPart = findEntry(entries, `${dir}/_rels/${chartPath.slice(slash + 1)}.rels`);
+  if (!relPart) return undefined;
+  const rels = parseSheetRels(await readZipEntryText(bytes, relPart, { budget }), dir);
+  const target = rels.get(relId);
+  const part = target?.toLowerCase().startsWith("xl/") && findEntry(entries, target);
+  return part ? readZipEntryText(bytes, part, { budget }) : undefined;
+}
+
 async function parseSingleChartAnchor(
   bytes: Uint8Array,
   entries: ZipEntryMeta[],
@@ -85,7 +107,8 @@ async function parseSingleChartAnchor(
       warning: `Embedded chart missing: ${chartPath ?? rId ?? "unknown"}`,
     };
   }
-  const parsed = parseOoxmlChartXml(await readZipEntryText(bytes, chartEntry, { budget }));
+  const chartXml = await readZipEntryText(bytes, chartEntry, { budget });
+  const parsed = parseOoxmlChartXml(chartXml);
   if (!parsed.series.some((s) => s.values.length > 0)) {
     const reason = parsed.warnings?.[0];
     return {
@@ -95,7 +118,8 @@ async function parseSingleChartAnchor(
         : `Unsupported or empty chart: ${chartPath}`,
     };
   }
-  return { chart: { ...base, chart: parsed } };
+  const drawing = await readChartUserShapesXml(bytes, entries, chartEntry.name, chartXml, budget);
+  return { chart: { ...base, chart: drawing ? attachChartUserShapes(parsed, drawing) : parsed } };
 }
 
 async function collectDrawingAnchors(
