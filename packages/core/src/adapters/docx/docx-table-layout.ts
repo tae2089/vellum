@@ -103,7 +103,8 @@ function layoutCellContent(
     if (!para) continue;
     const { x, width } = floats.area(cy);
     // Only plain wrapped text takes the cell back under a picture.
-    const clear = isVertical || cell.noWrap || cell.fitText ? undefined : floats.clearOf(cy);
+    const plain = !isVertical && !cell.noWrap && !cell.fitText;
+    const clearOf = (at: number) => (plain ? floats.clearOf(at) : undefined);
     const laid = layoutCellParagraph(
       para,
       { x, top: cy, width, vertical: isVertical },
@@ -116,9 +117,10 @@ function layoutCellContent(
             (q, w) => cb.layoutParagraph(q, from, at, w),
             isVertical || keepLine,
           );
-        return rewrapBelow(para, fit(para, y, left, room), y, clear, (rest, at) =>
-          fit(rest, at, left - (x - startX - pad.left), room + mW - width),
-        );
+        return rewrapBelow(para, fit(para, y, left, room), y, clearOf, (rest, at) => {
+          const free = floats.area(at);
+          return fit(rest, at, left + free.x - x, room + free.width - width);
+        });
       },
       nested,
       { previous: cell.paragraphs[index - 1], next: cell.paragraphs[index + 1] },
