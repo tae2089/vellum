@@ -7,10 +7,10 @@ import { layoutCellParagraph } from "./docx-table/cell-paragraph.js";
 import { computeColumnWidths } from "./docx-table/column-widths.js";
 import { clipExactRows } from "./docx-table/exact-clip.js";
 import { spreadMergedHeights } from "./docx-table/merged-height.js";
+import { emitSplitRow } from "./docx-table/split-row.js";
 import { isVerticalTextDirection } from "./docx-table-borders.js";
 import {
   emitRepeatedHeaderRows,
-  emitSplitRow,
   emitWholeRow,
   type PendingCell,
   type PendingRow,
