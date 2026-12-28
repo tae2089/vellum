@@ -315,6 +315,7 @@ export function layoutTabbedParagraphLine(
 function countSpaces(runs: PositionedRun[]): number {
   let count = 0;
   for (const r of runs) {
+    if (r.style.inline) continue;
     for (const ch of r.text) if (ch === " ") count += 1;
   }
   return count;
@@ -322,17 +323,16 @@ function countSpaces(runs: PositionedRun[]): number {
 
 function splitRunForJustify(
   r: PositionedRun,
-  shift: number,
+  stretch: { shift: number; remaining: number },
   perSpace: number,
   out: PositionedRun[],
-): number {
-  if (!r.text.includes(" ")) {
-    out.push({ ...r, x: r.x + shift });
-    return shift;
+): void {
+  if (r.style.inline || !r.text.includes(" ")) {
+    out.push({ ...r, x: r.x + stretch.shift });
+    return;
   }
   const parts = r.text.split(" ");
-  let localX = r.x + shift;
-  let nextShift = shift;
+  let localX = r.x + stretch.shift;
   for (let i = 0; i < parts.length; i++) {
     const seg = parts[i] ?? "";
     if (seg) {
@@ -341,11 +341,12 @@ function splitRunForJustify(
       localX += w;
     }
     if (i < parts.length - 1) {
-      localX += estimateTextWidth(" ", r.style) + perSpace;
-      nextShift += perSpace;
+      const gapExtra = stretch.remaining > 0 ? perSpace : 0;
+      if (stretch.remaining > 0) stretch.remaining--;
+      localX += estimateTextWidth(" ", r.style) + gapExtra;
+      stretch.shift += gapExtra;
     }
   }
-  return nextShift;
 }
 
 /** Distributes remaining width evenly across spaces for justified non-final lines (#673). */
@@ -355,16 +356,17 @@ export function justifyPositionedRuns(
   availWidth: number,
   align: DocxAlign,
   isLastLine: boolean,
+  trailingSpaces = 0,
 ): PositionedRun[] {
   const extra = availWidth - lineWidth;
   if (align === "distribute" && extra > 0.5) return distributeLine(runs, extra);
   if (align !== "justify" || isLastLine || extra <= 0.5) return runs;
-  const spaceCount = countSpaces(runs);
-  if (spaceCount === 0) return runs;
+  const spaceCount = countSpaces(runs) - trailingSpaces;
+  if (spaceCount <= 0) return runs;
   const perSpace = Math.min(18, extra / spaceCount);
   const out: PositionedRun[] = [];
-  let shift = 0;
-  for (const r of runs) shift = splitRunForJustify(r, shift, perSpace, out);
+  const stretch = { shift: 0, remaining: spaceCount };
+  for (const r of runs) splitRunForJustify(r, stretch, perSpace, out);
   return out;
 }
 
