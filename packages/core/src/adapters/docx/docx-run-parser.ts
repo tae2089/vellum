@@ -1,7 +1,7 @@
 import { resolveOfficeAlternates } from "../office-alternates.js";
 import { dateElementText, type FieldStyle, pageFieldToken } from "./docx-page/body-fields.js";
 import { displayFieldText } from "./docx-page/display-field.js";
-import { symbolChar, symbolText } from "./docx-page/symbol-fonts.js";
+import { symbolFallback, symbolText } from "./docx-page/symbol-fonts.js";
 import { parseRuby } from "./docx-ruby.js";
 import type { DocxRunBudget } from "./docx-run-limits.js";
 import { createParagraphFromMeta, type ParagraphMeta } from "./docx-style-props.js";
@@ -29,7 +29,7 @@ function decodeSymbolChar(attrs: string): string {
   if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff) return "";
   // Without a font name, codes in the private use area are read as Wingdings, as before.
   const font = getXmlAttr(attrs, "w:font") || (cp >= 0xf000 && cp <= 0xf0ff ? "Wingdings" : "");
-  return symbolChar(font, cp) ?? String.fromCodePoint(cp);
+  return symbolFallback(font, cp) ?? String.fromCodePoint(cp);
 }
 
 function isCheckedFlag(parentXml: string, tag: "w:checked" | "w:default"): boolean | undefined {

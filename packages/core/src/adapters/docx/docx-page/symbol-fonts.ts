@@ -24,6 +24,7 @@ const WINGDINGS: Record<number, string> = {
   159: "•",
   167: "▪",
   168: "◻",
+  183: "•",
   216: "➢",
   223: "←",
   224: "→",
@@ -36,6 +37,31 @@ const WINGDINGS: Record<number, string> = {
   253: "☒",
   254: "☑",
 };
+
+/** Stand-ins for private use codes that no table above covers, whatever the font. */
+const PRIVATE_USE: Record<number, string> = {
+  252: "✓",
+  251: "✗",
+  254: "☑",
+  168: "☐",
+  167: "•",
+  183: "•",
+  110: "■",
+  111: "□",
+  216: "→",
+  232: "→",
+  223: "←",
+  224: "→",
+  225: "↑",
+  226: "↓",
+};
+
+/** What a `w:sym` shows: its symbol font's character, else the stand-in used before. */
+export function symbolFallback(font: string, code: number): string | undefined {
+  const known = symbolChar(font, code);
+  if (known !== undefined) return known;
+  return code >= 0xf000 && code <= 0xf0ff ? PRIVATE_USE[code - 0xf000] : undefined;
+}
 
 /** The Unicode character of a code in a symbol font; `undefined` for other fonts and codes. */
 export function symbolChar(font: string, code: number): string | undefined {
