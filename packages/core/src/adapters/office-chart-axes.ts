@@ -1,4 +1,9 @@
 import {
+  resolveCategoryCrossing,
+  resolveValueCrossing,
+  valueAxisCoordinate,
+} from "./office-chart/axis-crossing.js";
+import {
   formatChartCategory,
   formatChartNumber,
   truncateWithEllipsis,
@@ -40,6 +45,8 @@ export interface AxisDrawOptions {
   catLayout?: CategoryLabelLayout;
   hideCategoryLabels?: boolean;
   categoryOrientation?: OoxmlChartAxis["orientation"];
+  categoryAxis?: OoxmlChartAxis | undefined;
+  valueAxis?: OoxmlChartAxis | undefined;
   hideValueLabels?: boolean;
   hideSecondaryValueLabels?: boolean;
 }
@@ -203,7 +210,14 @@ function drawVerticalAxisTitles(
   const b = options?.bounds;
   if (!options || !b) return;
   if (options.valTitle) {
-    drawAxisTitleText(ctx, options.valTitle, b.x + 10, plot.y + plot.h / 2, -Math.PI / 2);
+    const atRight = options.valueAxis?.crosses === "max" && !options.secValTitle;
+    drawAxisTitleText(
+      ctx,
+      options.valTitle,
+      atRight ? b.x + b.width - 10 : b.x + 10,
+      plot.y + plot.h / 2,
+      atRight ? Math.PI / 2 : -Math.PI / 2,
+    );
   }
   if (options.secValTitle) {
     drawAxisTitleText(
@@ -230,25 +244,32 @@ export function drawVerticalAxes(
   options?: AxisDrawOptions,
 ): void {
   const { x, y, w, h } = plot;
+  const crossing = resolveValueCrossing(primaryRange, options?.categoryAxis);
+  const categoryY =
+    crossing === undefined ? y + h : valueAxisCoordinate(plot, primaryRange, crossing, false);
+  const valueCrossing = resolveCategoryCrossing(cats.length, options?.valueAxis) ?? 0;
+  const valueX = x + valueCrossing * w;
+  const rightTicks = valueCrossing === 1 && !secondaryRange;
+  const tickX = valueX + (rightTicks ? 4 : -4);
   const pStep = (primaryRange.maxVal - primaryRange.minVal) / 2;
   const pMid = (primaryRange.maxVal + primaryRange.minVal) / 2;
   ctx.fillStyle = "#475569";
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
   if (!options?.hideValueLabels) {
-    ctx.textAlign = "right";
+    ctx.textAlign = rightTicks ? "left" : "right";
     ctx.fillText(
       formatAxisTick(primaryRange.maxVal, percentStacked, options?.valFmt, pStep),
-      x - 4,
+      tickX,
       y + 6,
     );
     ctx.fillText(
       formatAxisTick(pMid, percentStacked, options?.valFmt, pStep),
-      x - 4,
+      tickX,
       y + h / 2 + 3,
     );
     ctx.fillText(
       formatAxisTick(primaryRange.minVal, percentStacked, options?.valFmt, pStep),
-      x - 4,
+      tickX,
       y + h,
     );
   }
@@ -256,10 +277,11 @@ export function drawVerticalAxes(
   ctx.strokeStyle = "#cbd5e1";
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(x, y + h);
-  ctx.lineTo(x + w, y + h);
-  if (secondaryRange) {
+  ctx.moveTo(valueX, y);
+  ctx.lineTo(valueX, y + h);
+  ctx.moveTo(x, categoryY);
+  ctx.lineTo(x + w, categoryY);
+  if (secondaryRange && valueCrossing !== 1) {
     ctx.moveTo(x + w, y);
     ctx.lineTo(x + w, y + h);
   }
@@ -301,12 +323,20 @@ export function drawHorizontalAxes(
   options?: AxisDrawOptions,
 ): void {
   const { x, y, w, h } = plot;
+  const crossing = resolveValueCrossing(range, options?.categoryAxis);
+  const categoryX = crossing === undefined ? x : valueAxisCoordinate(plot, range, crossing, true);
+  const valueCrossing = resolveCategoryCrossing(cats.length, options?.valueAxis);
+  const valueY =
+    valueCrossing === undefined
+      ? y + h
+      : y + h * (options?.categoryOrientation === "maxMin" ? valueCrossing : 1 - valueCrossing);
   ctx.strokeStyle = "#cbd5e1";
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(x, y + h);
-  ctx.lineTo(x + w, y + h);
+  ctx.moveTo(categoryX, y);
+  ctx.lineTo(categoryX, y + h);
+  ctx.moveTo(x, valueY);
+  ctx.lineTo(x + w, valueY);
   ctx.stroke();
 
   const step = (range.maxVal - range.minVal) / 2;
@@ -318,13 +348,17 @@ export function drawHorizontalAxes(
     ctx.fillText(
       formatAxisTick(range.minVal, percentStacked, options?.valFmt, step),
       x,
-      y + h + 11,
+      valueY + 11,
     );
-    ctx.fillText(formatAxisTick(mid, percentStacked, options?.valFmt, step), x + w / 2, y + h + 11);
+    ctx.fillText(
+      formatAxisTick(mid, percentStacked, options?.valFmt, step),
+      x + w / 2,
+      valueY + 11,
+    );
     ctx.fillText(
       formatAxisTick(range.maxVal, percentStacked, options?.valFmt, step),
       x + w,
-      y + h + 11,
+      valueY + 11,
     );
   }
 

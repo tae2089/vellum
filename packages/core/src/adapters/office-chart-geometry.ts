@@ -111,6 +111,9 @@ export function computeChartSidePadding(
   if (!isBoxedPlot) return { padLeft: 16, padRight: 14 };
   const valTitlePad = chart.valAxis?.title && !horizontal ? 14 : 0;
   const secTitlePad = chart.secondaryValAxis?.title ? 14 : 0;
+  if (!horizontal && !hasSecondary && chart.valAxis?.crosses === "max") {
+    return { padLeft: 14, padRight: 38 + valTitlePad };
+  }
   return {
     padLeft: (horizontal ? 52 : 36) + valTitlePad,
     padRight: hasSecondary ? 38 + secTitlePad : 14,

@@ -30,6 +30,10 @@ export interface OoxmlChartAxis {
   tickLblPos?: "none";
   /** Axis scaling direction (`c:scaling > c:orientation`). */
   orientation?: "minMax" | "maxMin";
+  /** Where the perpendicular scale intersects this axis. */
+  crosses?: "autoZero" | "min" | "max";
+  crossesAt?: number;
+  crossBetween?: "between" | "midCat";
 }
 
 export interface OoxmlChartSeries {

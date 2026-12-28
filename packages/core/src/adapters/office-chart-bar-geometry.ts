@@ -1,3 +1,4 @@
+import { resolveValueCrossing, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
 import {
   categoryAbsSum,
   horizontalCategorySlot,
@@ -10,6 +11,7 @@ import type { OoxmlChartAxis } from "./office-chart-parser.js";
 
 export interface BarGeometryOptions {
   categoryOrientation?: OoxmlChartAxis["orientation"];
+  categoryAxis?: OoxmlChartAxis;
 }
 
 interface BarGeometryParams {
@@ -146,10 +148,11 @@ export function computeBarGroupGeometry(
   const catLen = horizontal ? plot.h : plot.w;
   const count = Math.max(1, ...rawSeries.map((s) => s.values.length));
   const groupSize = catLen / count;
-  const baseVal = stacked ? 0 : Math.max(range.minVal, Math.min(range.maxVal, 0));
-  const basePos = horizontal
-    ? plot.x + ((baseVal - range.minVal) / span) * plot.w
-    : plot.y + ((range.maxVal - baseVal) / span) * plot.h;
+  const baseVal = stacked
+    ? 0
+    : (resolveValueCrossing(range, options?.categoryAxis) ??
+      Math.max(range.minVal, Math.min(range.maxVal, 0)));
+  const basePos = valueAxisCoordinate(plot, range, baseVal, horizontal);
   const orientation = options?.categoryOrientation;
   // On a bottom-up category axis, the series offsets must increase upwards too.
   const reverseSeriesSlots = horizontal && orientation === "minMax";
