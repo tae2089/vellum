@@ -136,7 +136,21 @@ import type { PlacedCellMedia } from "./docx-table/cell-media.js";
 
 export type DocxCellMediaBlock = DocxImageBlock | DocxShapeBlock | DocxChartBlock;
 
-export type DocxBorderStyle = "single" | "dashed" | "dotted" | "double" | "none" | "nil";
+export type DocxBorderStyle =
+  | "single"
+  | "dashed"
+  | "dotted"
+  | "dashDot"
+  | "dashDotDot"
+  | "double"
+  | "triple"
+  | "thinThick"
+  | "thickThin"
+  | "thinThickThin"
+  | "wave"
+  | "doubleWave"
+  | "none"
+  | "nil";
 
 export interface DocxTableBorderSide {
   style: DocxBorderStyle;
