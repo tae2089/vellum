@@ -24,7 +24,7 @@ function resolveVertAlign(
 function resolveRunFonts(
   rPrXml: string,
   styleDef?: DocxStyleDef,
-): Pick<DocxRunStyle, "fontFamily" | "eastAsiaFontFamily" | "hAnsiFontFamily" | "measureLineFont"> {
+): Pick<DocxRunStyle, "fontFamily" | "eastAsiaFontFamily" | "hAnsiFontFamily"> {
   const header = matchTagBlocks(rPrXml, "w:rFonts")[0]?.header ?? "";
   const fontFamily =
     (getXmlAttr(header, "w:ascii") ?? getXmlAttr(header, "w:hAnsi")) ||
@@ -33,10 +33,8 @@ function resolveRunFonts(
   const eastAsia = getXmlAttr(header, "w:eastAsia") || styleDef?.eastAsiaFontFamily;
   // The slot is inherited on its own; where it names the run's font, there is one font (#3721).
   const hAnsi = getXmlAttr(header, "w:hAnsi") || styleDef?.hAnsiFontFamily;
-  const named = ["w:ascii", "w:hAnsi", "w:eastAsia"].some((name) => getXmlAttr(header, name));
   return {
     fontFamily,
-    ...(named ? { measureLineFont: true } : {}),
     ...(hAnsi && hAnsi !== fontFamily ? { hAnsiFontFamily: hAnsi } : {}),
     ...(eastAsia && eastAsia !== fontFamily ? { eastAsiaFontFamily: eastAsia } : {}),
   };

@@ -137,10 +137,7 @@ export function getVertAlignPdfOffset(style: DocxRunStyle): number {
 let cachedMeasureCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null | false =
   null;
 
-export function getMeasureContext():
-  | CanvasRenderingContext2D
-  | OffscreenCanvasRenderingContext2D
-  | null {
+function getMeasureContext(): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null {
   if (cachedMeasureCtx !== null) return cachedMeasureCtx || null;
   try {
     if (typeof OffscreenCanvas !== "undefined") {
