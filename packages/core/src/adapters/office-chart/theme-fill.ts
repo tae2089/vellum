@@ -2,7 +2,7 @@ import { extractSolidFillHex } from "../office-chart-format.js";
 import type { OoxmlChart, OoxmlChartSeries } from "../office-chart-parser.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import { resolveDrawingColor } from "../pptx/pptx-theme.js";
-import { resolveChartFrameTheme } from "./chart-frame.js";
+import { resolveChartFrameTheme, resolveChartPointOutlineTheme } from "./chart-frame.js";
 import { resolveChartTextTheme } from "./chart-text-appearance.js";
 import { resolveChartExtrasTheme } from "./extras/index.js";
 import { resolveChartUpDownTheme } from "./plots/up-down-bars.js";
@@ -116,7 +116,9 @@ export function resolveChartTheme(
   if (
     !chart.styleId &&
     !chart.frame?.gradientXml &&
-    !chart.series.some((series) => series.schemeColor !== undefined || series.varyColors)
+    !chart.series.some(
+      (series) => series.schemeColor !== undefined || series.varyColors || series.pointOutlines,
+    )
   )
     return chart;
   const seriesPalette = chart.styleId
@@ -136,6 +138,9 @@ export function resolveChartTheme(
         ...(color ? { color } : {}),
         ...(styleColor ? { styleColor } : {}),
         ...(pointPalette ? { pointPalette } : {}),
+        ...(series.pointOutlines
+          ? { pointOutlines: resolveChartPointOutlineTheme(series.pointOutlines, theme) }
+          : {}),
       };
     }),
   };

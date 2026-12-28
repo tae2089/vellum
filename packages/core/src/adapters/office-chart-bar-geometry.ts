@@ -42,7 +42,7 @@ function resolveBarPaint(
   item: IndexedChartSeries,
   catIdx: number,
   rawValue: number,
-): Pick<ChartBarRect, "color" | "strokeColor" | "strokeWidth" | "noFill"> {
+): Pick<ChartBarRect, "color" | "strokeColor" | "strokeWidth" | "strokePaint" | "noFill"> {
   const pointColor = item.series.pointColors?.[catIdx];
   const paletteColor = item.series.varyColors
     ? resolvePointColor(item.series, catIdx)
@@ -51,14 +51,17 @@ function resolveBarPaint(
   const negative =
     !pointColor && !item.series.noFill && rawValue < 0 ? item.series.negativeFillColor : undefined;
   const outline = item.series.pointOutlines?.[catIdx] ?? item.series.barOutline;
-  const strokeColor =
-    !outline?.noStroke && outline?.strokeWidth !== 0
-      ? (outline?.strokeColor ?? (negative ? color : undefined))
-      : undefined;
+  const drawsStroke = !outline?.noStroke && outline?.strokeWidth !== 0;
+  const strokeColor = drawsStroke
+    ? (outline?.strokeColor ?? (negative ? color : undefined))
+    : undefined;
+  const strokePaint = drawsStroke ? outline?.strokePaint : undefined;
   return {
     color: negative ?? color,
     ...(!pointColor && item.series.noFill ? { noFill: true } : {}),
-    ...(strokeColor ? { strokeColor, strokeWidth: outline?.strokeWidth ?? 1 } : {}),
+    ...(strokeColor || strokePaint
+      ? { strokeColor, strokePaint, strokeWidth: outline?.strokeWidth ?? 1 }
+      : {}),
   };
 }
 

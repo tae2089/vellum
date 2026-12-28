@@ -1,6 +1,7 @@
 import type { VellumLocale } from "../i18n.js";
 import { categoryPointX, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
 import { categoryGroupPadding } from "./office-chart/category-levels.js";
+import type { ChartFancyPaint } from "./office-chart/chart-frame.js";
 import { resolveDateCategoryScale } from "./office-chart/date-categories.js";
 import type { ChartLineOverlay } from "./office-chart/horizontal-line-overlay.js";
 import { lineSeriesForAxis, stackChartLines } from "./office-chart/line-stack.js";
@@ -39,6 +40,7 @@ export interface IndexedChartSeries {
 export interface ChartBarRect {
   noFill?: boolean;
   strokeColor?: string;
+  strokePaint?: ChartFancyPaint;
   strokeWidth?: number;
   categoryIndex: number;
   seriesIndex: number;

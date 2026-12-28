@@ -1,3 +1,4 @@
+import { drawFancyChartOutline } from "./office-chart/chart-frame.js";
 import { drawChartDropLines, drawChartStackedConnectors } from "./office-chart/connector-lines.js";
 import {
   type ChartPointLabel,
@@ -96,6 +97,26 @@ function drawBarDataLabel(
   ctx.restore();
 }
 
+function drawBarOutline(ctx: CanvasRenderingContext2D, bar: ChartBarRect): void {
+  const { strokeColor, strokePaint, x, y, w, h } = bar;
+  if ((!strokeColor && !strokePaint) || w <= 0 || h <= 0) return;
+  ctx.save();
+  if (strokePaint) {
+    drawFancyChartOutline(
+      ctx,
+      { x, y, width: w, height: h },
+      strokePaint,
+      bar.strokeWidth ?? 1,
+      strokeColor ?? "#64748b",
+    );
+  } else {
+    ctx.strokeStyle = strokeColor ?? "#64748b";
+    ctx.lineWidth = bar.strokeWidth ?? 1;
+    ctx.strokeRect(x, y, w, h);
+  }
+  ctx.restore();
+}
+
 /** Renders clustered, stacked, percentStacked, vertical, or horizontal bars with optional data labels. */
 export function renderBarGroup(
   ctx: CanvasRenderingContext2D,
@@ -124,13 +145,7 @@ export function renderBarGroup(
       ctx.fillStyle = bar.color;
       ctx.fillRect(bar.x, bar.y, bar.w, bar.h);
     }
-    if (bar.strokeColor && bar.w > 0 && bar.h > 0) {
-      ctx.save();
-      ctx.strokeStyle = bar.strokeColor;
-      ctx.lineWidth = bar.strokeWidth ?? 1;
-      ctx.strokeRect(bar.x, bar.y, bar.w, bar.h);
-      ctx.restore();
-    }
+    drawBarOutline(ctx, bar);
     const item = items[bar.seriesIndex];
     if (!item || (!item.series.showVal && !item.series.dataLabels)) continue;
     const label = resolveChartPointLabel(

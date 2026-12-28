@@ -10,6 +10,7 @@ import type { OoxmlChart } from "./chart-types.js";
 export interface ChartOutline {
   strokeWidth?: number;
   strokeColor?: string;
+  strokePaint?: ChartFancyPaint;
   noStroke?: true;
 }
 
@@ -98,17 +99,32 @@ export function readChartFrame(xml: string): ChartFrame | undefined {
   };
 }
 
-export function readChartOutline(shape: string): ChartOutline | undefined {
+export function readChartOutline(shape: string, fancy = false): ChartOutline | undefined {
   const line = matchBalancedTags(shape, ["a:ln"])[0];
   if (!line) return undefined;
   const width = Number(/\bw\s*=\s*["'](\d+)["']/.exec(line?.attrs ?? "")?.[1]);
   const color = extractSolidFillHex(line?.body ?? "");
-  const noStroke = matchBalancedTags(line?.body ?? "", ["a:noFill"])[0];
+  const noStroke = matchBalancedTags(line.body, ["a:noFill"])[0];
+  const strokePaint = fancy ? readChartFancyPaint(line.body) : undefined;
   return {
     ...(Number.isFinite(width) ? { strokeWidth: Math.min(1584000, width) / 12700 } : {}),
-    ...(color ? { strokeColor: color } : {}),
+    ...(!strokePaint && color ? { strokeColor: color } : {}),
+    ...(strokePaint ? { strokePaint } : {}),
     ...(noStroke ? { noStroke: true } : {}),
   };
+}
+
+export function resolveChartPointOutlineTheme(
+  points: NonNullable<OoxmlChart["series"][number]["pointOutlines"]>,
+  theme: ReadonlyMap<string, string>,
+): typeof points {
+  return Object.fromEntries(
+    Object.entries(points).map(([index, outline]) => {
+      const strokePaint =
+        outline.strokePaint && readChartFancyPaint(outline.strokePaint.xml, theme);
+      return [index, strokePaint ? { ...outline, strokePaint } : outline];
+    }),
+  );
 }
 
 export function resolveChartFrameTheme(
@@ -183,6 +199,27 @@ export function drawChartFrame(
   }
   if (!frame?.noFill) ctx.fillRect(x, y, width, height);
   if (drawStroke) ctx.strokeRect(x, y, width, height);
+}
+
+/** A rectangular outline with square joins and an oppositely wound inner cutout. */
+export function drawFancyChartOutline(
+  ctx: CanvasRenderingContext2D,
+  inner: ChartBounds,
+  paint: ChartFancyPaint,
+  width: number,
+  fallback: string,
+): void {
+  const half = width / 2;
+  const x = inner.x - half;
+  const y = inner.y - half;
+  const w = inner.width + width;
+  const h = inner.height + width;
+  ctx.fillStyle = chartFancyPaintStyle(ctx, { x, y, width: w, height: h }, paint, fallback);
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  if (w > 2 * width && h > 2 * width)
+    ctx.rect(x + w - width, y + width, 2 * width - w, h - 2 * width);
+  ctx.fill();
 }
 
 const KAPPA = (4 * (Math.SQRT2 - 1)) / 3;

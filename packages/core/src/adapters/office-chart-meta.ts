@@ -51,7 +51,7 @@ export function parseSeriesPointPaint(
       matchBalancedTags(body, ["c:spPr", "c:marker", "c:dLbls"]).find(({ tag }) => tag === "c:spPr")
         ?.body ?? "";
     const color = readPointFill(shape, bar);
-    const outline = bar ? readChartOutline(shape) : undefined;
+    const outline = bar ? readChartOutline(shape, true) : undefined;
     if (color) pointColors[idx] = color;
     if (outline) pointOutlines[idx] = outline;
   }
