@@ -122,6 +122,7 @@ mod tests {
             created_at: None,
             in_reply_to: None,
             status: None,
+            contents: None,
             kind,
         };
 

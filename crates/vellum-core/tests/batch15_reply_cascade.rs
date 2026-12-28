@@ -21,6 +21,7 @@ fn make_note(id: &str, contents: &str, in_reply_to: Option<&str>) -> Annotation 
         created_at: None,
         in_reply_to: in_reply_to.map(str::to_string),
         status: None,
+        contents: None,
         kind: AnnotationKind::Note {
             contents: contents.to_string(),
         },

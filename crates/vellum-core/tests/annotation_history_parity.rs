@@ -51,6 +51,7 @@ impl Record {
             created_at: None,
             in_reply_to: self.in_reply_to.clone(),
             status: None,
+            contents: None,
             kind: AnnotationKind::Note {
                 contents: self.text.clone(),
             },

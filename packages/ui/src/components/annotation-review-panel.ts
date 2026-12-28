@@ -118,7 +118,7 @@ function annotationPreview(annot: Annotation): string {
     case "redact":
       return annot.kind.overlayText ?? "";
     default:
-      return "";
+      return annot.contents ?? "";
   }
 }
 
