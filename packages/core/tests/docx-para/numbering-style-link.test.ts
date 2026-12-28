@@ -1,5 +1,10 @@
 import { expect, test } from "vitest";
-import { parseNumbering } from "../../src/adapters/docx/docx-numbering.js";
+import {
+  createDocxNumberingState,
+  parseNumbering,
+  resolveDocxListMarker,
+} from "../../src/adapters/docx/docx-numbering.js";
+import { documentWarnings } from "../../src/document-warnings.js";
 
 const definition =
   '<w:abstractNum w:abstractNumId="1"><w:styleLink w:val="NL"/><w:lvl w:ilvl="0"><w:lvlText w:val="(%1)"/><w:pPr><w:ind w:left="900"/></w:pPr></w:lvl></w:abstractNum>';
@@ -29,4 +34,16 @@ test("#2556 follows numbering style numId and bounds cycles", () => {
   );
   expect(map.get("2:0")).toMatchObject({ lvlText: "(%1)", indentLeft: 45 });
   expect(map.get("3:0")?.lvlText).toBe("%1.");
+});
+
+test("#2547 displays and warns once for an unsupported picture bullet", () => {
+  const pict =
+    '<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:lvlPicBulletId w:val="0"/><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>';
+  const map = parseNumbering(pict + numbering("1"));
+  const warnings: string[] = [];
+  const state = createDocxNumberingState();
+  const props = '<w:numPr><w:numId w:val="1"/></w:numPr>';
+  expect(resolveDocxListMarker(props, undefined, map, state, warnings)).toBe("•");
+  expect(resolveDocxListMarker(props, undefined, map, state, warnings)).toBe("•");
+  expect(warnings).toEqual([documentWarnings.docxPictureBullet]);
 });
