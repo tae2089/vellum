@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { layoutDocxDocument } from "../../src/adapters/docx/docx-layout.js";
 import { parseTextbox } from "../../src/adapters/docx/docx-page/textbox.js";
+import { parseDocxTable } from "../../src/adapters/docx/docx-table-parser.js";
 import { parsedDocx } from "./parsed-docx.js";
 
 function stacked(text: string, heightPt = 160) {
@@ -35,5 +36,19 @@ describe("#3544 stacked letters of a text box", () => {
     expect((last?.y ?? 0) + (last?.height ?? 0)).toBeLessThanOrEqual(
       (shape?.y ?? 0) + (shape?.height ?? 0),
     );
+  });
+});
+
+describe("#3715 table inside a box of stacked letters", () => {
+  it("stacks the text of its cells too", () => {
+    const textbox = parseTextbox(
+      '<wps:txbx><w:txbxContent><w:p><w:r><w:t>top</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:txbxContent></wps:txbx><wps:bodyPr vert="wordArtVert"/>',
+    );
+    if (!textbox) throw new Error("no box");
+    textbox.tables = [parseDocxTable(textbox.tableXml[0] ?? "", () => parsedDocx(["cell"]).blocks)];
+    const shape = { kind: "shape", shapeType: "rect", widthPt: 60, heightPt: 200, textbox };
+    const page = layoutDocxDocument(parsedDocx([""], { blocks: [shape as never] })).pages[0];
+    expect(page?.fullText).toContain("top");
+    expect(page?.fullText).toContain("cell");
   });
 });

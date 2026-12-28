@@ -1,10 +1,21 @@
 import { graphemes } from "../../../graphemes.js";
 import type { LayoutLine, LayoutShape } from "../docx-layout-types.js";
 import { estimateTextWidth } from "../docx-metrics.js";
-import type { TextboxContent } from "./textbox.js";
+import type { DocxParagraph } from "../docx-types.js";
+import { TABLE_MARK, type TextboxContent } from "./textbox.js";
 
 /** Room a stacked letter takes, in font sizes. */
 const PITCH = 1.15;
+
+/** The paragraphs to stack; a table of the box gives those of its cells, in order (#3715). */
+function stackedParagraphs({ paragraphs, tables = [] }: TextboxContent): DocxParagraph[] {
+  return paragraphs.flatMap((paragraph) => {
+    const mark = paragraph.runs[0]?.text;
+    if (!mark?.startsWith(TABLE_MARK)) return [paragraph];
+    const table = tables[Number(mark.slice(1))];
+    return table?.rows.flat().flatMap((cell) => cell.paragraphs) ?? [];
+  });
+}
 
 /**
  * `wordArtVert` stacks upright letters: one column for each paragraph, from the right. A column
@@ -14,7 +25,7 @@ export function stackedContent(shape: LayoutShape, textbox: TextboxContent): Lay
   const { insets, anchor } = textbox;
   const top = shape.y + insets.top;
   const height = Math.max(1, shape.height - insets.top - insets.bottom);
-  const columns = textbox.paragraphs.map((paragraph) =>
+  const columns = stackedParagraphs(textbox).map((paragraph) =>
     paragraph.runs.flatMap((run) => [...graphemes(run.text)].map((text) => ({ text, run }))),
   );
   const widths = columns.map(
