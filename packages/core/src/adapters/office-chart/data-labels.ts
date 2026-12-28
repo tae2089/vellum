@@ -1,5 +1,6 @@
 import { decodeXmlEntities } from "../../xml-entities.js";
 import { formatChartCategory, formatChartNumber } from "../office-chart-format.js";
+import { parseChartNumFmt } from "../office-chart-meta.js";
 import type { OoxmlChartSeries } from "../office-chart-parser.js";
 import { extractAllTagBodies, matchBalancedTags } from "../office-xml-balance.js";
 import { parseUnsignedChartVal } from "./series-order.js";
@@ -15,6 +16,7 @@ interface LabelSettings {
   position?: DataLabelPosition;
   text?: string;
   separator?: string;
+  numberFormat?: string | null;
 }
 
 export interface ChartDataLabels {
@@ -30,6 +32,14 @@ function flag(attrs: string | undefined): boolean | undefined {
   return undefined;
 }
 
+function readLabelNumberFormat(
+  node: { full: string; attrs: string } | undefined,
+): string | null | undefined {
+  if (!node) return undefined;
+  if (/\bsourceLinked\s*=\s*["'](?:1|true)["']/.test(node.attrs)) return null;
+  return parseChartNumFmt(node.full, true);
+}
+
 function readLabelSettings(xml: string): LabelSettings {
   const tags = matchBalancedTags(xml, [
     "c:dLbl",
@@ -37,6 +47,7 @@ function readLabelSettings(xml: string): LabelSettings {
     "c:showCatName",
     "c:showSerName",
     "c:dLblPos",
+    "c:numFmt",
     "c:delete",
     "c:tx",
     "c:separator",
@@ -53,6 +64,7 @@ function readLabelSettings(xml: string): LabelSettings {
   const rawText =
     extractAllTagBodies(txBody, "a:t").join("") || extractAllTagBodies(txBody, "c:v")[0];
   const separator = tags.find((node) => node.tag === "c:separator")?.body;
+  const numberFormat = readLabelNumberFormat(tags.find((node) => node.tag === "c:numFmt"));
   return {
     ...(position ? { position } : {}),
     ...(showVal !== undefined ? { showVal } : {}),
@@ -61,6 +73,7 @@ function readLabelSettings(xml: string): LabelSettings {
     ...(deleted !== undefined ? { deleted } : {}),
     ...(rawText !== undefined ? { text: decodeXmlEntities(rawText) } : {}),
     ...(separator !== undefined ? { separator: decodeXmlEntities(separator) } : {}),
+    ...(numberFormat !== undefined ? { numberFormat } : {}),
   };
 }
 
@@ -116,10 +129,16 @@ export function resolveChartPointLabel(
     parts.push(formatChartCategory(category, series.categoryFormatCode, options.date1904));
   if (settings.showVal ?? series.showVal) {
     parts.push(
-      formatChartNumber(value, options.fmt, {
-        percentStacked: options.percentStacked ?? false,
-        date1904: options.date1904,
-      }),
+      formatChartNumber(
+        value,
+        settings.numberFormat === null
+          ? series.valueFormatCode
+          : (settings.numberFormat ?? options.fmt),
+        {
+          percentStacked: options.percentStacked ?? false,
+          date1904: options.date1904,
+        },
+      ),
     );
   }
   const text = settings.text ?? parts.join(settings.separator ?? ", ");
