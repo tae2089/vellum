@@ -2,6 +2,8 @@ import { getXmlAttr, isOnValue, matchTagBlocks, normalizeHexColor } from "../doc
 
 /** Run formatting that only drawing uses; the parser just carries it. */
 export interface DocxRunEffects {
+  /** The run names its font itself, so line height may be measured with it (#3405). */
+  measureLineFont?: boolean;
   /** `w:rFonts w:hAnsi` where it differs from the ASCII font: characters beyond ASCII (#3450). */
   hAnsiFontFamily?: string;
   /** `w:shd` with a pattern over the fill (#2560). */
