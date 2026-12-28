@@ -67,6 +67,8 @@ function makeSingleBarRect(
   const pointColor = item.series.pointColors?.[catIdx];
   const color = pointColor ?? resolveSeriesColor(item.series, item.colorIndex);
   return {
+    categoryIndex: catIdx,
+    seriesIndex: seriesIdx,
     x: p.horizontal ? barStart : primaryCoord,
     y: p.horizontal ? primaryCoord : barStart,
     w: p.horizontal ? size : p.barThickness,

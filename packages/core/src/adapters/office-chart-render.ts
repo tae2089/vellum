@@ -212,6 +212,7 @@ function renderCartesianPlot(
     {
       categoryOrientation: axisOpts.categoryOrientation,
       ...(chart.catAxis ? { categoryAxis: chart.catAxis } : {}),
+      date1904: chart.date1904 ?? false,
     },
   );
   if (plan.secondaryRange) {
@@ -224,7 +225,7 @@ function renderCartesianPlot(
       plan.stacked,
       plan.percentStacked,
       plan.secValFmt,
-      { categoryOrientation: axisOpts.categoryOrientation },
+      { categoryOrientation: axisOpts.categoryOrientation, date1904: chart.date1904 ?? false },
     );
   }
   if (plan.horizontal) return;

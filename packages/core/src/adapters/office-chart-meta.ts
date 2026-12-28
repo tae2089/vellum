@@ -54,16 +54,6 @@ export function parseSeriesPointColors(
   return found ? colors : undefined;
 }
 
-/** Extracts `showVal` from a `<c:dLbls>` block (respecting `<c:delete val="1"/>`). */
-export function parseShowValFlag(xml: string, directChild: boolean): boolean | undefined {
-  const node = directChild
-    ? matchBalancedTags(xml, ["c:dLbls", "c:ser"]).find((n) => n.tag === "c:dLbls")
-    : matchBalancedTags(xml, ["c:dLbls"])[0];
-  if (!node) return undefined;
-  if (parseBoolTagVal(node.body, "c:delete") === true) return false;
-  return parseBoolTagVal(node.body, "c:showVal");
-}
-
 /** Extracts `<c:formatCode>` from a series `c:val` or `c:cat` block. */
 export function extractFormatCode(block: string | undefined): string | undefined {
   if (!block) return undefined;
