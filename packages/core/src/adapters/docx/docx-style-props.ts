@@ -1,4 +1,5 @@
 import { contrastRuns } from "./docx-table/auto-contrast.js";
+import { parseFrame } from "./docx-table/frame-props.js";
 import { parseBorderPatch, resolveBorders } from "./docx-table/paragraph-box.js";
 import type {
   DocxBorderEdge,
@@ -230,30 +231,6 @@ export function parseDropCap(pPrXml: string): { lines: number } | undefined {
   return { lines: Number.isFinite(linesRaw) && linesRaw > 0 ? linesRaw : 3 };
 }
 
-function parseFrame(xml: string): DocxParagraph["frame"] {
-  const header = matchTagBlocks(xml, "w:framePr")[0]?.header;
-  if (!header || parseDropCap(xml)) return;
-  const pt = (attr: string, fallback = 0) => {
-    const raw = parseMeasure(getXmlAttr(header, attr));
-    return Number.isFinite(raw) ? raw / 20 : fallback;
-  };
-  const width = pt("w:w");
-  if (width <= 0) return;
-  const horizontal = getXmlAttr(header, "w:hAnchor"),
-    vertical = getXmlAttr(header, "w:vAnchor");
-  return {
-    width,
-    height: Math.max(0, pt("w:h")),
-    x: pt("w:x"),
-    y: pt("w:y"),
-    horizontal: horizontal === "page" || horizontal === "text" ? horizontal : "margin",
-    vertical: vertical === "page" || vertical === "margin" ? vertical : "text",
-    horizontalSpace: Math.max(0, pt("w:hSpace", 6)),
-    verticalSpace: Math.max(0, pt("w:vSpace", 4)),
-    wrap: getXmlAttr(header, "w:wrap") !== "none",
-  };
-}
-
 /** Parses style-inheritable flow flags (`pageBreakBefore`, `keepNext`, `keepLines`, `contextualSpacing`). */
 export function parseParaFlowFlags(
   pPrXml: string,
@@ -267,7 +244,7 @@ export function parseParaFlowFlags(
   frame?: DocxParagraph["frame"];
 } {
   const sl = readToggle(pPrXml, "w:suppressLineNumbers") ?? styleDef?.suppressLineNumbers;
-  const frame = parseFrame(pPrXml);
+  const frame = parseDropCap(pPrXml) ? undefined : parseFrame(pPrXml);
   const pb = readToggle(pPrXml, "w:pageBreakBefore") ?? styleDef?.pageBreakBefore;
   const kn = readToggle(pPrXml, "w:keepNext") ?? styleDef?.keepNext;
   const kl = readToggle(pPrXml, "w:keepLines") ?? styleDef?.keepLines;
