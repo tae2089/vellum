@@ -2,7 +2,7 @@ import { lineTextOffset, placeInline } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { justifyPositionedRuns } from "./docx-metrics.js";
 import { keepNextGroupHeight, paragraphSpacing } from "./docx-para/keep-next.js";
-import { exactLineBaseline } from "./docx-para/line-vertical.js";
+import { applyLineBaseline } from "./docx-para/line-vertical.js";
 import {
   addRunLink,
   positionedRunRect,
@@ -216,7 +216,7 @@ function buildDocxLayoutLine(
     joinBefore: resolveEntryJoinBefore(entry),
     ...marker,
   };
-  if (para.lineSpacing?.rule === "exact") line.baseline = exactLineBaseline(line);
+  applyLineBaseline(line, para.lineSpacing?.rule === "exact");
   return line;
 }
 
@@ -275,23 +275,22 @@ export function layoutParagraphIntoLines(
   const lines: LayoutLine[] = [];
   let curY = y;
   wrapped.forEach((entry, idx) => {
-    lines.push(
-      buildDocxLayoutLine(
-        entry,
-        idx,
-        wrapped.length,
-        x,
-        curY,
-        firstIndent,
-        baseIndent,
-        firstWidth,
-        restWidth,
-        Boolean(tabbed),
-        para,
-        markerOffset,
-      ),
+    const line = buildDocxLayoutLine(
+      entry,
+      idx,
+      wrapped.length,
+      x,
+      curY,
+      firstIndent,
+      baseIndent,
+      firstWidth,
+      restWidth,
+      Boolean(tabbed),
+      para,
+      markerOffset,
     );
-    curY += entry.height;
+    lines.push(line);
+    curY += line.height;
   });
   if (bars.length) for (const line of lines) line.barOffsets = bars.map((pos) => pos + x - line.x);
   return { lines, totalHeight: curY - y };
