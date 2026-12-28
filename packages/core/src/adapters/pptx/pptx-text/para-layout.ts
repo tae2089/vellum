@@ -23,8 +23,11 @@ function parseSpacingValue(body: string, tag: string): PptxSpacing | undefined {
   if (!blk) return undefined;
   const read = (name: string, scale: number) => {
     const child = matchTagBlocks(blk.body, name)[0];
-    const val = Number.parseInt((child && getXmlAttr(child.header, "val")) ?? "", 10);
-    return Number.isFinite(val) ? val / scale : undefined;
+    const raw = (child && getXmlAttr(child.header, "val")) ?? "";
+    // Strict OOXML writes percentages as "150%" rather than 150000 (#2695).
+    const val = Number.parseFloat(raw);
+    if (!Number.isFinite(val)) return undefined;
+    return raw.trim().endsWith("%") ? val / 100 : val / scale;
   };
   const pts = read("a:spcPts", 100);
   if (pts !== undefined) return { pts };
