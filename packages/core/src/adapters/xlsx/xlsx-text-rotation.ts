@@ -1,10 +1,15 @@
 import { graphemes } from "../../graphemes.js";
+import { fillPieces } from "./xlsx-cell/fill-char.js";
+import type { XlsxDisplayCell } from "./xlsx-cell/general-fit.js";
+import { spreadVertAlign, type XlsxSpreadCell } from "./xlsx-cell/vert-spread.js";
 import type {
   XlsxTextAlign,
   XlsxTextBox,
   XlsxTextLayout,
   XlsxTextLine,
+  XlsxTextMeasure,
   XlsxTextPiece,
+  XlsxTextSegment,
 } from "./xlsx-text-pieces.js";
 import { anchorPieces, piecesWidth } from "./xlsx-text-pieces.js";
 import type { XlsxCell } from "./xlsx-types.js";
@@ -44,7 +49,9 @@ function horizontalSide(align: XlsxTextAlign) {
 }
 
 function verticalSide(cell: XlsxCell) {
-  return cell.vertAlign === "center" ? "center" : cell.vertAlign === "top" ? "start" : "end";
+  // Distributed and justified text takes the middle or the top, as an unturned cell does (#3478).
+  const side = spreadVertAlign(cell);
+  return side === "center" ? "center" : side === "top" ? "start" : "end";
 }
 
 /** At a right angle the reading direction is vertical, so vertical alignment sets the line's side. */
@@ -62,6 +69,8 @@ export function placeRotatedLines(
   align: XlsxTextAlign,
   lines: XlsxTextPiece[][],
   lineH: number,
+  /** The pieces already sit where they belong around the middle, as a `*x` fill does (#3478). */
+  placed = false,
 ): Pick<XlsxTextLayout, "lines" | "align" | "spin"> {
   const rotation = cell.textRotation ?? 0;
   const angle = canvasAngle(rotation);
@@ -75,12 +84,31 @@ export function placeRotatedLines(
   const y = blockCentre(rect.y, rect.h, h, verticalSide(cell), EDGE);
   const inner = lineAlign(cell, align, rotation);
   const edge = inner === "center" ? 0 : inner === "right" ? length / 2 : -length / 2;
-  for (const pieces of lines) anchorPieces(pieces, inner, edge);
+  if (!placed) for (const pieces of lines) anchorPieces(pieces, inner, edge);
   return {
     lines: lines.map((pieces, i) => ({ pieces, y: (i - (lines.length - 1) / 2) * lineH })),
     align: inner,
-    spin: { x, y, angle },
+    // A filled line already spans the cell, so it turns about the cell's middle.
+    spin: placed ? { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2, angle } : { x, y, angle },
   };
+}
+
+/** `placeRotatedLines` of the wrapped lines, or of one line filled along its length (#3478). */
+export function placeTurnedText(
+  cell: XlsxDisplayCell,
+  rect: XlsxTextBox,
+  align: XlsxTextAlign,
+  source: string,
+  segments: readonly XlsxTextSegment[],
+  lines: () => XlsxTextPiece[][],
+  lineCount: number,
+  lineH: number,
+  measure: XlsxTextMeasure,
+): Pick<XlsxTextLayout, "lines" | "align" | "spin"> {
+  const half = rotatedTextRoom(rect, cell.textRotation ?? 0) / 2 - 4;
+  const along = { left: -half, right: half };
+  const fill = fillPieces(cell.fillText, lineCount, source, segments, along, measure);
+  return placeRotatedLines(cell, rect, align, fill ? [fill] : lines(), lineH, Boolean(fill));
 }
 
 function stackColumns(source: string, perColumn: number): { start: number; end: number }[][] {
@@ -96,6 +124,12 @@ function stackColumns(source: string, perColumn: number): { start: number; end: 
     start = end;
   }
   return columns;
+}
+
+/** Distributed and justified stacks spread their characters from the top to the bottom. */
+function spreadStep(cell: XlsxCell, height: number, count: number, step: number): number {
+  if (!(cell as XlsxSpreadCell).vertSpread || count < 2) return step;
+  return Math.max(step, (height - step - EDGE * 2) / (count - 1));
 }
 
 /** Stacks upright characters top to bottom (`textRotation="255"`), one column per line. */
@@ -119,11 +153,13 @@ export function placeStackedText(
   const x = blockCentre(rect.x, rect.w, block, horizontalSide(align), padding);
   const lines: XlsxTextLine[] = [];
   columns.forEach((column, c) => {
-    const y = blockCentre(rect.y, rect.h, column.length * step, verticalSide(cell), EDGE);
+    const gap = spreadStep(cell, rect.h, column.length, step);
+    const side = gap > step ? "start" : verticalSide(cell);
+    const y = blockCentre(rect.y, rect.h, (column.length - 1) * gap + step, side, EDGE);
     column.forEach((range, i) => {
       const pieces = slice(range);
       anchorPieces(pieces, "center", x + (c - (columns.length - 1) / 2) * columnW);
-      lines.push({ y: y + (i - (column.length - 1) / 2) * step, pieces });
+      lines.push({ y: y + (i - (column.length - 1) / 2) * gap, pieces });
     });
   });
   return lines;
