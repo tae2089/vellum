@@ -1,5 +1,7 @@
+import { graphemes } from "../../graphemes.js";
 import type { LayoutLine } from "./docx-layout.js";
 import type { LayoutImage, LayoutParagraphBox } from "./docx-layout-types.js";
+import { getRunDisplayText } from "./docx-metrics.js";
 import type { DocxBorderEdge } from "./docx-types.js";
 
 export { drawChartCmdsPdf } from "./docx-pdf-chart.js";
@@ -170,4 +172,141 @@ export function pushImagesPdf(
         escapeAscii,
       );
   }
+}
+
+type PdfRun = LayoutLine["runs"][number];
+/** Writes one piece of a run with its baseline start at `x`, `y`; returns its width. */
+export type EmitPdfPiece = (
+  cmds: string[],
+  text: string,
+  run: PdfRun,
+  x: number,
+  y: number,
+  size: number,
+) => number;
+
+export function pushPageBackgroundPdf(
+  cmds: string[],
+  color: string | undefined,
+  page: { width: number; height: number },
+): void {
+  // White text is readable only on the page colour it was written for.
+  if (!color) return;
+  const rgb = hexToRgb01(color)
+    .map((v) => v.toFixed(3))
+    .join(" ");
+  cmds.push(`${rgb} rg 0 0 ${page.width.toFixed(2)} ${page.height.toFixed(2)} re f`);
+}
+
+export function pushFootnoteDividerPdf(
+  cmds: string[],
+  page: { height: number; footnoteDividerY?: number },
+  setup: { marginLeft: number },
+): void {
+  if (page.footnoteDividerY === undefined) return;
+  const y = (page.height - page.footnoteDividerY).toFixed(2);
+  const x = setup.marginLeft;
+  cmds.push(`0.58 0.64 0.72 RG 0.75 w ${x.toFixed(2)} ${y} m ${(x + 140).toFixed(2)} ${y} l S`);
+}
+
+/** `w:cols w:sep`: the lines between text columns (#3471). */
+export function pushColumnRulesPdf(
+  cmds: string[],
+  rules: ReadonlyArray<{ x: number; top: number; bottom: number }> | undefined,
+  pageH: number,
+): void {
+  for (const rule of rules ?? []) {
+    const x = (rule.x - 0.375).toFixed(2);
+    const height = (rule.bottom - rule.top).toFixed(2);
+    cmds.push(`0.067 0.094 0.153 rg ${x} ${(pageH - rule.bottom).toFixed(2)} 0.75 ${height} re f`);
+  }
+}
+
+/** `w:lnNumType`: the numbers right of which each column of body lines starts, as on screen (#3471). */
+export function pushLineNumbersPdf(
+  cmds: string[],
+  page: { height: number; lines: readonly LayoutLine[] },
+  setup: { marginLeft: number; lineNumbering?: { distance: number } },
+): void {
+  if (!setup.lineNumbering) return;
+  for (const line of page.lines) {
+    if (line.lineNumber === undefined) continue;
+    const text = String(line.lineNumber);
+    const right = Math.max(0, (line.columnX ?? setup.marginLeft) - setup.lineNumbering.distance);
+    // Every Helvetica digit is 0.556 em wide; 3pt below the middle of the line is its baseline.
+    const x = (right - text.length * 0.556 * 9).toFixed(2);
+    const y = (page.height - line.y - line.height / 2 - 3).toFixed(2);
+    cmds.push(`BT /F1 9.0 Tf 0.278 0.333 0.412 rg 1 0 0 1 ${x} ${y} Tm (${text}) Tj ET`);
+  }
+}
+
+export function pushUniqueDocWarning(doc: { warnings?: string[] }, msg: string): void {
+  if (!doc.warnings) doc.warnings = [];
+  if (!doc.warnings.includes(msg)) doc.warnings.push(msg);
+}
+
+const PDF_BRACKETS = new Map([
+  ["round", ["(", ")"]],
+  ["square", ["[", "]"]],
+  ["angle", ["〈", "〉"]],
+  ["curly", ["{", "}"]],
+]);
+/**
+ * `w:eastAsianLayout` as the screen draws it: two half-size lines between brackets, or upright
+ * characters one under another (#3470).
+ */
+function pushEastAsianBox(
+  cmds: string[],
+  run: PdfRun,
+  text: string,
+  x: number,
+  y: number,
+  size: number,
+  emit: EmitPdfPiece,
+): void {
+  const layout = run.style.eastAsianLayout;
+  const put = (piece: string, fontSize: number, at: number, dy: number, anchor: number) => {
+    // The screen draws these pieces without the run's direction override.
+    const style = {
+      ...run.style,
+      fontSize,
+      directionOverride: undefined,
+      eastAsianLayout: undefined,
+      vertAlign: undefined,
+    };
+    const own: string[] = [];
+    const width = emit(own, piece, { ...run, text: piece, style }, 0, 0, fontSize);
+    const tx = (at - width * anchor).toFixed(2);
+    cmds.push(`q 1 0 0 1 ${tx} ${(y + dy).toFixed(2)} cm`, ...own, "Q");
+  };
+  const units = [...graphemes(text)];
+  const middle = x + run.width / 2;
+  if (layout?.vert) {
+    units.forEach((unit, i) => {
+      put(unit, size, middle, -i * size, 0.5);
+    });
+    return;
+  }
+  const [left, right] = PDF_BRACKETS.get(layout?.brackets ?? "") ?? [];
+  if (left) put(left, size, x, 0, 0);
+  if (right) put(right, size, x + run.width, 0, 1);
+  const mid = Math.ceil(units.length / 2);
+  put(units.slice(0, mid).join(""), size * 0.5, middle, size * 0.4, 0.5);
+  if (units.length > mid) put(units.slice(mid).join(""), size * 0.5, middle, -size * 0.1, 0.5);
+}
+
+/** The text of one run, in the shape the screen gives it; returns the width it takes. */
+export function pushPdfRunText(
+  cmds: string[],
+  run: PdfRun,
+  x: number,
+  y: number,
+  size: number,
+  emit: EmitPdfPiece,
+): number {
+  const text = getRunDisplayText(run.text, run.style);
+  if (!run.style.eastAsianLayout?.vert && !run.style.eastAsianLayout?.combine)
+    return emit(cmds, text, run, x, y, size);
+  pushEastAsianBox(cmds, run, text, x, y, size, emit);
+  return run.width;
 }

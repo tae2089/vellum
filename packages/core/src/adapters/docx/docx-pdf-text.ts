@@ -1,4 +1,6 @@
+import { graphemes } from "../../graphemes.js";
 import type { LayoutLine } from "./docx-layout.js";
+import { canvasBidiOverride } from "./docx-para/bidi-override.js";
 import { hexToRgb01, selectAsciiPdfFont } from "./docx-pdf-draw.js";
 import {
   type EmbeddedTtfMetrics,
@@ -185,6 +187,19 @@ export function splitMixedRunChunks(
   return chunks;
 }
 
+const MIRRORED = new Map([..."()[]{}<>"].map((c, i, all) => [c, all[i ^ 1] ?? c]));
+
+/**
+ * Text written glyph by glyph under a right-to-left override: last character first, brackets
+ * facing the other way (#3470). A canvas does this itself for U+202E.
+ */
+function reversedText(text: string): string {
+  return [...graphemes(text)]
+    .reverse()
+    .map((c) => MIRRORED.get(c) ?? c)
+    .join("");
+}
+
 /** Emits a non-ASCII PDF text chunk and returns its actual rendered advance width in points. */
 export function emitNonAsciiPdfChunk(
   cmds: string[],
@@ -197,9 +212,11 @@ export function emitNonAsciiPdfChunk(
   ctx: PdfExportCtx,
 ): number {
   const [r, g, b] = hexToRgb01(colorHex);
+  const { directionOverride } = run.style;
+  const visual = directionOverride?.direction === "rtl" ? reversedText(chunkText) : chunkText;
   if (ctx.ttf) {
     const literal = encodeTextWithTtf(
-      chunkText,
+      visual,
       ctx.ttf,
       ctx.gidToUnicode,
       ctx.missingChars,
@@ -209,11 +226,13 @@ export function emitNonAsciiPdfChunk(
     cmds.push(
       `BT /F2 ${effSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${boldCjk ? "2 Tr 0.35 w " : ""}1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm ${literal} Tj${boldCjk ? " 0 Tr" : ""} ET`,
     );
-    return measureTtfTextWidth(chunkText, ctx.ttf, effSize);
+    return measureTtfTextWidth(visual, ctx.ttf, effSize);
   }
   if (ctx.useCanvasRaster) {
     const name = `Gl${ctx.rasterCounter++}`;
-    const raster = rasterizeRunToPdfImage(chunkText, run.style, colorHex, name, ctx.addStreamObj);
+    // The canvas orders the glyphs itself, as on screen; reversing them here would undo it.
+    const drawn = canvasBidiOverride(chunkText, directionOverride);
+    const raster = rasterizeRunToPdfImage(drawn, run.style, colorHex, name, ctx.addStreamObj);
     if (raster) {
       ctx.pageXObjects.push(`/${raster.name} ${raster.objId} 0 R`);
       cmds.push(
@@ -224,7 +243,7 @@ export function emitNonAsciiPdfChunk(
       const stretch = (100 * raster.advancePt) / ([...chunkText].length * effSize);
       // PDFium skips an object of one glyph that has no outline, so a lone character gets a
       // NUL after it, which text extraction leaves out.
-      const hex = pdfHexUtf16Be(chunkText.length === 1 ? `${chunkText}\0` : chunkText, false);
+      const hex = pdfHexUtf16Be(visual.length === 1 ? `${visual}\0` : visual, false);
       cmds.push(
         `BT /F2 ${effSize.toFixed(1)} Tf 3 Tr ${stretch.toFixed(2)} Tz 1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm ${hex} Tj 0 Tr 100 Tz ET`,
       );
@@ -233,7 +252,7 @@ export function emitNonAsciiPdfChunk(
   }
   const boldCjk = run.style.bold;
   cmds.push(
-    `BT /F2 ${effSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${boldCjk ? "2 Tr 0.35 w " : ""}1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm ${pdfHexUtf16Be(chunkText, false)} Tj${boldCjk ? " 0 Tr" : ""} ET`,
+    `BT /F2 ${effSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${boldCjk ? "2 Tr 0.35 w " : ""}1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm ${pdfHexUtf16Be(visual, false)} Tj${boldCjk ? " 0 Tr" : ""} ET`,
   );
   // Fallback `/HYGoThic-Medium` uses `/DW 1000` (1.0 em per code point).
   return [...chunkText].length * effSize;
@@ -259,13 +278,16 @@ export function emitMixedPdfText(
     allowAllPrintableUnicode: ctx.useCanvasRaster,
     onBeforeSubstitute: ctx.onBeforeSubstitute,
   });
+  const rtl = run.style.directionOverride?.direction === "rtl";
+  if (rtl) chunks.reverse();
   let cursorX = startX;
   for (const chunk of chunks) {
     if (chunk.ascii) {
+      const text = rtl ? reversedText(chunk.text) : chunk.text;
       cmds.push(
-        `BT ${asciiFont} ${effSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg 1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm (${pdfEscapeAscii(chunk.text)}) Tj ET`,
+        `BT ${asciiFont} ${effSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg 1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm (${pdfEscapeAscii(text)}) Tj ET`,
       );
-      cursorX += measurePdfAsciiWidth(chunk.text, run.style.bold, effSize);
+      cursorX += measurePdfAsciiWidth(text, run.style.bold, effSize);
     } else {
       cursorX += emitNonAsciiPdfChunk(cmds, chunk.text, run, cursorX, y, effSize, colorHex, ctx);
     }
