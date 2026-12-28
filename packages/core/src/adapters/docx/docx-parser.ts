@@ -49,6 +49,7 @@ import {
   parseParagraphBoxProps,
 } from "./docx-style-props.js";
 import { parseStylesWithDefaults } from "./docx-styles.js";
+import { applyDocxTheme } from "./docx-table/theme.js";
 import { parseDocxTable } from "./docx-table-parser.js";
 import type {
   DocxBlock,
@@ -301,23 +302,32 @@ export async function parseDocxArchive(
       : "");
   if (!docXml)
     throw new VellumError("DOCUMENT_OPEN_FAILED", `Missing ${docPath} inside DOCX archive.`);
-  const [relsXml, stylesXml, numberingXml, commentsXml, footnotesXml, endnotesXml, settingsXml] =
-    await Promise.all(
-      [
-        relsPath,
-        "word/styles.xml",
-        "word/numbering.xml",
-        "word/comments.xml",
-        "word/footnotes.xml",
-        "word/endnotes.xml",
-        "word/settings.xml",
-      ].map((p) => readOptionalText(bytes, byName, p, budget)),
-    );
+  const [
+    relsXml,
+    stylesXml,
+    numberingXml,
+    commentsXml,
+    footnotesXml,
+    endnotesXml,
+    settingsXml,
+    themeXml,
+  ] = await Promise.all(
+    [
+      relsPath,
+      "word/styles.xml",
+      "word/numbering.xml",
+      "word/comments.xml",
+      "word/footnotes.xml",
+      "word/endnotes.xml",
+      "word/settings.xml",
+      "word/theme/theme1.xml",
+    ].map((p) => readOptionalText(bytes, byName, p, budget)),
+  );
   const sharedWarnings: string[] = [];
   const { media, charts } = await readDocxMediaAndCharts(entries, bytes, budget, sharedWarnings);
   const rels = relsXml ? parseRelationships(relsXml) : new Map<string, DocxRelationship>();
   const ps: ReturnType<typeof parseStylesWithDefaults> = stylesXml
-    ? parseStylesWithDefaults(stylesXml)
+    ? parseStylesWithDefaults(applyDocxTheme(stylesXml, themeXml))
     : { styles: new Map(), tableStyles: new Map(), docDefaults: { headingLevel: null } };
   const ctx: ParseContext = {
     rels,
@@ -331,7 +341,7 @@ export async function parseDocxArchive(
     charts,
     warnings: sharedWarnings,
   };
-  const selected = stripAlternateContentFallbacks(docXml);
+  const selected = stripAlternateContentFallbacks(applyDocxTheme(docXml, themeXml));
   const rawBodyXml = matchTagBlocks(selected, "w:body")[0]?.body ?? selected;
   const bodyXml = await expandDocxAltChunks(rawBodyXml, bytes, byName, rels, budget, ctx.warnings);
   const lastSect = matchTagBlocks(bodyXml, "w:sectPr").at(-1);
