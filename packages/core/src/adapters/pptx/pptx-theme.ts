@@ -149,21 +149,64 @@ function applyColorModifiers(base: string | Rgb, body: string) {
   return `#${hex(r8)}${hex(g8)}${hex(b8)}`;
 }
 
-function parseColorMap(masterXml: string | undefined, theme: PptxThemeColors): void {
-  const defaults: ReadonlyArray<readonly [string, string]> = [
-    ["bg1", "lt1"],
-    ["tx1", "dk1"],
-    ["bg2", "lt2"],
-    ["tx2", "dk2"],
-  ];
-  const clrMap = masterXml ? matchTagBlocks(masterXml, "p:clrMap")[0] : undefined;
-  for (const [alias, fallbackTarget] of defaults) {
-    const mapped = clrMap
-      ? (getXmlAttr(clrMap.header, alias)?.toLowerCase() ?? fallbackTarget)
-      : fallbackTarget;
-    const resolved = theme.get(mapped) ?? theme.get(fallbackTarget);
-    if (resolved) theme.set(alias, resolved);
+const colorMapSlots: ReadonlyArray<readonly [string, string]> = [
+  ["bg1", "lt1"],
+  ["tx1", "dk1"],
+  ["bg2", "lt2"],
+  ["tx2", "dk2"],
+  ["accent1", "accent1"],
+  ["accent2", "accent2"],
+  ["accent3", "accent3"],
+  ["accent4", "accent4"],
+  ["accent5", "accent5"],
+  ["accent6", "accent6"],
+  ["hlink", "hlink"],
+  ["folhlink", "folhlink"],
+];
+const sourceThemeColors = new WeakMap<PptxThemeColors, PptxThemeColors>();
+const sourceSlots = new Set(DEFAULT_THEME_COLORS.map(([key]) => key));
+
+function applyColorMap(
+  raw: PptxThemeColors,
+  base: PptxThemeColors,
+  header: string,
+  defaults: boolean,
+) {
+  const palette = new Map(base);
+  const defined = new Set(definedThemeSlots.get(base));
+  for (const [role, fallback] of colorMapSlots) {
+    const target = getXmlAttr(header, role === "folhlink" ? "folHlink" : role)?.toLowerCase();
+    const key = target && sourceSlots.has(target) ? target : defaults ? fallback : undefined;
+    if (!key) continue;
+    const color = raw.get(key);
+    if (!color) continue;
+    palette.set(role, color);
+    if (getDefinedThemeColor(raw, key)) defined.add(role);
+    else defined.delete(role);
   }
+  definedThemeSlots.set(palette, defined);
+  sourceThemeColors.set(palette, raw);
+  setThemeFontScheme(palette, getThemeFontScheme(raw));
+  return palette;
+}
+
+/** Selects slide override first, then layout override; masterClrMapping explicitly resets it. */
+export function resolveSlideColorMap(master: PptxThemeColors, slideXml: string, layoutXml: string) {
+  const block =
+    matchTagBlocks(slideXml, "p:clrMapOvr")[0] ?? matchTagBlocks(layoutXml, "p:clrMapOvr")[0];
+  if (!block || matchTagBlocks(block.body, "a:masterClrMapping").length) return null;
+  const mapping = matchTagBlocks(block.body, "a:overrideClrMapping")[0];
+  if (!mapping) return null;
+  const theme = applyColorMap(
+    sourceThemeColors.get(master) ?? master,
+    master,
+    mapping.header,
+    false,
+  );
+  const key = JSON.stringify(
+    colorMapSlots.map(([role]) => [theme.get(role), getDefinedThemeColor(theme, role)]),
+  );
+  return { theme, key };
 }
 
 /** Parses `ppt/theme/themeN.xml` `<a:clrScheme>` and master `<p:clrMap>` into a lowercase color lookup. */
@@ -187,9 +230,9 @@ export function parseThemeColors(themeXml: string, masterXml?: string): PptxThem
       m = slotPattern.exec(scheme.body);
     }
   }
-  parseColorMap(masterXml, theme);
+  const masterMap = masterXml ? matchTagBlocks(masterXml, "p:clrMap")[0]?.header : undefined;
   setThemeFontScheme(theme, parsePptxFontScheme(themeXml));
-  return theme;
+  return applyColorMap(theme, theme, masterMap ?? "", true);
 }
 
 function resolveNonSchemeColor(xml: string): string | null {
