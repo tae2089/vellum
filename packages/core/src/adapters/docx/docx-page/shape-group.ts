@@ -1,12 +1,13 @@
 import { matchBalancedTags } from "../../office-xml-balance.js";
+import { parseTransformMeta } from "../../pptx/pptx-style-refs.js";
 import type { LayoutShape } from "../docx-layout-types.js";
-import type { DocxShapeBlock } from "../docx-types.js";
+import type { DocxImageBlock, DocxShapeBlock } from "../docx-types.js";
 import { getXmlAttr, matchTagBlocks } from "../docx-xml.js";
 import { autoFitHeight, type TextboxContent } from "./textbox.js";
 
 /** A member's box as fractions of its group. */
 interface Member {
-  shape: DocxShapeBlock;
+  shape: DocxShapeBlock | DocxImageBlock;
   left: number;
   top: number;
   width: number;
@@ -15,6 +16,8 @@ interface Member {
 
 type Grouped = {
   members?: Member[];
+  /** `rot` of the group's own transform, in degrees (#3431). */
+  groupRot?: number;
   /** The part of a grown group's height that its members were placed against. */
   contentShare?: number;
 };
@@ -56,12 +59,13 @@ function within(xfrm: string, space: { x: number; y: number; cx: number; cy: num
 export function groupMembers(
   group: string,
   readShape: (wsp: string) => DocxShapeBlock | null,
+  readPicture: (pic: string) => DocxImageBlock | null = () => null,
 ): Member[] {
   const space = childSpace(group);
   if (!space) return [];
-  return matchBalancedTags(group, ["wps:wsp", "wpg:grpSp"]).flatMap((child) => {
-    if (child.tag === "wps:wsp") {
-      const shape = readShape(child.full);
+  return matchBalancedTags(group, ["wps:wsp", "wpg:grpSp", "pic:pic"]).flatMap((child) => {
+    if (child.tag !== "wpg:grpSp") {
+      const shape = (child.tag === "pic:pic" ? readPicture : readShape)(child.full);
       const own = matchTagBlocks(child.body, "a:xfrm")[0]?.body ?? "";
       return shape ? [{ shape, ...within(own, space) }] : [];
     }
@@ -71,7 +75,7 @@ export function groupMembers(
       `<a:off x="${inner.off[0]}" y="${inner.off[1]}"/><a:ext cx="${inner.ext[0]}" cy="${inner.ext[1]}"/>`,
       space,
     );
-    return groupMembers(child.body, readShape).map((member) => ({
+    return groupMembers(child.body, readShape, readPicture).map((member) => ({
       shape: member.shape,
       left: box.left + member.left * box.width,
       top: box.top + member.top * box.height,
@@ -103,17 +107,59 @@ export function fitGroup(group: GroupBlock): void {
   group.contentShare = height / needed;
 }
 
-/** A laid-out group becomes its members, each with its own box. */
+/** `rot` of the group's transform in degrees, if it turns. */
+export function groupRotation(group: string): number | undefined {
+  const props = matchTagBlocks(group, "wpg:grpSpPr")[0]?.body ?? "";
+  return parseTransformMeta(props).rot;
+}
+
+/** The box of a member after the group turned it around its own middle. */
+function turnedMember(box: LayoutShape, group: LayoutShape, degrees: number) {
+  const radians = (degrees * Math.PI) / 180;
+  const [cos, sin] = [Math.cos(radians), Math.sin(radians)];
+  const cx = group.x + group.width / 2;
+  const cy = group.y + group.height / 2;
+  const dx = box.x + box.width / 2 - cx;
+  const dy = box.y + box.height / 2 - cy;
+  return {
+    x: cx + dx * cos - dy * sin - box.width / 2,
+    y: cy + dx * sin + dy * cos - box.height / 2,
+  };
+}
+
+/**
+ * A laid-out group becomes its members, each with its own box. A picture stays in the shape
+ * list too, so that it is painted in the order of the group (#3431).
+ */
 export function expandGroup(shape: LayoutShape): LayoutShape[] {
-  const { members, contentShare = 1, ...box } = shape as LayoutShape & Grouped;
+  const { members, contentShare = 1, groupRot, ...box } = shape as LayoutShape & Grouped;
   if (!members) return [shape];
   const height = box.height * contentShare;
-  return members.map((member) => ({
-    ...member.shape,
-    ...(box.behind ? { behind: true } : {}),
-    x: box.x + member.left * box.width,
-    y: box.y + member.top * height,
-    width: member.width * box.width,
-    height: member.height * height,
-  }));
+  return members.map(({ shape: member, left, top, width, height: share }) => {
+    const place: LayoutShape = {
+      ...(member.kind === "shape" ? member : { kind: "shape", shapeType: "picture" }),
+      ...(box.behind ? { behind: true } : {}),
+      x: box.x + left * box.width,
+      y: box.y + top * height,
+      width: width * box.width,
+      height: share * height,
+    };
+    if (groupRot) Object.assign(place, turnedMember(place, box as LayoutShape, groupRot));
+    if (member.kind === "shape") {
+      if (groupRot) place.rot = (member.rot ?? 0) + groupRot;
+      return place;
+    }
+    const style = member.pictureStyle;
+    const { x, y, width: w, height: h } = place;
+    place.picture = {
+      mediaPath: member.mediaPath,
+      pictureStyle: groupRot ? { ...style, rot: (style?.rot ?? 0) + groupRot } : style,
+      grouped: true,
+      x,
+      y,
+      width: w,
+      height: h,
+    };
+    return place;
+  });
 }

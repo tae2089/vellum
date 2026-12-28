@@ -205,11 +205,15 @@ function drawShapes(
   ctx: CanvasRenderingContext2D,
   page: DocxLayoutPage,
   behind: boolean,
+  paint: PaintPicture,
   fontOptions?: DocxFontRenderOptions,
 ) {
   for (const shape of page.shapes) {
     if (Boolean(shape.behind) === behind)
-      drawClipped(ctx, shape.clip, () => paintShape(ctx, shape, fontOptions));
+      drawClipped(ctx, shape.clip, () => {
+        if (shape.picture) paint(shape.picture);
+        else paintShape(ctx, shape, fontOptions);
+      });
   }
 }
 
@@ -239,17 +243,18 @@ function paintShape(
 function drawPageLayers(
   ctx: CanvasRenderingContext2D,
   page: DocxLayoutPage,
+  paint: PaintPicture,
   fontOptions?: DocxFontRenderOptions,
 ): void {
   drawParagraphBoxes(ctx, page.paraBoxes);
-  drawShapes(ctx, page, true, fontOptions);
+  drawShapes(ctx, page, true, paint, fontOptions);
   for (const rule of page.columnRules ?? []) {
     ctx.fillStyle = "#111827";
     ctx.fillRect(rule.x - 0.375, rule.top, 0.75, rule.bottom - rule.top);
   }
   for (const cell of page.cells) drawCell(ctx, cell, fontOptions);
   for (const line of page.lines) drawStyledLine(ctx, line, fontOptions);
-  drawShapes(ctx, page, false, fontOptions);
+  drawShapes(ctx, page, false, paint, fontOptions);
   for (const ch of page.charts ?? []) {
     const { x, y, width, height } = ch;
     drawClipped(ctx, ch.clip, () =>
@@ -263,22 +268,34 @@ type ImageLayer = "under" | "behind" | "front";
 function drawImageLayer(
   ctx: CanvasRenderingContext2D,
   page: DocxLayoutPage,
-  batch: Awaited<ReturnType<typeof decodeOfficeImagesBatch>>,
+  batch: ImageBatch,
   layer: ImageLayer,
 ) {
   for (const img of page.images) {
-    if ((img.underText ? "under" : img.behindDoc ? "behind" : "front") !== layer) continue;
-    const bitmap = batch.bitmaps.get(img.mediaPath) ?? null;
-    drawClipped(ctx, img.clip, () => {
-      if (bitmap) {
-        paintPicture(ctx, bitmap, img, img.pictureStyle);
-      } else {
-        const reason = batch.reasons.get(img.mediaPath);
-        const { x, y, width, height, mediaPath } = img;
-        drawMissingImagePlaceholder(ctx, x, y, width, height, mediaPath, reason);
-      }
-    });
+    if (img.grouped) continue;
+    if ((img.underText ? "under" : img.behindDoc ? "behind" : "front") === layer)
+      paintImage(ctx, batch, img);
   }
+}
+
+type ImageBatch = Awaited<ReturnType<typeof decodeOfficeImagesBatch>>;
+type PaintPicture = (img: DocxLayoutPage["images"][number]) => void;
+
+function paintImage(
+  ctx: CanvasRenderingContext2D,
+  batch: ImageBatch,
+  img: DocxLayoutPage["images"][number],
+) {
+  const bitmap = batch.bitmaps.get(img.mediaPath) ?? null;
+  drawClipped(ctx, img.clip, () => {
+    if (bitmap) {
+      paintPicture(ctx, bitmap, img, img.pictureStyle);
+    } else {
+      const reason = batch.reasons.get(img.mediaPath);
+      const { x, y, width, height, mediaPath } = img;
+      drawMissingImagePlaceholder(ctx, x, y, width, height, mediaPath, reason);
+    }
+  });
 }
 
 export async function renderDocxPageToCanvas(
@@ -326,7 +343,7 @@ export async function renderDocxPageToCanvas(
   drawImages("under");
   drawHeaderFooter(ctx, page, doc, totalPages, fontOptions);
   drawImages("behind");
-  drawPageLayers(ctx, page, fontOptions);
+  drawPageLayers(ctx, page, (img) => paintImage(ctx, batch, img), fontOptions);
   drawLineNumbers(ctx, page, doc.pageSetup);
 
   if (page.footnoteDividerY !== undefined) {
