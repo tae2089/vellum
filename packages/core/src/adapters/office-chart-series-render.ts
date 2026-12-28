@@ -121,6 +121,13 @@ export function renderBarGroup(
       ctx.fillStyle = bar.color;
       ctx.fillRect(bar.x, bar.y, bar.w, bar.h);
     }
+    if (bar.strokeColor && bar.w > 0 && bar.h > 0) {
+      ctx.save();
+      ctx.strokeStyle = bar.strokeColor;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bar.x, bar.y, bar.w, bar.h);
+      ctx.restore();
+    }
     const item = items[bar.seriesIndex];
     if (!item || (!item.series.showVal && !item.series.dataLabels)) continue;
     const label = resolveChartPointLabel(

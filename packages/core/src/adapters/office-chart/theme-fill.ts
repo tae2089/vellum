@@ -48,6 +48,17 @@ export function parseChartSeriesPaint(xml: string, preferLine: boolean): SeriesP
   return (preferLine ? (stroke ?? fill) : (fill ?? stroke)) ?? {};
 }
 
+/** Office's invert-if-negative default fill is white, unless a solid color was saved. */
+export function parseChartNegativeFill(xml: string): Pick<OoxmlChartSeries, "negativeFillColor"> {
+  const toggle = matchBalancedTags(xml, ["c:invertIfNegative", "c:dPt", "c:extLst"]).find(
+    (n) => n.tag === "c:invertIfNegative",
+  );
+  if (!toggle || /\bval\s*=\s*["'](?:0|false)["']/.test(toggle.attrs)) return {};
+  const override = matchBalancedTags(xml, ["c14:invertSolidFillFmt"])[0];
+  const color = extractSolidFillHex(override?.body);
+  return { negativeFillColor: color ?? "#ffffff" };
+}
+
 /** Resolves series scheme colors in the owning slide/workbook, without mutating shared chart parts. */
 export function resolveChartTheme(
   chart: OoxmlChart,

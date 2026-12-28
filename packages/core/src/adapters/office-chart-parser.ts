@@ -7,7 +7,7 @@ import {
   parseChartDataLabels,
 } from "./office-chart/data-labels.js";
 import { parseSeriesOrdering, sortOrderedSeries } from "./office-chart/series-order.js";
-import { parseChartSeriesPaint } from "./office-chart/theme-fill.js";
+import { parseChartNegativeFill, parseChartSeriesPaint } from "./office-chart/theme-fill.js";
 import {
   extractFormatCode,
   parseChartAppearance,
@@ -192,6 +192,7 @@ function parseSingleSeries(
     ...(isSecondary ? { axis: "secondary" as const } : {}),
     ...(xValues.length > 0 ? { xValues } : {}),
     ...paint,
+    ...(seriesType === "bar" ? parseChartNegativeFill(serXml) : {}),
     ...(pointColors ? { pointColors } : {}),
     ...(dataLabels ? { dataLabels } : {}),
     ...(dataLabels?.defaults.showVal && !dataLabels.defaults.deleted ? { showVal: true } : {}),
