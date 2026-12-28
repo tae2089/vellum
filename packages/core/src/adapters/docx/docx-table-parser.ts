@@ -9,6 +9,7 @@ import { isVisibleRow } from "./docx-row-visibility.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
 import { contrastParagraph } from "./docx-table/auto-contrast.js";
 import { type PlacedCellMedia, placeInParagraph } from "./docx-table/cell-media.js";
+import { tableLayoutMode } from "./docx-table/no-wrap-widths.js";
 import { type RowProperties, rowProperties } from "./docx-table/row-exception.js";
 import {
   parseGridBefore,
@@ -328,6 +329,7 @@ export function parseDocxTable(
     kind: "table",
     widthRatio: tableWidthRatio(tblPr),
     bidiVisual: resolveToggle(tblPr, "w:bidiVisual"),
+    ...tableLayoutMode(tblPr),
     colWidths,
     rows,
     ...(styleId ? { styleId } : {}),

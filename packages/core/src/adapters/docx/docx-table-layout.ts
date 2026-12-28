@@ -7,6 +7,7 @@ import { layoutCellParagraph } from "./docx-table/cell-paragraph.js";
 import { computeColumnWidths } from "./docx-table/column-widths.js";
 import { clipExactRows } from "./docx-table/exact-clip.js";
 import { spreadMergedHeights } from "./docx-table/merged-height.js";
+import { widenForNoWrap } from "./docx-table/no-wrap-widths.js";
 import { emitSplitRow } from "./docx-table/split-row.js";
 import { isVerticalTextDirection } from "./docx-table-borders.js";
 import {
@@ -206,10 +207,16 @@ function layoutFlowingTableRows(
 
 export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): void {
   if (!table.rows.length) return;
-  const colWidths = computeColWidths(table, cb.contentWidth);
+  const cellPad = 6;
+  const colWidths = widenForNoWrap(
+    table,
+    computeColWidths(table, cb.contentWidth),
+    cb.contentWidth,
+    cellPad,
+    (paragraph, width) => cb.layoutParagraph(paragraph, 0, 0, width),
+  );
   const tableWidth = colWidths.reduce((s, w) => s + w, 0);
   const baseStartX = resolveTableOriginX(table, cb, tableWidth);
-  const cellPad = 6;
   const gap = Math.min(table.cellSpacing ?? 0, Math.max(0, Math.min(...colWidths) - 1));
   const rows: PendingRow[] = table.rows.map((row, rIdx) => {
     const rh = table.rowHeights?.[rIdx];
