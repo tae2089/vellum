@@ -11,6 +11,7 @@ import { getEffectiveFontSize } from "./docx-metrics.js";
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
 import { drawListMarker, lineBaseline, runBaseline } from "./docx-page/list-marker.js";
 import { drawBorderLine, pageBorderPlan } from "./docx-page/page-borders.js";
+import { verticalFrame } from "./docx-page/vertical-cell.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
 import type { DocxParsedDocument } from "./docx-types.js";
@@ -134,23 +135,14 @@ function drawVerticalCellLines(
   cell: DocxLayoutPage["cells"][number],
   fontOptions?: DocxFontRenderOptions,
 ): void {
-  const cellPad = 6;
-  const dir = cell.textDirection;
   ctx.save();
   ctx.beginPath();
   ctx.rect(cell.x, cell.y, cell.width, cell.height);
   ctx.clip();
-  if (dir === "btLr") {
-    ctx.translate(cell.x + cellPad, cell.y + cell.height - cellPad);
-    ctx.rotate(-Math.PI / 2);
-  } else if (dir === "tbRl") {
-    ctx.translate(cell.x + cell.width - cellPad, cell.y + cellPad);
-    ctx.rotate(Math.PI / 2);
-  } else {
-    ctx.translate(cell.x + cellPad + (cell.lines[0]?.height ?? 14), cell.y + cellPad);
-    ctx.rotate(Math.PI / 2);
-  }
-  const baseLineY = cell.lines[0]?.y ?? cell.y + cellPad;
+  const { x, y, turn } = verticalFrame(cell);
+  ctx.translate(x, y);
+  ctx.rotate((turn * Math.PI) / 2);
+  const baseLineY = cell.lines[0]?.y ?? cell.y + 6;
   for (const line of cell.lines) {
     drawStyledLine(ctx, { ...line, x: 0, y: line.y - baseLineY }, fontOptions);
   }
