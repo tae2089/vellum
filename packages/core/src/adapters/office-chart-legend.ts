@@ -50,7 +50,7 @@ export function resolveLegendItems(chart: OoxmlChart): ChartLegendItem[] {
     return items;
   }
   return chart.series.map((s, i) => ({
-    label: s.name || `S${i + 1}`,
+    label: s.name || `Series ${i + 1}`,
     color: resolveSeriesColor(s, i),
   }));
 }
