@@ -57,6 +57,7 @@ export {
   stripPptxAlternateContent,
 };
 
+import { inheritInsets } from "./pptx-text/placeholder-styles.js";
 import { parsePptxParagraph } from "./pptx-text-parse.js";
 import { type PptxTextStyleCascade, parseBodyPr, parseXmlBool } from "./pptx-text-styles.js";
 import type { PptxThemeColors } from "./pptx-theme.js";
@@ -168,7 +169,7 @@ function pickBoxLayoutMeta(
   phRef: { type: string | null; idx: string | null } | null,
 ) {
   const anchor = ownBodyPr.anchor ?? layoutPh?.anchor;
-  const insets = ownBodyPr.insets ?? layoutPh?.insets;
+  const { insets } = inheritInsets(ownBodyPr, layoutPh?.insets);
   const vert = ownBodyPr.vert ?? layoutPh?.vert;
   const isTitle = phRef?.type === "title" || phRef?.type === "ctrTitle";
   return {
