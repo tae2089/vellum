@@ -1,6 +1,7 @@
 import { resolveOfficeAlternates } from "../office-alternates.js";
 import { dateElementText, type FieldStyle, pageFieldToken } from "./docx-page/body-fields.js";
 import { displayFieldText } from "./docx-page/display-field.js";
+import { runLanguage } from "./docx-page/month-name.js";
 import { symbolFallback, symbolText } from "./docx-page/symbol-fonts.js";
 import { parseRuby } from "./docx-ruby.js";
 import type { DocxRunBudget } from "./docx-run-limits.js";
@@ -310,6 +311,9 @@ export function parseSingleRunBody(
   const inlinePattern =
     /<w:(ruby|t|tab|ptab|br|cr|noBreakHyphen|sym|fldChar|instrText|footnoteReference|endnoteReference|dayShort|dayLong|monthShort|monthLong|yearShort|yearLong|pgNum)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
   const textParts: string[] = [];
+  // The month is named at layout time, in the language of the text around it (#3419).
+  const month = runBody.includes("<w:monthLong") ? { monthName: runLanguage(runBody) } : undefined;
+  const textStyle = month ? { ...style, ...month } : style;
   let match = inlinePattern.exec(runBody);
   while (match !== null) {
     handleInlineRunMatch(
@@ -328,7 +332,7 @@ export function parseSingleRunBody(
   }
   appendRunText(
     textParts,
-    style,
+    textStyle,
     hyperlink ?? activeFieldHyperlink(fieldState),
     getCurrentRuns(),
     budget,

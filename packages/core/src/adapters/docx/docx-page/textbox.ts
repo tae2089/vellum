@@ -12,6 +12,7 @@ import {
 } from "../docx-xml.js";
 import { resolveBodyFields } from "./body-fields.js";
 import { contrastTextbox } from "./dark-page.js";
+import { localizeMonths } from "./month-name.js";
 import { expandGroup } from "./shape-group.js";
 import { VERTICAL_CELL_PAD } from "./vertical-cell.js";
 
@@ -231,6 +232,7 @@ export function layoutTextboxes(pages: DocxLayoutPage[], pageBackground?: string
     for (const shape of page.shapes) {
       const own = (shape as LayoutShape & { textbox?: TextboxContent }).textbox;
       if (!own || own.stacked) continue;
+      localizeMonths(own.paragraphs);
       const textbox = contrastTextbox(page, shape, own, pageBackground);
       const context = {
         pageNumber: page.displayPageNumber ?? page.pageIndex + 1,

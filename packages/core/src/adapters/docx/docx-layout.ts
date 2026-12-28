@@ -26,6 +26,7 @@ import { headerFooterLines, textChunks } from "./docx-page/header-footer-lines.j
 import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
 import { emitLaidLines, resolveLine } from "./docx-page/line-flow.js";
 import { pageSetupFor } from "./docx-page/mirror-margins.js";
+import { localizeMonths } from "./docx-page/month-name.js";
 import type { PageNotes } from "./docx-page/note-restart.js";
 import { borderSpace, boxFragments } from "./docx-page/paragraph-decor.js";
 import { layoutTextboxes } from "./docx-page/textbox.js";
@@ -308,6 +309,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
 function layoutPass(doc: DocxParsedDocument, totalPages: number): DocxLayoutResult {
   const { widthPt, heightPt, marginTop, marginRight, marginBottom, marginLeft } = doc.pageSetup;
   const contentWidth = Math.max(100, widthPt - marginLeft - marginRight);
+  localizeMonths(doc.blocks);
   const firstPage = createEmptyDocxPage(0, widthPt, heightPt, doc.pageSetup);
   const startNum = doc.pageSetup.pageNumberStart ?? 1;
   firstPage.sectionPageNumber = 1;
