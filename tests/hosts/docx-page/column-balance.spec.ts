@@ -27,11 +27,11 @@ test("#3716 DOCX last page of a long section shares its columns", async ({ page:
     '<w:cols w:num="2" w:equalWidth="0"><w:col w:w="2000" w:space="400"/><w:col w:w="3000"/></w:cols>';
   const size =
     '<w:pgSz w:w="7000" w:h="5000"/><w:pgMar w:top="500" w:bottom="500" w:left="600" w:right="600"/>';
-  const body = Array.from({ length: 30 }, (_, i) => `<w:p><w:r><w:t>row${i}</w:t></w:r></w:p>`);
+  const body = Array.from({ length: 45 }, (_, i) => `<w:p><w:r><w:t>row${i}</w:t></w:r></w:p>`);
   await openFloats(p, `${body.join("")}<w:sectPr>${size}${cols}</w:sectPr>`);
   await p.getByRole("button", { name: "Page 2", exact: true }).click();
   const layer = p.locator('.page-slot[data-page="1"] .text-layer');
-  await expect(layer).toContainText("row29");
+  await expect(layer).toContainText("row44");
   const lefts = await layer.evaluate((node) => [
     ...new Set(
       [...node.querySelectorAll("span")].map((s) => Math.round(s.getBoundingClientRect().left)),

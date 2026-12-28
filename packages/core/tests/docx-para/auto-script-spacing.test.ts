@@ -24,9 +24,9 @@ test("#2548 default, DE and DN reserve spacing independently without inserting t
   const de = layout({ autoSpaceDN: false })?.width ?? 0;
   const dn = layout({ autoSpaceDE: false })?.width ?? 0;
   const defaults = layout({});
-  expect(de - noSpace).toBeCloseTo(5.5);
-  expect(dn - noSpace).toBeCloseTo(5.5);
-  expect((defaults?.width ?? 0) - noSpace).toBeCloseTo(11);
+  expect(de - noSpace).toBeCloseTo(DEFAULT_RUN_STYLE.fontSize / 2);
+  expect(dn - noSpace).toBeCloseTo(DEFAULT_RUN_STYLE.fontSize / 2);
+  expect((defaults?.width ?? 0) - noSpace).toBeCloseTo(DEFAULT_RUN_STYLE.fontSize);
   expect(defaults?.runs.map((run) => run.text).join("")).toBe(text);
 });
 

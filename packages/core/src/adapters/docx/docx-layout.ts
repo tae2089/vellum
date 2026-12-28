@@ -24,6 +24,7 @@ import { usesPageCount } from "./docx-page/body-fields.js";
 import { contrastNotes } from "./docx-page/dark-page.js";
 import { addDetachedText } from "./docx-page/detached-text.js";
 import { withEarlyFloats } from "./docx-page/early-floats.js";
+import { floatsNeedPage } from "./docx-page/float-room.js";
 import { boxObstacles } from "./docx-page/float-segments.js";
 import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
 import { emitLaidLines, resolveLine } from "./docx-page/line-flow.js";
@@ -32,6 +33,7 @@ import { localizeMonths } from "./docx-page/month-name.js";
 import type { PageNotes } from "./docx-page/note-restart.js";
 import { borderSpace, boxFragments } from "./docx-page/paragraph-decor.js";
 import { balanceSections, type SectionFit } from "./docx-page/section-balance.js";
+import { isSectionMark, sectionMakesBreak } from "./docx-page/section-mark.js";
 import { layoutTextboxes } from "./docx-page/textbox.js";
 import { type LineSpans, turnVerticalCells } from "./docx-page/vertical-cell.js";
 import { indexPageFields } from "./docx-page-fields.js";
@@ -154,8 +156,13 @@ function layoutParagraphBlock(st: LayoutState, block: DocxParagraph, index: numb
     // Only a `keepNext` paragraph has to look further than its neighbor (#2506).
     block.keepNext ? st.doc.blocks.slice(index + 1) : undefined,
     st.bottomLimit - st.marginTop,
+    st.doc.addParagraphSpacing,
   );
-  st.y += effBefore + borderSpace(block, "top", prevBlock);
+  // Word drops the space before a paragraph at the top of a later page.
+  const atTop = st.pages.length > 1 && st.y <= st.marginTop + 0.01;
+  st.y += (atTop ? 0 : effBefore) + borderSpace(block, "top", prevBlock);
+  const markHeight = block.defaultFontSize ?? 0;
+  if (isSectionMark(st.doc.blocks, index) && st.y + markHeight > st.bottomLimit) return;
   if (st.y > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
   if (block.dropCap) {
     applyDropCapBlock(st, block, columnLeft(st));
@@ -241,8 +248,10 @@ function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
 function dispatchDocxBlock(st: LayoutState, index: number): void {
   const block = st.doc.blocks[index];
   if (!block) return;
-  if (block.kind === "pageBreak") startNewPage(st);
-  else if (block.kind === "sectionBreak") applySectionBreak(st, block);
+  if (floatsNeedPage(st, index)) advanceFlow(st);
+  if (block.kind === "pageBreak") {
+    if (!sectionMakesBreak(st.doc.blocks, index)) startNewPage(st);
+  } else if (block.kind === "sectionBreak") applySectionBreak(st, block);
   else if (block.kind === "image") layoutImageBlock(st, block, advanceFlow);
   else if (block.kind === "shape") layoutShapeBlock(st, block, advanceFlow);
   else if (block.kind === "chart") layoutChartBlock(st, block, advanceFlow);
@@ -283,6 +292,8 @@ function dispatchDocxBlock(st: LayoutState, index: number): void {
         }
       },
       layoutParagraph: layoutParagraphIntoLines,
+      addSpacing: st.doc.addParagraphSpacing,
+      overhang: () => st.pageSetup.marginRight,
       floatRects: () => collectFloatRectsFromCells(st.current),
     });
     st.balance.endTable(st, mark);

@@ -9,7 +9,8 @@ import {
   parseParagraphBoxProps,
 } from "../docx-style-props.js";
 import { parseRelativeParaProps } from "../docx-table/relative-style-props.js";
-import type { DocxStyleDef } from "../docx-types.js";
+import { parseRunStyle } from "../docx-table/run-style.js";
+import { DEFAULT_RUN_STYLE, type DocxStyleDef } from "../docx-types.js";
 import {
   directHeadingLevel,
   getXmlAttr,
@@ -20,7 +21,7 @@ import {
 } from "../docx-xml.js";
 import { resolveParagraphIndent } from "./indent.js";
 import { resolveListMarkerStyle } from "./list-marker-style.js";
-import { paragraphMarkFontSize } from "./paragraph-mark.js";
+import { paragraphMarkFontSize, paragraphMarkProperties } from "./paragraph-mark.js";
 import { resolveParagraphSpacing } from "./relative-spacing.js";
 
 interface ParagraphMetaContext {
@@ -64,7 +65,7 @@ export function buildParagraphMeta(
     : undefined;
   const defaultFontSize = paragraphMarkFontSize(
     pPr,
-    styleDef.fontSize ?? ctx.docDefaults.fontSize ?? 11,
+    styleDef.fontSize ?? ctx.docDefaults.fontSize ?? DEFAULT_RUN_STYLE.fontSize,
   );
   const flow = parseParaFlowFlags(pPr, styleDef);
   const relative = parseRelativeParaProps(pPr);
@@ -75,7 +76,6 @@ export function buildParagraphMeta(
       ...(styleId ? { styleId } : {}),
       headingLevel: directHeadingLevel(pPr, headingLevel),
       kinsoku: resolveToggle(pPr, "w:kinsoku", true),
-      wordWrap: resolveToggle(pPr, "w:wordWrap", true),
       ...(bidi ? { bidi } : {}),
       align:
         parseAlign(jc ? getXmlAttr(jc.header, "w:val") : null, bidi) ??
@@ -103,6 +103,7 @@ export function buildParagraphMeta(
       ...(tabs ? { tabs } : {}),
       defaultTabStopPt: ctx.defaultTabStopPt,
       defaultFontSize,
+      defaultFontFamily: parseRunStyle(paragraphMarkProperties(pPr), styleDef).fontFamily,
       listSuffix: resolveDocxListSuffix(pPr, styleDef, ctx.numbering),
       listMarkerAlign: listIndent?.markerAlign,
       listMarkerStyle: marker?.style,

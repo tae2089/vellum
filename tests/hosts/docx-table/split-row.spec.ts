@@ -7,7 +7,7 @@ import { countColors } from "./pixels";
 test("DOCX long cell continues inside the table on the next page #2736", async ({
   page: p,
 }, info) => {
-  const paragraphs = "<w:p><w:r><w:t>MMMM</w:t></w:r></w:p>".repeat(60);
+  const paragraphs = "<w:p><w:r><w:t>MMMM</w:t></w:r></w:p>".repeat(90);
   await openDocx(
     p,
     table(

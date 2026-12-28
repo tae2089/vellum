@@ -1,4 +1,4 @@
-import type { DocxAlign, DocxStyleDef } from "../docx-types.js";
+import type { DocxAlign, DocxLineSpacing, DocxStyleDef } from "../docx-types.js";
 import type { ShadingPattern } from "./shading-pattern-props.js";
 
 /** Run and indent settings a table style gives its cells (#3434). */
@@ -33,6 +33,7 @@ export interface DocxTableStyleRegion extends DocxTableStyleFormat {
   align?: DocxAlign;
   spaceBefore?: number;
   spaceAfter?: number;
+  lineSpacing?: DocxLineSpacing;
   vAlign?: "top" | "center" | "bottom";
 }
 

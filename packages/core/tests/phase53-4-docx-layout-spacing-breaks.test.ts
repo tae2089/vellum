@@ -76,7 +76,8 @@ describe("Phase 53-4 — DOCX line spacing, inline tab, style break, keep, conte
     const dblStep = (dbl.pages[0]?.lines[1]?.y ?? 0) - (dbl.pages[0]?.lines[0]?.y ?? 0);
     const exactStep = (exact.pages[0]?.lines[1]?.y ?? 0) - (exact.pages[0]?.lines[0]?.y ?? 0);
     expect(dblStep).toBeGreaterThan(baseStep * 1.4);
-    expect(exactStep).toBeCloseTo(36, 1);
+    // Lines of one paragraph style without a stated space after stand 30pt apart (#3722).
+    expect(exactStep).toBeCloseTo(30, 1);
   });
 
   it("#1454: splits inline <w:tab/> inside a single <w:r> identically to separate runs", async () => {

@@ -228,6 +228,7 @@ function parseTableCell(
     ...(vAlign ? { vAlign } : {}),
     ...parseCellWidth(tcPr),
     ...(readToggle(tcPr, "w:noWrap") ? { noWrap: true } : {}),
+    ...(readToggle(tcPr, "w:hideMark") ? { hideMark: true } : {}),
     ...(readToggle(tcPr, "w:tcFitText") ? { fitText: true } : {}),
   };
 }
@@ -283,7 +284,7 @@ function collectParsedRows(
     rows.push(cells);
     rowHeights.push(height);
     rowGridBefore.push(gridBefore);
-    const placed = rowPlacement(tr);
+    const placed = rowPlacement(tr, trPr);
     const own = parseAlign(getXmlAttr(matchTagBlocks(trPr, "w:jc")[0]?.header ?? "", "w:val"));
     rowAligns.push(own ?? placed.align);
     rowSettings.push(placed.settings);

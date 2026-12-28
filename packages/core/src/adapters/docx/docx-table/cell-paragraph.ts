@@ -103,7 +103,7 @@ function borderSpace(paragraph: DocxParagraph, neighbours: Neighbours): Sides {
   };
 }
 
-type Neighbours = { previous?: DocxParagraph; next?: DocxParagraph };
+type Neighbours = { previous?: DocxParagraph; next?: DocxParagraph; addSpacing?: boolean };
 
 /**
  * Lays one cell paragraph out below `top` with its spacing, fill and borders (#2597).
@@ -120,7 +120,12 @@ export function layoutCellParagraph(
   const space = area.vertical
     ? { top: 0, bottom: 0, left: 0, right: 0 }
     : borderSpace(paragraph, neighbours);
-  const boxTop = area.top + (area.vertical ? 0 : paragraph.spaceBefore);
+  // The larger of the two spaces between paragraphs counts, as in the body (#3722).
+  const above =
+    neighbours.addSpacing || neighbours.previous?.defaultSpaceAfter
+      ? 0
+      : (neighbours.previous?.spaceAfter ?? 0);
+  const boxTop = area.top + (area.vertical ? 0 : Math.max(0, paragraph.spaceBefore - above));
   const y = boxTop + space.top;
   const width = Math.max(12, area.width - space.left - space.right);
   const laid = layout(y, area.x + space.left, width);

@@ -15,6 +15,7 @@ import { drawListMarker, lineBaseline, runBaseline } from "./docx-page/list-mark
 import { drawBorderLine, pageBorderPlan } from "./docx-page/page-borders.js";
 import { drawUpright } from "./docx-page/upright-text.js";
 import { verticalFrame } from "./docx-page/vertical-cell.js";
+import { applyKerning } from "./docx-para/kerning.js";
 import { drawPictureBulletFallback } from "./docx-para/picture-bullet-fallback.js";
 import { paintDocxShading } from "./docx-para/shading-pattern.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
@@ -97,6 +98,7 @@ function drawStyledLine(
     const effSize = getEffectiveFontSize(style);
     const ry = runBaseline(run, baselineY);
     ctx.font = formatCanvasFont(style, fontOptions);
+    applyKerning(ctx, style);
     paintRunText(ctx, run, rx, ry, effSize, upright);
     if (style.ruby && run.width > 0) {
       const rt = style.ruby;

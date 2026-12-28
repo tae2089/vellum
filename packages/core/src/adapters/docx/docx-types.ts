@@ -40,6 +40,7 @@ export interface DocxRunStyle extends DocxRunEffects {
   shadow?: boolean;
   shading?: string;
   charSpacingPt?: number;
+  kernFromPt?: number;
   charScalePct?: number;
   fitWidthPt?: number;
   positionPt?: number;
@@ -143,6 +144,10 @@ export interface DocxParagraph extends AutoSpaceFlags, Patterned {
   textAlignment?: "top" | "center" | "bottom" | "baseline" | "auto";
   pageBreakBefore?: boolean;
   defaultFontSize?: number;
+  /** The font of the paragraph mark, which sets the height of an empty line (#3722). */
+  defaultFontFamily?: string;
+  /** `w:widowControl`, on unless the document turns it off. */
+  widowControl?: boolean;
 }
 
 import type { PlacedCellMedia } from "./docx-table/cell-media.js";
@@ -206,6 +211,7 @@ export interface DocxTableCell extends Patterned {
   vAlign?: "center" | "bottom";
   /** `w:noWrap` and `w:tcFitText` (#2479). */
   noWrap?: boolean;
+  hideMark?: boolean;
   fitText?: boolean;
   /** Preferred width of the cell (`w:tcW` in twips, #2732). */
   widthPt?: number;
@@ -231,8 +237,8 @@ export interface DocxTable {
   rowGridBefore?: number[];
   /** `w:trPr/w:jc`: where a row sits when it differs from the table (#2854). */
   rowAligns?: Array<DocxAlign | undefined>;
-  /** `w:tblPrEx/w:tblInd` and `w:tblCellSpacing` of single rows (#3436). */
-  rowSettings?: Array<{ indentPt?: number; cellSpacing?: number } | undefined>;
+  /** `w:tblPrEx/w:tblInd`, `w:tblCellSpacing` (#3436) and `w:cantSplit` of single rows. */
+  rowSettings?: Array<{ indentPt?: number; cellSpacing?: number; cantSplit?: boolean } | undefined>;
   /** Number of leading contiguous rows with `w:tblHeader` enabled (#1219). */
   headerRowCount?: number;
   floating?: DocxTableFloatProps;
@@ -319,6 +325,9 @@ export interface DocxPageSetup {
   marginRight: number;
   marginBottom: number;
   marginLeft: number;
+  /** Distance of the header from the top of the page and of the footer from the bottom. */
+  headerDistance?: number;
+  footerDistance?: number;
   columnCount?: number;
   columnGap?: number;
   /** Unequal columns (`w:equalWidth="0"`), in points. */
@@ -349,6 +358,8 @@ export type { DocxStyleDef };
 
 export interface DocxParsedDocument {
   title: string;
+  /** `w:doNotUseHTMLParagraphAutoSpacing`: spaces between paragraphs add up (#3722). */
+  addParagraphSpacing?: boolean;
   pageSetup: DocxPageSetup;
   pageBackground?: string;
   blocks: DocxBlock[];
@@ -370,7 +381,8 @@ export const DEFAULT_RUN_STYLE: DocxRunStyle = {
   italic: false,
   underline: false,
   strike: false,
-  fontSize: 11,
+  // What Word uses when a document names no size (#3722).
+  fontSize: 10,
   color: "#111827",
   highlight: null,
   fontFamily: "sans-serif",

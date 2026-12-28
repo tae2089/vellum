@@ -1,13 +1,14 @@
 import { graphemes } from "../../graphemes.js";
 import { inlineHeight } from "./docx-inline.js";
-import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
+import { estimateTextWidth } from "./docx-metrics.js";
 import { scriptGapAfter, trimTrailingScriptGap } from "./docx-para/auto-script-spacing.js";
 import { eastAsianBoxHeight, isAtomicDocxRun } from "./docx-para/east-asian-layout.js";
+import { spacedLineHeight, textLineHeight } from "./docx-para/font-line-height.js";
 import { groupOfficeLineUnits } from "./docx-para/office-line-break.js";
 import { buildTabLeader } from "./docx-para/tab-leader.js";
 import { type DocxTabLayoutMetrics, measureSegmentForAlign } from "./docx-para/tab-segments.js";
+import { breaksAnywhere } from "./docx-para/wrap-rules.js";
 import { rubyExtra } from "./docx-ruby.js";
-import { computeDocxLineHeight } from "./docx-style-props.js";
 import type { DocxLineSpacing, DocxRun, DocxTabStop } from "./docx-types.js";
 import type { PositionedRun } from "./docx-wrap.js";
 
@@ -22,7 +23,7 @@ function ensureSortedTabs(tabs: DocxTabStop[]): readonly DocxTabStop[] {
   return tabs;
 }
 
-function tokenizeFragment(text: string): string[] {
+function tokenizeFragment(text: string, wordWrap: boolean): string[] {
   const tokens: string[] = [];
   let word = "";
   const flush = () => {
@@ -32,7 +33,7 @@ function tokenizeFragment(text: string): string[] {
     }
   };
   for (const ch of graphemes(text)) {
-    if (ch === " " || isCjkCodePoint(ch.codePointAt(0) ?? 32)) {
+    if (ch === " " || breaksAnywhere(ch.codePointAt(0) ?? 32, wordWrap)) {
       flush();
       tokens.push(ch);
       continue;
@@ -54,9 +55,10 @@ interface TabbedLine {
 interface TabWrapState {
   lines: TabbedLine[];
   curRuns: PositionedRun[];
-  pendingBreakFont?: number;
+  pendingBreak?: DocxRun;
   cursorX: number;
-  maxFont: number;
+  /** The height tabs without a leader give the line; they leave no run behind. */
+  tabHeight: number;
   firstWidth: number;
   restWidth: number;
   tabStopIdx: number;
@@ -79,10 +81,11 @@ function overflowsTabLine(st: TabWrapState, advance: number): boolean {
   return st.cursorX + advance > activeMaxWidth(st) + TAB_WRAP_EPSILON;
 }
 
-function flushTabLine(st: TabWrapState, hardBreakFont?: number): void {
-  if (st.curRuns.length === 0 && hardBreakFont === undefined && st.pendingBreakFont === undefined)
-    return;
-  const font = st.maxFont || st.pendingBreakFont || hardBreakFont || 11;
+function flushTabLine(st: TabWrapState, breakRun?: DocxRun): void {
+  const empty = breakRun ?? st.pendingBreak;
+  if (st.curRuns.length === 0 && !empty) return;
+  // A line of tabs alone is as tall as the runs of those tabs.
+  const sized = st.curRuns.length || !empty ? st.curRuns : [st.pendingBreak ?? empty];
   const exact = st.lineSpacing?.rule === "exact";
   st.lines.push({
     runs: st.curRuns,
@@ -90,19 +93,20 @@ function flushTabLine(st: TabWrapState, hardBreakFont?: number): void {
     height: st.curRuns.reduce(
       (height, run) =>
         Math.max(height, inlineHeight(run), exact ? 0 : eastAsianBoxHeight(run.text, run.style)),
-      computeDocxLineHeight(font, st.lineSpacing) + rubyExtra(st.curRuns),
+      spacedLineHeight(Math.max(textLineHeight(sized), st.tabHeight), st.lineSpacing) +
+        rubyExtra(st.curRuns),
     ),
-    ...(hardBreakFont !== undefined ? { explicitBreak: true } : {}),
+    ...(breakRun ? { explicitBreak: true } : {}),
   });
-  st.pendingBreakFont = hardBreakFont;
+  st.pendingBreak = breakRun;
   st.curRuns = [];
   st.cursorX = 0;
-  st.maxFont = 0;
+  st.tabHeight = 0;
 }
 
 function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): void {
   if (!text) return;
-  st.pendingBreakFont = undefined;
+  st.pendingBreak = undefined;
   const gap = scriptGapAfter(run, text);
   const last = st.curRuns.at(-1);
   if (
@@ -139,7 +143,6 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
     });
   }
   st.cursorX += width + gap;
-  st.maxFont = Math.max(st.maxFont, run.style.fontSize);
 }
 
 function breakTabToken(st: TabWrapState, token: string, run: DocxRun): void {
@@ -158,7 +161,11 @@ function appendWrappedText(st: TabWrapState, text: string, run: DocxRun): void {
     pushFrag(st, text, width, run);
     return;
   }
-  for (const group of groupOfficeLineUnits(tokenizeFragment(text), (unit) => unit, st.kinsoku)) {
+  for (const group of groupOfficeLineUnits(
+    tokenizeFragment(text, st.wordWrap),
+    (unit) => unit,
+    st.kinsoku,
+  )) {
     appendTabGroup(st, group, run);
   }
 }
@@ -229,9 +236,9 @@ function advanceTab(
     estimateTextWidth,
   );
   if (leader) {
-    st.maxFont = Math.max(st.maxFont, run.style.fontSize);
     st.curRuns.push(leader);
   }
+  st.tabHeight = Math.max(st.tabHeight, textLineHeight([{ text: "", style: run.style }]));
   st.cursorX = targetRelX;
 }
 
@@ -260,7 +267,7 @@ function processTabbedRun(
   for (const delimiter of run.text.matchAll(/[\t\n]/g)) {
     appendWrappedText(st, run.text.slice(cursor, delimiter.index), run);
     cursor = delimiter.index + 1;
-    if (delimiter[0] === "\n") flushTabLine(st, run.style.fontSize);
+    if (delimiter[0] === "\n") flushTabLine(st, run);
     else
       advanceTab(
         st,
@@ -295,7 +302,7 @@ export function layoutTabbedParagraphLines(
     lines: [],
     curRuns: [],
     cursorX: 0,
-    maxFont: 0,
+    tabHeight: 0,
     firstWidth: Math.max(40, firstWidth),
     restWidth: Math.max(40, restWidth),
     tabStopIdx: 0,

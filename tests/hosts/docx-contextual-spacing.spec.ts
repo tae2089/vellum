@@ -33,7 +33,7 @@ for (const withDefault of [true, false])
     );
     expect(b - a).toBeLessThan(24);
     expect(c - b).toBeCloseTo(b - a, 1);
-    expect(d - c).toBeGreaterThan(42);
+    expect(d - c).toBeGreaterThan(40);
     if (
       withDefault &&
       process.env.VELLUM_EVIDENCE &&

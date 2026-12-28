@@ -26,7 +26,8 @@ export function listLineIndents(para: DocxParagraph) {
       : naturalMarkerWidth;
   return {
     firstIndent: para.indentLeft + firstDelta + markerOffset,
-    baseIndent: para.indentLeft + (hangingMarker ? 0 : naturalMarkerWidth),
+    // Without a hanging indent the later lines start at the margin, not after the number.
+    baseIndent: para.indentLeft,
     markerOffset: markerOffset + markerInkShift(para),
   };
 }

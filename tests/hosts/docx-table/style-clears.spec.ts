@@ -6,7 +6,7 @@ import { countColors } from "./pixels";
 const styles =
   '<w:style w:type="paragraph" w:styleId="L"><w:rPr><w:highlight w:val="yellow"/><w:color w:val="FF0000"/><w:bdr w:val="single" w:sz="12" w:color="0000FF"/><w:spacing w:val="200"/></w:rPr></w:style>';
 const para = (rPr: string) =>
-  `<w:p><w:pPr><w:pStyle w:val="L"/></w:pPr><w:r><w:rPr>${rPr}</w:rPr><w:t>MMMM</w:t></w:r></w:p>`;
+  `<w:p><w:pPr><w:pStyle w:val="L"/><w:spacing w:after="210"/></w:pPr><w:r><w:rPr>${rPr}</w:rPr><w:t>MMMM</w:t></w:r></w:p>`;
 
 test("DOCX none, auto and zero on a run clear the style formatting #2769", async ({
   page: p,

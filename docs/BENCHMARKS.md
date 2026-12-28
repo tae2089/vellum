@@ -6,10 +6,10 @@ Baseline measurements collected via `pnpm bench:pdf` ([`scripts/run-perf-benchma
 
 Measured on `2026-12-29` (macOS, Node.js, 5 warmups + 15 rounds, realistic 20,000-cell DEFLATE-compressed XLSX `137 KB` with styles, custom number formats, dates, formulas, and shared strings) using `vellum_core.wasm` (**`1,480,627` bytes / `1.41 MiB`**, within the `<= 1.5 MiB` budget):
 
-| Path | 20k-Cell Parse Median (ms) | Relative to Pre-Cutover WASM | Transfer / Decode Share | Notes |
-| --- | ---: | ---: | ---: | --- |
-| **Pre-cutover hybrid WASM** (`sheetXml` JSON FFI + TS ZIP/styles/numfmt) | 83.70 | 100.0% (1.00×) | — | Removed in `#3875`. |
-| **Rust full XLSX (`VXW1` binary + direct `Map` hydrate)** | **39.25** _(min 36.16)_ | **46.9% (`2.13×` faster)** | **12.7%** _(`1.16 MB` frame)_ | Single FFI call from ZIP bytes; zero-allocation `CellStyleKey` dedup; no TS fallback. |
+| Path                                                                     | 20k-Cell Parse Median (ms) | Relative to Pre-Cutover WASM |       Transfer / Decode Share | Notes                                                                                 |
+| ------------------------------------------------------------------------ | -------------------------: | ---------------------------: | ----------------------------: | ------------------------------------------------------------------------------------- |
+| **Pre-cutover hybrid WASM** (`sheetXml` JSON FFI + TS ZIP/styles/numfmt) |                      83.70 |               100.0% (1.00×) |                             — | Removed in `#3875`.                                                                   |
+| **Rust full XLSX (`VXW1` binary + direct `Map` hydrate)**                |    **39.25** _(min 36.16)_ |   **46.9% (`2.13×` faster)** | **12.7%** _(`1.16 MB` frame)_ | Single FFI call from ZIP bytes; zero-allocation `CellStyleKey` dedup; no TS fallback. |
 
 - End-to-end `pnpm bench:office` (cold Node `worker_threads` spawn + WASM init + render + search): XLSX 20k-cell CJK wrap (`775 KB`, 5 pages) render p0 `26 ms`, search `21 ms`, `1` hit.
 

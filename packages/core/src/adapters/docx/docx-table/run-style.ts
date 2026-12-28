@@ -1,3 +1,4 @@
+import { parseKerning } from "../docx-para/kerning.js";
 import { applyExtraRunProps } from "../docx-style-props.js";
 import { DEFAULT_RUN_STYLE, type DocxRunStyle, type DocxStyleDef } from "../docx-types.js";
 import {
@@ -52,13 +53,17 @@ export function parseRunStyle(runProps: string, inherited?: DocxStyleDef): DocxR
   const fit = readTwipsAttr(rPrXml, "w:fitText", "w:val", 0);
   return {
     ...extra,
+    ...(styleDef?.kernFromPt !== undefined ? { kernFromPt: styleDef.kernFromPt } : {}),
+    ...parseKerning(rPrXml),
     ...(fit > 0 && fit <= 1584 ? { fitWidthPt: fit } : {}),
     bold: resolveToggle(rPrXml, "w:b", Boolean(styleDef?.bold)),
     italic: resolveToggle(rPrXml, "w:i", Boolean(styleDef?.italic)),
     underline: extra.underline ?? Boolean(styleDef?.underline),
     strike: extra.strike ?? Boolean(styleDef?.strike),
     fontSize:
-      Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : (styleDef?.fontSize ?? 11),
+      Number.isFinite(parsedSize) && parsedSize > 0
+        ? parsedSize
+        : (styleDef?.fontSize ?? DEFAULT_RUN_STYLE.fontSize),
     color:
       colorRaw === "auto"
         ? DEFAULT_RUN_STYLE.color

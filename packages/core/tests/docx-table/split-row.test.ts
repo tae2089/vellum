@@ -6,9 +6,9 @@ const lines = (count: number) =>
 
 describe("DOCX row continued on the next page (#2736)", () => {
   it("restarts the text at the top of the continued cell", () => {
-    // 10pt lines on 105pt pages: nine fit above the 6pt slack, the rest must start at the top.
+    // 10pt lines on 105pt pages: ten fit, and the rest starts at the top of the next page.
     const { pages } = layoutRows(xmlTable(`<w:tr>${lines(25)}${xmlCell("a")}</w:tr>`), 105);
     expect(pages.map((page) => page.lines[0]?.y)).toEqual([0, 0, 0]);
-    expect(pages.map((page) => page.lines.length)).toEqual([10, 9, 7]);
+    expect(pages.map((page) => page.lines.length)).toEqual([11, 10, 5]);
   });
 });

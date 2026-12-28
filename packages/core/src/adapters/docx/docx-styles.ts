@@ -1,3 +1,4 @@
+import { parseKerning } from "./docx-para/kerning.js";
 import {
   parseExtraRunProps,
   parseLineSpacing,
@@ -65,11 +66,12 @@ function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
   const smallCaps = readToggle(rPr, "w:smallCaps");
   const vanish = readToggle(rPr, "w:vanish");
   return {
-    ...(Number.isFinite(szNum) && szNum > 0 ? { fontSize: Math.max(6, szNum / 2) } : {}),
+    ...(Number.isFinite(szNum) && szNum > 0 ? { fontSize: szNum / 2 } : {}),
     ...(bold !== undefined ? { bold } : {}),
     ...(italic !== undefined ? { italic } : {}),
     ...(color ? { color } : {}),
     ...parseStyleFonts(rPr),
+    ...parseKerning(rPr),
     ...(vertAlign ? { vertAlign } : {}),
     ...(caps !== undefined ? { caps } : {}),
     ...(smallCaps !== undefined ? { smallCaps } : {}),
@@ -208,9 +210,11 @@ function parseRegionAlignment(xml: string, tcPr: string): DocxTableStyleRegion {
   const vAlign = getXmlAttr(matchTagBlocks(tcPr, "w:vAlign")[0]?.header ?? "", "w:val");
   const before = parseIntAttr(pPr, "w:spacing", "w:before");
   const after = parseIntAttr(pPr, "w:spacing", "w:after");
+  const lineSpacing = parseLineSpacing(pPr);
   return {
     ...(Number.isFinite(before) ? { spaceBefore: before / 20 } : {}),
     ...(Number.isFinite(after) ? { spaceAfter: after / 20 } : {}),
+    ...(lineSpacing ? { lineSpacing } : {}),
     ...(align ? { align } : {}),
     ...(vAlign === "top" || vAlign === "center" || vAlign === "bottom" ? { vAlign } : {}),
   };

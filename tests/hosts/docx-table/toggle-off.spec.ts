@@ -2,9 +2,10 @@ import { expect, test } from "@playwright/test";
 import { captureTable } from "../docx-table-fixture";
 import { inkLines, openDocx } from "./docx-open";
 
-const run = (props = "") => `<w:p><w:r><w:rPr>${props}</w:rPr><w:t>abcdef ghijkl</w:t></w:r></w:p>`;
+const run = (props = "") =>
+  `<w:p><w:pPr><w:spacing w:after="200"/></w:pPr><w:r><w:rPr>${props}</w:rPr><w:t>abcdef hkmnor</w:t></w:r></w:p>`;
 const styled = (id: string) =>
-  `<w:p><w:pPr><w:pStyle w:val="${id}"/></w:pPr><w:r><w:t>abcdef ghijkl</w:t></w:r></w:p>`;
+  `<w:p><w:pPr><w:pStyle w:val="${id}"/><w:spacing w:after="200"/></w:pPr><w:r><w:t>abcdef hkmnor</w:t></w:r></w:p>`;
 const style = (id: string, rPr: string, basedOn = "") =>
   `<w:style w:type="paragraph" w:styleId="${id}">${basedOn ? `<w:basedOn w:val="${basedOn}"/>` : ""}<w:rPr>${rPr}</w:rPr></w:style>`;
 

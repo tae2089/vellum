@@ -23,7 +23,7 @@ test("#2848 regular lines use their largest font instead of a minimum of 11pt", 
     ],
     100,
   );
-  expect(lines.map(({ height }) => height)).toEqual([11 * 1.45, 6 * 1.45]);
+  expect(lines.map(({ height }) => height)).toEqual([11 * 1.17, 6 * 1.17]);
 });
 
 test("#2848 lines with tabs use the content or leader size", () => {
@@ -36,6 +36,6 @@ test("#2848 lines with tabs use the content or leader size", () => {
       100,
       100,
     )?.[0]?.height;
-  expect(getHeight("a\tb")).toBeCloseTo(6 * 1.45);
-  expect(getHeight("\t")).toBeCloseTo(6 * 1.45);
+  expect(getHeight("a\tb")).toBeCloseTo(6 * 1.17);
+  expect(getHeight("\t")).toBeCloseTo(6 * 1.17);
 });

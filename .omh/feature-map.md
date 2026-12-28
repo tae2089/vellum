@@ -80,7 +80,7 @@ PDF 양식을 채우고 저장하며 새 양식 칸을 만든다
 <!-- omh:feature docx-viewing -->
 ## DOCX 보기
 
-Word 문서의 문단·표·목록·그림·수식·각주·머리글을 쪽으로 나눠 그리고, 문서 안 링크를 따라간다
+Word 문서의 문단·표·목록·그림·수식·각주·머리글을 Word와 같은 줄 높이·줄바꿈·쪽 나누기 규칙으로 그리고, 문서 안 링크를 따라간다
 
 - Files: ["packages/core/src/adapters/docx/docx-adapter.ts","packages/core/src/adapters/docx/docx-parser.ts","packages/core/src/adapters/docx/docx-layout.ts","packages/core/src/adapters/docx/docx-renderer.ts","packages/core/src/adapters/docx/docx-table-layout.ts","packages/core/src/adapters/docx/docx-page/header-footer-lines.ts","packages/core/src/adapters/docx/docx-anchor.ts","packages/core/src/adapters/docx/docx-page/textbox.ts","packages/core/src/adapters/docx/docx-table/split-row.ts","packages/core/src/adapters/office-xml-normalize.ts","packages/core/src/adapters/docx/docx-page/header/table-layout.ts","packages/core/src/adapters/office-math/box.ts"]
 - Evidence: ["tests/hosts/docx-paragraph-borders.spec.ts","tests/hosts/docx-table-spacing.spec.ts","tests/hosts/docx-note-flow.spec.ts","packages/core/tests/docx-parser.test.ts","tests/hosts/docx-para/numbering.spec.ts","tests/hosts/docx-table/band-rows.spec.ts","tests/hosts/docx-page/page-number-format.spec.ts","tests/hosts/docx-page/header-anchor.spec.ts","tests/hosts/docx-page/header-table-wrap.spec.ts","tests/hosts/docx-page/textbox-table.spec.ts","tests/hosts/docx-table/nested-tall-split.spec.ts","tests/hosts/docx-table/exact-clip.spec.ts","tests/hosts/docx-para/auto-script-spacing.spec.ts","tests/hosts/docx-header/header-table-format.spec.ts","tests/hosts/docx-notes/note-table.spec.ts","tests/hosts/office-math/stacked-fraction.spec.ts","tests/hosts/docx-page/column-balance.spec.ts"]

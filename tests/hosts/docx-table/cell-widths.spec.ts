@@ -15,7 +15,7 @@ test("DOCX columns follow the cell widths #2732", async ({ page: p }, info) => {
     ),
   );
   await captureTable(p, info, 2732);
-  const row = await countColors(canvas, { x: 0, y: 66, width: 595, height: 1 });
+  const row = await countColors(canvas, { x: 0, y: 55, width: 595, height: 1 });
   const scale = await canvas.evaluate((c: HTMLCanvasElement) => c.width / 595);
   const points = [row.red, row.green, row.blue].map((count) => count / scale);
   for (const [i, expected] of [75, 225, 150].entries())

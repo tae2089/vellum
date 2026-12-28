@@ -9,6 +9,7 @@ import {
   extractShapeFromRun,
   extractVmlImageFromRun,
 } from "./docx-notes.js";
+import { textLineHeight } from "./docx-para/font-line-height.js";
 import { rubyExtra } from "./docx-ruby.js";
 import type { DocxRunBudget } from "./docx-run-limits.js";
 import type { DocxBlock, DocxRelationship, DocxRun, DocxRunStyle } from "./docx-types.js";
@@ -51,12 +52,18 @@ export function parseRunContent(
     const chart = extractChartFromRun(obj.body, ctx.rels, ctx.charts);
     if (chart) target.push(chart);
     if (!drawing) continue;
-    if (!obj.body.includes("<wp:inline")) target.push(drawing);
+    if (!isInline(obj.full, drawing)) target.push(drawing);
     else if (ctx.runBudget.tryConsumeRun())
       current().push({ text: "", style: { ...style, inline: drawing } });
   }
   if (start < body.length) append(body.slice(start));
 }
+/** A form control or an old picture without a position stands in its line of text (#3722). */
+function isInline(xml: string, drawing: DocxBlock): boolean {
+  if (xml.includes("<w:drawing") || xml.includes("<wp:")) return xml.includes("<wp:inline");
+  return drawing.kind === "image" && /<v:shape\b/.test(xml) && !/position:\s*absolute/.test(xml);
+}
+
 export function inlineHeight(run: PositionedRun): number {
   const obj = run.style.inline;
   return obj ? (obj.heightPt * run.width) / obj.widthPt : 0;
@@ -64,8 +71,7 @@ export function inlineHeight(run: PositionedRun): number {
 export function lineTextOffset(line: LayoutLine) {
   const extra = rubyExtra(line.runs);
   if (!line.runs.some((run) => run.style.inline)) return extra;
-  const max = line.runs.reduce((h, run) => Math.max(h, run.style.fontSize), 11);
-  return Math.max(extra, line.height - max * 1.45);
+  return Math.max(extra, line.height - textLineHeight(line.runs));
 }
 export function placeInline(page: DocxLayoutPage, line: LayoutLine, run: PositionedRun) {
   const obj = run.style.inline;

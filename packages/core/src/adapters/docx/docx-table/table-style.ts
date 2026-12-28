@@ -119,6 +119,7 @@ export type CellParagraphFormat = Partial<
     | "spaceBefore"
     | "spaceAfter"
     | "defaultSpaceAfter"
+    | "lineSpacing"
     | "indentLeft"
     | "indentRight"
     | "firstLineIndent"
@@ -175,6 +176,8 @@ function paragraphFormat(
     format.spaceAfter = region.spaceAfter;
     format.defaultSpaceAfter = false;
   }
+  if (region?.lineSpacing && unset("w:line", own?.lineSpacing))
+    format.lineSpacing = region.lineSpacing;
   return format;
 }
 

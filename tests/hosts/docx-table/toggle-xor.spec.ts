@@ -6,7 +6,7 @@ const styles =
   '<w:style w:type="paragraph" w:styleId="P"><w:rPr><w:b/><w:caps/></w:rPr></w:style>' +
   '<w:style w:type="character" w:styleId="C"><w:rPr><w:b/><w:caps/></w:rPr></w:style>';
 const para = (pPr: string, rPr: string) =>
-  `<w:p><w:pPr>${pPr}</w:pPr><w:r><w:rPr>${rPr}</w:rPr><w:t>abcdef ghijkl</w:t></w:r></w:p>`;
+  `<w:p><w:pPr>${pPr}<w:spacing w:after="200"/></w:pPr><w:r><w:rPr>${rPr}</w:rPr><w:t>abcdef hkmnor</w:t></w:r></w:p>`;
 
 test("DOCX bold and caps from both styles cancel out #2571", async ({ page: p }, info) => {
   const styled = '<w:pStyle w:val="P"/>';

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { captureTable, openTable, paragraph } from "../docx-table-fixture";
 
 test("#2899 DOCX draws the line between columns", async ({ page: p }, info) => {
-  const body = Array.from({ length: 16 }, (_, i) => paragraph(`word${i}`)).join("");
+  const body = Array.from({ length: 24 }, (_, i) => paragraph(`word${i}`)).join("");
   const canvas = await openTable(
     p,
     `${body}<w:sectPr><w:cols w:num="2" w:sep="1" w:space="720"/></w:sectPr>`,

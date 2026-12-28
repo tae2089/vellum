@@ -23,7 +23,7 @@ test("#2840 allocates a line for an empty paragraph with a list marker", () => {
     y: 24,
     runs: [{ text: "", width: 0, style: { fontSize: 10 } }],
   });
-  expect(totalHeight).toBeCloseTo(10 * 1.45);
+  expect(totalHeight).toBeCloseTo(10 * 1.15);
   expect((lines[0]?.x ?? 0) - (lines[0]?.listMarkerOffset ?? 0)).toBeCloseTo(54);
 });
 

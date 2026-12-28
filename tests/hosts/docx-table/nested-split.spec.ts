@@ -4,11 +4,11 @@ import { button } from "../edit-fixture";
 import { openDocx } from "./docx-open";
 import { countColors } from "./pixels";
 
-/** Filled 16pt bands of the nested column that show no text. */
+/** Filled 11.5pt bands of the nested column that show no text. */
 async function emptyBoxes(canvas: ReturnType<Page["locator"]>) {
   let empty = 0;
-  for (let y = 56; y + 12 < 820; y += 16) {
-    const found = await countColors(canvas, { x: 62, y, width: 60, height: 12 });
+  for (let y = 56; y + 9 < 780; y += 11.5) {
+    const found = await countColors(canvas, { x: 62, y, width: 60, height: 9 });
     if (found.green > 300 && found.dark === 0) empty++;
   }
   return empty;
@@ -16,7 +16,7 @@ async function emptyBoxes(canvas: ReturnType<Page["locator"]>) {
 
 test("DOCX nested table rows move to the next page whole #2926", async ({ page: p }, info) => {
   const rows = Array.from(
-    { length: 60 },
+    { length: 90 },
     (_, i) => `<w:tr>${cell(`inner ${i + 1}`, '<w:shd w:fill="00FF00"/>')}</w:tr>`,
   ).join("");
   const first = await openDocx(
@@ -32,7 +32,7 @@ test("DOCX nested table rows move to the next page whole #2926", async ({ page: 
     .toBeGreaterThan(1000);
   await second.evaluate((c) => c.scrollIntoView({ block: "start" }));
   await captureTable(p, info, 2926);
-  const top = await countColors(second, { x: 62, y: 55, width: 60, height: 14 });
+  const top = await countColors(second, { x: 62, y: 55, width: 60, height: 11 });
   expect(top.green).toBeGreaterThan(300);
   expect(top.dark).toBeGreaterThan(20);
   expect(await emptyBoxes(second)).toBe(0);

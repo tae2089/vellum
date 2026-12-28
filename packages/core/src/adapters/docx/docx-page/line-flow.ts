@@ -3,6 +3,7 @@ import type { LayoutState } from "../docx-layout.js";
 import { layoutParagraphIntoLines, pushLineArtifacts } from "../docx-layout-extras.js";
 import type { DocxLayoutPage, LayoutLine } from "../docx-layout-types.js";
 import { rememberStyle } from "../docx-page-fields.js";
+import { linesBeforeBreak } from "../docx-para/widow-control.js";
 import type { DocxParagraph } from "../docx-types.js";
 import { type FieldContext, resolveBodyFields } from "./body-fields.js";
 import { remainingParagraph } from "./column-reflow.js";
@@ -113,6 +114,21 @@ function fillRow(
   return current;
 }
 
+/** The line the paragraph breaks before to keep two lines together; -1 when it all fits. */
+function breakLine(st: LayoutState, block: DocxParagraph, queue: Queue): number {
+  if (block.widowControl === false) return -1;
+  const rest = queue.lines.slice(queue.next);
+  let y = st.y;
+  let fit = 0;
+  for (const { height } of rest) {
+    y += height;
+    if (y > st.bottomLimit + 0.01) break;
+    fit++;
+  }
+  if (fit === rest.length) return -1;
+  return queue.next + linesBeforeBreak(fit, rest.length);
+}
+
 /**
  * Places the wrapped lines of a paragraph, wrapping again wherever the space changes: a
  * column of another width (#2900) or a floating object beside part of the text (#2934).
@@ -126,8 +142,19 @@ export function emitLaidLines(
   advance: (st: LayoutState) => void,
 ): Fragment[] {
   const fragments: Fragment[] = [];
+  let stop = -1;
   let queue: Queue = { lines, next: 0, x, width, started: false };
+  let page: DocxLayoutPage | undefined;
   while (queue.next < queue.lines.length) {
+    if (page !== st.current || queue.lines !== lines) {
+      page = st.current;
+      stop = breakLine(st, block, queue);
+    }
+    if (stop === queue.next && st.y > st.marginTop + 0.01) {
+      stop = -1;
+      advance(st);
+      continue;
+    }
     const line = queue.lines[queue.next];
     line.height = snapToGrid(line.height, st.pageSetup, block.lineSpacing);
     st.noteSpace.fitLine(st, line, () => advance(st));

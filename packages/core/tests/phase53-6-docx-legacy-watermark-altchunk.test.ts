@@ -88,7 +88,10 @@ describe("Phase 53-6 — DOCX legacy VML/symbols/links, form fields, watermark, 
       { name: "word/media/vml.png", content: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]) },
     ]);
     const doc = await parseDocxArchive(zip, "legacy.docx");
-    const vmlImg = doc.blocks.find((b) => b.kind === "image");
+    // A picture without a position stands in its line of text (#3722).
+    const vmlImg = doc.blocks
+      .flatMap((block) => (block.kind === "paragraph" ? block.runs : []))
+      .find((run) => run.style.inline?.kind === "image")?.style.inline;
     expect(vmlImg).toMatchObject({ mediaPath: "word/media/vml.png", widthPt: 140, heightPt: 90 });
     expect(doc.warnings).toContain("Unsupported legacy VML picture omitted.");
 

@@ -229,7 +229,7 @@ describe("Batch 18a: DOCX/PPTX resilient images, numbering, wrap, styles, sectio
     const docx = buildStoredZip({
       "word/document.xml": `
         <w:document><w:body>
-          <w:p><w:r><w:t>international agreement</w:t></w:r></w:p>
+          <w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>international agreement</w:t></w:r></w:p>
           <w:p/>
           <w:p/>
           <w:p/>
@@ -252,7 +252,7 @@ describe("Batch 18a: DOCX/PPTX resilient images, numbering, wrap, styles, sectio
     expect(emptyLines).toHaveLength(3);
     const afterY = lines.find((l) => l.runs.some((r) => r.text.includes("after gap")))?.y ?? 0;
     const agreeY = lines[1]?.y ?? 0;
-    expect(afterY - agreeY).toBeGreaterThan(50);
+    expect(afterY - agreeY).toBeGreaterThan(45);
   });
 
   it("#513: inherits basedOn + docDefaults styles and applies per-section page sizes", async () => {

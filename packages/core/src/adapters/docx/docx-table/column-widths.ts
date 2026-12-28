@@ -38,6 +38,7 @@ export function computeColumnWidths(
   table: DocxTable,
   totalCols: number,
   contentWidth: number,
+  overhang = 0,
 ): number[] {
   const available = contentWidth * (table.widthRatio ?? 1);
   const grid = table.colWidths.length === totalCols ? table.colWidths : undefined;
@@ -45,6 +46,8 @@ export function computeColumnWidths(
   const widths = cellWidths(table, totalCols, available) ?? (usableGrid ? grid : undefined);
   if (!widths) return Array.from({ length: totalCols }, () => available / totalCols);
   const sum = widths.reduce((s, w) => s + w, 0);
-  const scale = sum > 0 && (table.widthRatio || sum > available) ? available / sum : 1;
+  // Word keeps stated widths past the margin (#3722); past the edge of the paper text would be lost.
+  const fits = !table.widthRatio && sum <= available + overhang;
+  const scale = sum > 0 && !(fits || (!table.widthRatio && sum <= available)) ? available / sum : 1;
   return widths.map((w) => w * scale);
 }

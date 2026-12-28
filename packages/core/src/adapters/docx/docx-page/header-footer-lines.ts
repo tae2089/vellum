@@ -1,15 +1,22 @@
 import { type DocxAnchor, parseAnchor } from "../docx-anchor.js";
 import { resolveHeaderFooterEntryForPage } from "../docx-header-footer.js";
-import type { DocxLayoutPage, LayoutLine, LayoutParagraphBox } from "../docx-layout-types.js";
+import type { DocxLayoutPage, LayoutLine } from "../docx-layout-types.js";
 import { isSafeExternalUrl } from "../docx-link-target.js";
 import { estimateTextWidth } from "../docx-metrics.js";
 import { resolvePageFields } from "../docx-page-fields.js";
+import { fontLineRatio } from "../docx-para/font-line-height.js";
 import { buildTabLeader } from "../docx-para/tab-leader.js";
 import type { DocxPageSetup, DocxParsedDocument, DocxRunStyle } from "../docx-types.js";
 import { snapToGrid } from "./doc-grid.js";
+import { borderBoxes } from "./header/border-boxes.js";
 import { pushHeaderPicture } from "./header/floating.js";
-import { type CellPlace, layoutRow, placeCells, rowCells } from "./header/table-layout.js";
-import { footerTop, HEADER_FOOTER_LINE_HEIGHT, headerTop } from "./header-footer-space.js";
+import { type CellPlace, layoutRow, placeCells } from "./header/table-layout.js";
+import {
+  footerTop,
+  HEADER_FOOTER_LINE_HEIGHT,
+  headerTop,
+  sideHeight,
+} from "./header-footer-space.js";
 import { CELL_BREAK, HEADER_MARK } from "./header-rich.js";
 import type { HeaderTab } from "./header-tabs.js";
 
@@ -140,16 +147,22 @@ function templateLines(text: string, tabs: HeaderTab[][] = []): Line[] {
     .flatMap((line, i) => wrapRow({ ...parseLine(line), stops: tabs[i] ?? [] }));
 }
 
-/** A line is as tall as its largest text or picture, and never less than the default. */
-function lineHeight({ groups, borders }: Line): number {
+/** Text of a header is drawn as tall as Word sets it, that of a table row with some room. */
+function textHeight({ style }: Piece, inTable: boolean): number {
+  return inTable ? Math.ceil(style.fontSize * 1.3) : style.fontSize * fontLineRatio(undefined);
+}
+
+/** A line is as tall as its largest text or picture; a table row has a least height. */
+function lineHeight({ groups, borders, cells }: Line): number {
   const pieces = groups.flat();
   // A paragraph that only anchors pictures is not part of the header's height.
   if (pieces.length && !borders.length && pieces.every((piece) => piece.anchor)) return 0;
+  const inTable = Boolean(cells || borders.length);
   return Math.max(
-    HEADER_FOOTER_LINE_HEIGHT,
+    inTable ? HEADER_FOOTER_LINE_HEIGHT : 0,
     ...pieces
       .filter((piece) => !piece.anchor)
-      .map((p) => p.image?.height ?? Math.ceil(p.style.fontSize * 1.3)),
+      .map((piece) => piece.image?.height ?? textHeight(piece, inTable)),
   );
 }
 
@@ -176,9 +189,21 @@ export function headerPictures(text: string, setup?: DocxPageSetup) {
   });
 }
 
+const heightOf = (lines: Line[], setup?: DocxPageSetup) =>
+  lines.reduce((sum, line) => sum + lineSpace(line, setup), 0);
+
 /** Heights of the lines of a header or footer template, for the space it takes. */
 export function headerFooterHeight(text: string, setup?: DocxPageSetup): number {
-  return templateLines(text).reduce((sum, line) => sum + lineSpace(line, setup), 0);
+  return heightOf(templateLines(text), setup);
+}
+
+/** The height of the lines that show something, which the body must not cover. */
+export function shownHeaderHeight(text: string, setup?: DocxPageSetup): number {
+  const shows = (piece: Piece) => piece.text.trim() || piece.image;
+  return heightOf(
+    templateLines(text).filter(({ groups }) => groups.flat().some(shows)),
+    setup,
+  );
 }
 
 /** Horizontal position of every piece, measured from the left margin. */
@@ -252,35 +277,6 @@ function leaderPiece(
   return { text, width, x: run.x, style: run.style, startsGroup: false, leader: true, ...heavy };
 }
 
-const edge = (spec: string) => {
-  const [side = "", color = "000000", size = "0.5"] = spec.split(":");
-  return { side, border: { style: "single" as const, color: `#${color}`, sizePt: Number(size) } };
-};
-
-type HeaderBox = LayoutParagraphBox & { inHeader?: boolean };
-
-/** Borders of a paragraph, or borders and shading of the cells of a table row. */
-function borderBoxes(spec: string, line: LayoutLine): HeaderBox[] {
-  const [columns = "", list = ""] = spec.split("|");
-  const borders = Object.fromEntries(
-    list
-      .split(",")
-      .filter(Boolean)
-      .map((e) => [edge(e).side, edge(e).border]),
-  );
-  const box = { y: line.y, height: line.height };
-  if (!columns) return [{ ...box, x: line.x, width: line.width, borders }];
-  const inside = borders.insideV;
-  return rowCells(spec).map((cell) => ({
-    ...box,
-    x: line.x + cell.x,
-    width: cell.width,
-    // A fill has to be painted before the header's text, unlike the body's boxes (#3430).
-    ...(cell.shading ? { shading: `#${cell.shading}`, inHeader: true } : {}),
-    borders: { ...borders, left: borders.left ?? inside, right: borders.right ?? inside },
-  }));
-}
-
 type GroupRun = LayoutLine["runs"][number] & { startsGroup?: boolean; leader?: boolean };
 
 /**
@@ -332,11 +328,11 @@ function entryLines(
   entry: ReturnType<typeof resolveHeaderFooterEntryForPage>,
   page: DocxLayoutPage,
   setup: DocxPageSetup,
-  top: (height: number) => number,
+  top: () => number,
 ): LayoutLine[] {
   const parsed = templateLines(resolvePageFields(entry.text, page), entry.tabs);
   const width = page.width - setup.marginLeft - setup.marginRight;
-  let y = top(parsed.reduce((sum, line) => sum + lineSpace(line, setup), 0));
+  let y = top();
   return parsed.map((content) => {
     const height = gridHeight(content, setup);
     const rowTop = y;
@@ -381,6 +377,8 @@ export function headerFooterLines(
     );
   return [
     ...entryLines(resolve("headers"), page, setup, () => headerTop(setup)),
-    ...entryLines(resolve("footers"), page, setup, (h) => footerTop(page.height, setup, h)),
+    ...entryLines(resolve("footers"), page, setup, () =>
+      footerTop(page.height, setup, sideHeight(doc, page, "footers", setup)),
+    ),
   ];
 }

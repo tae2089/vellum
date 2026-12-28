@@ -1,4 +1,5 @@
 import type { LayoutCell, LayoutLine } from "../docx-layout-types.js";
+import { linesBeforeBreak } from "../docx-para/widow-control.js";
 import {
   buildLayoutCell,
   continueMergedCell,
@@ -10,6 +11,7 @@ import {
   pushWithNested,
   type TableLayoutCallbacks,
 } from "../docx-table-emit.js";
+import { cellLead } from "./row-break.js";
 
 interface RowSlice {
   lines: LayoutLine[];
@@ -121,6 +123,17 @@ function alignSlice(c: PendingCell, slice: RowSlice, y: number, sliceH: number):
   slice.shift -= down;
 }
 
+/** Takes lines off this page again when the next one would hold a single line (#3722). */
+function keepLinesTogether(shown: LayoutLine[], next: LayoutLine | undefined): void {
+  const at = next?.paragraphLine;
+  if (!at?.index || !shown.length) return;
+  const here = Math.min(at.index, shown.length);
+  const rest = at.count - at.index;
+  const kept = linesBeforeBreak(here, here + rest, at.widowControl);
+  // A page that would stay empty takes what fits.
+  if (here - kept < shown.length) shown.length -= here - kept;
+}
+
 /** The content of one cell that fits below `y`; continued text restarts at the top (#2736). */
 function sliceCell(
   c: PendingCell,
@@ -148,6 +161,7 @@ function sliceCell(
     if (!line || (over && (lines.length > 0 || moved))) break;
     lines.push({ ...line, x: line.x + colShift, y: y + line.y - shift });
   }
+  keepLinesTogether(lines, c.lines[from + lines.length]);
   const media = waiting.filter((item) => item.relY - shift < limit);
   return { lines, shift, limit, start, media };
 }
@@ -206,17 +220,19 @@ export function emitSplitRow(
   const pageHeight = cb.bottomLimit - cb.marginTop - cellPad;
   // Pages in a row that showed nothing; after two, drawings are cut through instead of moved.
   let empty = 0;
+  // One line is enough to start the row on this page.
+  const least = Math.min(22, ...row.cells.map(({ lines }) => cellLead(lines) || 22));
   while (hasMore()) {
-    if (cb.getY() + 22 > cb.bottomLimit && cb.getY() > cb.marginTop) breakPage();
+    if (cb.getY() + least > cb.bottomLimit && cb.getY() > cb.marginTop) breakPage();
     const y = cb.getY();
-    const availH = Math.max(22, cb.bottomLimit - y);
+    const availH = Math.max(least, cb.bottomLimit - y);
     const colShift = (cb.getStartX?.() ?? cb.startX) - cb.startX;
     const fits = empty < 2 ? pageHeight : 0;
-    const room = { y, colShift, limit: availH - cellPad, pageHeight: fits };
+    const room = { y, colShift, limit: availH, pageHeight: fits };
     const { slices, maxBottom } = sliceRow(row, offsets, shown, room);
     empty = slices.some((slice) => slice.lines.length || slice.media.length) ? 0 : empty + 1;
     const more = hasMore();
-    const sliceH = more ? availH : Math.max(22, maxBottom + cellPad);
+    const sliceH = more ? availH : Math.max(maxBottom, Math.min(row.minHeight ?? 0, availH));
     emitSplitRowSlice(row, slices, y, colShift, sliceH, offsets, cb, activeVMerge);
     cb.setY(y + sliceH);
     if (more) breakPage();

@@ -8,6 +8,8 @@ import { computeColumnWidths } from "./docx-table/column-widths.js";
 import { clipExactRows } from "./docx-table/exact-clip.js";
 import { spreadMergedHeights } from "./docx-table/merged-height.js";
 import { widenForNoWrap } from "./docx-table/no-wrap-widths.js";
+import { rowMayBreak, startsHere } from "./docx-table/row-break.js";
+import { fullRowHeight, hidesMark } from "./docx-table/row-height.js";
 import { emitSplitRow } from "./docx-table/split-row.js";
 import { onTableGrid } from "./docx-table/table-grid.js";
 import { isVerticalTextDirection } from "./docx-table-borders.js";
@@ -35,9 +37,8 @@ import type {
 export type { TableLayoutCallbacks } from "./docx-table-emit.js";
 
 /** One default text line, for rows with neither content nor a height of their own. */
-const EMPTY_ROW_HEIGHT_PT = 16;
 
-function computeColWidths(table: DocxTable, contentWidth: number): number[] {
+function computeColWidths(table: DocxTable, contentWidth: number, overhang?: number): number[] {
   const totalCols = Math.max(
     table.colWidths.length,
     ...table.rows.map(
@@ -51,7 +52,7 @@ function computeColWidths(table: DocxTable, contentWidth: number): number[] {
       `DOCX table column count (${totalCols}) exceeds safety limit (${DOCX_MAX_TABLE_COLS}).`,
     );
   }
-  return computeColumnWidths(table, totalCols, contentWidth);
+  return computeColumnWidths(table, totalCols, contentWidth, overhang);
 }
 
 function layoutCellContent(
@@ -96,13 +97,14 @@ function layoutCellContent(
           positionMedia: (m) => media.push(m),
           layoutParagraph: cb.layoutParagraph,
           pageSetup: cb.pageSetup,
+          addSpacing: cb.addSpacing,
         },
       );
     }
     const at = { index, last: cell.paragraphs.length, left: startX + pad.left, width: mW };
     cy = placeCellMedia(floats, cell.media ?? [], at, cy, media);
     const para = cell.paragraphs[index];
-    if (!para) continue;
+    if (!para || (index === cell.paragraphs.length - 1 && hidesMark(cell))) continue;
     const { x, width } = floats.area(cy);
     // Only plain wrapped text takes the cell back under a picture.
     const plain = !isVertical && !cell.noWrap && !cell.fitText;
@@ -126,8 +128,15 @@ function layoutCellContent(
         });
       },
       nested,
-      { previous: cell.paragraphs[index - 1], next: cell.paragraphs[index + 1] },
+      {
+        previous: cell.paragraphs[index - 1],
+        next: cell.paragraphs[index + 1],
+        addSpacing: cb.addSpacing,
+      },
     );
+    laid.lines.forEach((line, i) => {
+      line.paragraphLine = { index: i, count: laid.lines.length, widowControl: para.widowControl };
+    });
     lines.push(...laid.lines);
     cy = laid.bottom;
   }
@@ -191,6 +200,19 @@ function resolveTableOriginX(
   return cb.startX + (table.indentPt ?? 0);
 }
 
+const needsPage = (cb: TableLayoutCallbacks, height: number) =>
+  cb.getY() > cb.marginTop && cb.getY() + height > cb.bottomLimit;
+
+/** The header rows a table repeats on each page, and the most a row may take below them. */
+function repeatedHeader(rows: PendingRow[], stated: number, cb: TableLayoutCallbacks) {
+  const pageHeight = Math.max(22, cb.bottomLimit - cb.marginTop);
+  const count = stated > 0 && stated < rows.length ? stated : 0;
+  const header = rows.slice(0, count);
+  const height = header.reduce((sum, row) => sum + row.rowHeight, 0);
+  const repeats = height > 0 && height + 22 <= pageHeight;
+  return { count, header, height, repeats, pageHeight, room: pageHeight - (repeats ? height : 0) };
+}
+
 function layoutFlowingTableRows(
   rows: PendingRow[],
   rawHeaderCount: number,
@@ -198,34 +220,22 @@ function layoutFlowingTableRows(
   cb: TableLayoutCallbacks,
   activeVMerge: Map<number, LayoutCell>,
 ): void {
-  const maxPageH = Math.max(22, cb.bottomLimit - cb.marginTop);
-  const headerCount = rawHeaderCount > 0 && rawHeaderCount < rows.length ? rawHeaderCount : 0;
-  const headerRows = headerCount > 0 ? rows.slice(0, headerCount) : [];
-  const headerBlockH = headerRows.reduce((s, r) => s + r.rowHeight, 0);
-  const canRepeat = headerRows.length > 0 && headerBlockH > 0 && headerBlockH + 22 <= maxPageH;
-  const firstBodyH = rows[headerCount]?.rowHeight ?? 0;
-  if (
-    headerCount > 0 &&
-    headerBlockH + firstBodyH <= maxPageH &&
-    cb.getY() > cb.marginTop &&
-    cb.getY() + headerBlockH + firstBodyH > cb.bottomLimit
-  ) {
-    cb.newPage();
-  }
+  const header = repeatedHeader(rows, rawHeaderCount, cb);
+  const together = header.height + (rows[header.count]?.rowHeight ?? 0);
+  if (header.count > 0 && together <= header.pageHeight && needsPage(cb, together)) cb.newPage();
   const onPageBreak = (): void => {
     cb.newPage();
     activeVMerge.clear();
-    if (canRepeat) emitRepeatedHeaderRows(headerRows, cb);
+    if (header.repeats) emitRepeatedHeaderRows(header.header, cb);
   };
-  const bodyMaxH = canRepeat ? maxPageH - headerBlockH : maxPageH;
-  for (let rIdx = 0; rIdx < rows.length; rIdx++) {
-    const row = rows[rIdx];
-    if (!row) continue;
-    const breakCb = rIdx >= headerCount ? onPageBreak : undefined;
-    const limitH = rIdx >= headerCount ? bodyMaxH : maxPageH;
-    if (row.rowHeight > limitH) emitSplitRow(row, cb, cellPad, activeVMerge, breakCb);
+  rows.forEach((row, rIdx) => {
+    const inBody = rIdx >= header.count;
+    const breakCb = inBody ? onPageBreak : undefined;
+    const splits = row.rowHeight > (inBody ? header.room : header.pageHeight);
+    if (splits || (inBody && startsHere(row, cb.bottomLimit - cb.getY())))
+      emitSplitRow(row, cb, cellPad, activeVMerge, breakCb);
     else emitWholeRow(row, cb, activeVMerge, { onPageBreak: breakCb });
-  }
+  });
 }
 
 export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): void {
@@ -233,7 +243,7 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
   const cellPad = 6;
   const colWidths = widenForNoWrap(
     table,
-    computeColWidths(table, cb.contentWidth),
+    computeColWidths(table, cb.contentWidth, cb.overhang?.()),
     cb.contentWidth,
     cellPad,
     (paragraph, width) => cb.layoutParagraph(paragraph, 0, 0, width),
@@ -270,12 +280,9 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
       for (const line of pending.lines) line.tableCell = coordinates;
       return pending;
     });
-    const minHeight = rh?.heightPt ?? 0;
-    const contentH =
-      Math.max(0, ...cells.map((c) => c.height)) || (minHeight > 0 ? 0 : EMPTY_ROW_HEIGHT_PT);
-    const rowHeight =
-      rh?.rule === "exact" && minHeight > 0 ? minHeight : Math.max(contentH, minHeight);
-    return { rowHeight: rowHeight + gap, cells, gap, minHeight };
+    const whole = !rowMayBreak(table, rIdx);
+    const rowHeight = fullRowHeight(table, rIdx, cells) + gap;
+    return { rowHeight, cells, gap, minHeight: rh?.heightPt ?? 0, whole };
   });
   const isExact = (r: number) => table.rowHeights?.[r]?.rule === "exact";
   spreadMergedHeights(
