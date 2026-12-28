@@ -1,0 +1,215 @@
+import { layoutFreeText } from "../annotation-text-layout.js";
+import type { Annotation } from "../annotation-types.js";
+import { zlibDeflateSync } from "../pdf-flate.js";
+import { hasPdfByteToken } from "../pdf-object-parser.js";
+import { parseAllPdfObjects } from "../pdf-objstm.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
+import type { PageInfo } from "../types.js";
+import { isNonAsciiText } from "./pdfium-annot-appearance.js";
+import { displayFrame } from "./pdfium-display-frame.js";
+import { rasterizeFreeText } from "./pdfium-flatten-text.js";
+import type { PdfiumModule } from "./pdfium-types.js";
+
+type FreeText = Annotation & { kind: Extract<Annotation["kind"], { type: "freeText" }> };
+type Frame = ReturnType<typeof displayFrame>;
+
+interface Turned {
+  mark: FreeText;
+  frame: Frame;
+  pageWidth: number;
+}
+
+/** Objects written after the file, numbered from `next` on. */
+class Update {
+  readonly objects = new Map<number, Uint8Array>();
+  constructor(public next: number) {}
+  add(dict: string, stream?: Uint8Array): number {
+    const number = this.next++;
+    this.set(number, dict, stream);
+    return number;
+  }
+  set(number: number, dict: string, stream?: Uint8Array): void {
+    const head = encodeRawLatin1(
+      stream ? `${dict.replace(/>>\s*$/, `/Length ${stream.length} >>`)}\nstream\n` : dict,
+    );
+    const tail = encodeRawLatin1(stream ? "\nendstream" : "");
+    const body = new Uint8Array(head.length + (stream?.length ?? 0) + tail.length);
+    body.set(head);
+    if (stream) body.set(stream, head.length);
+    body.set(tail, head.length + (stream?.length ?? 0));
+    this.objects.set(number, body);
+  }
+}
+
+/** The marks on pages shown turned, where a viewer's own appearance would lie on its side. */
+function turnedMarks(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pages: readonly PageInfo[],
+  annotations: readonly Annotation[],
+): Turned[] {
+  const found: Turned[] = [];
+  for (const mark of annotations) {
+    const info = pages.find((page) => page.pageIndex === mark.pageIndex);
+    if (mark.kind.type !== "freeText" || !mark.kind.text.trim() || mark.inReplyTo || !info)
+      continue;
+    const page = pdfium._FPDF_LoadPage(docHandle, mark.pageIndex);
+    if (!page) continue;
+    try {
+      const frame = displayFrame(pdfium, page, info, mark.rect);
+      if (frame.cos > 0.999) continue;
+      found.push({ mark: mark as FreeText, frame, pageWidth: info.width });
+    } finally {
+      pdfium._FPDF_ClosePage(page);
+    }
+  }
+  return found;
+}
+
+const escaped = (text: string) => text.replace(/[\\()]/g, "\\$&");
+const n = (value: number) => value.toFixed(3);
+const turn = ({ cos, sin, cx, cy }: Frame) =>
+  `${n(cos)} ${n(sin)} ${n(-sin)} ${n(cos)} ${n(cx)} ${n(cy)} cm`;
+/** The box's 1pt outline, as a flattened text box has it, drawn inside the rectangle. */
+const outline = (frame: Frame, rgb: string) =>
+  `q ${turn(frame)} ${rgb} RG 1 w ${n(0.5 - frame.width / 2)} ${n(0.5 - frame.height / 2)} ${n(frame.width - 1)} ${n(frame.height - 1)} re S Q`;
+
+/** The lines as PDF text, or as a picture when a character is outside Helvetica. */
+function content(update: Update, font: () => number, { mark, frame, pageWidth }: Turned) {
+  const { kind, color } = mark;
+  const layout = layoutFreeText(kind.text, mark.rect.width * pageWidth, kind.fontSize);
+  const { width, height, cx, cy, cos, sin } = frame;
+  const rgb = [color.r, color.g, color.b].map((v) => n(v / 255)).join(" ");
+  if (layout.lines.some(isNonAsciiText)) {
+    const image = rasterizeFreeText(layout, width, height, color);
+    const pixels = image.width * image.height;
+    const rgb = new Uint8Array(pixels * 3);
+    const alpha = new Uint8Array(pixels);
+    for (let i = 0; i < pixels; i++) {
+      rgb.set(image.rgba.subarray(i * 4, i * 4 + 3), i * 3);
+      alpha[i] = image.rgba[i * 4 + 3] ?? 0;
+    }
+    const size = `/Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /BitsPerComponent 8 /Filter /FlateDecode`;
+    const mask = update.add(`<< ${size} /ColorSpace /DeviceGray >>`, zlibDeflateSync(alpha));
+    const id = update.add(
+      `<< ${size} /ColorSpace /DeviceRGB /SMask ${mask} 0 R >>`,
+      zlibDeflateSync(rgb),
+    );
+    const at = [
+      cos * width,
+      sin * width,
+      -sin * height,
+      cos * height,
+      cx - (cos * width) / 2 + (sin * height) / 2,
+      cy - (sin * width) / 2 - (cos * height) / 2,
+    ];
+    return {
+      ops: `q ${at.map(n).join(" ")} cm /Im0 Do Q`,
+      resources: `/XObject << /Im0 ${id} 0 R >>`,
+    };
+  }
+  const lines = layout.lines.flatMap((line, i) =>
+    line.trim()
+      ? [
+          `1 0 0 1 ${n(layout.insetX - width / 2)} ${n(height / 2 - layout.baselines[i])} Tm (${escaped(line)}) Tj`,
+        ]
+      : [],
+  );
+  const ops = `q ${turn(frame)} BT /Helv ${layout.size} Tf ${rgb} rg ${lines.join(" ")} ET Q ${outline(frame, rgb)}`;
+  return { ops, resources: `/Font << /Helv ${font()} 0 R >>` };
+}
+
+/** The dictionary of the mark written with this `/NM`, and its object number. */
+function findMark(
+  objects: ReadonlyArray<{ objectNumber: number; bodyBytes: Uint8Array }>,
+  id: string,
+) {
+  const name = new RegExp(`/NM\\s*\\(${id.replace(/[^\w-]/g, "\\$&")}\\)`);
+  // A later revision of an object replaces the earlier one.
+  for (let i = objects.length - 1; i >= 0; i--) {
+    const object = objects[i];
+    if (!object || !hasPdfByteToken(object.bodyBytes, "/FreeText")) continue;
+    const dict = decodeRawLatin1(object.bodyBytes).trim();
+    if (name.test(dict)) return { number: object.objectNumber, dict };
+  }
+  return null;
+}
+
+/** Appends the objects, their cross-reference table and a trailer to the file. */
+function append(bytes: Uint8Array, update: Update): Uint8Array | null {
+  const text = decodeRawLatin1(bytes.subarray(Math.max(0, bytes.length - 4096)));
+  const previous = [...text.matchAll(/startxref\s+(\d+)/g)].at(-1)?.[1];
+  const trailer = text.slice(text.lastIndexOf("trailer"));
+  const root = /\/Root\s+\d+\s+\d+\s+R/.exec(trailer)?.[0];
+  if (previous === undefined || !root) return null;
+  const keep = [/\/Info\s+\d+\s+\d+\s+R/, /\/ID\s*\[[^\]]*\]/]
+    .map((part) => part.exec(trailer)?.[0])
+    .filter(Boolean);
+  const parts: Uint8Array[] = [bytes, encodeRawLatin1("\n")];
+  let length = bytes.length + 1;
+  const rows: string[] = [];
+  for (const [number, body] of [...update.objects].sort(([a], [b]) => a - b)) {
+    const chunk = [encodeRawLatin1(`${number} 0 obj\n`), body, encodeRawLatin1("\nendobj\n")];
+    rows.push(`${number} 1\n${String(length).padStart(10, "0")} 00000 n \n`);
+    for (const piece of chunk) {
+      parts.push(piece);
+      length += piece.length;
+    }
+  }
+  const dict = `<< /Size ${update.next} ${root} ${keep.join(" ")} /Prev ${previous} >>`;
+  parts.push(
+    encodeRawLatin1(`xref\n${rows.join("")}trailer\n${dict}\nstartxref\n${length}\n%%EOF\n`),
+  );
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+/**
+ * PDFium gives a free text mark no appearance, so readers lay its text out in the page's own
+ * axes: on a turned page it lies on its side (#3555). Such marks get an `/AP` here, written as an
+ * incremental update so that nothing else in the file changes.
+ */
+export function withFreeTextAppearances(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  pages: readonly PageInfo[],
+  annotations: readonly Annotation[],
+  saved: ArrayBuffer,
+): ArrayBuffer {
+  try {
+    const turned = turnedMarks(pdfium, docHandle, pages, annotations);
+    const bytes = new Uint8Array(saved);
+    // An encrypted file would need its new objects encrypted too.
+    if (!turned.length || hasPdfByteToken(bytes, "/Encrypt")) return saved;
+    const objects = parseAllPdfObjects(bytes);
+    const update = new Update(1 + objects.reduce((max, o) => Math.max(max, o.objectNumber), 0));
+    let helvetica = 0;
+    const font = () => {
+      helvetica ||= update.add(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+      );
+      return helvetica;
+    };
+    for (const item of turned) {
+      const found = findMark(objects, item.mark.id);
+      const rect = found && /\/Rect\s*\[([^\]]*)\]/.exec(found.dict)?.[1];
+      if (!found || !rect || /\/AP\b/.test(found.dict)) continue;
+      const { ops, resources } = content(update, font, item);
+      const form = update.add(
+        `<< /Type /XObject /Subtype /Form /BBox [${rect.trim()}] /Resources << ${resources} >> >>`,
+        encodeRawLatin1(ops),
+      );
+      update.set(found.number, found.dict.replace(/>>\s*$/, `/AP << /N ${form} 0 R >> >>`));
+    }
+    const out = update.objects.size ? append(bytes, update) : null;
+    return out ? (out.buffer as ArrayBuffer) : saved;
+  } catch {
+    // The file is saved as PDFium wrote it.
+    return saved;
+  }
+}
