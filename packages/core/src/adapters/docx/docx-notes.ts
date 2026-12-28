@@ -3,6 +3,7 @@ import { parsePictureStyle } from "../office-picture.js";
 import { parseAnchor } from "./docx-anchor.js";
 import { shapeProperties } from "./docx-drawing-shape.js";
 import { notePieces } from "./docx-page/note-text.js";
+import { type GridNote, readNoteGrid } from "./docx-page/notes/grid.js";
 import { shapeColors } from "./docx-page/shape-colors.js";
 import { fitGroup, groupMembers, groupRotation } from "./docx-page/shape-group.js";
 import { fittedHeight, parseTextbox } from "./docx-page/textbox.js";
@@ -13,6 +14,7 @@ import type {
   DocxFootnote,
   DocxImageBlock,
   DocxRelationship,
+  DocxRun,
   DocxShapeBlock,
 } from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks, parseRunStyle } from "./docx-xml.js";
@@ -151,6 +153,34 @@ export function parseVMerge(tcPrXml: string): "restart" | "continue" | undefined
   return val === "restart" ? "restart" : "continue";
 }
 
+function noteRuns(pieces: ReturnType<typeof notePieces>): DocxRun[] {
+  const base = { headingLevel: null, fontSize: 9, color: "#475569" };
+  return pieces.map((piece) => ({
+    text: piece.text,
+    style: parseRunStyle(piece.rPr, base),
+    ...(piece.linkId ? { linkId: piece.linkId } : {}),
+    ...(piece.pageField ? { pageField: piece.pageField } : {}),
+  }));
+}
+
+/** A note from its body; one with a table keeps its cells apart (#3418). */
+function readNote(id: string, body: string): GridNote | undefined {
+  const table = readNoteGrid(
+    body,
+    (xml) => noteRuns(notePieces(xml)),
+    (text) => noteRuns([{ text, rPr: "" }])[0] as DocxRun,
+  );
+  const pieces = table ? [] : notePieces(body);
+  const text = (table?.runs ?? pieces)
+    .map((piece) => piece.text)
+    .join("")
+    .trim();
+  if (!text) return undefined;
+  if (table) return { id, text, runs: table.runs, grid: table.grid };
+  const styled = body.includes("<w:rPr") || pieces.some((p) => p.linkId || p.pageField);
+  return { id, text, ...(styled ? { runs: noteRuns(pieces) } : {}) };
+}
+
 export function parseFootnotesXml(xml: string, tag: "w:footnote" | "w:endnote"): DocxFootnote[] {
   const notes: DocxFootnote[] = [];
   for (const block of matchTagBlocks(xml, tag)) {
@@ -158,23 +188,8 @@ export function parseFootnotesXml(xml: string, tag: "w:footnote" | "w:endnote"):
     const numericId = Number.parseInt(id, 10);
     if (!id || (Number.isFinite(numericId) && numericId <= 0)) continue;
     // Each note on its own: a deleted paragraph mark joins only within it (#3364).
-    const pieces = notePieces(dropDeletedContent(block.body));
-    const text = pieces
-      .map((piece) => piece.text)
-      .join("")
-      .trim();
-    if (!text) continue;
-    const note: DocxFootnote = { id, text };
-    if (block.body.includes("<w:rPr") || pieces.some((p) => p.linkId || p.pageField)) {
-      const base = { headingLevel: null, fontSize: 9, color: "#475569" };
-      note.runs = pieces.map((piece) => ({
-        text: piece.text,
-        style: parseRunStyle(piece.rPr, base),
-        ...(piece.linkId ? { linkId: piece.linkId } : {}),
-        ...(piece.pageField ? { pageField: piece.pageField } : {}),
-      }));
-    }
-    notes.push(note);
+    const note = readNote(id, dropDeletedContent(block.body));
+    if (note) notes.push(note);
   }
   return notes;
 }
