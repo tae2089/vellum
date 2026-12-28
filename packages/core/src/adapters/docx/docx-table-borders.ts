@@ -1,4 +1,5 @@
 import type { LayoutCell } from "./docx-layout-types.js";
+import { borderDash, borderStrokes } from "./docx-table/border-lines.js";
 import type {
   DocxBorderStyle,
   DocxTableBorderSide,
@@ -17,19 +18,24 @@ const DEFAULT_FALLBACK_SIZE_PT = 0.75;
 function normalizeBorderStyle(rawVal: string | null): DocxBorderStyle {
   const val = rawVal?.toLowerCase() ?? "single";
   if (val === "none" || val === "nil") return val;
-  if (
-    val.includes("double") ||
-    val === "triple" ||
-    val.includes("thickthin") ||
-    val.includes("thinthick")
-  ) {
-    return "double";
-  }
-  if (val.includes("dot"))
-    return val === "dashdot" || val === "dashdotstroked" ? "dashed" : "dotted";
-  if (val.includes("dash")) return "dashed";
-  return "single";
+  const named = STYLE_NAMES[val];
+  if (named) return named;
+  // "thinThickThin..." also starts with "thinThick", so the longer name goes first.
+  if (val.startsWith("thinthickthin")) return "thinThickThin";
+  if (val.startsWith("thinthick")) return "thinThick";
+  if (val.startsWith("thickthin")) return "thickThin";
+  if (val.includes("double")) return "double";
+  if (val.includes("dot")) return val === "dashdotstroked" ? "dashed" : "dotted";
+  return val.includes("dash") ? "dashed" : "single";
 }
+
+const STYLE_NAMES: Record<string, DocxBorderStyle> = {
+  triple: "triple",
+  wave: "wave",
+  doublewave: "doubleWave",
+  dotdash: "dashDot",
+  dotdotdash: "dashDotDot",
+};
 
 function parseSingleBorderSide(
   bordersXml: string,
@@ -161,39 +167,19 @@ function strokeCanvasSide(
   ay: number,
   bx: number,
   by: number,
+  inward: 1 | -1,
 ): void {
   ctx.save();
   ctx.strokeStyle = side.color;
-  if (side.style === "double") {
-    const dx = bx - ax;
-    const dy = by - ay;
-    const len = Math.hypot(dx, dy) || 1;
-    const gap = Math.max(1.5, side.sizePt * 0.9);
-    const ox = (-dy / len) * (gap / 2);
-    const oy = (dx / len) * (gap / 2);
-    ctx.lineWidth = Math.max(0.5, side.sizePt * 0.45);
-    ctx.setLineDash([]);
+  ctx.setLineDash(borderDash(side));
+  for (const stroke of borderStrokes(side, [ax, ay], [bx, by], inward)) {
+    ctx.lineWidth = stroke.width;
     ctx.beginPath();
-    ctx.moveTo(ax + ox, ay + oy);
-    ctx.lineTo(bx + ox, by + oy);
-    ctx.moveTo(ax - ox, ay - oy);
-    ctx.lineTo(bx - ox, by - oy);
+    for (const [i, [x, y]] of stroke.points.entries())
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
     ctx.stroke();
-    ctx.restore();
-    return;
   }
-  ctx.lineWidth = side.sizePt;
-  if (side.style === "dashed") {
-    ctx.setLineDash([Math.max(3, side.sizePt * 3), Math.max(2, side.sizePt * 2)]);
-  } else if (side.style === "dotted") {
-    ctx.setLineDash([Math.max(1, side.sizePt), Math.max(2, side.sizePt * 1.5)]);
-  } else {
-    ctx.setLineDash([]);
-  }
-  ctx.beginPath();
-  ctx.moveTo(ax, ay);
-  ctx.lineTo(bx, by);
-  ctx.stroke();
   ctx.restore();
 }
 
@@ -204,18 +190,20 @@ export function drawCellBordersCanvas(ctx: CanvasRenderingContext2D, cell: Layou
   const y1 = cell.y;
   const x2 = cell.x + cell.width;
   const y2 = cell.y + cell.height;
-  const sides: Array<[DocxTableBorderSide | undefined, number, number, number, number]> = [
-    [b.diagonalDown, x1, y1, x2, y2],
-    [b.diagonalUp, x2, y1, x1, y2],
-    [b.top, x1, y1, x2, y1],
-    [b.bottom, x1, y2, x2, y2],
-    [b.left, x1, y1, x1, y2],
-    [b.right, x2, y1, x2, y2],
+  const sides: BorderPath[] = [
+    [b.diagonalDown, x1, y1, x2, y2, 1],
+    [b.diagonalUp, x2, y1, x1, y2, 1],
+    [b.top, x1, y1, x2, y1, 1],
+    [b.bottom, x1, y2, x2, y2, -1],
+    [b.left, x1, y1, x1, y2, -1],
+    [b.right, x2, y1, x2, y2, 1],
   ];
-  for (const [side, ax, ay, bx, by] of sides) {
-    if (isVisibleBorderSide(side)) strokeCanvasSide(ctx, side, ax, ay, bx, by);
+  for (const [side, ax, ay, bx, by, inward] of sides) {
+    if (isVisibleBorderSide(side)) strokeCanvasSide(ctx, side, ax, ay, bx, by, inward);
   }
 }
+
+type BorderPath = [DocxTableBorderSide | undefined, number, number, number, number, 1 | -1];
 
 function pushPdfSideCmd(
   cmds: string[],
@@ -224,32 +212,22 @@ function pushPdfSideCmd(
   ay: number,
   bx: number,
   by: number,
+  inward: 1 | -1,
   hexToRgb: (hex: string) => [number, number, number],
 ): void {
   const [r, g, b] = hexToRgb(side.color);
   const rgb = `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} RG`;
-  if (side.style === "double") {
-    const dx = bx - ax;
-    const dy = by - ay;
-    const len = Math.hypot(dx, dy) || 1;
-    const gap = Math.max(1.5, side.sizePt * 0.9);
-    const ox = (-dy / len) * (gap / 2);
-    const oy = (dx / len) * (gap / 2);
-    const w = Math.max(0.5, side.sizePt * 0.45);
-    cmds.push(
-      `q ${rgb} ${w.toFixed(2)} w [] 0 d ${(ax + ox).toFixed(2)} ${(ay + oy).toFixed(2)} m ${(bx + ox).toFixed(2)} ${(by + oy).toFixed(2)} l ${(ax - ox).toFixed(2)} ${(ay - oy).toFixed(2)} m ${(bx - ox).toFixed(2)} ${(by - oy).toFixed(2)} l S Q`,
-    );
-    return;
+  const dash = `[${borderDash(side)
+    .map((n) => n.toFixed(1))
+    .join(" ")}] 0 d`;
+  // PDF's y axis points up, which mirrors which side of the line is inside the cell.
+  const strokes = borderStrokes(side, [ax, ay], [bx, by], inward === 1 ? -1 : 1);
+  for (const stroke of strokes) {
+    const path = stroke.points
+      .map(([x, y], i) => `${x.toFixed(2)} ${y.toFixed(2)} ${i === 0 ? "m" : "l"}`)
+      .join(" ");
+    cmds.push(`q ${rgb} ${stroke.width.toFixed(2)} w ${dash} ${path} S Q`);
   }
-  const dash =
-    side.style === "dashed"
-      ? `[${Math.max(3, side.sizePt * 3).toFixed(1)} ${Math.max(2, side.sizePt * 2).toFixed(1)}] 0 d`
-      : side.style === "dotted"
-        ? `[${Math.max(1, side.sizePt).toFixed(1)} ${Math.max(2, side.sizePt * 1.5).toFixed(1)}] 0 d`
-        : "[] 0 d";
-  cmds.push(
-    `q ${rgb} ${side.sizePt.toFixed(2)} w ${dash} ${ax.toFixed(2)} ${ay.toFixed(2)} m ${bx.toFixed(2)} ${by.toFixed(2)} l S Q`,
-  );
 }
 
 /** Emits per-side cell border PDF commands, omitting `none`/`nil` sides (#1463, #1584). */
@@ -264,16 +242,16 @@ export function pushCellBordersPdf(
   const x2 = cell.x + cell.width;
   const yTop = pageH - cell.y;
   const yBot = pageH - cell.y - cell.height;
-  const sides: Array<[DocxTableBorderSide | undefined, number, number, number, number]> = [
-    [b.diagonalDown, x1, yTop, x2, yBot],
-    [b.diagonalUp, x2, yTop, x1, yBot],
-    [b.top, x1, yTop, x2, yTop],
-    [b.bottom, x1, yBot, x2, yBot],
-    [b.left, x1, yTop, x1, yBot],
-    [b.right, x2, yTop, x2, yBot],
+  const sides: BorderPath[] = [
+    [b.diagonalDown, x1, yTop, x2, yBot, 1],
+    [b.diagonalUp, x2, yTop, x1, yBot, 1],
+    [b.top, x1, yTop, x2, yTop, 1],
+    [b.bottom, x1, yBot, x2, yBot, -1],
+    [b.left, x1, yTop, x1, yBot, -1],
+    [b.right, x2, yTop, x2, yBot, 1],
   ];
-  for (const [side, ax, ay, bx, by] of sides) {
-    if (isVisibleBorderSide(side)) pushPdfSideCmd(cmds, side, ax, ay, bx, by, hexToRgb);
+  for (const [side, ax, ay, bx, by, inward] of sides) {
+    if (isVisibleBorderSide(side)) pushPdfSideCmd(cmds, side, ax, ay, bx, by, inward, hexToRgb);
   }
 }
 
