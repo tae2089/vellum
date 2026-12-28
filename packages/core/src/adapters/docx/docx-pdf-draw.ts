@@ -3,9 +3,10 @@ import type { MathItem } from "../office-math/items.js";
 import type { LayoutLine } from "./docx-layout.js";
 import type { LayoutImage, LayoutParagraphBox } from "./docx-layout-types.js";
 import { getRunDisplayText } from "./docx-metrics.js";
-import { borderEdgePdf } from "./docx-pdf-chart.js";
+import { drawBorderLine, pageBorderPlan } from "./docx-page/page-borders.js";
+import { borderEdgePdf, PdfShapeCanvas } from "./docx-pdf-chart.js";
 import { pushMathPdf } from "./docx-pdf-font.js";
-import type { DocxBorderEdge } from "./docx-types.js";
+import type { DocxBorderEdge, DocxPageSetup } from "./docx-types.js";
 
 export { drawChartCmdsPdf, drawShapePathPdf } from "./docx-pdf-chart.js";
 
@@ -226,13 +227,23 @@ export type EmitPdfPiece = (
   size: number,
 ) => number;
 
+/** The page colour, then the page border over it, both under everything else. */
 export function pushPageBackgroundPdf(
   cmds: string[],
   color: string | undefined,
-  page: { width: number; height: number },
+  page: { width: number; height: number; pageIndex: number; sectionPageNumber?: number },
+  setup: DocxPageSetup,
 ): void {
+  const number = page.sectionPageNumber ?? page.pageIndex + 1;
+  const plan = pageBorderPlan(setup, page.width, page.height, number);
   // White text is readable only on the page colour it was written for.
-  if (!color) return;
+  if (color) fillPagePdf(cmds, color, page);
+  // The screen's own stroking, on a canvas that writes PDF (#3717).
+  const canvas = new PdfShapeCanvas(cmds, page.height) as unknown as CanvasRenderingContext2D;
+  for (const line of Object.values(plan ?? {})) drawBorderLine(canvas, line);
+}
+
+function fillPagePdf(cmds: string[], color: string, page: { width: number; height: number }): void {
   const rgb = hexToRgb01(color)
     .map((v) => v.toFixed(3))
     .join(" ");
