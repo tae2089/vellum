@@ -3,8 +3,11 @@ import { captureSlide } from "../pptx-table-fixture";
 import { chartSeries, openChart } from "./chart-fixture";
 
 test("#2909 hides only the second value label inside the bars", async ({ page }, info) => {
-  const labels =
-    '<c:dLbls><c:dLbl><c:idx val="1"/><c:delete val="1"/></c:dLbl><c:showVal val="1"/><c:dLblPos val="inBase"/></c:dLbls>';
+  const field =
+    '<c:tx><c:rich><a:p><a:fld type="VALUE"><a:t>[VALUE]</a:t></a:fld></a:p></c:rich></c:tx>';
+  const first = `<c:dLbl><c:idx val="0"/>${field}</c:dLbl>`;
+  const second = `<c:dLbl><c:idx val="1"/><c:delete val="1"/>${field}</c:dLbl>`;
+  const labels = `<c:dLbls>${first}${second}<c:showVal val="1"/><c:dLblPos val="inBase"/></c:dLbls>`;
   const canvas = await openChart(
     page,
     `<c:barChart>${chartSeries([4, 1, 3, 5], "0075CC")}${labels}</c:barChart>`,
@@ -26,6 +29,7 @@ test("#2909 hides only the second value label inside the bars", async ({ page },
     );
   });
   for (const i of [0, 2, 3]) expect(marks[i]).toBeGreaterThan(3);
+  expect(marks[0]).toBeLessThan(22);
   expect(marks[1]).toBeLessThan(3);
   await captureSlide(page, info, 2909);
 });
