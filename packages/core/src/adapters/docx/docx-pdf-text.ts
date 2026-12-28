@@ -219,8 +219,14 @@ export function emitNonAsciiPdfChunk(
       cmds.push(
         `q ${raster.widthPt.toFixed(2)} 0 0 ${raster.heightPt.toFixed(2)} ${cursorX.toFixed(2)} ${(y - raster.yShiftPt).toFixed(2)} cm /${raster.name} Do Q`,
       );
+      // Stretch the invisible text to the drawn width, or it overruns the next word and the
+      // space between them is lost from copied and searched text (#2536).
+      const stretch = (100 * raster.advancePt) / ([...chunkText].length * effSize);
+      // PDFium skips an object of one glyph that has no outline, so a lone character gets a
+      // NUL after it, which text extraction leaves out.
+      const hex = pdfHexUtf16Be(chunkText.length === 1 ? `${chunkText}\0` : chunkText, false);
       cmds.push(
-        `BT /F2 ${effSize.toFixed(1)} Tf 3 Tr 1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm ${pdfHexUtf16Be(chunkText, false)} Tj 0 Tr ET`,
+        `BT /F2 ${effSize.toFixed(1)} Tf 3 Tr ${stretch.toFixed(2)} Tz 1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm ${hex} Tj 0 Tr 100 Tz ET`,
       );
       return raster.advancePt;
     }
@@ -267,18 +273,39 @@ export function emitMixedPdfText(
   return cursorX - startX;
 }
 
+/** Character codes of `/UniKS-UTF16-H` are UTF-16 units, so each one stands for itself. */
+function identityToUnicode(): string {
+  const ranges = Array.from({ length: 256 }, (_, high) => {
+    const block = high.toString(16).toUpperCase().padStart(2, "0");
+    return `<${block}00> <${block}FF> <${block}00>`;
+  });
+  const sections = [ranges.slice(0, 100), ranges.slice(100, 200), ranges.slice(200)]
+    .map((part) => `${part.length} beginbfrange\n${part.join("\n")}\nendbfrange`)
+    .join("\n");
+  return `/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n${sections}\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend`;
+}
+
+/**
+ * The font of text no TrueType file was given for. `invisible` marks the case where the glyphs
+ * are already drawn as images and this font only carries the text; its name tells the viewer
+ * that a missing substitute changes nothing on screen (#2536).
+ */
 export function buildFallbackCjkFontPdf(
   addTextObj: (content: string) => number,
   encoder: TextEncoder,
+  invisible = false,
 ): Uint8Array {
+  const cmap = identityToUnicode();
+  const toUnicode = addTextObj(`<< /Length ${cmap.length} >>\nstream\n${cmap}\nendstream`);
+  const name = invisible ? "HYGoThic-Medium-VellumText" : "HYGoThic-Medium";
   const descId = addTextObj(
-    "<< /Type /FontDescriptor /FontName /HYGoThic-Medium /Flags 4 /FontBBox [-60 -200 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 750 /StemV 80 >>",
+    `<< /Type /FontDescriptor /FontName /${name} /Flags 4 /FontBBox [-60 -200 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 750 /StemV 80 >>`,
   );
   const cidId = addTextObj(
-    `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HYGoThic-Medium /CIDSystemInfo << /Registry (Adobe) /Ordering (Korea1) /Supplement 2 >> /FontDescriptor ${descId} 0 R /DW 1000 >>`,
+    `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /${name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Korea1) /Supplement 2 >> /FontDescriptor ${descId} 0 R /DW 1000 >>`,
   );
   return encoder.encode(
-    `<< /Type /Font /Subtype /Type0 /BaseFont /HYGoThic-Medium /Encoding /UniKS-UTF16-H /DescendantFonts [${cidId} 0 R] >>`,
+    `<< /Type /Font /Subtype /Type0 /BaseFont /${name} /Encoding /UniKS-UTF16-H /DescendantFonts [${cidId} 0 R] /ToUnicode ${toUnicode} 0 R >>`,
   );
 }
 

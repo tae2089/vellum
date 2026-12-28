@@ -87,7 +87,9 @@ function bindMapper(
     const font = catalog?.match(name, isKorean, onSubstitution);
     const handle = font ? faces.findIndex((f) => f.font === font) + 1 : 0;
     const { missing } = diagnostics;
-    if (!handle && isKorean && name && missing.size < 32) missing.add(name);
+    // Vellum's exports draw this text as images; the font only carries its characters (#2536).
+    const drawn = name.endsWith("-VellumText");
+    if (!handle && isKorean && name && !drawn && missing.size < 32) missing.add(name);
     return handle;
   };
 
