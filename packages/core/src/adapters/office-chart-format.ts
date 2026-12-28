@@ -1,3 +1,8 @@
+import { formatXlsxNumber } from "./xlsx/xlsx-numfmt.js";
+
+const CHART_FORMAT_ID = 164;
+const NO_BUILTIN_FORMATS = new Map<number, string>();
+
 const SHORT_MONTHS = [
   "Jan",
   "Feb",
@@ -64,13 +69,6 @@ function stripFormatLiterals(formatCode: string): string {
     .replace(/\\./g, "")
     .replace(/_./g, "")
     .replace(/\[[^\]]*\]/g, "");
-}
-
-function primaryFormatSection(formatCode: string, value: number): string {
-  const parts = formatCode.split(";");
-  if (value < 0 && parts[1] !== undefined) return parts[1];
-  if (value === 0 && parts[2] !== undefined) return parts[2];
-  return parts[0] ?? formatCode;
 }
 
 /** Returns true when an Excel `numFmt` format code represents a date or time value. */
@@ -160,42 +158,12 @@ export function formatChartCategory(
   return formatExcelSerialDate(serial, formatCode, date1904);
 }
 
-function countFractionDigits(section: string): number {
-  const cleaned = stripFormatLiterals(section);
-  const dot = cleaned.indexOf(".");
-  if (dot < 0) return -1;
-  const frac = cleaned.slice(dot + 1).match(/^[0#?]+/)?.[0] ?? "";
-  return frac.length;
-}
-
-function extractAffixes(section: string): { prefix: string; suffix: string } {
-  const noBrackets = section.replace(/\[[^\]]*\]/g, "");
-  const clean = noBrackets.replace(
-    /"([^"]*)"|\\(.)|_./g,
-    (_token, literal, escaped) => literal ?? escaped ?? " ",
-  );
-  const numStart = clean.search(/[0#?]/);
-  if (numStart < 0) return { prefix: "", suffix: "" };
-  const prefix = clean.slice(0, numStart);
-  let numEnd = numStart;
-  while (numEnd < clean.length && /[0#?.,]/.test(clean[numEnd] ?? "")) numEnd++;
-  const suffix = clean.slice(numEnd).replace(/%/g, "");
-  return { prefix, suffix };
-}
-
 function formatTrimmedDecimal(value: number, maxDecimals: number): string {
   const clamped = Math.max(0, Math.min(8, maxDecimals));
   const fixed = value.toFixed(clamped);
   if (!fixed.includes(".")) return fixed === "-0" ? "0" : fixed;
   const trimmed = fixed.replace(/\.?0+$/, "");
   return trimmed === "-0" ? "0" : trimmed;
-}
-
-function formatWithGrouping(text: string, useGrouping: boolean): string {
-  if (!useGrouping) return text;
-  const [intPart = "", fracPart] = text.split(".");
-  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return fracPart !== undefined ? `${grouped}.${fracPart}` : grouped;
 }
 
 function requiredDecimalsForStep(step: number): number {
@@ -207,31 +175,25 @@ function requiredDecimalsForStep(step: number): number {
   return Math.min(6, needed + extra);
 }
 
-function formatWithPattern(value: number, formatCode: string, step: number | undefined): string {
-  const section = primaryFormatSection(formatCode, value);
-  const isPercent = isPercentFormatCode(formatCode);
-  const scaled = isPercent ? value * 100 : value;
-  const scaledStep = step !== undefined ? (isPercent ? step * 100 : step) : undefined;
-  const fmtDecimals = countFractionDigits(section);
-  const baseDecimals = fmtDecimals >= 0 ? fmtDecimals : isPercent ? 0 : 1;
-  const bump = scaledStep !== undefined && scaledStep > 0 && scaledStep < 1;
-  const decimals = bump
-    ? Math.max(baseDecimals, requiredDecimalsForStep(scaledStep))
-    : baseDecimals;
-  const useGrouping = stripFormatLiterals(section).includes(",");
-  const explicitNeg = formatCode.split(";").length > 1 && value < 0;
-  const absScaled = explicitNeg ? Math.abs(scaled) : scaled;
-  const keepFixed = fmtDecimals >= 0 && decimals === baseDecimals;
-  const body = keepFixed ? absScaled.toFixed(decimals) : formatTrimmedDecimal(absScaled, decimals);
-  const { prefix, suffix } = extractAffixes(section);
-  return `${prefix}${formatWithGrouping(body, useGrouping)}${isPercent ? "%" : ""}${suffix}`;
+/** Ticks can be closer than the precision of their simple number format. */
+function formatWithTickPrecision(formatCode: string, step: number | undefined): string {
+  if (step === undefined) return formatCode;
+  const match = /^([#0?]+(?:,[#0?]+)*)(?:\.([#0?]+))?(%)?$/.exec(formatCode);
+  const integer = match?.[1];
+  if (!integer) return formatCode;
+  const decimals = match[2] ?? "";
+  const percent = match[3] ?? "";
+  const scaledStep = percent ? step * 100 : step;
+  if (!(scaledStep > 0 && scaledStep < 1)) return formatCode;
+  const extra = requiredDecimalsForStep(scaledStep) - decimals.length;
+  return extra > 0 ? `${integer}.${decimals}${"#".repeat(extra)}${percent}` : formatCode;
 }
 
 /** Formats a numeric value using an optional OOXML `numFmt` code, preserving tick precision when `step` is provided. */
 export function formatChartNumber(
   value: number,
   formatCode?: string,
-  options?: { step?: number; percentStacked?: boolean },
+  options?: { step?: number; percentStacked?: boolean; date1904?: boolean | undefined },
 ): string {
   if (!Number.isFinite(value)) return "";
   if (options?.percentStacked) {
@@ -244,7 +206,18 @@ export function formatChartNumber(
       options?.step !== undefined ? Math.max(1, requiredDecimalsForStep(options.step)) : auto;
     return formatTrimmedDecimal(value, decimals);
   }
-  return formatWithPattern(value, formatCode, options?.step);
+  // The cell formatter drops accounting padding; on a chart it aligns isolated tick labels.
+  const padded = formatCode.replace(/"[^"]*"|\\.|_./g, (token) =>
+    token.startsWith("_") ? '" "' : token,
+  );
+  const code = formatWithTickPrecision(padded, options?.step);
+  return formatXlsxNumber(
+    String(value),
+    CHART_FORMAT_ID,
+    new Map([[CHART_FORMAT_ID, code]]),
+    NO_BUILTIN_FORMATS,
+    options?.date1904,
+  );
 }
 
 function isWideGlyph(codePoint: number): boolean {

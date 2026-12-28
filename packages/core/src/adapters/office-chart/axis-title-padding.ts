@@ -11,6 +11,7 @@ function axisTicksWidth(
   range: ValueRange,
   percent: boolean,
   fmt: string | undefined,
+  date1904?: boolean,
 ): number {
   if (axis?.deleted || axis?.tickLblPos === "none") return 0;
   const { values: ticks, step } = valueAxisTicks(range);
@@ -19,7 +20,7 @@ function axisTicksWidth(
     Math.max(
       ...ticks.map((v) =>
         estimateTextWidth(
-          formatValueAxisTick(v, step, axis, percent, fmt),
+          formatValueAxisTick(v, step, axis, percent, fmt, date1904),
           AXIS_LABEL_FONT_SIZE,
           ctx,
         ),
@@ -44,9 +45,17 @@ export function reserveAxisTickPadding(
     plan.primaryRange,
     plan.percentStacked,
     plan.valFmt,
+    chart.date1904,
   );
   const secondary = plan.secondaryRange
-    ? axisTicksWidth(ctx, chart.secondaryValAxis, plan.secondaryRange, false, plan.secValFmt)
+    ? axisTicksWidth(
+        ctx,
+        chart.secondaryValAxis,
+        plan.secondaryRange,
+        false,
+        plan.secValFmt,
+        chart.date1904,
+      )
     : 0;
   ctx.restore();
   const atRight = chart.valAxis?.crosses === "max" && !plan.hasSecondary;
