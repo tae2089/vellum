@@ -59,6 +59,53 @@ export function appendFontWarnings(info: DocumentInfo, warnings?: readonly strin
 
 const [fontPrefix, fontSuffix] = documentWarnings.pdfMissingFont.split("{font}");
 
+const warningSlots = /\{([a-zA-Z]+)\}/g;
+const numericSlot = /^[nd][A-Z]/;
+const decimal = String.raw`-?(?:\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|Infinity)|NaN`;
+const maxWarningLength = 4096;
+
+function escapeWarningLiteral(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Matches a stable English warning; never evaluate document content as a pattern or template. */
+export function makeWarningTemplateMatcher(template: string) {
+  const parts = template.split(warningSlots);
+  const names = parts.filter((_, index) => index % 2 === 1);
+  const freeText = names.filter((name) => !numericSlot.test(name) && name !== "format");
+  const pattern = (text: string) =>
+    new RegExp(
+      `^${parts
+        .map((part, i) => {
+          if (i % 2 === 0) return escapeWarningLiteral(part);
+          if (numericSlot.test(part)) return part.startsWith("n") ? "(\\d+)" : `(${decimal})`;
+          if (part === "format") return "(DOCX|PPTX|XLSX)";
+          return `(${text})`;
+        })
+        .join("")}$`,
+    );
+  const reluctant = pattern(String.raw`[\s\S]*?`);
+  // Legacy warnings do not escape quoted values. Refuse to guess if their boundary can move.
+  const greedy = freeText.length > 1 ? pattern(String.raw`[\s\S]*`) : undefined;
+  return (warning: string): ReadonlyMap<string, string> | undefined => {
+    if (
+      warning.length > maxWarningLength ||
+      !warning.startsWith(parts[0] ?? "") ||
+      !warning.endsWith(parts.at(-1) ?? "")
+    )
+      return undefined;
+    const match = reluctant.exec(warning);
+    if (!match || match[0] !== warning) return undefined;
+    const other = greedy?.exec(warning);
+    if (other && match.some((value, index) => value !== other[index])) return undefined;
+    return new Map(names.map((name, index) => [name, match[index + 1] ?? ""]));
+  };
+}
+
+export function fillWarningTemplate(template: string, values: ReadonlyMap<string, string>): string {
+  return template.replace(warningSlots, (whole, name: string) => values.get(name) ?? whole);
+}
+
 /** Include only the missing face name, never sample text, paths or fetch errors. */
 export function missingPdfFontWarning(name: string): string {
   return fontPrefix + sanitizeDisplayName(name.trim() || "?") + fontSuffix;

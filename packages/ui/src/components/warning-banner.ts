@@ -1,4 +1,4 @@
-import { formatPdfFontWarning, type VellumUiMessages } from "@vellum/core";
+import { formatOfficeWarning, formatPdfFontWarning, type VellumUiMessages } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 
 export interface WarningBannerProps {
@@ -13,7 +13,9 @@ export interface WarningBannerProps {
 function warningText(warning: string, messages: VellumUiMessages): string {
   const translations = messages.documentWarningMessages;
   if (translations && Object.hasOwn(translations, warning)) return translations[warning];
-  return formatPdfFontWarning(warning, messages) ?? warning;
+  return (
+    formatOfficeWarning(warning, messages) ?? formatPdfFontWarning(warning, messages) ?? warning
+  );
 }
 
 // A missing face can leave visible blanks. Surface the first affected face
