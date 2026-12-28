@@ -117,12 +117,9 @@ function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStar
   st.dropCapIndentX = 0;
 }
 
-function layoutParagraphBlock(
-  st: LayoutState,
-  block: DocxParagraph,
-  prevBlock?: DocxParsedDocument["blocks"][number],
-  nextBlock?: DocxParsedDocument["blocks"][number],
-): void {
+function layoutParagraphBlock(st: LayoutState, block: DocxParagraph, index: number): void {
+  const prevBlock = st.doc.blocks[index - 1];
+  const nextBlock = st.doc.blocks[index + 1];
   if (block.pageBreakBefore && st.y > st.marginTop) startNewPage(st);
   if (block.frame) {
     layoutFrame(st, block, block.frame, columnLeft(st), prevBlock);
@@ -141,6 +138,9 @@ function layoutParagraphBlock(
     columnLeft(st) + drop,
     st.y,
     maxW,
+    // Only a `keepNext` paragraph has to look further than its neighbor (#2506).
+    block.keepNext ? st.doc.blocks.slice(index + 1) : undefined,
+    st.bottomLimit - st.marginTop,
   );
   st.y += effBefore + borderSpace(block, "top", prevBlock);
   if (st.y > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
@@ -223,18 +223,15 @@ function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
   }
 }
 
-function dispatchDocxBlock(
-  st: LayoutState,
-  block: DocxParsedDocument["blocks"][number],
-  prevBlock?: DocxParsedDocument["blocks"][number],
-  nextBlock?: DocxParsedDocument["blocks"][number],
-): void {
+function dispatchDocxBlock(st: LayoutState, index: number): void {
+  const block = st.doc.blocks[index];
+  if (!block) return;
   if (block.kind === "pageBreak") startNewPage(st);
   else if (block.kind === "sectionBreak") applySectionBreak(st, block);
   else if (block.kind === "image") layoutImageBlock(st, block, advanceFlow);
   else if (block.kind === "shape") layoutShapeBlock(st, block, advanceFlow);
   else if (block.kind === "chart") layoutChartBlock(st, block, advanceFlow);
-  else if (block.kind === "paragraph") layoutParagraphBlock(st, block, prevBlock, nextBlock);
+  else if (block.kind === "paragraph") layoutParagraphBlock(st, block, index);
   else {
     layoutDocxTable(block, {
       tableIndex: st.tableCount++,
@@ -335,10 +332,7 @@ function layoutPass(doc: DocxParsedDocument, totalPages: number): DocxLayoutResu
   reserveHeaderFooter(doc, st);
   st.y = st.sectionTopY = st.sectionMaxY = st.marginTop;
 
-  for (let i = 0; i < doc.blocks.length; i++) {
-    const blk = doc.blocks[i];
-    if (blk) dispatchDocxBlock(st, blk, doc.blocks[i - 1], doc.blocks[i + 1]);
-  }
+  for (let i = 0; i < doc.blocks.length; i++) dispatchDocxBlock(st, i);
 
   st.balance.finish(st);
   addColumnRules(st);
