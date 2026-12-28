@@ -11,6 +11,7 @@ import {
 } from "../office-zip.js";
 import { parseFootnotesXml, resolveWordPath } from "./docx-notes.js";
 import { prepareParagraphXml } from "./docx-page/paragraph-xml.js";
+import { autoFitHeight, type TextboxContent } from "./docx-page/textbox.js";
 import { htmlChunkToWordXml } from "./docx-table/html-chunk.js";
 import type { DocxBlock, DocxPageSetup, DocxRelationship, DocxTable } from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks, resolveToggle } from "./docx-xml.js";
@@ -62,11 +63,20 @@ function toParsedSection(
   };
 }
 
+type BoxShape = { textbox?: TextboxContent; widthPt?: number; heightPt?: number };
+
 /** Parses the tables each text box of the new blocks holds (#2596). */
 function attachBoxTables(blocks: unknown, parse: (tblXml: string) => DocxTable): void {
   if (!blocks || typeof blocks !== "object" || ArrayBuffer.isView(blocks)) return;
-  const { textbox } = blocks as { textbox?: { tableXml: string[]; tables?: DocxTable[] } };
-  if (textbox?.tableXml.length) textbox.tables = textbox.tableXml.map(parse);
+  const shape = blocks as BoxShape;
+  if (shape.textbox?.tableXml.length) {
+    shape.textbox.tables = shape.textbox.tableXml.map(parse);
+    // An auto-fit box was sized without its tables: give the flow their room too.
+    if (shape.textbox.autoFit) {
+      const fitted = autoFitHeight(shape.textbox, shape.widthPt ?? 0);
+      shape.heightPt = Math.max(shape.heightPt ?? 0, fitted);
+    }
+  }
   for (const child of Object.values(blocks)) attachBoxTables(child, parse);
 }
 
