@@ -46,6 +46,7 @@ export interface AxisDrawOptions {
   hideCategoryLabels?: boolean;
   categoryOrientation?: OoxmlChartAxis["orientation"];
   categoryAxis?: OoxmlChartAxis | undefined;
+  midCategory?: boolean;
   valueAxis?: OoxmlChartAxis | undefined;
   hideValueLabels?: boolean;
   hideSecondaryValueLabels?: boolean;
@@ -308,7 +309,7 @@ export function drawVerticalAxes(
     const layout =
       options?.catLayout ??
       planCategoryLabelLayout(cats, w, options?.catFmt, options?.date1904 ?? false, ctx);
-    drawVerticalCategoryLabels(ctx, plot, layout);
+    drawVerticalCategoryLabels(ctx, plot, layout, options?.midCategory);
   }
   drawVerticalAxisTitles(ctx, plot, options);
   ctx.textAlign = "left";

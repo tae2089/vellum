@@ -1,6 +1,6 @@
+import { categoryPointX } from "./office-chart/axis-crossing.js";
 import {
   type CategoryLabelLayout,
-  categoryCenterX,
   computeAxisRange,
   isHorizontalBar,
   isStackedGrouping,
@@ -241,6 +241,7 @@ export function computeLineSegments(
   range: ValueRange,
   plot: PlotRect,
   catCount: number,
+  midCategory = false,
 ): ChartLinePoint[][] {
   const values = item.series.values;
   if (values.length === 0) return [];
@@ -258,7 +259,7 @@ export function computeLineSegments(
       continue;
     }
     current.push({
-      x: categoryCenterX(plot, i, slotCount),
+      x: categoryPointX(plot, i, slotCount, midCategory),
       y: plot.y + ((range.maxVal - v) / span) * plot.h,
       v,
     });

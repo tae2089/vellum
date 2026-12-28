@@ -23,6 +23,17 @@ export function valueAxisCoordinate(
   return horizontal ? plot.x + ratio * plot.w : plot.y + (1 - ratio) * plot.h;
 }
 
+/** X coordinate of a category point or slot center on the shared category scale. */
+export function categoryPointX(
+  plot: Pick<PlotRect, "x" | "w">,
+  index: number,
+  count: number,
+  midCategory = false,
+): number {
+  const ratio = midCategory && count > 1 ? index / (count - 1) : (index + 0.5) / Math.max(1, count);
+  return plot.x + ratio * plot.w;
+}
+
 /** Fraction of the category scale on which the value axis sits. */
 export function resolveCategoryCrossing(count: number, axis?: OoxmlChartAxis): number | undefined {
   if (axis?.crossesAt !== undefined && count > 0) {

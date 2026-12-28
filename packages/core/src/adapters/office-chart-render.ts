@@ -81,6 +81,7 @@ function buildAxisOptions(
     hideCategoryLabels: chart.catAxis?.tickLblPos === "none",
     categoryOrientation: chart.catAxis?.orientation ?? "minMax",
     categoryAxis: chart.catAxis,
+    midCategory: chart.type === "line" && chart.valAxis?.crossBetween === "midCat",
     valueAxis: chart.valAxis,
     hideValueLabels: chart.valAxis?.tickLblPos === "none",
     hideSecondaryValueLabels: chart.secondaryValAxis?.tickLblPos === "none",
@@ -100,6 +101,7 @@ function renderLinesForAxis(
   plot: PlotRect,
   catCount: number,
   defaultFmt: string | undefined,
+  midCategory = false,
 ): void {
   const drawMarkers = catCount > 0;
   for (const item of lines) {
@@ -111,6 +113,7 @@ function renderLinesForAxis(
       catCount,
       drawMarkers,
       item.series.valueFormatCode ?? defaultFmt,
+      midCategory,
     );
   }
 }
@@ -176,7 +179,15 @@ function renderCartesianPlot(
     );
   }
   if (plan.horizontal) return;
-  renderLinesForAxis(ctx, plan.primaryLines, plan.primaryRange, plot, cats.length, plan.valFmt);
+  renderLinesForAxis(
+    ctx,
+    plan.primaryLines,
+    plan.primaryRange,
+    plot,
+    cats.length,
+    plan.valFmt,
+    axisOpts.midCategory,
+  );
   if (plan.secondaryRange) {
     renderLinesForAxis(
       ctx,
@@ -185,6 +196,7 @@ function renderCartesianPlot(
       plot,
       cats.length,
       plan.secValFmt,
+      axisOpts.midCategory,
     );
   }
 }
