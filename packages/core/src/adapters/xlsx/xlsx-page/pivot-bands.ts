@@ -1,11 +1,9 @@
 import { applyTint, DEFAULT_THEME_SLOTS } from "../xlsx-colors.js";
-import type { XlsxBorderSide, XlsxTableElementFormat } from "../xlsx-types.js";
+import type { XlsxBorderSide, XlsxTableStyleElements } from "../xlsx-types.js";
+import { resolvePivotBody } from "./pivot-body-presets.js";
 
 type Paint = (slot: number, tint?: number) => string;
-export interface PivotBands {
-  headerRow?: XlsxTableElementFormat;
-  totalRow?: XlsxTableElementFormat;
-}
+type PivotBands = XlsxTableStyleElements;
 
 const edge = (style: string, color: string): XlsxBorderSide => ({ style, color });
 
@@ -111,12 +109,13 @@ export function resolvePivotBands(name: string, theme: readonly string[]): Pivot
     applyTint(theme[slot] ?? DEFAULT_THEME_SLOTS[slot] ?? "#000000", tint);
   const group = Math.floor(index / 7);
   const shade = index % 7;
-  switch (match[1]?.toLowerCase()) {
-    case "light":
-      return lightBands(group, shade, paint);
-    case "medium":
-      return mediumBands(group, shade, paint);
-    default:
-      return darkBands(group, shade, paint);
-  }
+  const family = match[1]?.toLowerCase();
+  if (family === "light")
+    return { ...resolvePivotBody(family, group, shade, paint), ...lightBands(group, shade, paint) };
+  if (family === "medium")
+    return {
+      ...resolvePivotBody(family, group, shade, paint),
+      ...mediumBands(group, shade, paint),
+    };
+  return { ...resolvePivotBody("dark", group, shade, paint), ...darkBands(group, shade, paint) };
 }
