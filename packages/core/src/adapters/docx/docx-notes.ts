@@ -181,14 +181,19 @@ function readNote(id: string, body: string): GridNote | undefined {
   return { id, text, ...(styled ? { runs: noteRuns(pieces) } : {}) };
 }
 
-export function parseFootnotesXml(xml: string, tag: "w:footnote" | "w:endnote"): DocxFootnote[] {
+export function parseFootnotesXml(
+  xml: string,
+  tag: "w:footnote" | "w:endnote",
+  /** How a note reads with its deletions and hidden marks applied. */
+  view: (body: string) => string = dropDeletedContent,
+): DocxFootnote[] {
   const notes: DocxFootnote[] = [];
   for (const block of matchTagBlocks(xml, tag)) {
     const id = getXmlAttr(block.header, "w:id") ?? "";
     const numericId = Number.parseInt(id, 10);
     if (!id || (Number.isFinite(numericId) && numericId <= 0)) continue;
     // Each note on its own: a deleted paragraph mark joins only within it (#3364).
-    const note = readNote(id, dropDeletedContent(block.body));
+    const note = readNote(id, view(block.body));
     if (note) notes.push(note);
   }
   return notes;
