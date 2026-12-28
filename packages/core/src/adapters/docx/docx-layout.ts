@@ -20,11 +20,12 @@ import type { DocxLayoutPage, DocxLayoutResult, LayoutLine } from "./docx-layout
 import { assignLineNumbers } from "./docx-line-numbers.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
 import { layoutChartBlock, layoutImageBlock, layoutShapeBlock } from "./docx-page/block-layout.js";
-import { resolveBodyFields, usesPageCount } from "./docx-page/body-fields.js";
+import { usesPageCount } from "./docx-page/body-fields.js";
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
 import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
-import { emitLaidLines, fieldContext } from "./docx-page/line-flow.js";
+import { emitLaidLines, resolveLine } from "./docx-page/line-flow.js";
 import { pageSetupFor } from "./docx-page/mirror-margins.js";
+import type { PageNotes } from "./docx-page/note-restart.js";
 import { borderSpace, boxFragments } from "./docx-page/paragraph-decor.js";
 import { layoutTextboxes } from "./docx-page/textbox.js";
 import { type LineSpans, turnVerticalCells } from "./docx-page/vertical-cell.js";
@@ -47,6 +48,7 @@ export interface LayoutState {
   doc: DocxParsedDocument;
   /** The page count of the previous pass, shown by `NUMPAGES` fields in the body. */
   totalPages: number;
+  pageNotes: PageNotes;
   /** Which spans each table line added, to turn those of vertical cells (#2583). */
   cellSpans: Map<LayoutLine, LineSpans>;
   balance: ColumnBalance;
@@ -261,7 +263,7 @@ function dispatchDocxBlock(st: LayoutState, index: number): void {
       },
       recordLines: (lines) => {
         for (const line of lines) {
-          Object.assign(line, resolveBodyFields(line, fieldContext(st)));
+          Object.assign(line, resolveLine(st, line));
           const from = st.current.spans.length;
           st.curTexts.push(pushLineArtifacts(st.current, line, st.textCursor, st.linkCounter));
           st.cellSpans.set(line, { page: st.current, from, to: st.current.spans.length });
@@ -306,6 +308,7 @@ function layoutPass(doc: DocxParsedDocument, totalPages: number): DocxLayoutResu
   const st: LayoutState = {
     doc,
     totalPages,
+    pageNotes: new WeakMap(),
     cellSpans: new Map(),
     pages: [firstPage],
     outline: [],

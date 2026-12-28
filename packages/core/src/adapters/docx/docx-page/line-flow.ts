@@ -8,6 +8,8 @@ import { type FieldContext, resolveBodyFields } from "./body-fields.js";
 import { remainingParagraph } from "./column-reflow.js";
 import { snapToGrid } from "./doc-grid.js";
 import { floatSegments } from "./float-segments.js";
+import { restartNoteNumbers } from "./note-restart.js";
+import type { NoteSetup } from "./note-settings.js";
 
 /** The part of a paragraph in one column of one page. */
 export interface Fragment {
@@ -49,8 +51,15 @@ export function fieldContext(st: LayoutState): FieldContext {
   };
 }
 
+/** Fills in what only the page a line lands on can tell: note numbers and page fields. */
+export function resolveLine(st: LayoutState, placed: LayoutLine): LayoutLine {
+  const setup = st.pageSetup as NoteSetup;
+  const noted = restartNoteNumbers(placed, st.current, setup, st.doc.footnotes, st.pageNotes);
+  return resolveBodyFields(noted, fieldContext(st));
+}
+
 function place(st: LayoutState, block: DocxParagraph, placed: LayoutLine) {
-  const line = resolveBodyFields(placed, fieldContext(st));
+  const line = resolveLine(st, placed);
   rememberStyle(st.current, block);
   st.balance.record(st, line, block);
   st.current.lines.push(line);
