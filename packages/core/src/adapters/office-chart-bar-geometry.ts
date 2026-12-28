@@ -36,6 +36,19 @@ function normalizeBarVal(raw: number, percentStacked: boolean, absSum: number): 
   return absSum > 0 ? (raw / absSum) * 100 : null;
 }
 
+function resolveBarPaint(
+  item: IndexedChartSeries,
+  catIdx: number,
+  rawValue: number,
+): Pick<ChartBarRect, "color" | "strokeColor" | "noFill"> {
+  const pointColor = item.series.pointColors?.[catIdx];
+  const color = pointColor ?? resolveSeriesColor(item.series, item.colorIndex);
+  if (pointColor) return { color };
+  if (item.series.noFill) return { color, noFill: true };
+  const negative = rawValue < 0 ? item.series.negativeFillColor : undefined;
+  return negative ? { color: negative, strokeColor: color } : { color };
+}
+
 function makeSingleBarRect(
   p: BarGeometryParams,
   item: IndexedChartSeries,
@@ -64,8 +77,6 @@ function makeSingleBarRect(
   const size = Math.max(0, barEnd - barStart);
   const baseCoord = p.catStart + slotIdx * p.groupSize;
   const primaryCoord = baseCoord + p.clusterInset + (p.stacked ? 0 : seriesIdx * p.seriesStep);
-  const pointColor = item.series.pointColors?.[catIdx];
-  const color = pointColor ?? resolveSeriesColor(item.series, item.colorIndex);
   return {
     categoryIndex: catIdx,
     seriesIndex: seriesIdx,
@@ -73,8 +84,7 @@ function makeSingleBarRect(
     y: p.horizontal ? primaryCoord : barStart,
     w: p.horizontal ? size : p.barThickness,
     h: p.horizontal ? p.barThickness : size,
-    color,
-    ...(item.series.noFill && !pointColor ? { noFill: true } : {}),
+    ...resolveBarPaint(item, catIdx, rawVal),
     isPos,
     rawVal,
     normVal,

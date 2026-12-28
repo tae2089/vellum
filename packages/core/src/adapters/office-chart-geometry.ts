@@ -26,6 +26,7 @@ export interface IndexedChartSeries {
 
 export interface ChartBarRect {
   noFill?: boolean;
+  strokeColor?: string;
   categoryIndex: number;
   seriesIndex: number;
   x: number;
