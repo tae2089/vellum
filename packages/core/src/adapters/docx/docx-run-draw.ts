@@ -2,6 +2,7 @@ import { graphemes } from "../../graphemes.js";
 import type { LayoutLine } from "./docx-layout.js";
 import { getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
 import { strokeDocxRunBorder } from "./docx-para/edge-stroke.js";
+import { docxShadingFill } from "./docx-para/shading-pattern.js";
 
 const UNDERLINE_DASH_MAP = new Map<string, number[]>([
   ["dotted", [1.5, 2]],
@@ -202,13 +203,22 @@ function drawRunBox(
   effSize: number,
 ): void {
   const { style } = run;
+  const top = ry - effSize * 0.88;
+  const height = effSize * 1.18;
   const bgFill = style.highlight ?? style.shading;
   if (bgFill) {
     ctx.fillStyle = bgFill;
-    ctx.fillRect(rx, ry - effSize * 0.88, run.width, effSize * 1.18);
+    ctx.fillRect(rx, top, run.width, height);
+  }
+  if (!style.highlight && style.shadingPattern) {
+    const pattern = docxShadingFill(ctx, style.shadingPattern);
+    if (pattern) {
+      ctx.fillStyle = pattern;
+      ctx.fillRect(rx, top, run.width, height);
+    }
   }
   if (style.textBorder) {
-    strokeDocxRunBorder(ctx, style.textBorder, rx, ry - effSize * 0.88, run.width, effSize * 1.18);
+    strokeDocxRunBorder(ctx, style.textBorder, rx, top, run.width, height);
   }
 }
 
