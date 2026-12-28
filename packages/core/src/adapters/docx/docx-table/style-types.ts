@@ -1,6 +1,25 @@
 import type { DocxAlign, DocxStyleDef } from "../docx-types.js";
 
-export interface DocxTableStyleRegion {
+/** Run and indent settings a table style gives its cells (#3434). */
+export type DocxTableStyleFormat = Partial<
+  Pick<
+    DocxStyleDef,
+    | "fontFamily"
+    | "eastAsiaFontFamily"
+    | "underline"
+    | "underlineStyle"
+    | "underlineColor"
+    | "caps"
+    | "smallCaps"
+    | "strike"
+    | "doubleStrike"
+    | "indentLeft"
+    | "indentRight"
+    | "firstLineIndent"
+  >
+>;
+
+export interface DocxTableStyleRegion extends DocxTableStyleFormat {
   shading?: string;
   bold?: boolean;
   italic?: boolean;

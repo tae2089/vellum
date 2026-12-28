@@ -6,6 +6,7 @@ import type {
   DocxTableStyleRegion,
 } from "../docx-types.js";
 import { getXmlAttr, isOnValue, matchTagBlocks } from "../docx-xml.js";
+import { tableStyleFormat } from "./table-style-format.js";
 
 export interface TableLook {
   firstRow: boolean;
@@ -103,6 +104,7 @@ export function cellRegion(
 function regionRunProps(region: DocxTableStyleRegion | undefined): Partial<DocxStyleDef> {
   if (!region) return {};
   return {
+    ...tableStyleFormat(region),
     ...(region.bold !== undefined ? { bold: region.bold } : {}),
     ...(region.italic !== undefined ? { italic: region.italic } : {}),
     ...(region.color ? { color: region.color } : {}),
@@ -111,8 +113,41 @@ function regionRunProps(region: DocxTableStyleRegion | undefined): Partial<DocxS
 }
 
 export type CellParagraphFormat = Partial<
-  Pick<DocxParagraph, "align" | "spaceBefore" | "spaceAfter" | "defaultSpaceAfter">
+  Pick<
+    DocxParagraph,
+    | "align"
+    | "spaceBefore"
+    | "spaceAfter"
+    | "defaultSpaceAfter"
+    | "indentLeft"
+    | "indentRight"
+    | "firstLineIndent"
+  >
 >;
+
+/** The `w:ind` attributes by which a paragraph sets each indent itself. */
+const INDENTS = [
+  ["indentLeft", /w:(?:left|start|leftChars|startChars)=/],
+  ["indentRight", /w:(?:right|end|rightChars|endChars)=/],
+  ["firstLineIndent", /w:(?:firstLine|hanging|firstLineChars|hangingChars)=/],
+] as const;
+
+/** The table style's indents for a paragraph outside a list that set none itself. */
+function indentFormat(
+  pPr: string,
+  own: DocxStyleDef | undefined,
+  region: DocxTableStyleRegion | undefined,
+): CellParagraphFormat {
+  const format: CellParagraphFormat = {};
+  if (matchTagBlocks(pPr, "w:numPr").length > 0 || own?.numId !== undefined) return format;
+  const header = matchTagBlocks(pPr, "w:ind")[0]?.header ?? "";
+  for (const [key, stated] of INDENTS) {
+    const value = region?.[key];
+    if (value !== undefined && own?.[key] === undefined && !stated.test(header))
+      format[key] = value;
+  }
+  return format;
+}
 
 /** Alignment and spacing the table style gives a paragraph that set none itself. */
 function paragraphFormat(
@@ -123,7 +158,7 @@ function paragraphFormat(
   const spacing = matchTagBlocks(pPr, "w:spacing")[0]?.header ?? "";
   const unset = (attr: string, inherited: unknown) =>
     getXmlAttr(spacing, attr) === null && inherited === undefined;
-  const format: CellParagraphFormat = {};
+  const format = indentFormat(pPr, own, region);
   const aligned = matchTagBlocks(pPr, "w:jc").length > 0 || own?.align !== undefined;
   if (region?.align && !aligned) format.align = region.align;
   if (region?.spaceBefore !== undefined && unset("w:before", own?.spaceBefore))
