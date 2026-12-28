@@ -81,15 +81,18 @@ export function drawTrendlines(
   for (const [index, trends] of Object.entries(trendlines)) {
     const geometry = seriesGeometry(chart, plan, plot, Number(index));
     if (!geometry) continue;
-    const points = geometry.values.flatMap((v, i) =>
-      Number.isFinite(v) ? [[i + 1, v] as const] : [],
-    );
+    const points = geometry.values
+      .flatMap((v, i) => {
+        const x = geometry.xs[i] ?? Number.NaN;
+        return Number.isFinite(v) && Number.isFinite(x) ? [[x, v] as const] : [];
+      })
+      .sort((a, b) => a[0] - b[0]);
     const first = points[0]?.[0] ?? 1;
     const last = points.at(-1)?.[0] ?? 1;
     for (const trend of trends) {
       const path = trendPoints(trend, points, first - trend.backward, last + trend.forward).map(
         ([x, y]) => {
-          const along = geometry.category(x - 1);
+          const along = geometry.along(x);
           const across = geometry.value(y);
           return geometry.horizontal ? ([across, along] as const) : ([along, across] as const);
         },
