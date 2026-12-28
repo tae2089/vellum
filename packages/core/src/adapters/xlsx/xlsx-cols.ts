@@ -166,6 +166,7 @@ export function pickCellStyleProps(
         specialAlign?: "fill" | "distributed" | "centerContinuous" | "justify";
         vertAlign?: "top" | "center" | "bottom";
         vertSpread?: "justify" | "distributed";
+        readingRtl?: true;
         textRotation?: number;
         indent?: number;
         shrinkToFit?: boolean;
@@ -187,6 +188,7 @@ export function pickCellStyleProps(
     ...(style.align ? { align: style.align } : {}),
     ...(style.vertAlign ? { vertAlign: style.vertAlign } : {}),
     ...(style.vertSpread ? { vertSpread: style.vertSpread } : {}),
+    ...(style.readingRtl ? { readingRtl: true } : {}),
     ...(style.textRotation ? { textRotation: style.textRotation } : {}),
     ...(style.indent ? { indent: style.indent } : {}),
     ...(style.shrinkToFit ? { shrinkToFit: true } : {}),

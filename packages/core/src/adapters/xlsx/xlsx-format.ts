@@ -39,6 +39,7 @@ export interface XlsxStyleInfo {
   specialAlign?: "fill" | "distributed" | "centerContinuous" | "justify";
   vertAlign?: "top" | "center" | "bottom";
   vertSpread?: "justify" | "distributed";
+  readingRtl?: true;
   textRotation?: number;
   indent?: number;
   shrinkToFit?: boolean;
@@ -180,6 +181,7 @@ function parseXfAlignment(body: string): Partial<XlsxStyleInfo> {
     ...HORIZONTAL_ALIGNMENTS.get(h ?? ""),
     ...(v === "top" || v === "center" || v === "bottom" ? { vertAlign: v } : {}),
     ...(v === "justify" || v === "distributed" ? { vertSpread: v } : {}),
+    ...(getXmlAttr(hdr, "readingOrder") === "2" ? { readingRtl: true } : {}),
     ...(Number.isFinite(rotRaw) && rotRaw > 0 ? { textRotation: rotRaw } : {}),
     ...(Number.isFinite(indRaw) && indRaw > 0 ? { indent: indRaw } : {}),
   };

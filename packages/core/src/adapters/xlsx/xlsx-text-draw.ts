@@ -1,3 +1,4 @@
+import { readsRightToLeft } from "./xlsx-cell/reading-order.js";
 import { scriptRunShift } from "./xlsx-cell/script-run.js";
 import { resolveContrastingTextColor } from "./xlsx-overlays.js";
 import type {
@@ -84,6 +85,7 @@ export function drawXlsxTextLayout(
     ctx.rotate(spin.angle);
   }
   ctx.textAlign = align;
+  if (readsRightToLeft(cell)) ctx.direction = "rtl";
   for (const line of layout.lines) drawTextLine(ctx, cell, line, align, color, bgColor);
   ctx.restore();
 }

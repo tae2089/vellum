@@ -1,5 +1,6 @@
 import { resolveCellTextX } from "./xlsx-alignment.js";
 import { fitGeneralNumber, type XlsxDisplayCell } from "./xlsx-cell/general-fit.js";
+import { mirrorPieces } from "./xlsx-cell/reading-order.js";
 import { scriptRunSize } from "./xlsx-cell/script-run.js";
 import { spreadLineYs, spreadVertAlign } from "./xlsx-cell/vert-spread.js";
 import { computeVertStartY } from "./xlsx-cell-style-draw.js";
@@ -195,6 +196,7 @@ export function layoutXlsxCellText(
   const lines = ranges.map((range, i) => {
     const pieces = spreadPieces(cell, slice(range), range.last, rect.w - 16 - indent, measure);
     anchorPieces(pieces, align, x);
+    mirrorPieces(cell, pieces);
     return { y: spread?.[i] ?? startY + i * lineH, pieces };
   });
   return { ...base, lines, align };
