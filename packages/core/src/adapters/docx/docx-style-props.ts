@@ -1,6 +1,7 @@
 import { contrastRuns } from "./docx-table/auto-contrast.js";
 import { parseFrame } from "./docx-table/frame-props.js";
 import { parseBorderPatch, resolveBorders } from "./docx-table/paragraph-box.js";
+import { parseRunEffects } from "./docx-table/run-effects.js";
 import { splitScriptFonts } from "./docx-table/script-fonts.js";
 import type {
   DocxBorderEdge,
@@ -129,6 +130,7 @@ export function parseExtraRunProps(rPrXml: string): Partial<DocxStyleDef> {
     ...(highlight !== undefined ? { highlight } : {}),
     ...(shading !== undefined ? { shading } : {}),
     ...parseRunMetricsProps(rPrXml),
+    ...parseRunEffects(rPrXml),
   };
 }
 
@@ -145,6 +147,10 @@ const INHERITED_VALUES = [
   "charScalePct",
   "positionPt",
   "textBorder",
+  "shadingPattern",
+  "textFillColor",
+  "glow",
+  "eastAsianLayout",
 ] as const;
 
 /** Merges extended run properties from `parseExtraRunProps` over an inherited `DocxStyleDef`. */
@@ -232,6 +238,14 @@ export function parseDropCap(pPrXml: string): { lines: number } | undefined {
   return { lines: Number.isFinite(linesRaw) && linesRaw > 0 ? linesRaw : 3 };
 }
 
+const TEXT_ALIGNMENTS = ["top", "center", "bottom", "baseline", "auto"] as const;
+
+function parseTextAlignment(pPrXml: string): DocxParagraph["textAlignment"] {
+  const header = matchTagBlocks(pPrXml, "w:textAlignment")[0]?.header ?? "";
+  const value = getXmlAttr(header, "w:val");
+  return TEXT_ALIGNMENTS.find((name) => name === value);
+}
+
 /** Parses style-inheritable flow flags (`pageBreakBefore`, `keepNext`, `keepLines`, `contextualSpacing`). */
 export function parseParaFlowFlags(
   pPrXml: string,
@@ -242,8 +256,10 @@ export function parseParaFlowFlags(
   keepLines?: boolean;
   contextualSpacing?: boolean;
   suppressLineNumbers?: boolean;
+  textAlignment?: DocxParagraph["textAlignment"];
   frame?: DocxParagraph["frame"];
 } {
+  const textAlignment = parseTextAlignment(pPrXml) ?? styleDef?.textAlignment;
   const sl = readToggle(pPrXml, "w:suppressLineNumbers") ?? styleDef?.suppressLineNumbers;
   const frame = parseDropCap(pPrXml) ? undefined : parseFrame(pPrXml);
   const pb = readToggle(pPrXml, "w:pageBreakBefore") ?? styleDef?.pageBreakBefore;
@@ -252,6 +268,7 @@ export function parseParaFlowFlags(
   const cs = readToggle(pPrXml, "w:contextualSpacing") ?? styleDef?.contextualSpacing;
   return {
     ...(frame ? { frame } : {}),
+    ...(textAlignment ? { textAlignment } : {}),
     ...(pb ? { pageBreakBefore: true } : {}),
     ...(kn ? { keepNext: true } : {}),
     ...(kl ? { keepLines: true } : {}),
@@ -282,6 +299,7 @@ export interface ParagraphMeta {
   listMarkerAlign?: DocxParagraph["listMarkerAlign"];
   listMarkerStyle?: DocxRunStyle;
   defaultTabStopPt?: number;
+  textAlignment?: DocxParagraph["textAlignment"];
   frame?: DocxParagraph["frame"];
   dropCap?: DocxParagraph["dropCap"];
   shading?: string;

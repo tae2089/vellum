@@ -1,7 +1,9 @@
 import type { DocxAlign, DocxBorderEdge, DocxLineSpacing, DocxTabStop } from "../docx-types.js";
 import type { ParagraphBorderPatch } from "./paragraph-box.js";
+import type { DocxRunEffects } from "./run-effects.js";
 
-export interface DocxStyleDef {
+export interface DocxStyleDef extends DocxRunEffects {
+  textAlignment?: "top" | "center" | "bottom" | "baseline" | "auto";
   headingLevel: number | null;
   fontSize?: number;
   bold?: boolean;
