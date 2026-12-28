@@ -1,7 +1,7 @@
 import type { VellumLocale } from "../i18n.js";
 import { resolveValueCrossing, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
 import { reserveAxisTickPadding } from "./office-chart/axis-title-padding.js";
-import { drawChartFrame, drawChartPlotFrame, styleChartText } from "./office-chart/chart-frame.js";
+import { drawChartFrame, styleChartText } from "./office-chart/chart-frame.js";
 import { chartExtrasSpace, drawChartExtras } from "./office-chart/extras/index.js";
 import {
   drawHorizontalChartLineOverlay,
@@ -14,12 +14,13 @@ import {
   reserveLegendColumn,
 } from "./office-chart/legend-placement.js";
 import { manualPlotWidth } from "./office-chart/manual-layout.js";
-import { chartNotice } from "./office-chart/plot-support.js";
+import { chartNotice, drawChartNotice, drawUnsupportedChart } from "./office-chart/plot-support.js";
 import {
   categorySeriesForPlot,
   drawAdditionalCartesianPlots,
   scatterAxisTopSpace,
 } from "./office-chart/plots/cartesian-plots.js";
+import { type ChartStyleEffects, drawChartPlotSurface } from "./office-chart/style-effects.js";
 import { drawChartTitle, planChartTitle } from "./office-chart/title-layout.js";
 import {
   type AxisDrawOptions,
@@ -53,35 +54,6 @@ import {
   renderPieSeries,
   strokeSeriesLine,
 } from "./office-chart-series-render.js";
-
-function drawUnsupportedChart(ctx: CanvasRenderingContext2D, label: string, plot: PlotRect): void {
-  ctx.fillStyle = "#64748b";
-  ctx.font = "500 11px system-ui, sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText(label, plot.x + plot.w / 2, plot.y + plot.h / 2);
-  ctx.textAlign = "left";
-}
-
-function drawChartNotice(
-  ctx: CanvasRenderingContext2D,
-  bounds: ChartBounds,
-  text: string,
-  extraTop: number,
-): void {
-  if (bounds.height < 16 || bounds.width < 16) return;
-  ctx.save();
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  ctx.fillStyle = "#92400e";
-  ctx.font = "bold 11px system-ui, sans-serif";
-  ctx.fillText(
-    text,
-    bounds.x + bounds.width / 2,
-    bounds.y + Math.min(extraTop + 3, bounds.height - 12),
-    bounds.width - 8,
-  );
-  ctx.restore();
-}
 
 function hideTickLabels(axis?: OoxmlChartAxis): boolean {
   return axis?.deleted === true || axis?.tickLblPos === "none";
@@ -202,6 +174,7 @@ function renderLinesForAxis(
   midCategory = false,
   reversed = false,
   dropTo?: number,
+  effects?: ChartStyleEffects,
 ): void {
   const drawMarkers = catCount > 0;
   for (const item of lines) {
@@ -216,6 +189,7 @@ function renderLinesForAxis(
       midCategory,
       reversed,
       dropTo,
+      effects,
     );
   }
 }
@@ -256,6 +230,7 @@ function renderCartesianPlot(
     );
   }
   drawAdditionalCartesianPlots(ctx, chart, plan, plot, cats.length, axisOpts);
+  const effects = chart.styleSurface?.effects;
   renderBarGroup(
     ctx,
     plan.primaryBars,
@@ -269,6 +244,7 @@ function renderCartesianPlot(
       categoryOrientation: axisOpts.categoryOrientation,
       ...(chart.catAxis ? { categoryAxis: chart.catAxis } : {}),
       date1904: chart.date1904 ?? false,
+      effects,
     },
   );
   if (plan.secondaryRange) {
@@ -281,7 +257,11 @@ function renderCartesianPlot(
       plan.stacked,
       plan.percentStacked,
       plan.secValFmt,
-      { categoryOrientation: axisOpts.categoryOrientation, date1904: chart.date1904 ?? false },
+      {
+        categoryOrientation: axisOpts.categoryOrientation,
+        date1904: chart.date1904 ?? false,
+        effects,
+      },
     );
   }
   if (plan.horizontal) {
@@ -303,6 +283,7 @@ function renderCartesianPlot(
     axisOpts.midCategory,
     axisOpts.categoryOrientation === "maxMin",
     dropTo,
+    effects,
   );
   if (plan.secondaryRange) {
     renderLinesForAxis(
@@ -315,6 +296,7 @@ function renderCartesianPlot(
       axisOpts.midCategory,
       axisOpts.categoryOrientation === "maxMin",
       dropTo,
+      effects,
     );
   }
 }
@@ -369,7 +351,7 @@ export function renderOoxmlChartToCanvas(
     ctx.rect(bounds.x, bounds.y, bounds.width, bounds.height);
     ctx.clip();
   }
-  if (plan) drawChartPlotFrame(ctx, chart, plot);
+  if (plan) drawChartPlotSurface(ctx, chart, plot);
   drawChartTitle(ctx, bounds, titleLayout);
 
   if (chart.type === "unsupported")

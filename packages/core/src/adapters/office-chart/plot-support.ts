@@ -1,14 +1,41 @@
 import type { VellumLocale } from "../../i18n.js";
-import type { ChartCartesianPlan } from "../office-chart-geometry.js";
+import type { PlotRect } from "../office-chart-axes.js";
+import type { ChartBounds, ChartCartesianPlan } from "../office-chart-geometry.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
-import type { OoxmlChart } from "./chart-types.js";
+import type { OoxmlChart, OoxmlChartType } from "./chart-types.js";
+
+export const CHART_PLOT_TAGS = [
+  "c:barChart",
+  "c:bar3DChart",
+  "c:lineChart",
+  "c:line3DChart",
+  "c:pieChart",
+  "c:pie3DChart",
+  "c:doughnutChart",
+  "c:areaChart",
+  "c:area3DChart",
+  "c:scatterChart",
+  "c:bubbleChart",
+  "c:radarChart",
+] as const;
+
+export function mapPlotTagToType(tag: string): { type: OoxmlChartType; unsupported?: string } {
+  if (tag === "c:barChart" || tag === "c:bar3DChart") return { type: "bar" };
+  if (tag === "c:lineChart" || tag === "c:line3DChart") return { type: "line" };
+  if (tag === "c:areaChart" || tag === "c:area3DChart") return { type: "area" };
+  if (tag === "c:scatterChart") return { type: "scatter" };
+  if (tag === "c:pieChart") return { type: "pie" };
+  return { type: "unsupported", unsupported: tag.slice(2) };
+}
 
 type Plots = ReturnType<typeof matchBalancedTags>;
 
 /** Keep the compatible plot family; report anything that would otherwise silently drop. */
 export function selectSupportedChartPlots(plots: Plots): { supported: Plots; omitted: string[] } {
   if (plots.length < 2) return { supported: plots, omitted: [] };
-  const cartesian = plots.filter(({ tag }) => tag === "c:barChart" || isOverlayPlot(tag));
+  const cartesian = plots.filter(
+    ({ tag }) => tag === "c:barChart" || tag === "c:bar3DChart" || isOverlayPlot(tag),
+  );
   const kept = cartesian.length
     ? cartesian
     : plots.filter(({ tag }) => tag === "c:pieChart").slice(0, 1);
@@ -28,11 +55,20 @@ export function isHorizontalChartCombo(chart: OoxmlChart): boolean {
 }
 
 function isHorizontalBarPlot({ tag, body }: Plots[number]): boolean {
-  return tag === "c:barChart" && /<c:barDir\b[^>]*\bval\s*=\s*["\x27]bar["\x27]/.test(body);
+  return (
+    (tag === "c:barChart" || tag === "c:bar3DChart") &&
+    /<c:barDir\b[^>]*\bval\s*=\s*["\x27]bar["\x27]/.test(body)
+  );
 }
 
 export function isOverlayPlot(tag: string): boolean {
-  return tag === "c:lineChart" || tag === "c:areaChart" || tag === "c:scatterChart";
+  return (
+    tag === "c:lineChart" ||
+    tag === "c:line3DChart" ||
+    tag === "c:areaChart" ||
+    tag === "c:area3DChart" ||
+    tag === "c:scatterChart"
+  );
 }
 
 export function horizontalComboPlots(plots: Plots): boolean {
@@ -106,4 +142,37 @@ export function chartNotice(
       ? "이 누적 차트는 로그 축을 사용할 수 없습니다"
       : "Log scale unavailable for this stacked chart";
   return unsupported ? `${unsupported} · ${label}` : label;
+}
+
+export function drawUnsupportedChart(
+  ctx: CanvasRenderingContext2D,
+  label: string,
+  plot: PlotRect,
+): void {
+  ctx.fillStyle = "#64748b";
+  ctx.font = "500 11px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(label, plot.x + plot.w / 2, plot.y + plot.h / 2);
+  ctx.textAlign = "left";
+}
+
+export function drawChartNotice(
+  ctx: CanvasRenderingContext2D,
+  bounds: ChartBounds,
+  text: string,
+  extraTop: number,
+): void {
+  if (bounds.height < 16 || bounds.width < 16) return;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#92400e";
+  ctx.font = "bold 11px system-ui, sans-serif";
+  ctx.fillText(
+    text,
+    bounds.x + bounds.width / 2,
+    bounds.y + Math.min(extraTop + 3, bounds.height - 12),
+    bounds.width - 8,
+  );
+  ctx.restore();
 }

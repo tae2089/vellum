@@ -9,6 +9,7 @@ import { parseChartTextAppearance } from "./office-chart/chart-text-appearance.j
 import { parseMajorTickMark } from "./office-chart/major-tick-marks.js";
 import { parseManualChartLayout } from "./office-chart/manual-layout.js";
 import { parseUnsignedChartVal } from "./office-chart/series-order.js";
+import { readChart3DSurface } from "./office-chart/style-effects.js";
 import { extractSolidFillHex } from "./office-chart-format.js";
 import type { OoxmlChart, OoxmlChartAxis, OoxmlChartSeries } from "./office-chart-parser.js";
 import {
@@ -261,6 +262,7 @@ export function parseChartAppearance(
   | "displayBlanksAs"
   | "frame"
   | "plotFrame"
+  | "surface3D"
   | "textAppearance"
 > {
   const date1904 = parseDate1904Flag(xml);
@@ -270,6 +272,10 @@ export function parseChartAppearance(
   const displayBlanksAs = parseChartDisplayBlanks(xml);
   const frame = readChartFrame(xml);
   const plotFrame = plotArea ? readChartPlotFrame(plotArea) : undefined;
+  const is3DPlot = Boolean(
+    plot?.tag === "c:bar3DChart" || plot?.tag === "c:line3DChart" || plot?.tag === "c:area3DChart",
+  );
+  const surface3D = readChart3DSurface(xml, is3DPlot);
   const textAppearance = parseChartTextAppearance(xml);
   return {
     ...(date1904 ? { date1904: true } : {}),
@@ -278,6 +284,7 @@ export function parseChartAppearance(
     ...(displayBlanksAs ? { displayBlanksAs } : {}),
     ...(frame ? { frame } : {}),
     ...(plotFrame ? { plotFrame } : {}),
+    ...(surface3D ? { surface3D } : {}),
     ...(textAppearance ? { textAppearance } : {}),
   };
 }

@@ -11,8 +11,16 @@ import {
   builtInChartSurface,
   builtInPlotBackground,
 } from "./series-styles.js";
+import {
+  builtIn3DWalls,
+  builtInChartEffects,
+  resolveChart3DSurfaceTheme,
+} from "./style-effects.js";
 
-type SeriesPaint = Pick<OoxmlChartSeries, "color" | "schemeColor" | "schemeColorXml" | "noFill">;
+type SeriesPaint = Pick<
+  OoxmlChartSeries,
+  "color" | "schemeColor" | "schemeColorXml" | "noFill" | "noStyleEffects"
+>;
 
 function readColor(xml: string): SeriesPaint | undefined {
   const color = extractSolidFillHex(xml);
@@ -63,7 +71,11 @@ export function parseChartSeriesPaint(xml: string, preferLine: boolean): SeriesP
   const line = matchBalancedTags(direct.body, ["a:ln"])[0]?.body ?? "";
   const fill = readFill(direct.body);
   const stroke = readFill(line);
-  return (preferLine ? (stroke ?? fill) : (fill ?? stroke)) ?? {};
+  const noStyleEffects = /<a:effectLst\s*\/>/.test(direct.body);
+  return {
+    ...((preferLine ? (stroke ?? fill) : (fill ?? stroke)) ?? {}),
+    ...(noStyleEffects ? { noStyleEffects: true } : {}),
+  };
 }
 
 /** Office's invert-if-negative default fill is white, unless a solid color was saved. */
@@ -123,6 +135,7 @@ export function resolveChartTheme(
     !chart.frame?.fillSchemeXml &&
     !chart.plotFrame?.gradientXml &&
     !chart.plotFrame?.fillSchemeXml &&
+    !chart.surface3D &&
     !chart.series.some(
       (series) => series.schemeColor !== undefined || series.varyColors || series.pointOutlines,
     )
@@ -133,11 +146,21 @@ export function resolveChartTheme(
     : [];
   const accents = Array.from({ length: 6 }, (_, i) => theme.get(`accent${i + 1}`));
   const plotBackground = chart.styleId ? builtInPlotBackground(chart.styleId, theme) : undefined;
+  const effects = chart.styleId ? builtInChartEffects(chart.styleId) : undefined;
+  const walls3D = chart.styleId ? builtIn3DWalls(chart.styleId, theme) : undefined;
   return {
     ...chart,
     ...(chart.styleId
-      ? { styleSurface: { ...builtInChartSurface(chart.styleId, theme), plotBackground } }
+      ? {
+          styleSurface: {
+            ...builtInChartSurface(chart.styleId, theme),
+            ...(plotBackground ? { plotBackground } : {}),
+            ...(effects ? { effects } : {}),
+            ...(walls3D ? { walls3D } : {}),
+          },
+        }
       : {}),
+    ...(chart.surface3D ? { surface3D: resolveChart3DSurfaceTheme(chart.surface3D, theme) } : {}),
     ...(chart.frame ? { frame: resolveChartFrameTheme(chart.frame, theme) } : {}),
     ...(chart.plotFrame ? { plotFrame: resolveChartFrameTheme(chart.plotFrame, theme) } : {}),
     series: chart.series.map((series, index) => {

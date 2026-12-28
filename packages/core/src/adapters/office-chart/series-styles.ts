@@ -1,7 +1,7 @@
 import { CHART_PALETTE } from "../office-chart-legend.js";
 import { linearToSrgb, srgbToLinear } from "../pptx/pptx-shape/linear-color.js";
 
-function toneChartColor(rgb: string, amount: number): string {
+export function toneChartColor(rgb: string, amount: number): string {
   if (!/^#[0-9a-f]{6}$/i.test(rgb)) return rgb;
   const strength = Math.abs(amount);
   const channels = [1, 3, 5].map((start) => {

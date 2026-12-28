@@ -91,7 +91,7 @@ export function readChartPlotFrame(plotArea: string): ChartFrame | undefined {
   return shape ? readFrameShape(shape.body, false) : undefined;
 }
 
-function readFrameShape(shape: string, rounded: boolean): ChartFrame | undefined {
+export function readFrameShape(shape: string, rounded: boolean): ChartFrame | undefined {
   const outline = readChartOutline(shape);
   const fill = matchBalancedTags(shape, ["a:solidFill", "a:gradFill", "a:noFill", "a:ln"]).find(
     ({ tag }) => tag !== "a:ln",
@@ -190,7 +190,7 @@ export function resolveChartGradient(
   return resolveLinearGradientFill(ctx, gradient, x, y, width, height);
 }
 
-function chartFramePaint(
+export function chartFramePaint(
   ctx: CanvasRenderingContext2D,
   bounds: ChartBounds,
   frame?: ChartFrame,
