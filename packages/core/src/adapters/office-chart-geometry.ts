@@ -150,6 +150,17 @@ export function computeChartBottomPadding(
   );
 }
 
+function compactPlotInsets(
+  height: number,
+  top: number,
+  bottom: number,
+): { top: number; bottom: number } {
+  if (height - top - bottom >= 20) return { top, bottom };
+  const fittedTop = Math.min(top, Math.floor(height / 3));
+  const minPlot = Math.min(8, height);
+  return { top: fittedTop, bottom: Math.min(bottom, Math.max(0, height - fittedTop - minPlot)) };
+}
+
 /** Computes plot rectangle in top-down chart coordinates shared by viewer and PDF export (#1214). */
 export function computeChartPlotRect(
   chart: OoxmlChart,
@@ -168,11 +179,12 @@ export function computeChartPlotRect(
   const padBot =
     computeChartBottomPadding(chart, isBoxedPlot, horizontal, hasLegend, bounds.height, catLayout) +
     (side?.legendExtraBottom ?? 0);
+  const fitted = compactPlotInsets(bounds.height, padTop, padBot);
   return applyManualChartRect(chart.plotLayout, bounds, {
     x: bounds.x + padLeft,
-    y: bounds.y + padTop,
+    y: bounds.y + fitted.top,
     w: plotW,
-    h: Math.max(20, bounds.height - padTop - padBot),
+    h: Math.max(1, bounds.height - fitted.top - fitted.bottom),
   });
 }
 

@@ -337,6 +337,11 @@ export function renderOoxmlChartToCanvas(
   ctx.strokeStyle = "#cbd5e1";
   ctx.lineWidth = 1;
   ctx.strokeRect(bounds.x, bounds.y, bounds.width, bounds.height);
+  if (bounds.height < 90 && typeof ctx.clip === "function" && typeof ctx.rect === "function") {
+    ctx.beginPath();
+    ctx.rect(bounds.x, bounds.y, bounds.width, bounds.height);
+    ctx.clip();
+  }
   drawChartTitle(ctx, bounds, titleLayout);
 
   if (chart.type === "unsupported") drawUnsupportedChart(ctx, chart, plot);
