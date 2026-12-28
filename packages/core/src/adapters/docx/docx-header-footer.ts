@@ -237,6 +237,18 @@ function mergeHeaderFooterSet(
   };
 }
 
+const STYLE_TEXTS = new WeakMap<ZipEntryMeta, Promise<string>>();
+
+/** The styles part is read once for all headers and footers of a document. */
+function readStyles(bytes: Uint8Array, entry: ZipEntryMeta, budget: ZipReadBudget) {
+  let text = STYLE_TEXTS.get(entry);
+  if (!text) {
+    text = readZipEntryText(bytes, entry, { budget });
+    STYLE_TEXTS.set(entry, text);
+  }
+  return text;
+}
+
 /** `word/header1.xml` -> `word/_rels/header1.xml.rels`, lower-cased like the archive index. */
 function partRelsName(part: string): string {
   return part.toLowerCase().replace(/([^/]*)$/, "_rels/$1.rels");
@@ -264,9 +276,8 @@ export async function readSectionHeaderFooterSet(
     const rawType = (getXmlAttr(ref.header, "w:type") ?? "default").toLowerCase();
     const entry = byName.get(resolveWordPath(target).toLowerCase());
     const xml = entry ? await readZipEntryText(bytes, entry, { budget }) : "";
-    // Read for the tab stops and the run formatting of paragraph styles.
-    if (styles && /<w:(?:pStyle\b|tab\b(?![^>]*w:pos))/.test(xml))
-      stylesXml ??= await readZipEntryText(bytes, styles, { budget });
+    // Read for the tab stops, the styles and the document defaults of the runs.
+    if (styles && xml) stylesXml ??= await readStyles(bytes, styles, budget);
     const links = entry && byName.get(partRelsName(entry.name));
     const partRels = links && parseRelationships(await readZipEntryText(bytes, links, { budget }));
     if (!(rawType in byType)) byType[rawType] = extractHeaderFooterEntry(xml, stylesXml, partRels);
