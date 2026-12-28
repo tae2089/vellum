@@ -30,6 +30,7 @@ function parseAnchorKind(raw: string | null): "page" | "margin" | "text" | undef
   return undefined;
 }
 
+const Y_SPECS = ["top", "center", "bottom", "inside", "outside"] as const;
 const X_SPECS = ["left", "center", "right", "inside", "outside"] as const;
 
 export function parseTableFloatProps(tblPr: string): DocxTableFloatProps | undefined {
@@ -45,12 +46,15 @@ export function parseTableFloatProps(tblPr: string): DocxTableFloatProps | undef
   const bottomFromTextPt = parseTwipsAttrOpt(p.header, "w:bottomFromText");
   const spec = getXmlAttr(p.header, "w:tblpXSpec");
   const xSpec = X_SPECS.find((value) => value === spec);
+  const vertical = getXmlAttr(p.header, "w:tblpYSpec");
+  const ySpec = Y_SPECS.find((value) => value === vertical);
   const overlap = matchTagBlocks(tblPr, "w:tblOverlap")[0]?.header ?? "";
   return {
     xPt,
     yPt,
     ...(getXmlAttr(overlap, "w:val") === "never" ? { noOverlap: true } : {}),
     ...(xSpec ? { xSpec } : {}),
+    ...(ySpec ? { ySpec } : {}),
     ...(horzAnchor ? { horzAnchor } : {}),
     ...(vertAnchor ? { vertAnchor } : {}),
     ...(leftFromTextPt !== undefined ? { leftFromTextPt } : {}),
