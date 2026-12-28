@@ -1,4 +1,4 @@
-import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { parseXlsxGradientFill, resolveColorTag, resolvePatternFillColor } from "./xlsx-colors.js";
 import { differentialFont, differentialFormat } from "./xlsx-dxf.js";
 import type {
@@ -25,6 +25,8 @@ export function parseFontEntry(
   const szTag = matchTagBlocks(body, "sz")[0];
   const szVal = szTag ? Number.parseFloat(getXmlAttr(szTag.header, "val") ?? "") : Number.NaN;
   const colorTag = matchTagBlocks(body, "color")[0];
+  const nameTag = matchTagBlocks(body, "name")[0];
+  const fontName = nameTag ? getXmlAttr(nameTag.header, "val") : null;
   const vaTag = matchTagBlocks(body, "vertAlign")[0];
   const vaRaw = vaTag ? getXmlAttr(vaTag.header, "val")?.toLowerCase() : null;
   const fontVertAlign: "superscript" | "subscript" | undefined =
@@ -34,6 +36,7 @@ export function parseFontEntry(
     italic: hasEnabledFlag(body, "i"),
     underline: parseUnderline(body),
     strike: hasEnabledFlag(body, "strike"),
+    ...(fontName ? { fontName: decodeXmlEntities(fontName) } : {}),
     ...(Number.isFinite(szVal) && szVal > 0 ? { fontSize: szVal } : {}),
     ...(colorTag ? { color: resolveColorTag(colorTag.header, themeSlots, indexedColors) } : {}),
     ...(fontVertAlign ? { fontVertAlign } : {}),
@@ -156,7 +159,9 @@ export function parseDxfs(
   });
 }
 
-export function buildFontFlags(font: ReturnType<typeof parseFontEntry> | undefined): XlsxDxfStyle {
+export function buildFontFlags(
+  font: ReturnType<typeof parseFontEntry> | undefined,
+): XlsxDxfStyle & { fontName?: string } {
   if (!font) return {};
   return {
     ...(font.bold ? { bold: true } : {}),

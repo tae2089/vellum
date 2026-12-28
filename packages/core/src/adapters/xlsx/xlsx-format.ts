@@ -45,6 +45,7 @@ export interface XlsxStyleInfo {
   indent?: number;
   shrinkToFit?: boolean;
   fontVertAlign?: "superscript" | "subscript";
+  fontName?: string;
   numFmtId?: number;
   borders?: XlsxCellBorders;
 }
@@ -200,6 +201,7 @@ function buildXfStyle(
   const numFmtId = Number.parseInt(getXmlAttr(xf.header, "numFmtId") ?? "0", 10);
   return {
     ...buildFontFlags(font),
+    ...(font?.fontName ? { fontName: font.fontName } : {}),
     ...parseXfAlignment(xf.body),
     ...(fillEntry?.fill ? { fill: fillEntry.fill } : {}),
     ...(fillEntry?.gradientFill ? { gradientFill: fillEntry.gradientFill } : {}),

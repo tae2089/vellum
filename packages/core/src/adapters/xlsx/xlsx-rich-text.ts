@@ -1,6 +1,7 @@
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
 import { lookupOrFormatSharedString } from "./xlsx-caps.js";
+import type { XlsxNamedRun } from "./xlsx-cell/font-stack.js";
 import type { XlsxDisplayCell } from "./xlsx-cell/general-fit.js";
 import type { XlsxScriptRun } from "./xlsx-cell/script-run.js";
 import { resolveColorTag } from "./xlsx-colors.js";
@@ -38,15 +39,18 @@ function parseRunProps(
   rPrBody: string,
   themeSlots: string[],
   indexedColors?: readonly string[],
-): Omit<XlsxScriptRun, "text"> {
+): Omit<XlsxScriptRun & XlsxNamedRun, "text"> {
   const szTag = matchTagBlocks(rPrBody, "sz")[0];
   const szVal = szTag ? Number.parseFloat(getXmlAttr(szTag.header, "val") ?? "") : Number.NaN;
   const colorTag = matchTagBlocks(rPrBody, "color")[0];
   const underline = parseUnderline(rPrBody);
   const color = colorTag ? resolveColorTag(colorTag.header, themeSlots, indexedColors) : undefined;
+  const faceTag = matchTagBlocks(rPrBody, "rFont")[0];
+  const face = faceTag ? getXmlAttr(faceTag.header, "val") : null;
   const vertTag = matchTagBlocks(rPrBody, "vertAlign")[0];
   const vert = vertTag ? getXmlAttr(vertTag.header, "val") : null;
   return {
+    ...(face ? { fontName: decodeXmlEntities(face) } : {}),
     ...(vert === "superscript" || vert === "subscript" ? { vertAlign: vert } : {}),
     ...(hasEnabledRunFlag(rPrBody, "b") ? { bold: true } : {}),
     ...(hasEnabledRunFlag(rPrBody, "i") ? { italic: true } : {}),
@@ -81,6 +85,7 @@ export function parseXlsxRichRuns(
       props.underline !== undefined ||
       props.strike ||
       props.vertAlign ||
+      props.fontName ||
       props.color ||
       props.fontSize
     ) {
