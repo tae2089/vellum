@@ -168,3 +168,18 @@ test("worksheet warns visibly about omitted print headers and footers #2945", as
   ).toBeVisible();
   await captureSheet(p, info, 2945);
 });
+
+test("zooming a long worksheet keeps one canvas warning #2949", async ({ page: p }, info) => {
+  await openStyledSheet(p, styles, numericRows(300, 3));
+  const zoomIn = p.getByRole("button", { name: "Zoom in" });
+  const zoomOut = p.getByRole("button", { name: "Zoom out" });
+  await zoomIn.click();
+  await p.getByRole("button", { name: "Show details" }).click({ timeout: 9000 });
+  for (let i = 0; i < 4; i++) await zoomIn.click();
+  for (let i = 0; i < 3; i++) await zoomOut.click();
+  await expect(
+    p.getByText("XLSX rendering resolution was reduced to stay within the canvas size limit."),
+  ).toHaveCount(1);
+  await expect(p.getByText("Document warnings (1)")).toBeVisible();
+  await captureSheet(p, info, 2949);
+});
