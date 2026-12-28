@@ -10,6 +10,7 @@ import {
   resolveStyleMap,
   resolveTableStyleMap,
 } from "./docx-style-resolve.js";
+import type { DocxTablePart } from "./docx-table/style-types.js";
 import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
 import {
   getXmlAttr,
@@ -207,6 +208,31 @@ function parseTableStyleRegion(xml: string): DocxTableStyleRegion {
   };
 }
 
+const TABLE_PARTS: readonly DocxTablePart[] = [
+  "lastRow",
+  "firstCol",
+  "lastCol",
+  "nwCell",
+  "neCell",
+  "swCell",
+  "seCell",
+];
+
+function parseConditionalRegions(
+  blocks: XmlBlock[],
+): Pick<DocxTableStyleDef, "firstRow" | "band1H" | "parts"> {
+  const out: Pick<DocxTableStyleDef, "firstRow" | "band1H" | "parts"> = {};
+  for (const block of blocks) {
+    const type = getXmlAttr(block.header, "w:type")?.toLowerCase();
+    const region = parseTableStyleRegion(block.body);
+    const part = TABLE_PARTS.find((name) => name.toLowerCase() === type);
+    if (part) out.parts = { ...out.parts, [part]: region };
+    else if (type === "firstrow") out.firstRow = region;
+    else if (type === "band1horz" || type === "band1h") out.band1H = region;
+  }
+  return out;
+}
+
 function parseTableStyleBlock(block: XmlBlock): DocxTableStyleDef | null {
   const id = getXmlAttr(block.header, "w:styleId");
   if (!id) return null;
@@ -218,13 +244,6 @@ function parseTableStyleBlock(block: XmlBlock): DocxTableStyleDef | null {
   const shd = matchTagBlocks(tblPr, "w:shd")[0];
   const shading = normalizeHexColor(shd ? getXmlAttr(shd.header, "w:fill") : null) ?? undefined;
   const border = parseTableBorderEdge(matchTagBlocks(tblPr, "w:tblBorders")[0]?.body ?? "");
-  let firstRow: DocxTableStyleRegion | undefined;
-  let band1H: DocxTableStyleRegion | undefined;
-  for (const pr of conditional) {
-    const type = getXmlAttr(pr.header, "w:type")?.toLowerCase();
-    if (type === "firstrow") firstRow = parseTableStyleRegion(pr.body);
-    else if (type === "band1horz" || type === "band1h") band1H = parseTableStyleRegion(pr.body);
-  }
   const basedOn = getXmlAttr(matchTagBlocks(block.body, "w:basedOn")[0]?.header ?? "", "w:val");
   return {
     id,
@@ -232,8 +251,7 @@ function parseTableStyleBlock(block: XmlBlock): DocxTableStyleDef | null {
     ...(shading ? { shading } : {}),
     ...border,
     ...(Object.keys(whole).length > 0 ? { whole } : {}),
-    ...(firstRow ? { firstRow } : {}),
-    ...(band1H ? { band1H } : {}),
+    ...parseConditionalRegions(conditional),
   };
 }
 

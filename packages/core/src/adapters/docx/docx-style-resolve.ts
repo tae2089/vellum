@@ -140,16 +140,30 @@ function mergeRegion(
   return parent || child ? { ...parent, ...child } : undefined;
 }
 
+function mergeParts(
+  parent: DocxTableStyleDef["parts"],
+  child: DocxTableStyleDef["parts"],
+): DocxTableStyleDef["parts"] {
+  if (!parent || !child) return child ?? parent;
+  const merged = { ...parent };
+  for (const key of Object.keys(child) as Array<keyof typeof child>) {
+    merged[key] = { ...parent[key], ...child[key] };
+  }
+  return merged;
+}
+
 function mergeTableStyle(parent: DocxTableStyleDef, child: DocxTableStyleDef): DocxTableStyleDef {
   const whole = mergeRegion(parent.whole, child.whole);
   const firstRow = mergeRegion(parent.firstRow, child.firstRow);
   const band1H = mergeRegion(parent.band1H, child.band1H);
+  const parts = mergeParts(parent.parts, child.parts);
   return {
     ...parent,
     ...child,
     ...(whole ? { whole } : {}),
     ...(firstRow ? { firstRow } : {}),
     ...(band1H ? { band1H } : {}),
+    ...(parts ? { parts } : {}),
   };
 }
 
