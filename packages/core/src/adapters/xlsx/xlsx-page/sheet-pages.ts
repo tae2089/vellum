@@ -18,6 +18,7 @@ import {
   type XlsxGridLayout,
 } from "../xlsx-renderer.js";
 import type { XlsxCell, XlsxSheet } from "../xlsx-types.js";
+import { repeatFrozenRowsOnScreenPages } from "./frozen-pane.js";
 
 export interface SheetPageState {
   sheet: XlsxSheet;
@@ -80,5 +81,5 @@ export function buildSheetPages(
       fullText: null,
     });
   }
-  return splitPagesAtColumnBreaks(pages, layoutBudget);
+  return repeatFrozenRowsOnScreenPages(splitPagesAtColumnBreaks(pages, layoutBudget));
 }

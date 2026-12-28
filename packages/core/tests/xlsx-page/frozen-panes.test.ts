@@ -40,3 +40,29 @@ test("expose measured frozen row and column bands without changing ordinary shee
   expect(info.pages[3]?.xlsxFrozenPane).toMatchObject({ rowHeight: 0, columnWidth: 146 });
   expect(info.warnings ?? []).not.toContain(documentWarnings.xlsxFrozenPanes);
 });
+
+test("repeat measured frozen rows on continuation pages without changing the paper plan #3400", async () => {
+  const rows = Array.from({ length: 405 }, (_, i) => [i === 0 ? "Pinned title" : `Row ${i + 1}`]);
+  const sheet = { name: "Continued", rows };
+  const plain = await workbook([sheet]);
+  const adapter = new XlsxDocumentAdapter();
+  const frozen = await adapter.load(
+    {
+      bytes: fixtureWorkbookBytes([
+        { ...sheet, cols: pane('state="frozen" ySplit="1" topLeftCell="A2"') },
+      ]),
+      fileName: "freeze.xlsx",
+      mimeType: "",
+    },
+    {},
+  );
+  expect(frozen.pages).toHaveLength(2);
+  expect(frozen.pages[0]?.xlsxFrozenPane?.rowHeight).toBe(86);
+  expect(frozen.pages[1]?.xlsxFrozenPane?.rowHeight).toBe(86);
+  expect(frozen.warnings ?? []).not.toContain(documentWarnings.xlsxFrozenPanes);
+  expect(frozen.printPages).toEqual(plain.printPages);
+  const page = await adapter.getPageText(1);
+  const first = page.spans.find(({ cell }) => cell?.row === 400);
+  expect((first?.rect.top ?? 0) * page.pageHeight).toBeCloseTo(86);
+  expect(page.fullText).not.toContain("Pinned title");
+});
