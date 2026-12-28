@@ -22,8 +22,8 @@ import {
   withPptxStrokeGeometry,
 } from "./pptx-geometry.js";
 import { correctedPicture } from "./pptx-picture-effects.js";
+import { paintPptxEdgeEffects } from "./pptx-shape/edge-effects.js";
 import { drawPptxTable } from "./pptx-table-render.js";
-
 import { paintShadowedShape } from "./pptx-text/shadowed-shape.js";
 import { drawPptxBoxTextLines, emitPptxTextWarnings } from "./pptx-text-render.js";
 import type {
@@ -168,7 +168,11 @@ function drawTextBox(
 ): void {
   // Apply flipH/flipV only to shape geometry, never mirroring text glyphs (#1573).
   withBoxTransform(ctx, box, () =>
-    paintShadowedShape(ctx, box, () => drawShapeBackground(ctx, box, bitmapByPath, onWarning)),
+    paintPptxEdgeEffects(ctx, box, (target) =>
+      paintShadowedShape(target, box, () =>
+        drawShapeBackground(target, box, bitmapByPath, onWarning),
+      ),
+    ),
   );
   if (box.paragraphs.length === 0) return;
   withBoxTransform(ctx, textFrame(box), () =>
@@ -215,7 +219,7 @@ function drawPptxImage(
 ): void {
   const hasClip = Boolean(img.shapeType && img.shapeType !== "rect");
   const shapeBox: PptxTextBox = { ...img, paragraphs: [] };
-  withBoxTransform(ctx, img, () => {
+  const paint = (ctx: CanvasRenderingContext2D) => {
     paintPictureBackground(ctx, img, bitmapByPath);
     if (bmp) {
       ctx.save();
@@ -240,7 +244,8 @@ function drawPptxImage(
       paintShapeStroke(ctx, shapeBox);
       ctx.restore();
     }
-  });
+  };
+  withBoxTransform(ctx, img, () => paintPptxEdgeEffects(ctx, img, paint));
 }
 
 function drawElement(
