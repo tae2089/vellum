@@ -58,7 +58,17 @@ export function readAnnotInteriorColor(
   pdfium: PdfiumModule,
   annot: number,
 ): AnnotationColor | null {
+  // PDFium answers black when there is no `/IC`, which would fill a border-only shape (#2465).
+  if (!hasAnnotKey(pdfium, annot, "IC")) return null;
   return readAnnotColor(pdfium, annot, FPDFANNOT_COLORTYPE_INTERIOR_COLOR);
+}
+
+/** Without `_FPDFAnnot_HasKey` the key cannot be ruled out, so it counts as present. */
+export function hasAnnotKey(pdfium: PdfiumModule, annot: number, key: string): boolean {
+  if (typeof pdfium._FPDFAnnot_HasKey !== "function") return true;
+  return withWasmBuffers(pdfium, ({ utf8 }) =>
+    Boolean(pdfium._FPDFAnnot_HasKey?.(annot, utf8(key, `annot has ${key}`))),
+  );
 }
 
 export function readAnnotStrokeWidth(pdfium: PdfiumModule, annot: number): number {
