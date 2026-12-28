@@ -44,6 +44,7 @@ function emitSplitRowSlice(
     }
     // Nested boxes of other pages would show up empty here; one that is still running
     // from the page before reaches past the first line of this one.
+    alignSlice(c, slice, y, sliceH);
     const nested = c.nested?.filter(
       (n) => n.y + n.height > slice.start && n.y - slice.shift < slice.limit,
     );
@@ -104,6 +105,20 @@ function restartShift(
   const lines = next ? continuedShift(c, next) : Number.POSITIVE_INFINITY;
   const shift = Math.min(lines, ...media.map((item) => item.relY));
   return Number.isFinite(shift) ? shift : 0;
+}
+
+/** Moves a piece down its share of the room left in it, as the cell's `w:vAlign` says (#3439). */
+function alignSlice(c: PendingCell, slice: RowSlice, y: number, sliceH: number): void {
+  if (!c.vAlign || c.nested?.length) return;
+  const bottoms = [
+    ...slice.lines.map((line) => line.y - y + line.height),
+    ...slice.media.map((item) => item.relY - slice.shift + item.height),
+  ];
+  const room = sliceH - Math.max(...bottoms);
+  if (!(room > 0) || !bottoms.length) return;
+  const down = room * (c.vAlign === "center" ? 0.5 : 1);
+  for (const line of slice.lines) line.y += down;
+  slice.shift -= down;
 }
 
 /** The content of one cell that fits below `y`; continued text restarts at the top (#2736). */
