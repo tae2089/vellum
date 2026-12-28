@@ -65,3 +65,51 @@ test.each(["3", "128"])("#2507 right tab at the exact margin keeps %s on the lin
   expect(marker?.text).toBe(number);
   expect((marker?.x ?? 0) + (marker?.width ?? 0)).toBeCloseTo(width);
 });
+
+test("#3367 tab stops restart after a hard break and include the inline image width", () => {
+  const style = DEFAULT_RUN_STYLE;
+  const layout = layoutTabbedParagraphLines(
+    [
+      { text: "제목\nA\t본문\n", style },
+      {
+        text: "",
+        style: {
+          ...style,
+          inline: { kind: "image", mediaPath: "dot.png", widthPt: 77, heightPt: 30 },
+        },
+      },
+      { text: "\t그림 뒤\n", style },
+    ],
+    [],
+    0,
+    0,
+    300,
+    300,
+    undefined,
+    undefined,
+    true,
+    true,
+    72,
+  );
+  expect(layout).toHaveLength(4);
+  expect(layout?.[0]?.runs[0]?.text).toBe("제목");
+  expect(layout?.[1]?.runs.find(({ text }) => text === "본문")?.x).toBe(72);
+  expect(layout?.[2]?.runs.find(({ style }) => style.inline)?.width).toBe(77);
+  expect(layout?.[2]?.runs.find(({ text }) => text === "그림 뒤")?.x).toBe(144);
+  expect(layout?.[2]?.height).toBeGreaterThanOrEqual(30);
+  expect(layout?.[3]?.runs).toHaveLength(0);
+});
+
+test("#3367 right tab aligns text before a hard break, ignoring the next line", () => {
+  const position = (tail: string) =>
+    layoutTabbedParagraphLines(
+      [{ text: `A\tend\n${tail}`, style: DEFAULT_RUN_STYLE }],
+      [{ align: "right", posPt: 150 }],
+      0,
+      0,
+      300,
+      300,
+    )?.[0]?.runs[1]?.x;
+  expect(position("X")).toBe(position("Very long string"));
+  expect(position("X")).toBeGreaterThan(100);
+});
