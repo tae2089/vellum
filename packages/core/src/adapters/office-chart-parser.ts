@@ -184,9 +184,11 @@ function parseSingleSeries(
   const name = extractFirstTagBody(txBlock ?? "", "c:v")?.trim() ?? "";
   const catBlock = extractFirstTagBody(serXml, "c:cat");
   const categories = extractStringPoints(catBlock, budget);
-  const yBlock = extractFirstTagBody(serXml, "c:val") ?? extractFirstTagBody(serXml, "c:yVal");
+  const data = matchBalancedTags(serXml, ["c:errBars", "c:val", "c:yVal", "c:xVal", "c:extLst"]);
+  const yBlock =
+    data.find(({ tag }) => tag === "c:val")?.body ?? data.find(({ tag }) => tag === "c:yVal")?.body;
   const values = extractNumericPoints(yBlock, budget);
-  const xValues = extractNumericPoints(extractFirstTagBody(serXml, "c:xVal"), budget);
+  const xValues = extractNumericPoints(data.find(({ tag }) => tag === "c:xVal")?.body, budget);
   const paint = parseChartSeriesPaint(serXml, seriesType === "line");
   const pointColors = parseSeriesPointColors(serXml, parsePointIndex);
   const dataLabels = mergeChartDataLabels(plotLabels, parseChartDataLabels(serXml));
