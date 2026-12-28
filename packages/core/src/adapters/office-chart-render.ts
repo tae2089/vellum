@@ -112,15 +112,19 @@ function resolvePlotPadding(
     hasLegend && !chart.legendLayout
       ? legendColumnWidth(ctx, legendItems, bounds, chart.legendPos)
       : 0;
-  const side = reserveLegendColumn(ticks, column, chart.legendPos);
+  const side = reserveLegendColumn(
+    ticks,
+    chart.plotLayout?.target === "outer" ? 0 : column,
+    chart.legendPos,
+  );
   const fallbackW = Math.max(20, bounds.width - side.padLeft - side.padRight);
   const plotW = chart.plotLayout
-    ? manualPlotWidth(chart.plotLayout, bounds, {
-        x: bounds.x + side.padLeft,
-        y: 0,
-        w: fallbackW,
-        h: 0,
-      }).w
+    ? manualPlotWidth(
+        chart.plotLayout,
+        bounds,
+        { x: bounds.x + side.padLeft, y: 0, w: fallbackW, h: 0 },
+        side,
+      ).w
     : fallbackW;
   const catLayout =
     isBoxedPlot && !horizontal && !hideTickLabels(chart.catAxis)
@@ -233,13 +237,13 @@ function renderCartesianPlot(
 ): void {
   const axisOpts = buildAxisOptions(
     chart,
-    bounds,
-    hasLegend,
+    plot.layoutBounds ?? bounds,
+    hasLegend && !plot.layoutBounds,
     catFmt,
     plan.valFmt,
     plan.secValFmt,
     catLayout,
-    legendExtraBottom,
+    plot.layoutBounds ? undefined : legendExtraBottom,
   );
   if (plan.horizontal) {
     drawHorizontalAxes(ctx, cats, plan.primaryRange, plan.percentStacked, plot, axisOpts);
@@ -326,7 +330,6 @@ function defaultCategoryNames(chart: OoxmlChart, series: readonly OoxmlChartSeri
   return Array.from({ length: count }, (_, index) => String(index + 1));
 }
 
-/** Renders a parsed OOXML chart onto a 2D Canvas with pie category legend, series/slice colors, axis bounds/titles/formats, data labels, wrapped/rotated category labels, and aligned line points. */
 export function renderOoxmlChartToCanvas(
   ctx: CanvasRenderingContext2D,
   chart: OoxmlChart,

@@ -43,6 +43,7 @@ export interface PlotRect {
   w: number;
   h: number;
   dateScale?: DateCategoryScale;
+  layoutBounds?: { x: number; y: number; width: number; height: number };
 }
 
 export interface AxisDrawOptions {
