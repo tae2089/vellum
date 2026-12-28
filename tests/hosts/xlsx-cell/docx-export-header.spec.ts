@@ -41,8 +41,10 @@ function png() {
   ]);
 }
 
-function docx() {
+function docx(full = false) {
   const picture = `<w:r><w:drawing><wp:inline xmlns:wp="${ns}/drawingml/2006/wordprocessingDrawing"><wp:extent cx="508000" cy="508000"/><a:graphic xmlns:a="${ns}/drawingml/2006/main"><a:graphicData uri="${ns}/drawingml/2006/picture"><pic:pic xmlns:pic="${ns}/drawingml/2006/picture"><pic:blipFill><a:blip r:embed="img"/></pic:blipFill><pic:spPr/></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+  // A picture as large as the page, behind everything, hung from the header.
+  const background = `<w:r><w:drawing><wp:anchor xmlns:wp="${ns}/drawingml/2006/wordprocessingDrawing" behindDoc="1"><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="7560000" cy="10692000"/><wp:wrapNone/><a:graphic xmlns:a="${ns}/drawingml/2006/main"><a:graphicData uri="${ns}/drawingml/2006/picture"><pic:pic xmlns:pic="${ns}/drawingml/2006/picture"><pic:blipFill><a:blip r:embed="img"/></pic:blipFill><pic:spPr/></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
   const text = `<w:r><w:rPr><w:b/><w:color w:val="FF0000"/><w:sz w:val="36"/></w:rPr><w:t>머리글 Header</w:t></w:r>`;
   const rels = (id: string, type: string, target: string) =>
     `<Relationships xmlns="${ns}/package/2006/relationships"><Relationship Id="${id}" Type="${R}/${type}" Target="${target}"/></Relationships>`;
@@ -56,7 +58,7 @@ function docx() {
     ),
     "word/_rels/document.xml.rels": encode(rels("h", "header", "header1.xml")),
     "word/header1.xml": encode(
-      `<w:hdr xmlns:w="${W}" xmlns:r="${R}"><w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="12" w:color="0000FF"/></w:pBdr></w:pPr>${picture}${text}</w:p></w:hdr>`,
+      `<w:hdr xmlns:w="${W}" xmlns:r="${R}"><w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="12" w:color="0000FF"/></w:pBdr></w:pPr>${full ? background : picture}${text}</w:p></w:hdr>`,
     ),
     "word/_rels/header1.xml.rels": encode(rels("img", "image", "media/a.png")),
     "word/media/a.png": png(),
@@ -135,4 +137,20 @@ test("#2511 an exported PDF keeps the header readable beside its picture", async
   expect(Math.abs(exported.x - screen.x)).toBeLessThan(4);
   expect(Math.abs(exported.y - screen.y)).toBeLessThan(6);
   await expect(p.locator(".text-layer").first()).toContainText("머리글 Header");
+});
+
+test("#2511 a full page header picture stays under the exported text", async ({ page: p }) => {
+  await p.goto("/");
+  await p.addScriptTag({ content: await exporter() });
+  const pdf = await p.evaluate(
+    (b) =>
+      (
+        window as unknown as { vellumExport: { exportDocx(b: number[]): Promise<number[]> } }
+      ).vellumExport.exportDocx(b),
+    docx(true),
+  );
+  await open(p, "a.pdf", "application/pdf", pdf);
+  // The header's red letters show on the green page, and the body is found.
+  expect((await look(p)).red).toBeGreaterThan(50);
+  await expect(p.locator(".text-layer").first()).toContainText("Body text");
 });
