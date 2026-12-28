@@ -1,5 +1,5 @@
 import type { NormalizedRect } from "../../../types.js";
-import type { DocxLayoutPage } from "../docx-layout-types.js";
+import type { DocxLayoutPage, LayoutLine } from "../docx-layout-types.js";
 import { isSafeExternalUrl } from "../docx-link-target.js";
 import type { ParagraphSegment } from "../docx-run-parser.js";
 import type { PositionedRun } from "../docx-wrap.js";
@@ -26,6 +26,32 @@ export function parseWithLinkTooltip(
       const run = segment.runs[j];
       if (run?.hyperlink === href) run.tooltip = tooltip;
     }
+  }
+}
+
+export function positionedRunRect(
+  page: DocxLayoutPage,
+  line: LayoutLine,
+  run: PositionedRun,
+  textOffset: number,
+): NormalizedRect {
+  return {
+    left: (line.x + run.x) / page.width,
+    top: (line.y + textOffset) / page.height,
+    width: Math.max(0.002, run.width / page.width),
+    height: Math.max(1, line.height - textOffset) / page.height,
+  };
+}
+
+export function recordRepeatedHeaderLinks(
+  page: DocxLayoutPage,
+  line: LayoutLine,
+  textOffset: number,
+  linkCounter: { value: number },
+): void {
+  for (const run of line.runs) {
+    if (!run.text || !run.hyperlink || run.style.inline) continue;
+    addRunLink(page, run, positionedRunRect(page, line, run, textOffset), linkCounter);
   }
 }
 
