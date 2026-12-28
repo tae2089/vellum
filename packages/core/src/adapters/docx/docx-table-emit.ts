@@ -268,30 +268,56 @@ export function emitWholeRow(
   if (opts.fixedY === undefined) cb.setY(y + row.rowHeight);
 }
 
+interface RowSlice {
+  lines: LayoutLine[];
+  /** How far up the cell's lines move on this page. */
+  shift: number;
+}
+
 function emitSplitRowSlice(
   row: PendingRow,
-  slices: LayoutLine[][],
+  slices: RowSlice[],
   y: number,
   colShift: number,
   sliceH: number,
-  consumedY: number,
+  first: boolean,
   offsets: number[],
   cb: TableLayoutCallbacks,
 ): void {
   for (let i = 0; i < row.cells.length; i++) {
     const c = row.cells[i];
-    if (!c || c.vMerge === "continue") continue;
-    const sliceLines = slices[i] ?? [];
+    const slice = slices[i];
+    if (!c || !slice || c.vMerge === "continue") continue;
     pushWithNested(
       c,
-      buildLayoutCell(c, y, sliceH, colShift, sliceLines),
+      buildLayoutCell(c, y, sliceH, colShift, slice.lines),
       cb,
-      (offsets[i] ?? 0) - sliceLines.length,
-      consumedY,
+      (offsets[i] ?? 0) - slice.lines.length,
+      slice.shift,
     );
-    cb.recordLines(sliceLines);
-    if (consumedY === 0 && c.media.length > 0) emitCellMedia(c.media, y, colShift, cb);
+    cb.recordLines(slice.lines);
+    if (first && c.media.length > 0) emitCellMedia(c.media, y, colShift, cb);
   }
+}
+
+/** The lines of one cell that fit below `y`; continued text restarts at the cell's top (#2736). */
+function sliceCell(
+  c: PendingCell,
+  from: number,
+  y: number,
+  colShift: number,
+  limit: number,
+): RowSlice {
+  const lines: LayoutLine[] = [];
+  const next = c.lines[from];
+  const shift = from > 0 && next ? next.y - (c.lines[0]?.y ?? 0) : 0;
+  if (c.vMerge === "continue") return { lines, shift };
+  for (let idx = from; idx < c.lines.length; idx++) {
+    const line = c.lines[idx];
+    if (!line || (line.y - shift + line.height > limit && lines.length > 0)) break;
+    lines.push({ ...line, x: line.x + colShift, y: y + line.y - shift });
+  }
+  return { lines, shift };
 }
 
 export function emitSplitRow(
@@ -303,38 +329,26 @@ export function emitSplitRow(
 ): void {
   activeVMerge.clear();
   const offsets = row.cells.map(() => 0);
-  let consumedY = 0;
   const hasMore = (): boolean =>
     row.cells.some((c, i) => c.vMerge !== "continue" && (offsets[i] ?? 0) < c.lines.length);
   const breakPage = () => (onPageBreak ? onPageBreak() : cb.newPage());
 
-  while (hasMore()) {
+  for (let first = true; hasMore(); first = false) {
     if (cb.getY() + 22 > cb.bottomLimit && cb.getY() > cb.marginTop) breakPage();
     const y = cb.getY();
     const availH = Math.max(22, cb.bottomLimit - y);
     const colShift = (cb.getStartX?.() ?? cb.startX) - cb.startX;
     let maxBottom = 0;
-    const slices: LayoutLine[][] = row.cells.map((c, i) => {
-      if (c.vMerge === "continue") return [];
-      const slice: LayoutLine[] = [];
-      let idx = offsets[i] ?? 0;
-      while (idx < c.lines.length) {
-        const line = c.lines[idx];
-        if (!line) break;
-        const relBottom = line.y - consumedY + line.height;
-        if (relBottom > availH - cellPad && slice.length > 0) break;
-        slice.push({ ...line, x: line.x + colShift, y: y + (line.y - consumedY) });
-        maxBottom = Math.max(maxBottom, relBottom);
-        idx += 1;
-      }
-      offsets[i] = idx;
+    const slices = row.cells.map((c, i) => {
+      const slice = sliceCell(c, offsets[i] ?? 0, y, colShift, availH - cellPad);
+      offsets[i] = (offsets[i] ?? 0) + slice.lines.length;
+      for (const line of slice.lines) maxBottom = Math.max(maxBottom, line.y - y + line.height);
       return slice;
     });
     const more = hasMore();
     const sliceH = more ? availH : Math.max(22, maxBottom + cellPad);
-    emitSplitRowSlice(row, slices, y, colShift, sliceH, consumedY, offsets, cb);
+    emitSplitRowSlice(row, slices, y, colShift, sliceH, first, offsets, cb);
     cb.setY(y + sliceH);
-    consumedY += sliceH;
     if (more) breakPage();
   }
 }
