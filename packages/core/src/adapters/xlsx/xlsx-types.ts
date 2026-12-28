@@ -242,6 +242,8 @@ export interface XlsxTableStyleCatalog {
 
 /** Print settings that change a page. Ranges are zero-based with inclusive ends. */
 export interface XlsxPrintSettings {
+  /** Workbook paper orientation; absent for printer default. */
+  orientation?: "portrait" | "landscape";
   /** Columns of the print area; absent when all columns are printed. */
   cols?: [number, number];
   /** Rows and columns to repeat on every later page. */

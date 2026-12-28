@@ -104,11 +104,13 @@ export function parseXlsxPrintSettings(wbXml: string, sourceXml: string, sheet: 
     sheet.printArea = { startRow, startCol, endRow, endCol };
   }
   const pageSetup = matchTagBlocks(sheetXml, "pageSetup")[0]?.header ?? "";
+  const orientation = getXmlAttr(pageSetup, "orientation");
   const titles = parsePrintAreas(builtInName(names, sheet.name, "_xlnm.print_titles"));
   sheet.printSettings = {
     ...titleAndOptionSettings(titles, sheetXml),
     // Several areas share one row range today, so no single column range fits all of them.
     ...(areas.length === 1 && area?.cols ? { cols: area.cols } : {}),
     ...(getXmlAttr(pageSetup, "pageOrder") === "overThenDown" ? { overThenDown: true } : {}),
+    ...(orientation === "landscape" || orientation === "portrait" ? { orientation } : {}),
   };
 }

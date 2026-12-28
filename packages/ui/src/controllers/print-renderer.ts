@@ -29,11 +29,17 @@ export function buildPrintDocumentHtml(
   imageUrls: string[],
   title: string,
   orientations?: Array<"portrait" | "landscape">,
+  explicitPaperOrientation = false,
 ): string {
   const pages = imageUrls
     .map((url, idx) => {
-      const cls = orientations?.[idx] === "landscape" ? "print-page landscape" : "print-page";
-      return `<div class="${cls}"><img src="${url}" alt="Page ${idx + 1}" /></div>`;
+      const orientation =
+        orientations?.[idx] === "landscape"
+          ? " landscape"
+          : explicitPaperOrientation
+            ? " portrait"
+            : "";
+      return `<div class="print-page${orientation}"><img src="${url}" alt="Page ${idx + 1}" /></div>`;
     })
     .join("");
 
@@ -45,9 +51,11 @@ export function buildPrintDocumentHtml(
     <style>
       @page { margin: 0; }
       @page landscape { size: landscape; margin: 0; }
+      @page portrait { size: portrait; margin: 0; }
       html, body { margin: 0; padding: 0; background: #ffffff; }
       .print-page { width: 100vw; height: 100vh; page-break-after: always; break-after: page; break-inside: avoid; display: flex; align-items: center; justify-content: center; overflow: hidden; }
       .print-page.landscape { page: landscape; }
+      .print-page.portrait { page: portrait; }
       .print-page:last-child { page-break-after: auto; break-after: auto; }
       img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block; }
     </style>
