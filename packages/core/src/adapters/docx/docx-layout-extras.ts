@@ -6,12 +6,13 @@ import { justifyPositionedRuns, listMarkerWidth } from "./docx-metrics.js";
 import { positionTabs } from "./docx-position-tabs.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
 import { layoutTabbedParagraphLines } from "./docx-tab-wrap.js";
-import type {
-  DocxBlock,
-  DocxChartBlock,
-  DocxFootnote,
-  DocxPageSetup,
-  DocxParagraph,
+import {
+  DEFAULT_RUN_STYLE,
+  type DocxBlock,
+  type DocxChartBlock,
+  type DocxFootnote,
+  type DocxPageSetup,
+  type DocxParagraph,
 } from "./docx-types.js";
 import { toAlignedOffset, wrapRuns } from "./docx-wrap.js";
 export function pushLineArtifacts(
@@ -31,6 +32,7 @@ export function pushLineArtifacts(
       textCursor.value++;
       continue;
     }
+    if (!run.text) continue;
     const rect: NormalizedRect = {
       left: (line.x + run.x) / page.width,
       top: (line.y + extra) / page.height,
@@ -254,6 +256,15 @@ export function layoutParagraphIntoLines(
         )
       : null;
   const wrapped = tabbed ?? wrapRuns(para.runs, restWidth, firstWidth, para.lineSpacing);
+  if (wrapped.length === 0 && para.listMarker) {
+    const fontSize = para.defaultFontSize ?? DEFAULT_RUN_STYLE.fontSize;
+    wrapped.push({
+      // The paragraph mark supplies a baseline and font size without adding selectable text.
+      runs: [{ text: "", x: 0, width: 0, style: { ...DEFAULT_RUN_STYLE, fontSize } }],
+      width: 0,
+      height: computeDocxLineHeight(fontSize, para.lineSpacing),
+    });
+  }
   const lines: LayoutLine[] = [];
   let curY = y;
   wrapped.forEach((entry, idx) => {
