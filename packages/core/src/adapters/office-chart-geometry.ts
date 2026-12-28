@@ -22,6 +22,7 @@ export interface ChartBounds {
 export interface IndexedChartSeries {
   series: OoxmlChartSeries;
   colorIndex: number;
+  spanBlanks?: true;
 }
 
 export interface ChartBarRect {
@@ -179,14 +180,29 @@ function resolveSeriesFmt(
 }
 
 /** Resolves ranges, grouping, and series splits for cartesian charts (shared by viewer and PDF). */
+function withDisplayedBlanks(
+  chart: OoxmlChart,
+  series: OoxmlChartSeries,
+  colorIndex: number,
+): IndexedChartSeries {
+  if ((series.seriesType ?? chart.type) !== "line") return { series, colorIndex };
+  if (chart.displayBlanksAs === "span") return { series, colorIndex, spanBlanks: true };
+  if (chart.displayBlanksAs !== "zero") return { series, colorIndex };
+  const count = Math.max(series.categories.length, series.values.length);
+  const values = Array.from({ length: count }, (_, i) => {
+    const value = series.values[i];
+    return value !== undefined && Number.isFinite(value) ? value : 0;
+  });
+  return { series: { ...series, values }, colorIndex };
+}
+
 export function resolveChartCartesianPlan(chart: OoxmlChart): ChartCartesianPlan {
   const horizontal = isHorizontalBar(chart);
   const percentStacked = chart.grouping === "percentStacked";
   const stacked = isStackedGrouping(chart.grouping);
-  const indexed: IndexedChartSeries[] = chart.series.map((series, colorIndex) => ({
-    series,
-    colorIndex,
-  }));
+  const indexed = chart.series.map((series, colorIndex) =>
+    withDisplayedBlanks(chart, series, colorIndex),
+  );
   const primary = indexed.filter((it) => it.series.axis !== "secondary");
   const secondary = indexed.filter((it) => it.series.axis === "secondary");
   const pSeries = primary.length > 0 ? primary.map((it) => it.series) : chart.series;
@@ -250,6 +266,7 @@ export function computeLineSegments(
   for (let i = 0; i < values.length; i++) {
     const v = values[i];
     if (v === undefined || !Number.isFinite(v) || (range.logBase && v <= 0)) {
+      if (item.spanBlanks && (v === undefined || !Number.isFinite(v))) continue;
       if (current.length > 0) {
         segments.push(current);
         current = [];

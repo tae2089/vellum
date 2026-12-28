@@ -66,6 +66,7 @@ export interface OoxmlChart {
   title?: string;
   firstSliceAngle?: number;
   styleId?: number;
+  displayBlanksAs?: "gap" | "span" | "zero";
   /** Horizontal/vertical bar direction (`bar` or `col`) and grouping (`clustered`, `stacked`, etc.). */
   barDir?: string;
   grouping?: string;
