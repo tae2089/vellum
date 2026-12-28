@@ -108,6 +108,8 @@ export interface DocxParagraph {
   keepNext?: boolean;
   keepLines?: boolean;
   contextualSpacing?: boolean;
+  /** `w:suppressLineNumbers` (#2930). */
+  suppressLineNumbers?: boolean;
   /** `false` lets Latin words break anywhere (`w:wordWrap`, #2697). */
   wordWrap?: boolean;
   /** Which edge of the list marker sits at its position (`w:lvlJc`, #2936). */
@@ -333,6 +335,7 @@ export interface DocxStyleDef {
   keepNext?: boolean;
   keepLines?: boolean;
   contextualSpacing?: boolean;
+  suppressLineNumbers?: boolean;
   paraShading?: string;
   paraBorders?: ParagraphBorderPatch;
   numId?: string;

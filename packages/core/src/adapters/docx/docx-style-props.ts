@@ -261,8 +261,10 @@ export function parseParaFlowFlags(
   keepNext?: boolean;
   keepLines?: boolean;
   contextualSpacing?: boolean;
+  suppressLineNumbers?: boolean;
   frame?: DocxParagraph["frame"];
 } {
+  const sl = readToggle(pPrXml, "w:suppressLineNumbers") ?? styleDef?.suppressLineNumbers;
   const frame = parseFrame(pPrXml);
   const pb = readToggle(pPrXml, "w:pageBreakBefore") ?? styleDef?.pageBreakBefore;
   const kn = readToggle(pPrXml, "w:keepNext") ?? styleDef?.keepNext;
@@ -274,6 +276,8 @@ export function parseParaFlowFlags(
     ...(kn ? { keepNext: true } : {}),
     ...(kl ? { keepLines: true } : {}),
     ...(cs ? { contextualSpacing: true } : {}),
+    // Kept when false, so a derived style can turn line numbers back on.
+    ...(sl !== undefined ? { suppressLineNumbers: sl } : {}),
   };
 }
 
