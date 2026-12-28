@@ -12,6 +12,7 @@ import {
   mergeBulletStyleProps,
   type PptxBulletStyleProps,
   parseBulletStyleProps,
+  resolveInheritedBlip,
   resolveParagraphBulletAppearance,
   toPptxBulletResult,
 } from "./pptx-bullet-utils.js";
@@ -279,7 +280,7 @@ export function parsePptxParagraph(
 ): PptxParagraph | null {
   const pPr = matchTagBlocks(xml, "a:pPr")[0];
   const lvl = clampPptxLevel(pPr ? Number.parseInt(getXmlAttr(pPr.header, "lvl") ?? "0", 10) : 0);
-  const inherited = getInheritedStyle?.(lvl) ?? {};
+  const inherited = resolveInheritedBlip(getInheritedStyle?.(lvl) ?? {}, rels);
   const ownBullet = parseBulletStyleProps(pPr?.body ?? "", theme, rels);
   const bullet = parseBulletMarker(
     ownBullet,
