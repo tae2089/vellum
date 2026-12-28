@@ -37,6 +37,39 @@ export function annotationPdf(annots: readonly string[], extra: readonly string[
   return encodeRawLatin1(pdf);
 }
 
+/** The same page with the annotation packed in an object stream and a cross-reference stream. */
+export function objectStreamPdf(annot: string) {
+  const content = `5 0 ${annot}`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 600] /Annots [5 0 R] >>",
+  ];
+  let pdf = "%PDF-1.5\n";
+  const offsets: number[] = [];
+  const add = (number: number, body: string) => {
+    offsets[number] = pdf.length;
+    pdf += `${number} 0 obj\n${body}\nendobj\n`;
+  };
+  objects.forEach((body, i) => {
+    add(i + 1, body);
+  });
+  add(
+    4,
+    `<< /Type /ObjStm /N 1 /First 4 /Length ${content.length} >>\nstream\n${content}\nendstream`,
+  );
+  offsets[6] = pdf.length;
+  // One row per object: type, four bytes of offset or stream number, two of generation or index.
+  const row = (type: number, field: number, last: number) =>
+    String.fromCharCode(type, 0, (field >> 16) & 255, (field >> 8) & 255, field & 255, 0, last);
+  const table = [row(0, 0, 0), ...[1, 2, 3, 4].map((n) => row(1, offsets[n] ?? 0, 0))];
+  table.push(row(2, 4, 0), row(1, offsets[6], 0));
+  const rows = table.join("");
+  pdf += `6 0 obj\n<< /Type /XRef /Size 7 /Root 1 0 R /W [1 4 2] /Length ${rows.length} >>\nstream\n${rows}\nendstream\nendobj\n`;
+  pdf += `startxref\n${offsets[6]}\n%%EOF\n`;
+  return encodeRawLatin1(pdf);
+}
+
 let cached: Promise<{ pdfium: PdfiumModule; core: VellumCoreModule }> | null = null;
 
 async function load() {

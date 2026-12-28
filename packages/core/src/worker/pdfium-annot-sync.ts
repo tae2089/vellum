@@ -2,6 +2,7 @@ import type { Annotation } from "../annotation-types.js";
 import type { PageInfo } from "../types.js";
 import { clearStoreHistoryJournal, seedStoreHistoryBase } from "./annotation-history-scrub.js";
 import { addStoreAnnotation } from "./annotation-store-bridge.js";
+import { type ApplyBorderStyle, borderStyleReader } from "./pdfium-annot-border.js";
 import {
   createAnnotationKindFromPdf,
   type ImportedPdfAnnotationEntry,
@@ -71,12 +72,14 @@ function readSingleAnnotation(
   annotIndex: number,
   indexToId: ReadonlyMap<number, string>,
   hasNm: boolean,
+  borderStyle?: ApplyBorderStyle,
 ): { annotation: Annotation; entry: ImportedPdfAnnotationEntry } | null {
   const subtype = pdfium._FPDFAnnot_GetSubtype(annot);
   const rect = readAnnotRect(pdfium, page, annot, pageInfo);
   if (!rect) return null;
   const parsedKind = createAnnotationKindFromPdf(pdfium, page, annot, subtype, rect, pageInfo);
   if (!parsedKind) return null;
+  borderStyle?.(annot, parsedKind.kind, pageInfo.width);
   const id = indexToId.get(annotIndex) ?? buildFallbackAnnotId(pageInfo.pageIndex, annotIndex);
   const authorRaw = readAnnotString(pdfium, annot, "T").trim();
   const dateRaw =
@@ -116,6 +119,7 @@ export function readPageAnnotations(
   page: number,
   pageInfo: PageInfo,
   remaining: number,
+  borderStyle?: ApplyBorderStyle,
 ): { annotations: Annotation[]; entries: ImportedPdfAnnotationEntry[] } {
   const count = pdfium._FPDFPage_GetAnnotCount(page);
   if (count <= 0) return { annotations: [], entries: [] };
@@ -134,6 +138,7 @@ export function readPageAnnotations(
         i,
         indexToId,
         indexHasNm.get(i) === true,
+        borderStyle,
       );
       if (read) {
         if (read.annotation.kind.type === "signature" && rendersSignature(pdfium, annot)) {
@@ -189,18 +194,20 @@ export function importPdfAnnotationsIntoStore(
   pages: PageInfo[],
   core: VellumCoreModule,
   storeHandle: number,
+  bytes?: Uint8Array,
 ): number {
   if (!docHandle || !storeHandle || !canReadPdfAnnotations(pdfium)) return 0;
   const tracker: ImportedPdfAnnotationTracker = { entries: new Map(), pagesChanged: false };
   const importedAnnotations: Annotation[] = [];
   let imported = 0;
+  const borderStyle = borderStyleReader(pdfium, docHandle, () => bytes);
   for (const pageInfo of pages) {
     const remaining = MAX_IMPORTED_ANNOTATIONS - imported;
     if (remaining <= 0) break;
     const page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
     if (!page) continue;
     try {
-      const batchData = readPageAnnotations(pdfium, page, pageInfo, remaining);
+      const batchData = readPageAnnotations(pdfium, page, pageInfo, remaining, borderStyle);
       const batch = addImportedPageBatch(core, storeHandle, batchData, tracker);
       for (let i = 0; i < batch.added; i++) {
         const annot = batchData.annotations[i];

@@ -3,6 +3,7 @@ import { VellumError } from "../errors.js";
 import { ensureJournal } from "./annotation-history-journal.js";
 import { toRustAnnotation } from "./annotation-store-codec.js";
 import { isolateMergedThreads } from "./pdf-merge-identity.js";
+import { borderStyleReader } from "./pdfium-annot-border.js";
 import type { ImportedPdfAnnotationEntry } from "./pdfium-annot-import.js";
 import {
   getImportedPdfAnnotations,
@@ -19,6 +20,9 @@ export function appendMergedAnnotations(runtime: PdfiumRuntime, first: number) {
   const { pdfium, docHandle, pages } = runtime.requireDoc();
   const added: Annotation[] = [];
   const entries: ImportedPdfAnnotationEntry[] = [];
+  const borderStyle = borderStyleReader(pdfium, docHandle, () =>
+    pdfium.HEAPU8.slice(runtime.docBytesPtr, runtime.docBytesPtr + runtime.docBytesLength),
+  );
   for (const info of pages.slice(first)) {
     const page = pdfium._FPDF_LoadPage(docHandle, info.pageIndex);
     if (!page) throw new VellumError("PAGE_OPERATION_FAILED", "Failed to read merged page.");
@@ -28,6 +32,7 @@ export function appendMergedAnnotations(runtime: PdfiumRuntime, first: number) {
         page,
         info,
         MAX_IMPORTED_ANNOTATIONS + 1 - added.length,
+        borderStyle,
       );
       added.push(...batch.annotations);
       entries.push(...batch.entries);

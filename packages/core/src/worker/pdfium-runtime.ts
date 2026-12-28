@@ -47,8 +47,8 @@ export class PdfiumRuntime {
   private pdfium: PdfiumModule | null = null;
   private core: VellumCoreModule | null = null;
   private docHandle = 0;
-  private docBytesPtr = 0;
-  private docBytesLength = 0;
+  docBytesPtr = 0;
+  docBytesLength = 0;
   private docPassword: string | undefined;
   private permissionInfo: PermissionInfo | undefined;
   private storeHandle = 0;
@@ -120,6 +120,7 @@ export class PdfiumRuntime {
       fileName || "PDF Document",
       permissions,
       core,
+      bytes,
     );
     this.close();
     this.docHandle = candidate.docHandle;

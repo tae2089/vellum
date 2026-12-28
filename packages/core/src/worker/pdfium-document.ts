@@ -67,6 +67,7 @@ export function preparePdfDocument(
   title: string,
   permissions: PermissionInfo | undefined,
   newStoreCore?: VellumCoreModule,
+  bytes?: Uint8Array,
 ) {
   let storeHandle = 0;
   try {
@@ -78,7 +79,7 @@ export function preparePdfDocument(
       if (!storeHandle) {
         throw new VellumError("DOCUMENT_OPEN_FAILED", "Could not create PDF annotation store.");
       }
-      importPdfAnnotationsIntoStore(pdfium, docHandle, pages, newStoreCore, storeHandle);
+      importPdfAnnotationsIntoStore(pdfium, docHandle, pages, newStoreCore, storeHandle, bytes);
     }
     const searchIndexHandle = newStoreCore ? createSearchIndex(newStoreCore) : 0;
     return { info, storeHandle, searchIndexHandle };
