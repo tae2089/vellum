@@ -1,7 +1,8 @@
 import { resolveHeaderFooterEntryForPage } from "../docx-header-footer.js";
 import type { DocxLayoutPage } from "../docx-layout-types.js";
 import type { DocxPageSetup, DocxParsedDocument } from "../docx-types.js";
-import { headerFooterHeight } from "./header-footer-lines.js";
+import { reservePicture } from "./header/floating.js";
+import { headerFooterHeight, headerPictures } from "./header-footer-lines.js";
 
 export const HEADER_FOOTER_LINE_HEIGHT = 12;
 
@@ -23,7 +24,11 @@ interface FlowState {
   noteSpace: { reserved: number };
 }
 
-function contentHeight(doc: DocxParsedDocument, page: DocxLayoutPage, side: "headers" | "footers") {
+function contentTemplate(
+  doc: DocxParsedDocument,
+  page: DocxLayoutPage,
+  side: "headers" | "footers",
+) {
   const set = page.pageSetup?.[side] ?? doc[side];
   const fallback = (side === "headers" ? doc.headerText : doc.footerText) ?? "";
   const pageNo = page.displayPageNumber ?? page.pageIndex + 1;
@@ -35,15 +40,16 @@ function contentHeight(doc: DocxParsedDocument, page: DocxLayoutPage, side: "hea
     pageNo,
     page.sectionPageNumber ?? pageNo,
   );
-  return headerFooterHeight(text);
+  return text;
 }
 
 /** Moves the body out of the way of a header or footer taller than its margin (#2512). */
 export function reserveHeaderFooter(doc: DocxParsedDocument, st: FlowState): void {
   const page = st.current;
   const setup = page.pageSetup ?? st.pageSetup;
-  const header = contentHeight(doc, page, "headers");
-  const footer = contentHeight(doc, page, "footers");
+  const headerText = contentTemplate(doc, page, "headers");
+  const header = headerFooterHeight(headerText);
+  const footer = headerFooterHeight(contentTemplate(doc, page, "footers"));
   const top = header ? headerTop(setup) + header : 0;
   const bottom = footer ? st.heightPt - footerTop(st.heightPt, setup, footer) : 0;
   // A header cannot take more than half of the page, a footer more than a quarter.
@@ -53,4 +59,7 @@ export function reserveHeaderFooter(doc: DocxParsedDocument, st: FlowState): voi
   page.bodyMargins = moved ? { marginTop, marginBottom } : undefined;
   st.marginTop = marginTop;
   st.bottomLimit = st.heightPt - marginBottom - st.noteSpace.reserved;
+  for (const picture of headerPictures(headerText)) {
+    reservePicture(page, setup, headerTop(setup) + picture.y, picture.image, picture.anchor);
+  }
 }

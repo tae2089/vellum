@@ -37,9 +37,12 @@ function pictureMark(run: string, rels?: ReadonlyMap<string, DocxRelationship>):
   // A floating picture keeps its anchor, so layout can place it outside the line.
   const anchor = /<wp:anchor\b[^>]*>/.exec(run)?.[0];
   const position = run.match(/<wp:position([HV])\b[\s\S]*?<\/wp:position\1>/g)?.join("") ?? "";
-  const floating = anchor
-    ? encodeURIComponent(`${anchor}${position}<wp:wrapNone/></wp:anchor>`)
-    : "";
+  // The wrap is kept for layout, which makes room in the body for it (#3465).
+  const wrap =
+    /<wp:wrap(Square|Tight|Through|TopAndBottom)\b(?:[^>]*\/>|[\s\S]*?<\/wp:wrap\1>)/.exec(
+      run,
+    )?.[0] ?? "<wp:wrapNone/>";
+  const floating = anchor ? encodeURIComponent(`${anchor}${position}${wrap}</wp:anchor>`) : "";
   return text(`\uE008${path}|${points("cx")}|${points("cy")}|${floating}\uE009`);
 }
 
