@@ -8,7 +8,8 @@ import { borderEdgePdf, PdfShapeCanvas } from "./docx-pdf-chart.js";
 import { pictureEffectPdf, pushMathPdf } from "./docx-pdf-font.js";
 import type { DocxBorderEdge, DocxPageSetup } from "./docx-types.js";
 
-export { drawChartCmdsPdf, drawShapePathPdf } from "./docx-pdf-chart.js";
+export { drawChartCmdsPdf } from "./docx-pdf-chart.js";
+export { drawShapePathPdf } from "./docx-pdf-gradient.js";
 
 export function hexToRgb01(hex?: string): [number, number, number] {
   const clean = (hex ?? "#000000").replace(/^#/, "");

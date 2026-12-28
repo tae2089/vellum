@@ -5,9 +5,7 @@ import {
 } from "../office-chart/pdf-canvas.js";
 import { resolveUnsupportedChartLabel } from "../office-chart-geometry.js";
 import { renderOoxmlChartToCanvas } from "../office-chart-render.js";
-import { drawShape } from "./docx-drawing-shape.js";
 import type { LayoutChart } from "./docx-layout.js";
-import type { LayoutShape } from "./docx-layout-types.js";
 import { strokeDocxBorderEdge } from "./docx-para/edge-stroke.js";
 import type { DocxBorderEdge } from "./docx-types.js";
 
@@ -41,15 +39,6 @@ export function drawChartCmdsPdf(
 }
 
 /**
- * A shape's outline, fill and flips, drawn by the viewer's own `drawShape` on a canvas that writes
- * PDF (#3558). Its text is left to the caller, which keeps it searchable.
- */
-export function drawShapePathPdf(cmds: string[], shape: LayoutShape, pageH: number): void {
-  const canvas = new PdfShapeCanvas(cmds, pageH);
-  drawShape(canvas as unknown as CanvasRenderingContext2D, { ...shape, text: undefined });
-}
-
-/**
  * One border edge between two points of the PDF page, dashed, double or wavy as the screen
  * strokes it (#3489). The page's own y axis is passed through by drawing it upside down.
  */
@@ -67,7 +56,13 @@ export function borderEdgePdf(
 }
 
 type Matrix = [number, number, number, number, number, number];
-type Gradient = { stops: string[]; addColorStop: (at: number, color: string) => void };
+type Gradient = {
+  /** The axis of the gradient on the PDF page. */
+  from: string;
+  to: string;
+  stops: Array<{ at: number; color: string }>;
+  addColorStop: (at: number, color: string) => void;
+};
 
 /** `#rgb` or `#rrggbb` as PDF operands; black for anything else. */
 function operands(color: string): string {
@@ -129,9 +124,14 @@ export class PdfShapeCanvas {
   setLineDash(dash: number[]): void {
     this.dash = dash;
   }
-  createLinearGradient(): Gradient {
-    const stops: string[] = [];
-    return { stops, addColorStop: (_at, color) => stops.push(color) };
+  createLinearGradient(x0 = 0, y0 = 0, x1 = 0, y1 = 0): Gradient {
+    const stops: Gradient["stops"] = [];
+    return {
+      from: this.point(x0, y0),
+      to: this.point(x1, y1),
+      stops,
+      addColorStop: (at, color) => stops.push({ at, color }),
+    };
   }
 
   private point(x: number, y: number): string {
@@ -221,7 +221,7 @@ export class PdfShapeCanvas {
 
   fill(): void {
     const style = this.fillStyle;
-    const color = typeof style === "string" ? style : (style.stops[0] ?? "#000000");
+    const color = typeof style === "string" ? style : (style.stops[0]?.color ?? "#000000");
     if (this.path.length && color !== "transparent")
       this.cmds.push(`${operands(color)} rg ${this.path.join(" ")} f`);
   }
