@@ -4,6 +4,28 @@ import type { PptxGradientFill, PptxTextBox } from "./pptx-types.js";
 
 type PptxGradientTransform = Pick<PptxTextBox, "rot" | "flipH" | "flipV">;
 
+function frameMatrix(frame: PptxGradientTransform, cx: number, cy: number): DOMMatrix {
+  return new DOMMatrix()
+    .translate(cx, cy)
+    .rotate(frame.rot ?? 0)
+    .scale(frame.flipH ? -1 : 1, frame.flipV ? -1 : 1)
+    .translate(-cx, -cy);
+}
+
+function relativeFrame(
+  frame: NonNullable<PptxGradientFill["frame"]>,
+  child: PptxGradientTransform | undefined,
+  childX: number,
+  childY: number,
+): DOMMatrix | undefined {
+  if (typeof DOMMatrix === "undefined") return;
+  if (!child?.rot && !child?.flipH && !child?.flipV && !frame.rot && !frame.flipH && !frame.flipV)
+    return;
+  return frameMatrix(child ?? {}, childX, childY)
+    .inverse()
+    .multiply(frameMatrix(frame, frame.x + frame.width / 2, frame.y + frame.height / 2));
+}
+
 export function parseGradientPath(xml: string): Pick<PptxGradientFill, "path"> {
   const node = matchTagBlocks(xml, "a:path")[0];
   if (!node) return {};
@@ -107,6 +129,7 @@ export function gradientPattern(
   w: number,
   h: number,
   fixed?: PptxGradientTransform,
+  placement?: DOMMatrix,
 ) {
   if (w <= 0 || h <= 0 || typeof ctx.createPattern !== "function") return;
   if (typeof OffscreenCanvas === "undefined" && typeof document === "undefined") return;
@@ -136,7 +159,14 @@ export function gradientPattern(
   }
   g.putImageData(out, 0, 0);
   const pattern = ctx.createPattern(tile, "no-repeat");
-  pattern?.setTransform({ a: w / size, d: h / size, e: x, f: y });
+  pattern?.setTransform(
+    placement?.translate(x, y).scale(w / size, h / size) ?? {
+      a: w / size,
+      d: h / size,
+      e: x,
+      f: y,
+    },
+  );
   return pattern;
 }
 
@@ -152,20 +182,23 @@ export function resolveLinearGradientFill(
 ): string | CanvasGradient | CanvasPattern {
   const first = grad.stops[0]?.color ?? "#cbd5e1";
   if (typeof ctx.createLinearGradient !== "function" || grad.stops.length < 2) return first;
-  const fixed = grad.rotWithShape === false ? transform : undefined;
-  if (grad.path || grad.tileRect) return gradientPattern(ctx, grad, x, y, w, h, fixed) ?? first;
+  const frame = grad.frame;
+  const placement = frame ? relativeFrame(frame, transform, x + w / 2, y + h / 2) : undefined;
+  const fixed = grad.rotWithShape === false ? (frame ?? transform) : undefined;
+  if (frame) ({ x, y, width: w, height: h } = frame);
+  if (grad.path || grad.tileRect)
+    return gradientPattern(ctx, grad, x, y, w, h, fixed, placement) ?? first;
   const rad = ((grad.angleDeg - (fixed?.rot ?? 0)) * Math.PI) / 180;
   const dx = Math.cos(rad) * (fixed?.flipH ? -1 : 1);
   const dy = Math.sin(rad) * (fixed?.flipV ? -1 : 1);
   const half = (Math.abs(w * dx) + Math.abs(h * dy)) / 2;
   const cx = x + w / 2;
   const cy = y + h / 2;
-  const canvasGrad = ctx.createLinearGradient(
-    cx - dx * half,
-    cy - dy * half,
-    cx + dx * half,
-    cy + dy * half,
-  );
+  const from = { x: cx - dx * half, y: cy - dy * half };
+  const to = { x: cx + dx * half, y: cy + dy * half };
+  const start = placement?.transformPoint(from) ?? from;
+  const end = placement?.transformPoint(to) ?? to;
+  const canvasGrad = ctx.createLinearGradient(start.x, start.y, end.x, end.y);
   for (const s of grad.stops) {
     canvasGrad.addColorStop(Math.max(0, Math.min(1, s.pos)), s.color);
   }

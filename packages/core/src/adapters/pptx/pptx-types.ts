@@ -68,7 +68,18 @@ export interface PptxGradientStop {
   color: string;
 }
 
+export interface PptxGradientFrame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rot?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+}
+
 export interface PptxGradientFill {
+  frame?: PptxGradientFrame;
   rotWithShape?: false;
   tileRect?: { l: number; t: number; r: number; b: number };
   flip?: "x" | "y" | "xy";

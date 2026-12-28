@@ -334,7 +334,18 @@ function walkNode(
     const grpNodes = matchBalancedTags(body, GRP_SCAN_TAGS);
     const grpSpPr = grpNodes.find((n) => n.tag === "p:grpSpPr")?.body ?? "";
     const nextGroup = composeGroupTransform(group, grpSpPr);
-    const nextFill = resolveGroupFill(grpSpPr, ctx.theme, ctx.rels, groupFill);
+    const frame = nextGroup
+      ? {
+          x: nextGroup.offX,
+          y: nextGroup.offY,
+          width: nextGroup.extW,
+          height: nextGroup.extH,
+          rot: nextGroup.rot,
+          flipH: nextGroup.flipH,
+          flipV: nextGroup.flipV,
+        }
+      : undefined;
+    const nextFill = resolveGroupFill(grpSpPr, ctx.theme, ctx.rels, groupFill, frame);
     for (const child of grpNodes) {
       if (child.tag !== "p:grpSpPr") {
         walkNode(child.tag, child.body, ctx, nextGroup, nextFill, out, depth + 1);

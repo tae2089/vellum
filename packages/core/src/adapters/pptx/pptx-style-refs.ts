@@ -19,6 +19,7 @@ import type {
   PptxCustomGeom,
   PptxDashStyle,
   PptxGradientFill,
+  PptxGradientFrame,
   PptxPatternFill,
 } from "./pptx-types.js";
 
@@ -235,6 +236,7 @@ export function resolveGroupFill(
   theme: PptxThemeColors,
   rels: ReadonlyMap<string, string> | undefined,
   parent: GroupFillContext | null,
+  frame?: PptxGradientFrame,
 ): GroupFillContext | null {
   if (!grpSpPrBody) return parent;
   const ln = matchTagBlocks(grpSpPrBody, "a:ln")[0];
@@ -242,6 +244,7 @@ export function resolveGroupFill(
   if (matchTagBlocks(body, "a:noFill").length > 0) return null;
   if (matchTagBlocks(body, "a:grpFill").length > 0) return parent;
   const own = resolveFillFromBody(body, false, theme, rels);
+  if (own?.fillGradient && frame) own.fillGradient.frame = frame;
   return own ?? parent;
 }
 
