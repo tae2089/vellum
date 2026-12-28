@@ -7,8 +7,7 @@ interface CapitalSpan {
 }
 
 export function smallCapsSpans(text: string, style: DocxRunStyle): CapitalSpan[] {
-  if (!style.smallCaps || style.inline || style.ruby || style.eastAsianLayout)
-    return [{ text, style }];
+  if (!style.smallCaps || style.inline || style.eastAsianLayout) return [{ text, style }];
   const spans: CapitalSpan[] = [];
   const normal = { ...style, smallCaps: false };
   for (const unit of graphemes(text)) {
@@ -25,6 +24,8 @@ export function smallCapsSpans(text: string, style: DocxRunStyle): CapitalSpan[]
 export function splitSmallCapsRuns(runs: DocxRun[]): DocxRun[] {
   if (!runs.some(({ style }) => style.smallCaps)) return runs;
   return runs.flatMap((run) =>
-    smallCapsSpans(run.text, run.style).map((span) => ({ ...run, ...span })),
+    run.style.ruby
+      ? [run]
+      : smallCapsSpans(run.text, run.style).map((span) => ({ ...run, ...span })),
   );
 }
