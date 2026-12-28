@@ -22,6 +22,8 @@ export interface XlsxHeaderFooter {
   headerMargin: number;
   footerMargin: number;
   scaleWithDoc: boolean;
+  /** Defaults to true: use the worksheet's saved side margins instead of the normal inset. */
+  alignWithMargins?: boolean;
   pictures?: ReadonlyMap<string, XlsxHeaderPicture>;
   /** The workbook theme colors in spreadsheet index order, for `&K` theme codes. */
   themeSlots?: readonly string[];
@@ -72,6 +74,7 @@ export function readXlsxHeaderFooter(sheetXml: string): XlsxHeaderFooter | undef
     headerMargin: inches(margins, "header", 0.3),
     footerMargin: inches(margins, "footer", 0.3),
     scaleWithDoc: !/^(?:0|false)$/i.test(getXmlAttr(block.header, "scaleWithDoc") ?? ""),
+    alignWithMargins: !/^(?:0|false)$/i.test(getXmlAttr(block.header, "alignWithMargins") ?? ""),
   };
 }
 

@@ -69,6 +69,34 @@ describe("XLSX print header and footer #3399", () => {
     expect(picture.warnings).toEqual([documentWarnings.xlsxHeaderFooter]);
   });
 
+  it("alignWithMargins=0 uses both normal paper insets without changing default margin alignment #3553", () => {
+    const places = (attr: string) => {
+      const saved = readXlsxHeaderFooter(
+        `<headerFooter ${attr}><oddHeader>&amp;Lleft&amp;Cmid&amp;Rright</oddHeader><oddFooter>&amp;Lfoot</oddFooter></headerFooter>`,
+      );
+      if (!saved) throw new Error("no header");
+      const xCoords: number[] = [];
+      const ctx = {
+        save() {},
+        restore() {},
+        measureText: () => ({ width: 40 }),
+        fillText: (_text: string, x: number) => xCoords.push(Math.round(x)),
+      } as unknown as CanvasRenderingContext2D;
+      drawXlsxHeaderFooter(
+        ctx,
+        saved,
+        numbering,
+        { width: 800, height: 1000, left: 192, right: 700, scale: 1 },
+        "sans-serif",
+      );
+      return xCoords;
+    };
+    expect(places("")).toEqual([192, 426, 660, 192]);
+    expect(places('alignWithMargins="true"')).toEqual([192, 426, 660, 192]);
+    expect(places('alignWithMargins="0"')).toEqual([67, 380, 693, 67]);
+    expect(places('alignWithMargins="false"')).toEqual([67, 380, 693, 67]);
+  });
+
   // Sheets without a header print as before.
   it("changes nothing for a sheet without header text", () => {
     for (const xml of [

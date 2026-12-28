@@ -2,6 +2,9 @@ import type { PrintPageInfo } from "../../../types.js";
 
 export type XlsxPaperStock = NonNullable<PrintPageInfo["paperSize"]>;
 
+/** Excel's standard horizontal print inset in inches, independent of the paper stock. */
+export const XLSX_NORMAL_SIDE_MARGIN_INCHES = 0.7;
+
 // ECMA-376 Part 1 §18.3.1.63; code 13 uses Excel/DEVMODE's JIS B5 dimensions.
 const STOCKS = new Map<number, XlsxPaperStock>([
   [1, "letter"],
