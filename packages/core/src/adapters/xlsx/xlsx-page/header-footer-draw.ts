@@ -8,6 +8,7 @@ import {
   type XlsxHeaderSections,
   type XlsxPageNumbering,
 } from "./header-footer.js";
+import { XLSX_NORMAL_SIDE_MARGIN_INCHES } from "./print-paper-stock.js";
 
 const PX_PER_POINT = 96 / 72;
 const PX_PER_INCH = 96;
@@ -155,6 +156,11 @@ export function drawXlsxHeaderFooter(
   const pair = headerFooterPair(saved, numbering);
   const kind = headerFooterKind(saved, numbering);
   const scale = saved.scaleWithDoc ? paper.scale : 1;
+  const inset = XLSX_NORMAL_SIDE_MARGIN_INCHES * PX_PER_INCH;
+  const headerPaper =
+    saved.alignWithMargins === false
+      ? { ...paper, left: inset, right: paper.width - inset }
+      : paper;
   const now = new Date();
   ctx.save();
   ctx.textAlign = "left";
@@ -162,7 +168,7 @@ export function drawXlsxHeaderFooter(
   if (pair.header) {
     const at = saved.headerMargin * PX_PER_INCH;
     const sections = parseXlsxHeaderCodes(pair.header, numbering, now, saved.themeSlots);
-    drawBlock(ctx, sections, paper, { from: "top", at }, scale, fontStack, (place) =>
+    drawBlock(ctx, sections, headerPaper, { from: "top", at }, scale, fontStack, (place) =>
       pictureBox(
         saved.pictures?.get(headerFooterPictureKey(place, "header", kind)),
         bitmaps,
@@ -173,7 +179,7 @@ export function drawXlsxHeaderFooter(
   if (pair.footer) {
     const at = paper.height - saved.footerMargin * PX_PER_INCH;
     const sections = parseXlsxHeaderCodes(pair.footer, numbering, now, saved.themeSlots);
-    drawBlock(ctx, sections, paper, { from: "bottom", at }, scale, fontStack, (place) =>
+    drawBlock(ctx, sections, headerPaper, { from: "bottom", at }, scale, fontStack, (place) =>
       pictureBox(
         saved.pictures?.get(headerFooterPictureKey(place, "footer", kind)),
         bitmaps,

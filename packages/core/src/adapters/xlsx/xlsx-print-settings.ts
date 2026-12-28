@@ -6,7 +6,7 @@ import {
   readXlsxHeaderFooter,
   type XlsxHeaderFooter,
 } from "./xlsx-page/header-footer.js";
-import { xlsxPaperStock } from "./xlsx-page/print-paper-stock.js";
+import { XLSX_NORMAL_SIDE_MARGIN_INCHES, xlsxPaperStock } from "./xlsx-page/print-paper-stock.js";
 import { parseXlsxDefinedNames } from "./xlsx-range-ref.js";
 import type { XlsxPrintSettings, XlsxSheet } from "./xlsx-types.js";
 
@@ -133,7 +133,12 @@ function titleAndOptionSettings(titles: PrintArea[], sheetXml: string): Partial<
 }
 
 /** Excel's "Normal" margins, so that a header has room when the file states none. */
-const NORMAL_MARGINS = { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75 };
+const NORMAL_MARGINS = {
+  left: XLSX_NORMAL_SIDE_MARGIN_INCHES,
+  right: XLSX_NORMAL_SIDE_MARGIN_INCHES,
+  top: 0.75,
+  bottom: 0.75,
+};
 
 function headerFooterSettings(
   setup: string,
