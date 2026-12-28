@@ -1,4 +1,5 @@
 import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
+import { findDirectXmlChildren } from "../pptx-font-utils.js";
 import { cellPaint, parseTableBorder } from "../pptx-table-paint.js";
 import { type PptxThemeColors, resolveDrawingColor } from "../pptx-theme.js";
 import type { PptxTable, PptxTableBorders, PptxTableCell } from "../pptx-types.js";
@@ -132,6 +133,27 @@ function styledCell(
   };
 }
 
+const fillTags = new Set([
+  "a:noFill",
+  "a:solidFill",
+  "a:gradFill",
+  "a:blipFill",
+  "a:pattFill",
+  "a:grpFill",
+]);
+
+/** Only a missing direct fill can inherit a fill from the table style. */
+function backgroundColor(properties: string, style: string | undefined, theme: PptxThemeColors) {
+  const direct = findDirectXmlChildren(properties).find((child) => fillTags.has(child.tag));
+  if (direct) return direct.tag === "a:solidFill" ? resolveDrawingColor(direct.body, theme) : null;
+  const background = findDirectXmlChildren(style ?? "").find((child) => child.tag === "a:tblBg");
+  const fill = findDirectXmlChildren(background?.body ?? "").find(
+    (child) => child.tag === "a:fill",
+  );
+  const paint = findDirectXmlChildren(fill?.body ?? "").find((child) => fillTags.has(child.tag));
+  return paint?.tag === "a:solidFill" ? resolveDrawingColor(paint.body, theme) : null;
+}
+
 export function applyPptxTableStyle(
   table: PptxTable,
   tableProperties: string,
@@ -140,6 +162,8 @@ export function applyPptxTableStyle(
 ): PptxTable {
   const inline = matchTagBlocks(tableProperties, "a:tableStyle")[0];
   const xml = inline?.body ?? catalog?.get(table.tableStyleId?.trim().toUpperCase() ?? "");
+  const color = backgroundColor(tableProperties, xml, theme);
+  if (color) table = { ...table, backgroundColor: color };
   if (xml === undefined || !table.cells) return table;
   const formats = new Map<Region, RegionFormat>();
   for (const name of regions) {

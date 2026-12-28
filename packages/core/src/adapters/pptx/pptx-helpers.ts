@@ -1,6 +1,5 @@
 import { VellumError } from "../../errors.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import { matchBalancedTags } from "../office-xml-balance.js";
 import type { ZipEntryMeta } from "../office-zip.js";
 import {
   applyPptxTableStyle,
@@ -297,25 +296,16 @@ function tableStyleFlags(header: string) {
   return flags;
 }
 
-function parseTableBackground(xml: string, theme: PptxThemeColors | undefined) {
-  const solid = matchBalancedTags(xml, ["a:tableStyle", "a:extLst", "a:solidFill"]).find(
-    (node) => node.tag === "a:solidFill",
-  );
-  return solid ? resolveDrawingColor(solid.body, theme ?? new Map()) : null;
-}
-
 function parseTableProperties(tableXml: string, theme?: PptxThemeColors) {
   const props = matchTagBlocks(tableXml, "a:tblPr")[0];
   const body = props?.body ?? "";
   const styleId = matchTagBlocks(body, "a:tableStyleId")[0];
   const tableStyleId = styleId ? decodeXmlEntities(styleId.body.trim()) : undefined;
   const tableStyleAccent = resolveTableStyleAccent(tableStyleId, theme);
-  const backgroundColor = parseTableBackground(body, theme);
   return {
     body,
     style: {
       ...tableStyleFlags(props?.header ?? ""),
-      ...(backgroundColor ? { backgroundColor } : {}),
       ...(tableStyleId ? { tableStyleId } : {}),
       ...(tableStyleAccent ? { tableStyleAccent } : {}),
       ...(tableStyleId
