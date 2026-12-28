@@ -60,7 +60,8 @@ export function parseRunStyle(runProps: string, inherited?: DocxStyleDef): DocxR
       colorRaw === "auto"
         ? DEFAULT_RUN_STYLE.color
         : (normalizeHexColor(colorRaw) ?? styleDef?.color ?? DEFAULT_RUN_STYLE.color),
-    ...(extra.textFillColor ? { color: extra.textFillColor } : {}),
+    // Other readers of the colour take six digits; drawing uses `textFillColor`.
+    ...(extra.textFillColor ? { color: extra.textFillColor.slice(0, 7) } : {}),
     highlight: extra.highlight ?? null,
     ...resolveRunFonts(rPrXml, styleDef),
     ...(vertAlign ? { vertAlign } : {}),

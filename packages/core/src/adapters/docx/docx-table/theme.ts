@@ -15,6 +15,10 @@ const COLOR_ALIASES: Record<string, string> = {
   background1: "lt1",
   text2: "dk2",
   background2: "lt2",
+  tx1: "dk1",
+  bg1: "lt1",
+  tx2: "dk2",
+  bg2: "lt2",
   hyperlink: "hlink",
   followedHyperlink: "folHlink",
 };
@@ -113,6 +117,16 @@ function themedLine(attrs: string, theme: Theme): string {
   return themedColor(attrs, theme, ["w:themeColor", "w:color", "w:themeTint", "w:themeShade"]);
 }
 
+const EFFECT_SCHEME = /<w14:schemeClr\s+w14:val="(\w+)"\s*(?:\/>|>([\s\S]*?)<\/w14:schemeClr>)/g;
+
+/** `w14` text effects name scheme colours the DrawingML way (#3452). */
+function literalEffectColors(xml: string, theme: Theme): string {
+  return xml.replace(EFFECT_SCHEME, (whole, name: string, children = "") => {
+    const color = theme.colors.get(COLOR_ALIASES[name] ?? name);
+    return color ? `<w14:srgbClr w14:val="${color}">${children}</w14:srgbClr>` : whole;
+  });
+}
+
 const THEMED: Record<string, (attrs: string, theme: Theme) => string> = {
   color: (a, t) => themedColor(a, t, ["w:themeColor", "w:val", "w:themeTint", "w:themeShade"]),
   shd: (a, t) =>
@@ -125,9 +139,9 @@ const THEMED: Record<string, (attrs: string, theme: Theme) => string> = {
  * elements of a WordprocessingML part, so every later reader sees literal values (#2474, #2754).
  */
 export function applyDocxTheme(xml: string, themeXml: string): string {
-  if (!themeXml || !/theme/i.test(xml)) return xml;
+  if (!themeXml || !/theme|schemeClr/i.test(xml)) return xml;
   const theme = parseTheme(themeXml);
-  return xml.replace(
+  return literalEffectColors(xml, theme).replace(
     THEMED_TAGS,
     (_, tag: string, attrs: string, close: string) =>
       `<w:${tag}${(THEMED[tag] ?? themedLine)(attrs, theme)}${close}>`,
