@@ -1,0 +1,7 @@
+{
+  "check": "bash .omh/check.sh",
+  "auto_check": "bash .omh/auto-check.sh",
+  "map": ".omh/feature-map.md",
+  "skill": ".pi/skills/verify",
+  "mistakes": ".omh/ai-mistakes.md"
+}

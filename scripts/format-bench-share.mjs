@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 
 /**
  * Formats benchmark results into a privacy-safe shareable object containing only
@@ -51,7 +52,7 @@ export function formatShareableBenchReport(rawReport) {
   return { schemaVersion: 1, entries };
 }
 
-if (import.meta.url === `file://${process.argv[1]}` && process.argv[2]) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv[2]) {
   const raw = JSON.parse(readFileSync(process.argv[2], "utf8"));
   console.log(JSON.stringify(formatShareableBenchReport(raw), null, 2));
 }

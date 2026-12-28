@@ -1,0 +1,7 @@
+name: review
+steps:
+  - id: review
+    review:
+      reviewers: auto
+  - id: refute
+    refute: {}
