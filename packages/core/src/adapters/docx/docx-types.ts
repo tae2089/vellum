@@ -64,6 +64,8 @@ export interface DocxRun {
   text: string;
   style: DocxRunStyle;
   hyperlink?: string;
+  /** Author text of the link (`w:hyperlink w:tooltip`, #2952). */
+  tooltip?: string;
   bookmarks?: string[];
   footnoteRefId?: string;
   endnoteRefId?: string;
@@ -104,6 +106,8 @@ export interface DocxParagraph {
   keepNext?: boolean;
   keepLines?: boolean;
   contextualSpacing?: boolean;
+  /** East Asian line-break rules (`w:kinsoku`); on when undefined (#2887). */
+  kinsoku?: boolean;
   dropCap?: { lines: number };
   shading?: string;
   borders?: DocxParagraphBorders;
@@ -303,7 +307,8 @@ export interface DocxStyleDef {
   charSpacingPt?: number;
   charScalePct?: number;
   positionPt?: number;
-  textBorder?: DocxBorderEdge;
+  /** `null` removes an inherited border. */
+  textBorder?: DocxBorderEdge | null;
   color?: string;
   fontFamily?: string;
   vertAlign?: "superscript" | "subscript";

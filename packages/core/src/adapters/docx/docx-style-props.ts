@@ -45,8 +45,11 @@ export function parseShadingFill(xml: string): string | undefined {
   const shd = matchTagBlocks(xml, "w:shd")[0];
   if (!shd) return undefined;
   const fill = getXmlAttr(shd.header, "w:fill")?.toLowerCase();
-  if (!fill || fill === "auto" || fill === "none") return undefined;
-  return normalizeHexColor(fill) ?? undefined;
+  const pattern = getXmlAttr(shd.header, "w:val")?.toLowerCase();
+  const empty = !fill || fill === "auto" || fill === "none";
+  // "" is an explicit "no fill": it wins over an inherited colour, unlike `undefined`.
+  if (pattern === "nil" || (fill && empty && (!pattern || pattern === "clear"))) return "";
+  return empty ? undefined : (normalizeHexColor(fill) ?? undefined);
 }
 
 export function parseBorderEdge(xml: string, tag: string): DocxBorderEdge | undefined {
@@ -101,16 +104,16 @@ function parseRunMetricsProps(rPrXml: string): Partial<DocxStyleDef> {
   const scaleRaw = parseIntXml(rPrXml, "w:w", "w:val");
   const posRaw = parseIntXml(rPrXml, "w:position", "w:val", 2);
   const textBorder = parseBorderEdge(rPrXml, "w:bdr");
+  const noBorder = !textBorder && matchTagBlocks(rPrXml, "w:bdr").length > 0;
   const emRaw = getXmlAttr(matchTagBlocks(rPrXml, "w:em")[0]?.header ?? "", "w:val")?.toLowerCase();
-  const emphasisMark = emRaw && emRaw !== "none" ? emRaw : undefined;
+  const emphasisMark = emRaw === "none" ? "" : emRaw;
   return {
-    ...(Number.isFinite(spRaw) && spRaw !== 0 ? { charSpacingPt: spRaw / 20 } : {}),
-    ...(Number.isFinite(scaleRaw) && scaleRaw > 0 && scaleRaw !== 100
-      ? { charScalePct: scaleRaw }
-      : {}),
-    ...(Number.isFinite(posRaw) && posRaw !== 0 ? { positionPt: posRaw / 2 } : {}),
-    ...(textBorder ? { textBorder } : {}),
-    ...(emphasisMark ? { emphasisMark } : {}),
+    // Zero, 100% and "none" are kept: they reset what a style set (#2769).
+    ...(Number.isFinite(spRaw) ? { charSpacingPt: spRaw / 20 } : {}),
+    ...(Number.isFinite(scaleRaw) && scaleRaw > 0 ? { charScalePct: scaleRaw } : {}),
+    ...(Number.isFinite(posRaw) ? { positionPt: posRaw / 2 } : {}),
+    ...(textBorder || noBorder ? { textBorder: textBorder ?? null } : {}),
+    ...(emphasisMark !== undefined ? { emphasisMark } : {}),
   };
 }
 
@@ -129,7 +132,7 @@ export function parseExtraRunProps(rPrXml: string): Partial<DocxStyleDef> {
     matchTagBlocks(rPrXml, "w:highlight")[0]?.header ?? "",
     "w:val",
   )?.toLowerCase();
-  const highlight = hlRaw ? WORD_HIGHLIGHT_MAP[hlRaw] : undefined;
+  const highlight = hlRaw ? (WORD_HIGHLIGHT_MAP[hlRaw] ?? "") : undefined;
   const shading = parseShadingFill(rPrXml);
   return {
     ...u,
@@ -137,8 +140,8 @@ export function parseExtraRunProps(rPrXml: string): Partial<DocxStyleDef> {
     ...(strike !== undefined ? { strike } : {}),
     ...(doubleStrike !== undefined ? { doubleStrike } : {}),
     ...(outline !== undefined ? { outline } : {}),
-    ...(highlight ? { highlight } : {}),
-    ...(shading ? { shading } : {}),
+    ...(highlight !== undefined ? { highlight } : {}),
+    ...(shading !== undefined ? { shading } : {}),
     ...parseRunMetricsProps(rPrXml),
   };
 }
@@ -147,38 +150,35 @@ function pickDefined<T>(primary: T | undefined, fallback: T | undefined): T | un
   return primary !== undefined ? primary : fallback;
 }
 
+const INHERITED_VALUES = [
+  "underlineStyle",
+  "underlineColor",
+  "emphasisMark",
+  "shading",
+  "charSpacingPt",
+  "charScalePct",
+  "positionPt",
+  "textBorder",
+] as const;
+
 /** Merges extended run properties from `parseExtraRunProps` over an inherited `DocxStyleDef`. */
 export function applyExtraRunProps(rPrXml: string, styleDef?: DocxStyleDef): Partial<DocxRunStyle> {
   const e = parseExtraRunProps(rPrXml);
   const s = styleDef;
-  const underlineStyle = pickDefined(e.underlineStyle, s?.underlineStyle);
-  const underlineColor = pickDefined(e.underlineColor, s?.underlineColor);
-  const doubleStrike = pickDefined(e.doubleStrike, s?.doubleStrike);
-  const emphasisMark = pickDefined(e.emphasisMark, s?.emphasisMark);
-  const outline = pickDefined(e.outline, s?.outline);
-  const shading = pickDefined(e.shading, s?.shading);
-  const charSpacingPt = pickDefined(e.charSpacingPt, s?.charSpacingPt);
-  const charScalePct = pickDefined(e.charScalePct, s?.charScalePct);
-  const positionPt = pickDefined(e.positionPt, s?.positionPt);
-  const textBorder = pickDefined(e.textBorder, s?.textBorder);
   const out: Partial<DocxRunStyle> = {
     underline: e.underline ?? Boolean(s?.underline),
     strike: e.strike ?? Boolean(s?.strike),
-    highlight: e.highlight ?? s?.highlight ?? null,
+    highlight: (e.highlight ?? s?.highlight) || null,
   };
-  for (const flag of ["emboss", "imprint", "shadow"] as const) {
+  for (const flag of ["emboss", "imprint", "shadow", "outline", "doubleStrike"] as const) {
     if (e[flag] ?? s?.[flag]) out[flag] = true;
   }
-  if (doubleStrike) out.doubleStrike = true;
-  if (underlineStyle) out.underlineStyle = underlineStyle;
-  if (underlineColor) out.underlineColor = underlineColor;
-  if (emphasisMark) out.emphasisMark = emphasisMark;
-  if (outline) out.outline = true;
-  if (shading) out.shading = shading;
-  if (charSpacingPt) out.charSpacingPt = charSpacingPt;
-  if (charScalePct && charScalePct !== 100) out.charScalePct = charScalePct;
-  if (positionPt) out.positionPt = positionPt;
-  if (textBorder) out.textBorder = textBorder;
+  // An empty, zero or null direct value still replaces the style's, then is left out.
+  for (const key of INHERITED_VALUES) {
+    const value = pickDefined(e[key], s?.[key]);
+    if (value) Object.assign(out, { [key]: value });
+  }
+  if (out.charScalePct === 100) delete out.charScalePct;
   return out;
 }
 
@@ -289,6 +289,7 @@ export interface ParagraphMeta {
   keepNext?: boolean;
   keepLines?: boolean;
   contextualSpacing?: boolean;
+  kinsoku?: boolean;
   frame?: DocxParagraph["frame"];
   dropCap?: DocxParagraph["dropCap"];
   shading?: string;

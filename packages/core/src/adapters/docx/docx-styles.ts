@@ -12,6 +12,7 @@ import {
 } from "./docx-style-resolve.js";
 import type { DocxTablePart } from "./docx-table/style-types.js";
 import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
+import { DEFAULT_RUN_STYLE } from "./docx-types.js";
 import {
   getXmlAttr,
   isOnValue,
@@ -33,7 +34,9 @@ function parseIntAttr(xml: string, tag: string, attr: string, perPoint?: number)
 function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
   const szNum = parseIntAttr(rPr, "w:sz", "w:val", 2);
   const colorBlock = matchTagBlocks(rPr, "w:color")[0];
-  const color = normalizeHexColor(colorBlock ? getXmlAttr(colorBlock.header, "w:val") : null);
+  const rawColor = colorBlock ? getXmlAttr(colorBlock.header, "w:val") : null;
+  // "auto" is a setting of its own: it replaces an inherited colour.
+  const color = rawColor === "auto" ? DEFAULT_RUN_STYLE.color : normalizeHexColor(rawColor);
   const bold = readToggle(rPr, "w:b");
   const italic = readToggle(rPr, "w:i");
   const fontBlock = matchTagBlocks(rPr, "w:rFonts")[0];
