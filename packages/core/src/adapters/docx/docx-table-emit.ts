@@ -42,6 +42,10 @@ export interface PendingCell {
 export interface PendingRow {
   gap?: number;
   rowHeight: number;
+  /** `w:trHeight`, the least height the row may have. */
+  minHeight?: number;
+  /** Height of the merged block starting here, which should not be split (#2853). */
+  keepHeight?: number;
   cells: PendingCell[];
 }
 
@@ -282,7 +286,7 @@ export function emitWholeRow(
   activeVMerge: Map<number, LayoutCell>,
   opts: EmitRowOpts = {},
 ): void {
-  maybeBreakBeforeRow(row.rowHeight, cb, activeVMerge, opts);
+  maybeBreakBeforeRow(row.keepHeight ?? row.rowHeight, cb, activeVMerge, opts);
   const y = opts.fixedY ?? cb.getY();
   const colShift = opts.fixedShift ?? (cb.getStartX?.() ?? cb.startX) - cb.startX;
   const gap = row.gap ?? 0;
