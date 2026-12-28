@@ -228,6 +228,8 @@ function handleInlineRunMatch(
   }
   const simple = toSimpleInlineText(tag, attrs, body);
   if (simple !== null) {
+    // Before its separator a field holds only its instruction, nested results included (#2629).
+    if (fieldState?.some((frame) => !frame.inResult)) return;
     textParts.push(simple);
     return;
   }
