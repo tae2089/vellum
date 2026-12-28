@@ -1,4 +1,6 @@
 import { parseCmapTable } from "../../fonts/sfnt-cmap.js";
+import { mathBox } from "../office-math/box.js";
+import type { MathItem } from "../office-math/items.js";
 import { getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
 import type { DocxRunStyle } from "./docx-types.js";
 
@@ -285,4 +287,45 @@ export function rasterizeRunToPdfImage(
     rgb,
   );
   return { name, objId, widthPt, heightPt, yShiftPt: heightPt - baselineFromTop, advancePt };
+}
+
+/** A canvas that only writes what a math box paints: text pieces and fraction bars. */
+class PdfMathCanvas {
+  font = "10px serif";
+  textAlign = "left";
+  constructor(
+    private readonly cmds: string[],
+    private readonly fill: string,
+    private readonly write: (text: string, x: number, y: number, size: number) => void,
+  ) {}
+  save(): void {}
+  restore(): void {}
+  fillText(text: string, x: number, y: number): void {
+    this.write(text, x, -y, Number(/([\d.]+)px/.exec(this.font)?.[1] ?? 10));
+  }
+  fillRect(x: number, y: number, w: number, h: number): void {
+    const at = `${x.toFixed(2)} ${(-y - h).toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`;
+    this.cmds.push(`${this.fill} rg ${at} re f`);
+  }
+}
+
+/**
+ * A formula with stacked fractions, laid out by the screen's own `mathBox` with its baseline at
+ * `baseline` of the PDF page (#3406). `fill` is the bar colour as PDF operands and `write` draws
+ * one text piece.
+ */
+export function pushMathPdf(
+  cmds: string[],
+  math: MathItem[],
+  x: number,
+  baseline: number,
+  size: number,
+  fill: string,
+  write: (text: string, x: number, y: number, size: number) => void,
+): void {
+  // Widths as the PDF's fallback fonts draw: a CJK character is a full em, others about half.
+  const measure = (text: string, at: number) =>
+    [...text].reduce((w, c) => w + at * (c.charCodeAt(0) > 0x7e ? 1 : 0.55), 0);
+  const canvas = new PdfMathCanvas(cmds, fill, write) as unknown as CanvasRenderingContext2D;
+  mathBox(math, size, measure).paint(canvas, x, -baseline);
 }
