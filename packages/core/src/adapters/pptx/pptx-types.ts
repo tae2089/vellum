@@ -253,6 +253,7 @@ export interface PptxTableCell {
 export interface PptxTable {
   customStyle?: boolean;
   backgroundColor?: string;
+  backgroundGradient?: PptxGradientFill;
   x: number;
   y: number;
   width: number;

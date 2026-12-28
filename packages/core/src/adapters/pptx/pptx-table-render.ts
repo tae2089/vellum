@@ -112,18 +112,18 @@ export function drawPptxTable(
     ? NO_STYLE
     : (table.tableStylePalette ??
       resolvePptxTablePalette(table.tableStyleId, table.tableStyleAccent));
-  const background = table.backgroundColor ?? palette.tableFill;
+  const width = sumSpan(colWs, 0, colWs.length, 60);
+  const height = sumSpan(rowHs, 0, rowHs.length, 24);
+  const background = table.backgroundGradient
+    ? resolveLinearGradientFill(ctx, table.backgroundGradient, table.x, table.y, width, height)
+    : (table.backgroundColor ?? palette.tableFill);
   if (background) {
     ctx.fillStyle = background;
-    ctx.fillRect(
-      table.x,
-      table.y,
-      sumSpan(colWs, 0, colWs.length, 60),
-      sumSpan(rowHs, 0, rowHs.length, 24),
-    );
+    ctx.fillRect(table.x, table.y, width, height);
   }
   // A synthetic palette for unstyled cells must not hide an explicit table background.
-  const useFallbackFill = !table.backgroundColor || palette !== DEFAULT_TABLE_PALETTE;
+  const useFallbackFill =
+    !(table.backgroundColor || table.backgroundGradient) || palette !== DEFAULT_TABLE_PALETTE;
   ctx.textBaseline = "top";
   ctx.textAlign = "left";
   for (let r = 0; r < table.rows.length; r++) {
