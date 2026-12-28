@@ -1,3 +1,4 @@
+import { matchBalancedTags } from "../../office-xml-balance.js";
 import type { LayoutShape } from "../docx-layout-types.js";
 import type { DocxShapeBlock } from "../docx-types.js";
 import { getXmlAttr, matchTagBlocks } from "../docx-xml.js";
@@ -18,30 +19,60 @@ function point(xfrm: string, tag: string, x: string, y: string): [number, number
   return [Number(getXmlAttr(header, x)) || 0, Number(getXmlAttr(header, y)) || 0];
 }
 
-/** The members of a `wpg:wgp` with their places inside the group (#2475). */
+type Box = Omit<Member, "shape">;
+
+/** The offset, size and child coordinate space of a group, or nothing if it states none. */
+function childSpace(group: string) {
+  const xfrm = matchTagBlocks(matchTagBlocks(group, "wpg:grpSpPr")[0]?.body ?? "", "a:xfrm")[0];
+  const body = xfrm?.body ?? "";
+  const [x, y] = point(body, "a:chOff", "x", "y");
+  const [cx, cy] = point(body, "a:chExt", "cx", "cy");
+  const off = point(body, "a:off", "x", "y");
+  const ext = point(body, "a:ext", "cx", "cy");
+  return cx && cy ? { x, y, cx, cy, off, ext } : undefined;
+}
+
+/** A box stated in a group's child coordinates, as fractions of that group. */
+function within(xfrm: string, space: { x: number; y: number; cx: number; cy: number }): Box {
+  const [x, y] = point(xfrm, "a:off", "x", "y");
+  const [cx, cy] = point(xfrm, "a:ext", "cx", "cy");
+  return {
+    left: (x - space.x) / space.cx,
+    top: (y - space.y) / space.cy,
+    width: cx / space.cx,
+    height: cy / space.cy,
+  };
+}
+
+/**
+ * The members of a `wpg:wgp` with their places inside the group (#2475). An inner group maps
+ * its own coordinates into the box it takes in the outer one.
+ */
 export function groupMembers(
   group: string,
   readShape: (wsp: string) => DocxShapeBlock | null,
 ): Member[] {
-  const xfrm = matchTagBlocks(matchTagBlocks(group, "wpg:grpSpPr")[0]?.body ?? "", "a:xfrm")[0];
-  const [offX, offY] = point(xfrm?.body ?? "", "a:chOff", "x", "y");
-  const [extX, extY] = point(xfrm?.body ?? "", "a:chExt", "cx", "cy");
-  if (!extX || !extY) return [];
-  return matchTagBlocks(group, "wps:wsp").flatMap((wsp) => {
-    const shape = readShape(wsp.full);
-    const own = matchTagBlocks(wsp.body, "a:xfrm")[0]?.body ?? "";
-    const [x, y] = point(own, "a:off", "x", "y");
-    const [cx, cy] = point(own, "a:ext", "cx", "cy");
-    if (!shape) return [];
-    return [
-      {
-        shape,
-        left: (x - offX) / extX,
-        top: (y - offY) / extY,
-        width: cx / extX,
-        height: cy / extY,
-      },
-    ];
+  const space = childSpace(group);
+  if (!space) return [];
+  return matchBalancedTags(group, ["wps:wsp", "wpg:grpSp"]).flatMap((child) => {
+    if (child.tag === "wps:wsp") {
+      const shape = readShape(child.full);
+      const own = matchTagBlocks(child.body, "a:xfrm")[0]?.body ?? "";
+      return shape ? [{ shape, ...within(own, space) }] : [];
+    }
+    const inner = childSpace(child.body);
+    if (!inner) return [];
+    const box = within(
+      `<a:off x="${inner.off[0]}" y="${inner.off[1]}"/><a:ext cx="${inner.ext[0]}" cy="${inner.ext[1]}"/>`,
+      space,
+    );
+    return groupMembers(child.body, readShape).map((member) => ({
+      shape: member.shape,
+      left: box.left + member.left * box.width,
+      top: box.top + member.top * box.height,
+      width: member.width * box.width,
+      height: member.height * box.height,
+    }));
   });
 }
 
