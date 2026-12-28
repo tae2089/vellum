@@ -37,3 +37,29 @@ test("DOCX paragraph frame and shading include the hanging first line #2955", as
   expect(ink).toEqual({ border: true, shading: true });
   await captureTable(page, info, 2955);
 });
+
+test("DOCX shades the spacing inside joined paragraph borders #2956", async ({ page }, info) => {
+  const edges = ["top", "left", "bottom", "right"].map(redBorder).join("");
+  const row = (text: string, fill: string) =>
+    `<w:p><w:pPr><w:spacing w:after="720"/><w:pBdr>${edges}</w:pBdr><w:shd w:fill="${fill}"/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
+  await recordTextPaint(page);
+  const canvas = await openTable(
+    page,
+    row("First paragraph", "A5CDF4") + row("Second paragraph", "A5CDF4"),
+  );
+  const paint = await readTextPaint(page);
+  const first = paint.find(({ text }) => text === "First paragraph");
+  const second = paint.find(({ text }) => text === "Second paragraph");
+  expect(first).toBeDefined();
+  expect(second).toBeDefined();
+  const midpoint = ((first?.y ?? 0) + (second?.y ?? 0)) / 2;
+  const sample = await canvas.evaluate(
+    (element: HTMLCanvasElement, { x, y }) => {
+      const rgba = element.getContext("2d")?.getImageData(Math.round(x), Math.round(y), 1, 1).data;
+      return (rgba?.[2] ?? 0) - (rgba?.[0] ?? 0);
+    },
+    { x: (first?.x ?? 0) + 50, y: midpoint },
+  );
+  expect(sample).toBeGreaterThan(30);
+  await captureTable(page, info, 2956);
+});

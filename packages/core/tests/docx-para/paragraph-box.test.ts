@@ -1,6 +1,9 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createEmptyDocxPage } from "../../src/adapters/docx/docx-layout-extras.js";
-import { pushParagraphBox } from "../../src/adapters/docx/docx-paragraph-borders.js";
+import {
+  drawParagraphBoxes,
+  pushParagraphBox,
+} from "../../src/adapters/docx/docx-paragraph-borders.js";
 import type { DocxParagraph } from "../../src/adapters/docx/docx-types.js";
 
 const paragraph: DocxParagraph = {
@@ -21,4 +24,24 @@ test.each([
   const page = createEmptyDocxPage(1, 400, 600);
   pushParagraphBox(page, { ...paragraph, firstLineIndent }, 40, 300, 50, 80);
   expect(page.paraBoxes?.[0]).toMatchObject({ x, width });
+});
+
+test("#2956 shading of joined paragraph boxes covers spacing up to the shared midpoint", () => {
+  const fillRect = vi.fn();
+  const ctx = { fillRect } as unknown as CanvasRenderingContext2D;
+  const a = { x: 10, y: 20, width: 100, height: 30, shading: "#ddeeff" };
+  const b = { ...a, y: 70, joinsPrevious: true };
+  const c = { ...a, y: 120 };
+  drawParagraphBoxes(ctx, [a, b, c]);
+  expect(fillRect.mock.calls).toEqual([
+    [10, 20, 100, 80],
+    [10, 120, 100, 30],
+  ]);
+  fillRect.mockClear();
+  drawParagraphBoxes(ctx, [a, { ...b, shading: "#ddffee" }, c]);
+  expect(fillRect.mock.calls).toEqual([
+    [10, 20, 100, 40],
+    [10, 60, 100, 40],
+    [10, 120, 100, 30],
+  ]);
 });

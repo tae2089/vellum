@@ -54,16 +54,32 @@ export function drawParagraphBoxes(
   boxes: readonly LayoutParagraphBox[] | undefined,
 ): void {
   if (!boxes || boxes.length === 0) return;
-  for (const box of boxes) {
-    if (box.shading) {
-      ctx.fillStyle = box.shading;
-      ctx.fillRect(box.x, box.y, box.width, box.height);
-    }
-  }
+  drawParagraphShading(ctx, boxes);
   for (const [index, box] of boxes.entries()) {
     const prev = box.joinsPrevious ? boxes[index - 1] : undefined;
     const next = boxes[index + 1]?.joinsPrevious ? boxes[index + 1] : undefined;
     drawBox(ctx, box, prev, next);
+  }
+}
+
+function drawParagraphShading(ctx: CanvasRenderingContext2D, boxes: readonly LayoutParagraphBox[]) {
+  for (let index = 0; index < boxes.length; index++) {
+    const box = boxes[index];
+    if (!box?.shading) continue;
+    const prev = box.joinsPrevious ? boxes[index - 1] : undefined;
+    let last = box;
+    let next = boxes[index + 1];
+    // One fill for equal colors avoids a subpixel seam between touching rectangles.
+    while (next?.joinsPrevious && next.shading === box.shading) {
+      last = next;
+      index++;
+      next = boxes[index + 1];
+    }
+    const floor = last.y + last.height;
+    const top = prev ? Math.min(box.y, (prev.y + prev.height + box.y) / 2) : box.y;
+    const bottom = next?.joinsPrevious ? Math.max(floor, (floor + next.y) / 2) : floor;
+    ctx.fillStyle = box.shading;
+    ctx.fillRect(box.x, top, box.width, bottom - top);
   }
 }
 
