@@ -211,7 +211,15 @@ export function computeAlignedLineX(
 
 export function distributeLinesIntoColumns<
   T extends { x: number; y: number; height: number; markerX?: number },
->(lines: T[], startY: number, innerH: number, colW: number, colGap: number, cols: number): void {
+>(
+  lines: T[],
+  startY: number,
+  innerH: number,
+  colW: number,
+  colGap: number,
+  cols: number,
+  rightToLeft = false,
+): void {
   let colIdx = 0;
   let colY = startY;
   for (const line of lines) {
@@ -219,7 +227,7 @@ export function distributeLinesIntoColumns<
       colIdx += 1;
       colY = startY;
     }
-    const dx = colIdx * (colW + colGap);
+    const dx = (rightToLeft ? cols - 1 - colIdx : colIdx) * (colW + colGap);
     line.x += dx;
     if (line.markerX !== undefined) line.markerX += dx;
     line.y = colY;

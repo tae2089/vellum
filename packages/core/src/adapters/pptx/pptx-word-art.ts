@@ -12,14 +12,19 @@ export interface BodyTextOptions {
   anchorCenter?: boolean;
   rotation?: number;
   arch?: boolean;
+  /** `rtlCol`: columns fill from the right. */
+  rtlCol?: boolean;
 }
 export function bodyTextOptions(header: string, body: string): BodyTextOptions | undefined {
-  const anchorCenter = ["true", "1"].includes(getXmlAttr(header, "anchorCtr") ?? "");
+  const isSet = (name: string) => ["true", "1"].includes(getXmlAttr(header, name) ?? "");
+  const anchorCenter = isSet("anchorCtr");
+  const rtlCol = isSet("rtlCol");
   const degrees = Number.parseFloat(getXmlAttr(header, "rot") ?? "0") / 60000;
   const rotation = Number.isFinite(degrees) ? degrees : 0;
   const warp = matchTagBlocks(body, "a:prstTxWarp")[0];
   const arch = Boolean(warp && getXmlAttr(warp.header, "prst") === "textArchUp");
-  return anchorCenter || rotation || arch ? { anchorCenter, rotation, arch } : undefined;
+  if (!(anchorCenter || rotation || arch || rtlCol)) return undefined;
+  return { anchorCenter, rotation, arch, ...(rtlCol ? { rtlCol } : {}) };
 }
 
 function glyphs(line: PptxLaidOutLine, measure: PptxTextMeasurer) {
