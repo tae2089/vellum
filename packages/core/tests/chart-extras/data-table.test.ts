@@ -39,7 +39,46 @@ describe("chart data table #3391", () => {
     }) as unknown as CanvasRenderingContext2D;
     const plot = { x: 40, y: 20, w: 340, h: 150 };
     drawChartExtras(ctx, withTable, resolveChartCartesianPlan(withTable), plot, bounds);
-    expect(written.map(([text]) => text)).toEqual(["1월", "2월", "1200", "30", "매출"]);
+    expect(written.map(([text]) => text)).toEqual(["1200", "30", "매출"]);
     for (const [, y] of written) expect(y).toBeGreaterThan(plot.y + plot.h + 15);
+  });
+});
+
+describe("chart data table header and font #3733", () => {
+  const written = (catAxis: object, font = "") => {
+    const table = `<c:dTable>${font}<c:showKeys val="1"/></c:dTable>`;
+    const full = {
+      ...chart,
+      catAxis,
+      ...parseChartExtras("", `<c:barChart/>${table}`),
+    } as OoxmlChart;
+    const texts: string[] = [];
+    let used = "";
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (target, key) => {
+        if (key === "fillText") return (text: string) => texts.push(text);
+        if (key === "measureText") return (text: string) => ({ width: text.length * 5 });
+        return key in target ? target[key as string] : () => {};
+      },
+      set: (target, key, value) => {
+        if (key === "font") used = String(value);
+        return Reflect.set(target, key, value);
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    const plot = { x: 60, y: 20, w: 320, h: 150 };
+    drawChartExtras(ctx, full, resolveChartCartesianPlan(full), plot, bounds);
+    return { texts, used, space: chartExtrasSpace(full, bounds) };
+  };
+
+  it("does not repeat the names the category axis shows", () => {
+    expect(written({}).texts).not.toContain("1월");
+    expect(written({ deleted: true }).texts).toContain("1월");
+  });
+
+  it("uses the table's own font size", () => {
+    const font = '<c:txPr><a:p><a:pPr><a:defRPr sz="1400" b="1"/></a:pPr></a:p></c:txPr>';
+    const big = written({}, font);
+    expect(big.used).toBe("700 14px system-ui, sans-serif");
+    expect(big.space).toBeGreaterThan(written({}).space);
   });
 });

@@ -142,6 +142,11 @@ export function attachChartUserShapes(chart: OoxmlChart, drawingXml: string): Oo
   return next;
 }
 
+function themedTable(table: ChartDataTable, theme: ReadonlyMap<string, string>): ChartDataTable {
+  const text = themedColor(table.text, theme);
+  return text ? { ...table, text } : table;
+}
+
 function themedShape(shape: ChartUserShape, theme: ReadonlyMap<string, string>): ChartUserShape {
   const fill = themedColor(shape.fill, theme);
   const line = themedColor(shape.line, theme);
@@ -165,7 +170,7 @@ export function resolveChartExtrasTheme(
   theme: ReadonlyMap<string, string>,
 ): OoxmlChart {
   const extras = extrasOf(chart);
-  if (!extras?.trendlines && !extras?.userShapes) return chart;
+  if (!extras?.trendlines && !extras?.userShapes && !extras?.dataTable?.text) return chart;
   const trendlines = Object.fromEntries(
     Object.entries(extras.trendlines ?? {}).map(([index, trends]) => [
       index,
@@ -180,6 +185,7 @@ export function resolveChartExtrasTheme(
     ...extras,
     ...(extras.trendlines ? { trendlines } : {}),
     ...(userShapes ? { userShapes } : {}),
+    ...(extras.dataTable ? { dataTable: themedTable(extras.dataTable, theme) } : {}),
   };
   return { ...chart, ...{ extras: next } };
 }
