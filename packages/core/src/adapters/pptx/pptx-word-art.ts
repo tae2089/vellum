@@ -41,8 +41,11 @@ function distribute(
 ) {
   const runs = glyphs(line, measure);
   if (runs.length < 2) return;
-  const used = runs.reduce((a, r) => a + r.width, 0);
-  const gap = Math.max(0, (width - used) / (runs.length - 1));
+  // Trailing spaces of a wrapped line take no slot: the last visible glyph ends at `width`.
+  let visible = runs.length;
+  while (visible > 1 && runs[visible - 1]?.text === " ") visible -= 1;
+  const used = runs.slice(0, visible).reduce((a, r) => a + r.width, 0);
+  const gap = visible > 1 ? Math.max(0, (width - used) / (visible - 1)) : 0;
   let x = 0;
   for (const run of runs) {
     run.x = x;
@@ -54,7 +57,7 @@ function distribute(
     x += run.width + gap;
   }
   line.runs = runs;
-  line.width = x - gap;
+  line.width = visible < runs.length ? (runs[visible]?.x ?? width) - gap : x - gap;
   line.height += archHeight;
   line.positioned = true;
 }

@@ -18,7 +18,8 @@ function lineSearchOffsets(
     const size = run.baseline ? run.fontSize * 0.65 : run.fontSize;
     const xs = runOffsets(run.text, (ch) => measurePptxRunText(ch, size, run, measurer));
     if (xs.length !== run.text.length + 1) return [];
-    for (let i = 1; i < xs.length; i++) offsets.push((x + xs[i] * run.width) / line.width);
+    for (let i = 1; i < xs.length; i++)
+      offsets.push(Math.min(1, (x + xs[i] * run.width) / line.width));
     x += run.width;
   }
   const start = line.text.length - line.text.trimStart().length;

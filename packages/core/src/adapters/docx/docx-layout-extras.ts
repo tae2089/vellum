@@ -171,6 +171,7 @@ function buildDocxLayoutLine(
     height: number;
     explicitBreak?: boolean;
     joinBefore?: "\n" | " " | "";
+    trailingSpaces?: { count: number; width: number };
   },
   idx: number,
   total: number,
@@ -186,15 +187,20 @@ function buildDocxLayoutLine(
 ): LayoutLine {
   const lineIndent = idx === 0 ? firstIndent : baseIndent;
   const availW = idx === 0 ? firstWidth : restWidth;
-  const offset = tabbed ? 0 : toAlignedOffset(para.align, availW, entry.width);
   const isLast = idx === total - 1 || Boolean(entry.explicitBreak);
+  const trailing =
+    !isLast && (para.align === "right" || para.align === "center" || para.align === "justify")
+      ? entry.trailingSpaces
+      : undefined;
+  const alignedWidth = Math.max(0, entry.width - (trailing?.width ?? 0));
+  const offset = tabbed ? 0 : toAlignedOffset(para.align, availW, alignedWidth);
   const runs = tabbed
     ? entry.runs
-    : justifyPositionedRuns(entry.runs, entry.width, availW, para.align, isLast);
+    : justifyPositionedRuns(entry.runs, alignedWidth, availW, para.align, isLast, trailing?.count);
   const width =
     (para.align === "justify" && !isLast) || para.align === "distribute"
-      ? Math.max(entry.width, availW)
-      : entry.width;
+      ? Math.max(alignedWidth, availW)
+      : alignedWidth;
   const marker =
     idx === 0 && para.listMarker
       ? { listMarker: para.listMarker, listMarkerOffset: markerOffset }

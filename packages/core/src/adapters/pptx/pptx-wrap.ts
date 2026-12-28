@@ -105,11 +105,24 @@ interface ParaWrapState {
   measure: PptxTextMeasurer;
 }
 
-function flushParaLine(st: ParaWrapState): void {
+/** Spaces at an automatic wrap point hang past the line, so alignment must not count them. */
+function trailingSpaceWidth(runs: PptxPositionedRun[], measure: PptxTextMeasurer): number {
+  let width = 0;
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i];
+    if (!run) break;
+    const spaces = / *$/.exec(run.text)?.[0] ?? "";
+    width += measurePptxRunText(spaces, runMeasureSize(run), run, measure);
+    if (spaces.length < run.text.length) break;
+  }
+  return width;
+}
+
+function flushParaLine(st: ParaWrapState, wrapped = false): void {
   if (st.curRuns.length === 0) return;
   st.lines.push({
     runs: st.curRuns,
-    width: st.curX,
+    width: wrapped ? st.curX - trailingSpaceWidth(st.curRuns, st.measure) : st.curX,
     maxFont: st.maxFont,
     ...(st.curSoftWrap ? { softWrap: true } : {}),
     ...(st.curDroppedSpace ? { droppedSpaceBefore: true } : {}),
@@ -177,7 +190,7 @@ function breakLongToken(st: ParaWrapState, token: string, run: PptxRun): void {
     const chW = measurePptxRunText(ch, sz, run, st.measure);
     if (st.curX + bufW + chW > st.maxWidth && (st.curRuns.length > 0 || buf.length > 0)) {
       pushFragment(st, buf, bufW, run);
-      flushParaLine(st);
+      flushParaLine(st, true);
       st.curSoftWrap = true;
       buf = "";
       bufW = 0;
@@ -196,7 +209,7 @@ function processPptxWrapToken(st: ParaWrapState, token: string, run: PptxRun): v
   }
   const w = measurePptxRunText(token, runMeasureSize(run), run, st.measure);
   if (st.curX + w > st.maxWidth && st.curRuns.length > 0) {
-    flushParaLine(st);
+    flushParaLine(st, true);
     st.curSoftWrap = true;
     if (token === " ") {
       st.curDroppedSpace = true;

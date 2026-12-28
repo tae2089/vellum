@@ -58,6 +58,7 @@ interface WrapLineState {
     height: number;
     explicitBreak?: boolean;
     joinBefore?: "\n" | " " | "";
+    trailingSpaces?: { count: number; width: number };
   }[];
   curRuns: PositionedRun[];
   curX: number;
@@ -66,6 +67,7 @@ interface WrapLineState {
   restMax: number;
   curJoinBefore: "\n" | " " | "";
   trailingBreakFont?: number;
+  trailingSpaces: { count: number; width: number };
   lineSpacing?: DocxLineSpacing;
 }
 
@@ -85,7 +87,9 @@ function flushWrapLine(st: WrapLineState, explicitBreak = false, emptyFont?: num
     ),
     joinBefore: st.curJoinBefore,
     ...(explicitBreak ? { explicitBreak: true } : {}),
+    ...(!explicitBreak && st.trailingSpaces.count ? { trailingSpaces: st.trailingSpaces } : {}),
   });
+  st.trailingSpaces = { count: 0, width: 0 };
   st.curRuns = [];
   st.curX = 0;
   st.curMaxFont = 11;
@@ -95,6 +99,13 @@ function flushWrapLine(st: WrapLineState, explicitBreak = false, emptyFont?: num
 function appendRunFragment(st: WrapLineState, text: string, width: number, run: DocxRun): void {
   if (!text) return;
   st.trailingBreakFont = undefined;
+  if (text === " " && !run.style.ruby && !run.style.inline) {
+    st.trailingSpaces.count++;
+    st.trailingSpaces.width += width;
+  } else {
+    st.trailingSpaces.count = 0;
+    st.trailingSpaces.width = 0;
+  }
   const last = st.curRuns.at(-1);
   if (
     last &&
@@ -182,6 +193,7 @@ export function wrapRuns(
   height: number;
   explicitBreak?: boolean;
   joinBefore?: "\n" | " " | "";
+  trailingSpaces?: { count: number; width: number };
 }[] {
   const st: WrapLineState = {
     lines: [],
@@ -191,6 +203,7 @@ export function wrapRuns(
     firstMax: Math.max(40, firstLineMaxWidth),
     restMax: Math.max(40, maxWidth),
     curJoinBefore: "\n",
+    trailingSpaces: { count: 0, width: 0 },
     ...(lineSpacing ? { lineSpacing } : {}),
   };
 
