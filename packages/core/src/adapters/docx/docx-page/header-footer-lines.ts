@@ -4,6 +4,7 @@ import type { DocxLayoutPage, LayoutLine, LayoutParagraphBox } from "../docx-lay
 import { isSafeExternalUrl } from "../docx-link-target.js";
 import { estimateTextWidth } from "../docx-metrics.js";
 import { resolvePageFields } from "../docx-page-fields.js";
+import { buildTabLeader } from "../docx-para/tab-leader.js";
 import type { DocxPageSetup, DocxParsedDocument, DocxRunStyle } from "../docx-types.js";
 import { wrapCell } from "./header-cell-wrap.js";
 import { footerTop, HEADER_FOOTER_LINE_HEIGHT, headerTop } from "./header-footer-space.js";
@@ -29,6 +30,9 @@ interface Piece {
   image?: { mediaPath: string; width: number; height: number };
   /** The anchor of a floating picture, which takes no room in its line. */
   anchor?: DocxAnchor;
+  /** Tab fill: painted, but not part of the text of the page. */
+  leader?: boolean;
+  heavyTabLeader?: boolean;
   /** The next piece of the cell starts a new line. */
   newLine?: boolean;
 }
@@ -175,17 +179,51 @@ function placePieces(groups: Piece[][], stops: HeaderTab[], width: number, align
       // A table cell starts exactly at its stop, also when the text before it is short.
       const stop = resolved.find((s) => s.posPt > end + 0.5);
       const pos = stop?.posPt ?? (Math.floor(end / DEFAULT_TAB_PT) + 1) * DEFAULT_TAB_PT;
-      const shift = stop?.align === "right" ? size : stop?.align === "center" ? size / 2 : 0;
-      x = Math.max(end, pos - shift);
+      x = Math.max(end, pos - stopShift(stop?.align, pieces, size));
     }
+    const leader = i > 0 ? leaderPiece(resolved, end, x, pieces[0]?.style ?? STYLE) : undefined;
     end = x + size;
     let offset = x;
-    return pieces.map((piece, at) => {
+    const text = pieces.map((piece, at) => {
       const placed = { ...piece, x: offset, startsGroup: i > 0 && at === 0 };
       offset += piece.width;
       return placed;
     });
+    return leader ? [leader, ...text] : text;
   });
+}
+
+/** How far before its stop a tab group starts; a decimal stop holds the decimal point. */
+function stopShift(
+  align: HeaderTab["align"] | undefined,
+  pieces: Array<{ text: string; style: DocxRunStyle; width: number }>,
+  size: number,
+): number {
+  if (align === "right") return size;
+  if (align === "center") return size / 2;
+  if (align !== "decimal") return 0;
+  let before = 0;
+  for (const piece of pieces) {
+    const point = piece.text.indexOf(".");
+    if (point >= 0) return before + estimateTextWidth(piece.text.slice(0, point), piece.style);
+    before += piece.width;
+  }
+  return size;
+}
+
+/** The fill of the stop a tab group was moved to, over the gap before it (#3409). */
+function leaderPiece(
+  stops: HeaderTab[],
+  end: number,
+  x: number,
+  style: DocxRunStyle,
+): (Piece & { x: number; width: number; startsGroup: boolean }) | undefined {
+  const stop = stops.find((s) => s.posPt > end + 0.5);
+  const run = buildTabLeader(stop?.leader, end, x - end, style, estimateTextWidth);
+  if (!run) return undefined;
+  const { text, width, heavyTabLeader } = run;
+  const heavy = heavyTabLeader ? { heavyTabLeader } : {};
+  return { text, width, x: run.x, style: run.style, startsGroup: false, leader: true, ...heavy };
 }
 
 const edge = (spec: string) => {
@@ -242,7 +280,7 @@ function pushFloating(
   page.images.push({ ...image, ...at, behindDoc: true, underText: true });
 }
 
-type GroupRun = LayoutLine["runs"][number] & { startsGroup?: boolean };
+type GroupRun = LayoutLine["runs"][number] & { startsGroup?: boolean; leader?: boolean };
 
 /**
  * A header line cut where its tab groups and table cells begin, so that the page text has a
@@ -251,10 +289,12 @@ type GroupRun = LayoutLine["runs"][number] & { startsGroup?: boolean };
 export function textChunks(line: LayoutLine): LayoutLine[] {
   const chunks: GroupRun[][] = [];
   for (const run of line.runs as GroupRun[]) {
+    if (run.leader) continue;
     if (!chunks.length || run.startsGroup) chunks.push([]);
     chunks.at(-1)?.push(run);
   }
-  if (chunks.length < 2) return [line];
+  const [only = []] = chunks;
+  if (chunks.length < 2) return [{ ...line, runs: only }];
   return chunks.map((runs, i) =>
     i ? { ...line, runs, joinBefore: "\t" as LayoutLine["joinBefore"] } : { ...line, runs },
   );
@@ -280,6 +320,8 @@ function fillLine(
       style: piece.style,
       ...(piece.href ? { hyperlink: piece.href } : {}),
       ...(piece.startsGroup ? { startsGroup: true } : {}),
+      ...(piece.leader ? { leader: true } : {}),
+      ...(piece.heavyTabLeader ? { heavyTabLeader: true } : {}),
     };
     line.runs.push(run);
   }
