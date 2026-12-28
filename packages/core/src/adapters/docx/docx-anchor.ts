@@ -71,7 +71,8 @@ export function orderAnchors(blocks: DocxBlock[], extras: DocxBlock[]) {
     after: DocxBlock[] = [];
   for (const block of extras) {
     const floating =
-      (block.kind === "image" && block.floating) || (block.kind === "shape" && "anchor" in block);
+      (block.kind === "image" && block.floating) ||
+      ((block.kind === "shape" || block.kind === "chart") && "anchor" in block);
     if (floating) before.push(block);
     else after.push(block);
   }

@@ -33,7 +33,18 @@ export function layoutImageBlock(st: LayoutState, img: DocxImageBlock, advance: 
   st.y += height + 8;
 }
 
-export function layoutChartBlock(st: LayoutState, blk: DocxChartBlock, advance: Advance): void {
+export function layoutChartBlock(
+  st: LayoutState,
+  blk: DocxChartBlock & { anchor?: DocxAnchor },
+  advance: Advance,
+): void {
+  if (blk.anchor) {
+    const { widthPt: width, heightPt: height } = blk;
+    const at = anchoredBox(blk.anchor, st, columnLeft(st), width, height);
+    st.current.charts ??= [];
+    st.current.charts.push({ chart: blk.chart, ...at, width, height });
+    return;
+  }
   const scale = blk.widthPt > st.columnWidth ? st.columnWidth / blk.widthPt : 1;
   if (st.y + blk.heightPt * scale > st.bottomLimit && st.y > st.marginTop) advance(st);
   st.y += pushDocxChartBlock(
