@@ -12,6 +12,7 @@ import {
   drawImageWithSrcRect,
   drawPresetShapePath,
   drawSlideBackground,
+  paintPictureBackground,
   resolveLinearGradientFill,
 } from "./pptx-geometry.js";
 import { correctedPicture } from "./pptx-picture-effects.js";
@@ -188,6 +189,7 @@ function drawPptxImage(
   const hasClip = Boolean(img.shapeType && img.shapeType !== "rect");
   const shapeBox: PptxTextBox = { ...img, paragraphs: [] };
   withBoxTransform(ctx, img, () => {
+    paintPictureBackground(ctx, img);
     if (bmp) {
       ctx.save();
       const source = correctedPicture(bmp, img.corrections);
