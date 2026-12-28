@@ -188,9 +188,9 @@ describe("Phase 52-4 — XLSX defaults, pattern/gradient fills, table styles, co
       expect(cells?.get("0:0")?.bold).toBe(true);
       // Explicit cell fill on B1 takes precedence over table header fill.
       expect(cells?.get("0:1")?.fill).toBe("#ffe4b5");
-      // Data row 1 (idx 1) has no stripe; data row 2 (idx 2) gets stripe fill.
-      expect(cells?.get("1:0")?.fill).toBeUndefined();
-      expect(cells?.get("2:0")?.fill).toBeDefined();
+      // Data row 1 (idx 1) is striped; data row 2 (idx 2) is not (#2795).
+      expect(cells?.get("1:0")?.fill).toBeDefined();
+      expect(cells?.get("2:0")?.fill).toBeUndefined();
       expect(cells?.get("2:0")?.borders?.bottom).toBeDefined();
       for (const row of [1, 2]) {
         expect(Boolean(cells?.get(`${row}:0`)?.bold)).toBe(first === "1" || first === "true");
