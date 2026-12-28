@@ -68,3 +68,45 @@ test("hidden shapes, pictures and group children leave the worksheet unpainted #
   expect((await colors()).red).toBe(0);
   await captureSheet(p, info, 2827);
 });
+
+test("a no-fill shape paints its colored outline without painting its interior #2602", async ({
+  page: p,
+}, info) => {
+  const canvas = await openDrawing(
+    p,
+    anchor(30, shape(`<a:noFill/><a:ln w="28575">${fill("DD0022")}</a:ln>`)),
+  );
+  const measure = () =>
+    canvas.evaluate((element: HTMLCanvasElement) => {
+      const ctx = element.getContext("2d");
+      if (!ctx || !element.width || !element.height) return { outline: 0, redCenter: false };
+      const isRed = (rgba: Uint8ClampedArray, offset: number) =>
+        rgba[offset] > rgba[offset + 1] + 40 && rgba[offset] > rgba[offset + 2] + 40;
+      const pixels = ctx.getImageData(0, 0, element.width, element.height).data;
+      let outline = 0,
+        left = element.width,
+        right = 0,
+        top = element.height,
+        bottom = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (!isRed(pixels, i)) continue;
+        const x = (i / 4) % element.width;
+        const y = Math.floor(i / 4 / element.width);
+        outline++;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y);
+      }
+      const center = ctx.getImageData(
+        Math.floor((left + right) / 2),
+        Math.floor((top + bottom) / 2),
+        1,
+        1,
+      ).data;
+      return { outline, redCenter: isRed(center, 0) };
+    });
+  await expect.poll(async () => (await measure()).outline).toBeGreaterThan(40);
+  expect((await measure()).redCenter).toBe(false);
+  await captureSheet(p, info, 2602);
+});
