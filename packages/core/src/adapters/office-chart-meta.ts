@@ -85,6 +85,11 @@ function parseCrossBetween(body: string): Pick<OoxmlChartAxis, "crossBetween"> {
   return crossBetween === "midCat" || crossBetween === "between" ? { crossBetween } : {};
 }
 
+function parseTickLabelSkip(body: string): Pick<OoxmlChartAxis, "tickLblSkip"> {
+  const value = Number(/<c:tickLblSkip\b[^>]*\bval\s*=\s*["']([0-9]+)["']/.exec(body)?.[1]);
+  return value >= 1 && value <= 0xffffffff ? { tickLblSkip: value } : {};
+}
+
 function parseSingleAxis(body: string): OoxmlChartAxis {
   const scaling = matchBalancedTags(body, ["c:scaling"])[0]?.body ?? "";
   const orientation = /<c:orientation\b[^>]*\bval\s*=\s*["'](minMax|maxMin)["']/.exec(scaling)?.[1];
@@ -106,6 +111,7 @@ function parseSingleAxis(body: string): OoxmlChartAxis {
   return {
     ...parseAxisCrossing(body),
     ...parseCrossBetween(body),
+    ...parseTickLabelSkip(body),
     ...(parseBoolTagVal(body, "c:delete") === true ? { deleted: true } : {}),
     ...(tickLblPos ? { tickLblPos } : {}),
     ...(orientation === "minMax" || orientation === "maxMin" ? { orientation } : {}),
@@ -128,7 +134,8 @@ function hasAxisMeta(ax: OoxmlChartAxis | undefined): ax is OoxmlChartAxis {
         ax.crosses !== undefined ||
         ax.crossesAt !== undefined ||
         ax.crossBetween !== undefined ||
-        ax.deleted !== undefined),
+        ax.deleted !== undefined ||
+        ax.tickLblSkip !== undefined),
   );
 }
 
