@@ -1,7 +1,7 @@
 import { graphemes } from "../../../graphemes.js";
 import type { DocxParagraph, DocxRun } from "../docx-types.js";
 import type { PositionedRun } from "../docx-wrap.js";
-import { isEastAsianBox } from "./east-asian-layout.js";
+import { isAtomicDocxRun } from "./east-asian-layout.js";
 
 const EAST_ASIAN = /^\p{Script=Han}|^\p{Script=Hangul}|^\p{Script=Hiragana}|^\p{Script=Katakana}/u;
 const LATIN = /^\p{Script=Latin}/u;
@@ -21,7 +21,12 @@ function hasScriptGap(left: Script, right: Script, de: boolean, dn: boolean): bo
 }
 
 function isPlain(run: DocxRun): boolean {
-  return !(run.style.inline || run.style.ruby || isEastAsianBox(run.style) || run.style.fitWidthPt);
+  return !(
+    run.style.inline ||
+    run.style.ruby ||
+    isAtomicDocxRun(run.style) ||
+    run.style.fitWidthPt
+  );
 }
 
 type SpacedRun = DocxRun & { scriptGapAfter?: number };

@@ -2,7 +2,7 @@ import { graphemes } from "../../graphemes.js";
 import type { LayoutLine } from "./docx-layout.js";
 import { estimateTextWidth, getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
 import { canvasBidiOverride } from "./docx-para/bidi-override.js";
-import { isEastAsianBox, paintEastAsianBox } from "./docx-para/east-asian-layout.js";
+import { isAtomicDocxRun, paintEastAsianBox } from "./docx-para/east-asian-layout.js";
 import { strokeDocxRunBorder } from "./docx-para/edge-stroke.js";
 import { docxShadingFill } from "./docx-para/shading-pattern.js";
 import { smallCapsSpans } from "./docx-para/small-caps.js";
@@ -269,7 +269,7 @@ function runInkPainter(
   effSize: number,
 ): (x: number, y: number) => void {
   const { style } = run;
-  if (isEastAsianBox(style)) {
+  if (isAtomicDocxRun(style)) {
     return (x, y) => paintEastAsianBox(ctx, display, x, y, run.width, effSize, style);
   }
   const scale = style.charScalePct && style.charScalePct > 0 ? style.charScalePct / 100 : 1;

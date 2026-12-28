@@ -2,7 +2,7 @@ import { graphemes } from "../../graphemes.js";
 import { inlineHeight } from "./docx-inline.js";
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
 import { scriptGapAfter, trimTrailingScriptGap } from "./docx-para/auto-script-spacing.js";
-import { eastAsianBoxHeight, isEastAsianBox } from "./docx-para/east-asian-layout.js";
+import { eastAsianBoxHeight, isAtomicDocxRun } from "./docx-para/east-asian-layout.js";
 import { docxMeasuredLine } from "./docx-para/measured-line.js";
 import { groupOfficeLineUnits } from "./docx-para/office-line-break.js";
 import { buildTabLeader } from "./docx-para/tab-leader.js";
@@ -114,7 +114,7 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
     !last.scriptGapAfter &&
     !run.style.inline &&
     !run.style.ruby &&
-    !isEastAsianBox(run.style) &&
+    !isAtomicDocxRun(run.style) &&
     text !== "\t" &&
     last.text !== "\t" &&
     Math.abs(last.x + last.width - st.cursorX) < 0.01 &&
@@ -155,7 +155,7 @@ function breakTabToken(st: TabWrapState, token: string, run: DocxRun): void {
 
 function appendWrappedText(st: TabWrapState, text: string, run: DocxRun): void {
   if (!text) return;
-  if (isEastAsianBox(run.style) || run.style.ruby) {
+  if (isAtomicDocxRun(run.style) || run.style.ruby) {
     const width = estimateTextWidth(text, run.style);
     if (st.curRuns.length && overflowsTabLine(st, width)) flushTabLine(st);
     pushFrag(st, text, width, run);

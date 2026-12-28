@@ -4,7 +4,11 @@ import { justifyPositionedRuns } from "./docx-metrics.js";
 import { addAutoScriptSpacing } from "./docx-para/auto-script-spacing.js";
 import { positionDirectionalRuns } from "./docx-para/bidi-override.js";
 import { keepNextGroupHeight, paragraphSpacing } from "./docx-para/keep-next.js";
-import { alignLineText, applyLineBaseline } from "./docx-para/line-vertical.js";
+import {
+  alignLineText,
+  applyLineBaseline,
+  applyMathLineBounds,
+} from "./docx-para/line-vertical.js";
 import {
   addRunLink,
   positionedRunRect,
@@ -31,7 +35,6 @@ import {
   type DocxParagraph,
 } from "./docx-types.js";
 import { toAlignedOffset, wrapRuns } from "./docx-wrap.js";
-
 export function pushLineArtifacts(
   page: DocxLayoutPage,
   line: LayoutLine,
@@ -226,6 +229,7 @@ function buildDocxLayoutLine(
   applyLineBaseline(line, para.lineSpacing?.rule === "exact");
   alignPictureBullet(line);
   alignLineText(line, para.textAlignment);
+  applyMathLineBounds(line, para.lineSpacing?.rule === "exact");
   return line;
 }
 

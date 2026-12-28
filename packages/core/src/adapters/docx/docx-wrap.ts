@@ -2,7 +2,7 @@ import { graphemes } from "../../graphemes.js";
 import { inlineHeight } from "./docx-inline.js";
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
 import { scriptGapAfter, trimTrailingScriptGap } from "./docx-para/auto-script-spacing.js";
-import { eastAsianBoxHeight, isEastAsianBox } from "./docx-para/east-asian-layout.js";
+import { eastAsianBoxHeight, isAtomicDocxRun } from "./docx-para/east-asian-layout.js";
 import { docxMeasuredLine } from "./docx-para/measured-line.js";
 import { groupOfficeLineUnits } from "./docx-para/office-line-break.js";
 import { rubyExtra } from "./docx-ruby.js";
@@ -135,7 +135,7 @@ function appendRunFragment(st: WrapLineState, text: string, width: number, run: 
     last &&
     !gap &&
     !last.scriptGapAfter &&
-    !isEastAsianBox(run.style) &&
+    !isAtomicDocxRun(run.style) &&
     last.style === run.style &&
     last.bookmarks === run.bookmarks &&
     last.hyperlink === run.hyperlink &&
@@ -208,7 +208,7 @@ function processWrapToken(st: WrapLineState, token: string, run: DocxRun): void 
   }
   const tokenW = estimateTextWidth(token, run.style);
   const safeMax = currentSafeMax(st);
-  if (isEastAsianBox(run.style)) {
+  if (isAtomicDocxRun(run.style)) {
     if (st.curX + tokenW > safeMax && st.curRuns.length > 0) flushWrapLine(st);
     appendRunFragment(st, token, tokenW, run);
     return;
@@ -245,14 +245,14 @@ function* wrapTokens(runs: DocxRun[]): Iterable<WrapToken> {
   for (const source of runs) {
     const run = fitRun(source);
     if (run.style.inline || run.style.ruby) yield { text: run.text, run };
-    else if (isEastAsianBox(run.style)) {
+    else if (isAtomicDocxRun(run.style)) {
       for (const text of run.text.split(/([\n\t])/u)) if (text) yield { text, run };
     } else for (const text of tokenizeWrapText(run.text)) yield { text, run };
   }
 }
 
 function lineEdgeText({ text, run }: WrapToken): string {
-  return run.style.inline || isEastAsianBox(run.style) || text === "\n" || text === "\t"
+  return run.style.inline || isAtomicDocxRun(run.style) || text === "\n" || text === "\t"
     ? ""
     : text;
 }

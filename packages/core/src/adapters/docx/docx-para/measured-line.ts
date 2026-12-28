@@ -48,6 +48,7 @@ function plainNamedFont(style: DocxRunStyle): boolean {
       !style.ruby &&
       !style.inline &&
       !style.eastAsianLayout &&
+      !style.math &&
       !style.positionPt &&
       !style.vertAlign,
   );
