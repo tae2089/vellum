@@ -1,6 +1,8 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { parseDrawingPercent } from "./pptx-shape/drawing-percent.js";
-import type { PptxGradientFill } from "./pptx-types.js";
+import type { PptxGradientFill, PptxTextBox } from "./pptx-types.js";
+
+type PptxGradientTransform = Pick<PptxTextBox, "rot" | "flipH" | "flipV">;
 
 export function parseGradientPath(xml: string): Pick<PptxGradientFill, "path"> {
   const node = matchTagBlocks(xml, "a:path")[0];
@@ -19,14 +21,19 @@ export function parseGradientPath(xml: string): Pick<PptxGradientFill, "path"> {
 export function parseGradientTiling(
   header: string,
   body: string,
-): Pick<PptxGradientFill, "tileRect" | "flip"> {
+): Pick<PptxGradientFill, "tileRect" | "flip" | "rotWithShape"> {
+  const rotate = getXmlAttr(header, "rotWithShape");
   const rawFlip = getXmlAttr(header, "flip");
   const flip = rawFlip === "x" || rawFlip === "y" || rawFlip === "xy" ? rawFlip : undefined;
   const node = matchTagBlocks(body, "a:tileRect")[0];
   const ratio = (side: string) => parseDrawingPercent(getXmlAttr(node?.header ?? "", side)) ?? 0;
   const rect = { l: ratio("l"), t: ratio("t"), r: ratio("r"), b: ratio("b") };
   const rectValid = Object.values(rect).some(Boolean) && rect.l + rect.r < 1 && rect.t + rect.b < 1;
-  return { ...(flip ? { flip } : {}), ...(rectValid ? { tileRect: rect } : {}) };
+  return {
+    ...(flip ? { flip } : {}),
+    ...(rectValid ? { tileRect: rect } : {}),
+    ...(rotate === "0" || rotate === "false" ? { rotWithShape: false } : {}),
+  };
 }
 
 function distance(value: number, from: number, to: number) {
@@ -68,6 +75,28 @@ function gradientSampler(grad: PptxGradientFill, w: number, h: number) {
   };
 }
 
+function worldSampler(
+  grad: PptxGradientFill,
+  w: number,
+  h: number,
+  transform?: PptxGradientTransform,
+) {
+  if (!transform?.rot && !transform?.flipH && !transform?.flipV) return gradientSampler(grad, w, h);
+  const rotation = ((transform.rot ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  const width = Math.abs(cos) * w + Math.abs(sin) * h;
+  const height = Math.abs(sin) * w + Math.abs(cos) * h;
+  const sample = gradientSampler(grad, width, height);
+  const sw = (transform.flipH ? -1 : 1) * w;
+  const sh = (transform.flipV ? -1 : 1) * h;
+  return (x: number, y: number) => {
+    const dx = (x - 0.5) * sw;
+    const dy = (y - 0.5) * sh;
+    return sample(0.5 + (cos * dx - sin * dy) / width, 0.5 + (sin * dx + cos * dy) / height);
+  };
+}
+
 // Bake a bounded pattern in local coordinates, including tiling and any off-center focus.
 // Use Canvas to interpolate the original stops, preserving their alpha channels.
 export function gradientPattern(
@@ -77,6 +106,7 @@ export function gradientPattern(
   y: number,
   w: number,
   h: number,
+  fixed?: PptxGradientTransform,
 ) {
   if (w <= 0 || h <= 0 || typeof ctx.createPattern !== "function") return;
   if (typeof OffscreenCanvas === "undefined" && typeof document === "undefined") return;
@@ -94,7 +124,7 @@ export function gradientPattern(
   g.fillRect(0, 0, size, 1);
   const source = g.getImageData(0, 0, size, 1).data;
   const out = g.createImageData(size, size);
-  const sample = gradientSampler(grad, w, h);
+  const sample = worldSampler(grad, w, h, fixed);
   for (let row = 0; row < size; row++) {
     for (let col = 0; col < size; col++) {
       const value = sample((col + 0.5) / size, (row + 0.5) / size);
@@ -108,4 +138,36 @@ export function gradientPattern(
   const pattern = ctx.createPattern(tile, "no-repeat");
   pattern?.setTransform({ a: w / size, d: h / size, e: x, f: y });
   return pattern;
+}
+
+/** Creates a Canvas linear gradient fill (falling back to the first stop color in mocks) (#1456). */
+export function resolveLinearGradientFill(
+  ctx: CanvasRenderingContext2D,
+  grad: PptxGradientFill,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  transform?: PptxGradientTransform,
+): string | CanvasGradient | CanvasPattern {
+  const first = grad.stops[0]?.color ?? "#cbd5e1";
+  if (typeof ctx.createLinearGradient !== "function" || grad.stops.length < 2) return first;
+  const fixed = grad.rotWithShape === false ? transform : undefined;
+  if (grad.path || grad.tileRect) return gradientPattern(ctx, grad, x, y, w, h, fixed) ?? first;
+  const rad = ((grad.angleDeg - (fixed?.rot ?? 0)) * Math.PI) / 180;
+  const dx = Math.cos(rad) * (fixed?.flipH ? -1 : 1);
+  const dy = Math.sin(rad) * (fixed?.flipV ? -1 : 1);
+  const half = (Math.abs(w * dx) + Math.abs(h * dy)) / 2;
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const canvasGrad = ctx.createLinearGradient(
+    cx - dx * half,
+    cy - dy * half,
+    cx + dx * half,
+    cy + dy * half,
+  );
+  for (const s of grad.stops) {
+    canvasGrad.addColorStop(Math.max(0, Math.min(1, s.pos)), s.color);
+  }
+  return canvasGrad;
 }
