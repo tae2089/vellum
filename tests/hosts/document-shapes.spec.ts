@@ -77,7 +77,9 @@ test("DOCX preset shapes, rotation, gradients, centered and vertical labels #243
           ink(5, 19, 45) && !ink(5, 47, 48),
           sample(6, 5, 25)[0] > 180 && sample(6, 48, 25)[2] > 180,
           Math.abs((Math.min(...horizontal) + Math.max(...horizontal)) / 2 - 27) < 3,
-          Math.max(...vertical) - Math.min(...vertical) > 22,
+          // Latin letters of an eaVert box lie on their side, in one line down the middle (#3414).
+          Math.abs((Math.min(...vertical) + Math.max(...vertical)) / 2 - 27) < 3 &&
+            Math.max(...vertical) - Math.min(...vertical) > 16,
         ];
       }, box),
     )

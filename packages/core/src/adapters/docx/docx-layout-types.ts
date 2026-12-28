@@ -49,6 +49,8 @@ export interface LayoutCell {
   borderSizePt?: number;
   borders?: DocxTableBorders;
   textDirection?: DocxTextDirection;
+  /** Vertical text that turns East Asian characters too (`vert` of a text box). */
+  sideways?: boolean;
   floatRect?: { x: number; y: number; width: number; height: number };
   /** True when this cell was repeated on a subsequent page via `w:tblHeader` (#1219). */
   isRepeatedHeader?: boolean;
@@ -82,7 +84,7 @@ export interface LayoutShape extends ShapeProperties {
   clip?: LayoutClip;
   /** Painted under the text (`behindDoc`). */
   behind?: boolean;
-  /** The wrapped text of a text box; `text` is only the fallback for rotated boxes. */
+  /** The wrapped text of a text box; `text` is only the fallback for the PDF export. */
   lines?: LayoutLine[];
   /** The cells of the tables inside a text box, drawn over the shape. */
   cells?: LayoutCell[];
