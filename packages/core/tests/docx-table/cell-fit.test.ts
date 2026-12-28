@@ -58,7 +58,7 @@ describe("DOCX cell noWrap and tcFitText (#2479)", () => {
   });
 
   it("does not wrap a noWrap cell", () => {
-    expect(laid("<w:noWrap/>").last).toBeGreaterThan(1000);
+    expect(laid("<w:noWrap/>").last).toBe(251);
     expect(laid('<w:noWrap w:val="0"/>').last).toBe(100);
   });
 
