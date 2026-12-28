@@ -22,13 +22,26 @@ test("native selection follows the slant of a rotated XLSX cell #3401", async ({
       };
       const first = glyph(0);
       const last = glyph(4);
-      range.setStart(node, 0);
-      const selection = window.getSelection();
-      selection?.removeAllRanges();
-      selection?.addRange(range);
-      return { first, last, selected: selection?.toString() };
+      const caret = (at: number) => {
+        range.setStart(node, at);
+        range.collapse(true);
+        const { x, y, width, height } = range.getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+      };
+      return { first, last, start: caret(0), end: caret(node.textContent?.length ?? 0) };
     });
-    expect(glyphs.selected).toBe("검토 완료");
+    // Use native pointer selection. WebKit does not select a shadow tree range
+    // from a call to the document-level Selection.addRange().
+    const { start, end } = glyphs;
+    const dx = (end.x - start.x) * 0.03;
+    const dy = (end.y - start.y) * 0.03;
+    await page.mouse.move(start.x + dx, start.y + dy);
+    await page.mouse.down();
+    await page.mouse.move(end.x - dx, end.y - dy, { steps: 10 });
+    await page.mouse.up();
+    await expect
+      .poll(() => page.evaluate(() => window.getSelection()?.toString()))
+      .toBe("검토 완료");
     expect(glyphs.last.x).toBeGreaterThan(glyphs.first.x + 5);
     if (i === 0) {
       expect(glyphs.last.y).toBeLessThan(glyphs.first.y - 5);
