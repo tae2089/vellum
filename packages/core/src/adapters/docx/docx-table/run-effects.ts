@@ -1,5 +1,6 @@
 import { decodeItems, type MathItem } from "../../office-math/items.js";
 import { getXmlAttr, isOnValue, matchTagBlocks, normalizeHexColor } from "../docx-xml.js";
+import { effectColor, parseTextGradient, type TextGradient } from "./text-gradient.js";
 
 /** Run formatting that only drawing uses; the parser just carries it. */
 export interface DocxRunEffects {
@@ -13,6 +14,8 @@ export interface DocxRunEffects {
   shadingPattern?: { pattern: string; color: string };
   /** Solid `w14:textFill`, which replaces `w:color` (#2491). */
   textFillColor?: string;
+  /** A gradient fill; `textFillColor` is its first colour (#3720). */
+  textGradient?: TextGradient;
   glow?: { color: string; radiusPt: number };
   /** `w:eastAsianLayout`: two lines in one, or upright characters (#2490). */
   eastAsianLayout?: {
@@ -24,18 +27,6 @@ export interface DocxRunEffects {
   };
 }
 
-/** The first colour in `xml`, as `#rrggbbaa` when `w14:alpha`, a transparency, thins it. */
-function srgb(xml: string): string | null {
-  const block = matchTagBlocks(xml, "w14:srgbClr")[0];
-  const color = normalizeHexColor(getXmlAttr(block?.header ?? "", "w14:val"));
-  const alpha = matchTagBlocks(block?.body ?? "", "w14:alpha")[0]?.header ?? "";
-  const thinned = Number(getXmlAttr(alpha, "w14:val") ?? 0) / 100_000;
-  if (!color || !(thinned > 0 && thinned <= 1)) return color;
-  return `${color}${Math.round((1 - thinned) * 255)
-    .toString(16)
-    .padStart(2, "0")}`;
-}
-
 function parsePattern(rPr: string): DocxRunEffects["shadingPattern"] {
   const header = matchTagBlocks(rPr, "w:shd")[0]?.header ?? "";
   const pattern = getXmlAttr(header, "w:val");
@@ -45,7 +36,7 @@ function parsePattern(rPr: string): DocxRunEffects["shadingPattern"] {
 
 function parseGlow(rPr: string): DocxRunEffects["glow"] {
   const glow = matchTagBlocks(rPr, "w14:glow")[0];
-  const color = glow && srgb(glow.body);
+  const color = glow && effectColor(glow.body);
   if (!color) return;
   const emu = Number(getXmlAttr(glow.header, "w14:rad") ?? 0);
   return { color, radiusPt: Number.isFinite(emu) ? emu / 12700 : 0 };
@@ -73,7 +64,8 @@ export function parseRunEffects(rPr: string): DocxRunEffects {
   const paint =
     fill &&
     (matchTagBlocks(fill.body, "w14:solidFill")[0] ?? matchTagBlocks(fill.body, "w14:gradFill")[0]);
-  const textFillColor = paint ? srgb(paint.body) : null;
+  const textFillColor = paint ? effectColor(paint.body) : null;
+  const textGradient = fill && parseTextGradient(fill.body);
   const shadingPattern = parsePattern(rPr);
   const glow = parseGlow(rPr);
   const eastAsianLayout = parseEastAsianLayout(rPr);
@@ -82,6 +74,7 @@ export function parseRunEffects(rPr: string): DocxRunEffects {
   return {
     ...(shadingPattern ? { shadingPattern } : {}),
     ...(textFillColor ? { textFillColor } : {}),
+    ...(textGradient ? { textGradient } : {}),
     ...(glow ? { glow } : {}),
     ...(eastAsianLayout ? { eastAsianLayout } : {}),
     ...(math ? { math } : {}),
