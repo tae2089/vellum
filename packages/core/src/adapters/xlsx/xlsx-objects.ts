@@ -6,6 +6,7 @@ import { applyWorkbookSheetComments } from "./xlsx-comments.js";
 import { formulaResultWarnings } from "./xlsx-formula-warnings.js";
 import { parseSheetRels } from "./xlsx-links.js";
 import { applyInCellImages } from "./xlsx-page/in-cell-images.js";
+import { applyPivotStyles } from "./xlsx-page/pivot-tables.js";
 import { readSheetBackground } from "./xlsx-page/sheet-background.js";
 import { parseXlsxPrintSettings } from "./xlsx-print-settings.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
@@ -241,6 +242,7 @@ export async function applyWorkbookSheetExtras(
     budget,
   );
   await applyWorkbookSheetTables(bytes, entries, sheetPath, sheetXml, sheet, themeSlots, budget);
+  await applyPivotStyles(bytes, entries, sheetPath, sheetXml, sheet, themeSlots, budget);
   await applyWorkbookSheetComments(bytes, entries, sheetPath, sheet, warnings, budget);
   applyConditionalRuleDetails(sheetXml, sheet, themeSlots, warnings);
   parseXlsxSparklines(sheetXml, sheet, themeSlots);
