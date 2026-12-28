@@ -180,8 +180,8 @@ function placePieces(groups: Piece[][], stops: HeaderTab[], width: number, align
     }
     end = x + size;
     let offset = x;
-    return pieces.map((piece) => {
-      const placed = { ...piece, x: offset };
+    return pieces.map((piece, at) => {
+      const placed = { ...piece, x: offset, startsGroup: i > 0 && at === 0 };
       offset += piece.width;
       return placed;
     });
@@ -242,6 +242,24 @@ function pushFloating(
   page.images.push({ ...image, ...at, behindDoc: true, underText: true });
 }
 
+type GroupRun = LayoutLine["runs"][number] & { startsGroup?: boolean };
+
+/**
+ * A header line cut where its tab groups and table cells begin, so that the page text has a
+ * tab between them while the drawing stays the same (#2511).
+ */
+export function textChunks(line: LayoutLine): LayoutLine[] {
+  const chunks: GroupRun[][] = [];
+  for (const run of line.runs as GroupRun[]) {
+    if (!chunks.length || run.startsGroup) chunks.push([]);
+    chunks.at(-1)?.push(run);
+  }
+  if (chunks.length < 2) return [line];
+  return chunks.map((runs, i) =>
+    i ? { ...line, runs, joinBefore: "\t" as LayoutLine["joinBefore"] } : { ...line, runs },
+  );
+}
+
 /** Text becomes runs of the line; pictures go to the page. */
 function fillLine(
   page: DocxLayoutPage,
@@ -255,13 +273,15 @@ function fillLine(
       else page.images.push({ ...piece.image, x: line.x + piece.x, y: line.y });
       continue;
     }
-    line.runs.push({
+    const run: GroupRun = {
       text: piece.text,
       x: piece.x,
       width: piece.width,
       style: piece.style,
       ...(piece.href ? { hyperlink: piece.href } : {}),
-    });
+      ...(piece.startsGroup ? { startsGroup: true } : {}),
+    };
+    line.runs.push(run);
   }
 }
 
