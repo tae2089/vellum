@@ -1,8 +1,11 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
+import { clampPptxLevel } from "./pptx-autonum.js";
 import { getThemeFontScheme } from "./pptx-font-utils.js";
 import { drawCellRun, runFont } from "./pptx-shape/table-cell-run.js";
+import { createShapeLevelStyleResolver } from "./pptx-style-cache.js";
 import { drawEastAsianRun } from "./pptx-text/east-asian-run.js";
+import { type PptxLevelStyle, parseLstStyle } from "./pptx-text/level-style.js";
 import { parsePptxParagraph } from "./pptx-text-parse.js";
 import { createPptxTextMeasurer } from "./pptx-text-render.js";
 import { isVerticalTextBox, parseXmlBool } from "./pptx-text-styles.js";
@@ -86,9 +89,15 @@ function nodeHasRenderedText(node: { tag: string; full: string; body: string }):
 function collectParagraphRunOverrides(
   paraBody: string,
   theme: PptxThemeColors,
+  defaults: PptxLevelStyle,
 ): PptxTableCellRunOverride[] {
   const overrides: PptxTableCellRunOverride[] = [];
-  let last: PptxTableCellRunOverride = {};
+  const fallback: PptxTableCellRunOverride = {
+    hasBold: defaults.bold !== undefined,
+    hasFontSize: defaults.fontSize !== undefined,
+    hasColor: defaults.color !== undefined,
+  };
+  let last = fallback;
   for (const node of matchBalancedTags(paraBody, ["a:r", "a:br", "a:fld"])) {
     if (node.tag === "a:br") {
       overrides.push(last);
@@ -97,13 +106,14 @@ function collectParagraphRunOverrides(
     if (!nodeHasRenderedText(node)) continue;
     const rPr = matchTagBlocks(node.body, "a:rPr")[0];
     if (!rPr) {
-      last = {};
+      last = fallback;
       overrides.push(last);
       continue;
     }
     const bold = parseXmlBool(getXmlAttr(rPr.header, "b"));
     const sz = Number.parseInt(getXmlAttr(rPr.header, "sz") ?? "0", 10);
     last = {
+      ...fallback,
       ...(bold !== undefined ? { hasBold: true } : {}),
       ...(sz > 0 ? { hasFontSize: true } : {}),
       ...(hasExplicitRunColor(rPr.body, theme) ? { hasColor: true } : {}),
@@ -125,7 +135,9 @@ export function parsePptxTableCellParagraphs(
   const paragraphs: PptxParagraph[] = [];
   const runOverrides: PptxTableCellRunOverride[][] = [];
   const font = getThemeFontScheme(theme)?.minor;
-  const baseStyle = () => ({
+  const lst = matchTagBlocks(txBody, "a:lstStyle")[0]?.body ?? "";
+  const resolveLevel = createShapeLevelStyleResolver(undefined, null, undefined, lst, theme);
+  const baseStyle = {
     fontFamily: font?.latin || undefined,
     eastAsiaFont: font?.ea || undefined,
     csFont: font?.cs || undefined,
@@ -133,21 +145,28 @@ export function parsePptxTableCellParagraphs(
     bold: false,
     color: "#0f172a",
     align: "left" as const,
-  });
+  };
   for (const p of matchTagBlocks(txBody, "a:p")) {
+    const pPr = matchTagBlocks(p.body, "a:pPr")[0];
+    const level = clampPptxLevel(Number(getXmlAttr(pPr?.header ?? "", "lvl")));
+    const defRPr = matchTagBlocks(pPr?.body ?? "", "a:defRPr")[0];
+    const direct = defRPr
+      ? parseLstStyle(`<a:defPPr>${defRPr.full}</a:defPPr>`, theme).get(-1)
+      : undefined;
+    const defaults = { ...resolveLevel(level), ...direct };
     const parsed = parsePptxParagraph(
       p.full,
       theme,
       1,
       autoCounters,
-      baseStyle,
+      () => ({ ...baseStyle, ...defaults }),
       1,
       autoTypes,
       rels,
     );
     if (!parsed) continue;
     paragraphs.push(parsed);
-    runOverrides.push(collectParagraphRunOverrides(p.body, theme));
+    runOverrides.push(collectParagraphRunOverrides(p.body, theme, defaults));
   }
   return { text: paragraphs.map((p) => p.text).join("\n"), paragraphs, runOverrides };
 }
