@@ -128,7 +128,7 @@ function layoutParagraphBlock(st: LayoutState, block: DocxParagraph, index: numb
   const nextBlock = st.doc.blocks[index + 1];
   if (block.pageBreakBefore && st.y > st.marginTop) startNewPage(st);
   if (block.frame) {
-    layoutFrame(st, block, block.frame, columnLeft(st), prevBlock);
+    layoutFrame(st, block, block.frame, columnLeft(st), prevBlock, () => advanceFlow(st));
     return;
   }
   if (st.dropCapBottomY > 0 && st.y >= st.dropCapBottomY) {
