@@ -94,6 +94,42 @@ export async function mapWithConcurrency<T, R>(
   return results;
 }
 
+interface PixelScale {
+  x: number;
+  y: number;
+}
+const defaultPixelScale: Readonly<PixelScale> = { x: 72 / 96, y: 72 / 96 };
+const bitmapPixelScales = new WeakMap<ImageBitmap, Readonly<PixelScale>>();
+
+function pngPhysicalPixelScale(bytes: Uint8Array): PixelScale | undefined {
+  if (bytes.byteLength < 8) return;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0) !== 0x89504e47 || view.getUint32(4) !== 0x0d0a1a0a) return;
+  for (let offset = 8; offset + 12 <= bytes.byteLength; ) {
+    const length = view.getUint32(offset);
+    const kind = view.getUint32(offset + 4);
+    const end = offset + length + 12;
+    if (end > bytes.byteLength || kind === 0x49444154 || kind === 0x49454e44) return;
+    if (kind === 0x70485973 && length === 9 && view.getUint8(offset + 16) === 1) {
+      const x = view.getUint32(offset + 8);
+      const y = view.getUint32(offset + 12);
+      if (x && y) return { x: 72 / (0.0254 * x), y: 72 / (0.0254 * y) };
+      return;
+    }
+    offset = end;
+  }
+}
+
+/** ImageBitmap has dimensions in pixels, but does not expose PNG's physical density. */
+export function rememberOfficeBitmapDensity(bitmap: ImageBitmap, bytes: Uint8Array): void {
+  const scale = pngPhysicalPixelScale(bytes);
+  if (scale) bitmapPixelScales.set(bitmap, scale);
+}
+
+export function officeBitmapPointsPerPixel(bitmap: ImageBitmap): Readonly<PixelScale> {
+  return bitmapPixelScales.get(bitmap) ?? defaultPixelScale;
+}
+
 /** Computes exact bitmap pixel footprint using safe integer fallback. */
 export function getBitmapPixels(bitmap: Pick<ImageBitmap, "width" | "height">): number {
   const w = Number.isFinite(bitmap.width) && bitmap.width > 0 ? Math.round(bitmap.width) : 0;
