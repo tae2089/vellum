@@ -297,62 +297,10 @@ export interface DocxRelationship {
   type: string;
 }
 
-import type { ParagraphBorderPatch } from "./docx-table/paragraph-box.js";
-
-export interface DocxStyleDef {
-  headingLevel: number | null;
-  fontSize?: number;
-  bold?: boolean;
-  italic?: boolean;
-  underline?: boolean;
-  underlineStyle?: string;
-  underlineColor?: string;
-  strike?: boolean;
-  doubleStrike?: boolean;
-  highlight?: string;
-  shading?: string;
-  emphasisMark?: string;
-  outline?: boolean;
-  emboss?: boolean;
-  imprint?: boolean;
-  shadow?: boolean;
-  charSpacingPt?: number;
-  charScalePct?: number;
-  positionPt?: number;
-  /** `null` removes an inherited border. */
-  textBorder?: DocxBorderEdge | null;
-  color?: string;
-  fontFamily?: string;
-  vertAlign?: "superscript" | "subscript";
-  caps?: boolean;
-  smallCaps?: boolean;
-  align?: DocxAlign;
-  indentLeft?: number;
-  indentRight?: number;
-  firstLineIndent?: number;
-  spaceBefore?: number;
-  spaceAfter?: number;
-  lineSpacing?: DocxLineSpacing;
-  pageBreakBefore?: boolean;
-  keepNext?: boolean;
-  keepLines?: boolean;
-  contextualSpacing?: boolean;
-  suppressLineNumbers?: boolean;
-  tabs?: DocxTabStop[];
-  paraShading?: string;
-  paraBorders?: ParagraphBorderPatch;
-  numId?: string;
-  ilvl?: number;
-  basedOn?: string;
-  isDefault?: boolean;
-  /** Complex-script values, used instead of the Latin ones by right-to-left runs (#2600). */
-  complexScript?: boolean;
-  fontSizeCs?: number;
-  boldCs?: boolean;
-  italicCs?: boolean;
-}
+import type { DocxStyleDef } from "./docx-table/style-def.js";
 
 export type { DocxTableStyleDef, DocxTableStyleRegion } from "./docx-table/style-types.js";
+export type { DocxStyleDef };
 
 export interface DocxParsedDocument {
   title: string;
