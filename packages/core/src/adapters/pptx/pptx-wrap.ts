@@ -1,3 +1,4 @@
+import { ellipsizeOverflow } from "./pptx-text/overflow-ellipsis.js";
 import { pushParagraphLines } from "./pptx-text/paragraph-lines.js";
 import { presetTextBox } from "./pptx-text/text-rect.js";
 import { estimatePptxTextWidth, wrapPptxRuns } from "./pptx-text/wrap-runs.js";
@@ -29,6 +30,10 @@ export interface PptxLaidOutLine {
   droppedSpaceBefore?: boolean;
   hasTabs?: boolean;
   positioned?: boolean;
+  /** Not painted: it lies below the box of an ellipsis overflow. */
+  hidden?: boolean;
+  /** What is painted instead of `runs`, such as the line ending in "…". */
+  paintRuns?: PptxLaidOutLine["runs"];
 }
 
 /** Lays out all paragraphs inside a PPTX text box with real font measurement, spacing, columns, vertical text & alignment (#669, #1574, #1588, #1612). */
@@ -59,6 +64,9 @@ export function layoutPptxTextBoxLines(
     contentH = Math.max(...out.map((line) => line.y + line.height)) - f.startY;
   } else {
     contentH = placeBodyText(box, out, f, measure) ?? cursorY - f.startY;
+  }
+  if (box.bodyText?.ellipsis && f.cols === 1) {
+    contentH = ellipsizeOverflow(out, f, measure) ?? contentH;
   }
   // Text that overflows keeps its anchor: upward from the bottom, both ways from the middle.
   const room = f.innerH - contentH;

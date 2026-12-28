@@ -67,6 +67,11 @@ function turnedRects(
  * with an area of no height at the box's edge instead of one over blank slide (#3461).
  */
 function visibleLine(line: PptxLaidOutLine, box: PptxTextBox): PptxLaidOutLine {
+  // A line replaced by an ellipsis is treated the same way (#3487).
+  if (line.hidden) {
+    const frame = textLayoutBox(box);
+    return { ...line, y: Math.min(line.y, frame.y + frame.height), height: 0 };
+  }
   if (!box.bodyText?.clip || verticalTurn(box.vert) + (box.bodyText.rotation ?? 0)) return line;
   const frame = textLayoutBox(box);
   const within = (y: number) => Math.max(frame.y, Math.min(frame.y + frame.height, y));
