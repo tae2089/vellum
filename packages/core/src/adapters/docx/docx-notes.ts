@@ -212,6 +212,15 @@ function readExtentPt(spPr: string, runXml: string): { widthPt: number; heightPt
   };
 }
 
+/** A picture of a group keeps the link it carries (#3548). */
+function linkedMember(pic: string, rels: Map<string, DocxRelationship>): DocxImageBlock | null {
+  const image = extractImageFromRun(pic, rels);
+  const click = matchTagBlocks(pic, "a:hlinkClick")[0];
+  const href = rels.get((click && getXmlAttr(click.header, "r:id")) ?? "")?.target;
+  if (image && href) image.pictureStyle = { ...image.pictureStyle, href };
+  return image;
+}
+
 /** A shape group is one block whose members are placed after layout (#2475). */
 function extractGroupFromRun(
   runXml: string,
@@ -220,7 +229,7 @@ function extractGroupFromRun(
   const group = matchTagBlocks(runXml, "wpg:wgp")[0];
   if (!group || isHidden(runXml)) return null;
   const members = groupMembers(group.body, extractShapeFromRun, (pic) =>
-    rels ? extractImageFromRun(pic, rels) : null,
+    rels ? linkedMember(pic, rels) : null,
   );
   if (!members.length) return null;
   const anchor = parseAnchor(runXml);
