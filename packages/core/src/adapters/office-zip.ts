@@ -245,21 +245,29 @@ function normalizeOfficeCdata(xml: string): string {
   return chunks.length ? chunks.join("") + xml.slice(cursor) : xml;
 }
 
+/**
+ * The byte order mark decides. XML without one still begins with `<`, so a zero byte beside it
+ * gives the byte order of UTF-16 (XML 1.0, appendix F).
+ */
+function officeDecoder(data: Uint8Array, isXml: boolean): TextDecoder {
+  const [first, second] = data;
+  if (first === 0xff && second === 0xfe) return utf16LeDecoder;
+  if (first === 0xfe && second === 0xff) return utf16BeDecoder;
+  if (isXml && first === 0x3c && second === 0) return utf16LeDecoder;
+  if (isXml && first === 0 && second === 0x3c) return utf16BeDecoder;
+  return textDecoder;
+}
+
 export async function readZipEntryText(
   bytes: Uint8Array,
   entry: ZipEntryMeta,
   options?: { maxBytes?: number; budget?: ZipReadBudget },
 ): Promise<string> {
   const data = await readZipEntryBytes(bytes, entry, options);
-  // OPC XML may carry a UTF-16 BOM. ZIP entry names are decoded separately as UTF-8.
-  const decoder =
-    data[0] === 0xff && data[1] === 0xfe
-      ? utf16LeDecoder
-      : data[0] === 0xfe && data[1] === 0xff
-        ? utf16BeDecoder
-        : textDecoder;
-  const text = decoder.decode(data);
-  if (!/\.(?:xml|rels|vml)$/i.test(entry.name)) return text;
+  // OPC XML may be UTF-16. ZIP entry names are decoded separately as UTF-8.
+  const isXml = /\.(?:xml|rels|vml)$/i.test(entry.name);
+  const text = officeDecoder(data, isXml).decode(data);
+  if (!isXml) return text;
   const xml = text.includes("<![CDATA[") ? normalizeOfficeCdata(text) : text;
   return normalizeOfficeXmlPrefixes(xml);
 }
