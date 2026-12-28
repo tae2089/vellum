@@ -298,10 +298,23 @@ describe("Office Worker task isolation (#1536)", () => {
   });
 });
 
-describe.each(["WebKit", "no Worker"])("bounded Office fallback on %s", (runtime) => {
+it("uses the Office Worker under Safari/WebKit User-Agent (#3868)", async () => {
+  vi.stubGlobal("navigator", {
+    userAgent:
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+  });
+  const parse = client.parseDocxOffThread(docx, "safari.docx");
+  expect(workers).toHaveLength(1);
+  const [worker] = workers;
+  worker.ready();
+  expect(worker.pending).toHaveLength(1);
+  worker.reply("docx");
+  await expect(parse).resolves.toMatchObject({ title: "safari.docx" });
+});
+
+describe("bounded Office fallback on no Worker", () => {
   beforeEach(() => {
-    if (runtime === "WebKit") vi.stubGlobal("navigator", { userAgent: "AppleWebKit/605.1.15" });
-    else vi.stubGlobal("Worker", undefined);
+    vi.stubGlobal("Worker", undefined);
   });
 
   afterEach(() => {

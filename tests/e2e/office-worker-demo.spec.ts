@@ -85,3 +85,33 @@ for (const sample of cases) {
     expect(errors).toEqual([]);
   });
 }
+
+test("Office Worker restarts cleanly across page reload for DOCX, XLSX, and PPTX (#3868)", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await observeOfficeWasm(page);
+  await page.goto("/");
+  const viewer = page.locator("vellum-viewer");
+  await expect(viewer).toBeVisible();
+  const first = viewer.locator('.page-slot[data-page="0"]');
+
+  await replaceDocument(viewer, path.resolve("tests/fixtures/korean-sample.xlsx"));
+  await expectRendered(first, "2026년 Vellum 매출 요약표");
+  await expectOfficeWasm(page);
+
+  await page.reload();
+  await expect(viewer).toBeVisible();
+  await replaceDocument(viewer, path.resolve("tests/fixtures/rich-korean-sample.docx"));
+  await expectRendered(first, DOCX.heading);
+  await expectOfficeWasm(page);
+
+  await page.reload();
+  await expect(viewer).toBeVisible();
+  await replaceDocument(viewer, path.resolve("tests/fixtures/korean-sample.pptx"));
+  await expectRendered(first, "Vellum PPTX 발표 자료");
+  await expectOfficeWasm(page);
+
+  expect(errors).toEqual([]);
+});

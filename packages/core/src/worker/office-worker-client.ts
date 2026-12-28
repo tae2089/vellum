@@ -37,7 +37,7 @@ function officeIntegrity(map: OfficeAssets["assetIntegrity"]) {
   return Object.keys(digests).length ? digests : undefined;
 }
 
-// WebKit and non-Worker hosts use the bounded JS parser. Verify the requested
+// Non-Worker hosts use the bounded JS parser. Verify the requested
 // bytes without ever importing a module or instantiating WASM on this thread.
 async function verifyForLocalParser(base: string, digests: Record<string, string>) {
   for (const [name, digest] of Object.entries(digests)) {
@@ -84,14 +84,7 @@ function runInWorker<T>(
 }
 
 function canUseSeparateModuleWorker(): boolean {
-  if (typeof Worker === "undefined") return canUseNodeOfficeWorker();
-  if (typeof navigator !== "undefined") {
-    const ua = navigator.userAgent;
-    if (/AppleWebKit/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|FxiOS/i.test(ua)) {
-      return false;
-    }
-  }
-  return true;
+  return typeof Worker !== "undefined" || canUseNodeOfficeWorker();
 }
 
 export function parseDocxOffThread(

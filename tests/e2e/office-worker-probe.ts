@@ -70,20 +70,17 @@ export async function expectOfficeWasm(page: Page): Promise<void> {
   const responses = network.get(page);
   if (!responses) throw new Error("Call observeOfficeWasm before navigation");
   const read = () => page.evaluate(() => (window as ObservedWindow).officeProbe);
-  // The Office client currently selects its non-module-worker path on WebKit.
-  if (page.context().browser()?.browserType().name() !== "webkit") {
-    await expect
-      .poll(async () => (await read()).init.map((entry) => entry.loaded), {
-        message: "Office Worker must finish init-wasm without falling back",
-        timeout: 15_000,
-      })
-      .toEqual([true]);
-    const [{ base }] = (await read()).init;
-    for (const file of ["vellum_core.mjs", "vellum_core.wasm"]) {
-      expect(responses.assets, `Missing Office Worker response for ${file}`).toContain(
-        `${base}/${file}`,
-      );
-    }
+  await expect
+    .poll(async () => (await read()).init.map((entry) => entry.loaded), {
+      message: "Office Worker must finish init-wasm without falling back",
+      timeout: 15_000,
+    })
+    .toEqual([true]);
+  const [{ base }] = (await read()).init;
+  for (const file of ["vellum_core.mjs", "vellum_core.wasm"]) {
+    expect(responses.assets, `Missing Office Worker response for ${file}`).toContain(
+      `${base}/${file}`,
+    );
   }
   expect(responses.failures).toEqual([]);
   expect((await read()).overlaySeen).toBe(false);

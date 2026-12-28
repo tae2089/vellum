@@ -24,12 +24,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe.each(["WebKit", "no Worker"])("Office asset checks on %s (#1159)", (runtime) => {
+describe("Office asset checks on no Worker (#1159)", () => {
   beforeEach(() => {
-    if (runtime === "WebKit") {
-      vi.stubGlobal("navigator", { userAgent: "AppleWebKit/605.1.15" });
-      vi.stubGlobal("Worker", class {});
-    } else vi.stubGlobal("Worker", undefined);
+    vi.stubGlobal("Worker", undefined);
   });
 
   it("respects an explicit origin-root assetsPath", async () => {
