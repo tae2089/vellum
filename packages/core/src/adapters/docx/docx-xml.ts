@@ -181,6 +181,24 @@ function parseSectPrExtras(sectBody: string): Partial<DocxPageSetup> {
   };
 }
 
+function parseColumns(cols: XmlBlock | undefined): Partial<DocxPageSetup> {
+  if (!cols) return {};
+  const sep = getXmlAttr(cols.header, "w:sep");
+  const separator = sep !== null && isOnValue(sep) ? { columnSeparator: true } : {};
+  const equalWidth = getXmlAttr(cols.header, "w:equalWidth");
+  if (equalWidth === null || isOnValue(equalWidth)) return separator;
+  const points = (header: string, attr: string) => {
+    const twips = parseMeasure(getXmlAttr(header, attr));
+    return Number.isFinite(twips) && twips > 0 ? twips / 20 : 0;
+  };
+  const columns = matchTagBlocks(cols.body, "w:col").map(({ header }) => ({
+    width: points(header, "w:w"),
+    space: points(header, "w:space"),
+  }));
+  if (columns.length < 2) return separator;
+  return { ...separator, columns, columnCount: columns.length };
+}
+
 export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionType?: string } {
   const pgSz = matchTagBlocks(sectBody, "w:pgSz")[0];
   const pgMar = matchTagBlocks(sectBody, "w:pgMar")[0];
@@ -209,6 +227,7 @@ export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionT
     marginLeft: twips(pgMar, "w:left", DEFAULT_PAGE_SETUP.marginLeft),
     ...(Number.isFinite(colsRaw) && colsRaw > 1 ? { columnCount: colsRaw } : {}),
     ...(colsRaw > 1 && Number.isFinite(gap) && gap >= 0 ? { columnGap: gap / 20 } : {}),
+    ...parseColumns(colsBlock),
     ...parseSectPrExtras(sectBody),
     ...noteFormat(sectBody, "footnote"),
     ...noteFormat(sectBody, "endnote"),
