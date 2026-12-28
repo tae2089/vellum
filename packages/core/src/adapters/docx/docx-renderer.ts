@@ -15,6 +15,7 @@ import { drawListMarker, lineBaseline, runBaseline } from "./docx-page/list-mark
 import { drawBorderLine, pageBorderPlan } from "./docx-page/page-borders.js";
 import { drawUpright } from "./docx-page/upright-text.js";
 import { verticalFrame } from "./docx-page/vertical-cell.js";
+import { drawPictureBulletFallback } from "./docx-para/picture-bullet-fallback.js";
 import { paintDocxShading } from "./docx-para/shading-pattern.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { type BorderSide, strokeBevelEdge } from "./docx-table/border-3d.js";
@@ -310,6 +311,8 @@ function paintImage(
   drawClipped(ctx, img.clip, () => {
     if (bitmap) {
       paintPicture(ctx, bitmap, img, img.pictureStyle);
+    } else if (img.pictureBulletFallback) {
+      drawPictureBulletFallback(ctx, img);
     } else {
       const reason = batch.reasons.get(img.mediaPath);
       const { x, y, width, height, mediaPath } = img;
