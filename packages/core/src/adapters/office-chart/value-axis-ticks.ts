@@ -1,8 +1,8 @@
 import type { PlotRect, ValueRange } from "../office-chart-axes.js";
-import { formatChartNumber } from "../office-chart-format.js";
+import { estimateTextWidth, formatChartNumber } from "../office-chart-format.js";
 import type { OoxmlChartAxis } from "../office-chart-parser.js";
 import { axisValueFraction, valueAxisCoordinate } from "./axis-crossing.js";
-import { axisMidpoint } from "./log-axis.js";
+import { axisMidpoint, logMajorTicks } from "./log-axis.js";
 
 function niceStep(raw: number): number {
   const power = 10 ** Math.floor(Math.log10(raw));
@@ -39,6 +39,7 @@ function percentBounds(range: ValueRange, axis: OoxmlChartAxis): ValueRange {
 
 export function valueAxisTicks(range: ValueRange): { values: number[]; step: number } {
   const span = range.maxVal - range.minVal;
+  if (range.logBase) return { values: logMajorTicks(range, range.logBase), step: range.minVal };
   let step = range.majorStep;
   if (step === undefined || !Number.isFinite(span / step)) {
     return { values: [range.minVal, axisMidpoint(range), range.maxVal], step: span / 2 };
@@ -62,9 +63,12 @@ export function formatValueAxisTick(
   date1904?: boolean,
 ): string {
   const divisor = percentStacked ? 1 : (axis?.displayUnit ?? 1);
-  return formatChartNumber(value / divisor, fmt, {
+  const displayed = value / divisor;
+  if (axis?.logBase && (!fmt || fmt.toLowerCase() === "general"))
+    return String(Number(displayed.toPrecision(8)));
+  return formatChartNumber(displayed, fmt, {
     percentStacked,
-    step: step / divisor,
+    step: (axis?.logBase ? value : step) / divisor,
     date1904,
   });
 }
@@ -106,6 +110,34 @@ export function drawVerticalValueTicks(
     );
     if (maxWidth === undefined) ctx.fillText(text, x, y);
     else ctx.fillText(text, x, y, maxWidth);
+  }
+}
+
+export function drawHorizontalValueTicks(
+  ctx: CanvasRenderingContext2D,
+  plot: PlotRect,
+  range: ValueRange,
+  ticks: ReturnType<typeof valueAxisTicks>,
+  baseline: number,
+  opts: { axis?: OoxmlChartAxis; percentStacked: boolean; fmt?: string; date1904?: boolean },
+): void {
+  let right = -Infinity;
+  for (const value of ticks.values) {
+    const text = formatValueAxisTick(
+      value,
+      ticks.step,
+      opts.axis,
+      opts.percentStacked,
+      opts.fmt,
+      opts.date1904,
+    );
+    const x = valueAxisCoordinate(plot, range, value, true);
+    if (range.logBase) {
+      const half = estimateTextWidth(text, 9, ctx) / 2;
+      if (x - half < right + 4) continue;
+      right = x + half;
+    }
+    ctx.fillText(text, x, baseline);
   }
 }
 

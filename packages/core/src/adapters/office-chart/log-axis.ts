@@ -40,6 +40,22 @@ function snapToPower(value: number, base: number, round: (value: number) => numb
   return Number.isFinite(power) && power > 0 ? power : value;
 }
 
+export function logMajorTicks(range: ValueRange, base: number): number[] {
+  const log = Math.log(base);
+  const first = Math.ceil(Math.log(range.minVal) / log - 1e-10);
+  const last = Math.floor(Math.log(range.maxVal) / log + 1e-10);
+  if (!Number.isFinite(first) || !Number.isFinite(last) || first > last)
+    return [range.minVal, range.maxVal];
+  const stride = Math.max(1, Math.ceil((last - first + 1) / 64));
+  const values: number[] = [];
+  for (let exponent = Math.ceil(first / stride) * stride; exponent <= last; exponent += stride) {
+    const value = base ** exponent;
+    if (Number.isFinite(value) && value > 0)
+      values.push(Math.max(range.minVal, Math.min(range.maxVal, value)));
+  }
+  return values.length ? values : [range.minVal, range.maxVal];
+}
+
 export function axisMidpoint(range: ValueRange): number {
   if (range.logBase) return Math.sqrt(range.minVal) * Math.sqrt(range.maxVal);
   return (range.maxVal + range.minVal) / 2;
