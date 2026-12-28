@@ -1,15 +1,18 @@
 import { extractSolidFillHex } from "../office-chart-format.js";
 import type { OoxmlChart, OoxmlChartSeries } from "../office-chart-parser.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
+import { resolveDrawingColor } from "../pptx/pptx-theme.js";
 import { builtInChartPalette } from "./series-styles.js";
 
-type SeriesPaint = Pick<OoxmlChartSeries, "color" | "schemeColor" | "noFill">;
+type SeriesPaint = Pick<OoxmlChartSeries, "color" | "schemeColor" | "schemeColorXml" | "noFill">;
 
 function readColor(xml: string): SeriesPaint | undefined {
   const color = extractSolidFillHex(xml);
   if (color) return { color };
-  const schemeColor = /<a:schemeClr\b[^>]*\bval\s*=\s*["']([a-z][a-z0-9]*)["']/i.exec(xml)?.[1];
-  return schemeColor ? { schemeColor } : undefined;
+  const scheme = matchBalancedTags(xml, ["a:schemeClr"])[0];
+  const schemeColor = /\bval\s*=\s*["']([a-z][a-z0-9]*)["']/i.exec(scheme?.attrs ?? "")?.[1];
+  if (!schemeColor) return undefined;
+  return { schemeColor, ...(scheme?.body ? { schemeColorXml: scheme.full } : {}) };
 }
 
 function readFill(xml: string): SeriesPaint | undefined {
@@ -88,6 +91,17 @@ export function applyDefaultChartStyle(chart: OoxmlChart): OoxmlChart {
   return chart.styleId ? resolveChartTheme(chart, EMPTY_CHART_THEME) : chart;
 }
 
+function resolveSeriesSchemeColor(
+  series: OoxmlChartSeries,
+  theme: ReadonlyMap<string, string>,
+): string | undefined {
+  const slot = series.schemeColor;
+  if (!slot) return undefined;
+  const base = theme.get(slot);
+  if (!base || !series.schemeColorXml) return base;
+  return resolveDrawingColor(series.schemeColorXml, new Map([[slot, base]])) ?? base;
+}
+
 /** Resolves series scheme colors in the owning slide/workbook, without mutating shared chart parts. */
 export function resolveChartTheme(
   chart: OoxmlChart,
@@ -105,7 +119,7 @@ export function resolveChartTheme(
   return {
     ...chart,
     series: chart.series.map((series, index) => {
-      const color = series.schemeColor ? theme.get(series.schemeColor) : undefined;
+      const color = resolveSeriesSchemeColor(series, theme);
       const styleColor = seriesPalette[index];
       const pointPalette = chartPointPalette(chart, series, theme, accents);
       return {

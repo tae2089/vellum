@@ -63,6 +63,7 @@ export interface OoxmlChartSeries {
   /** Explicit series fill/line color (`c:ser > c:spPr`) (#1601). */
   color?: string;
   schemeColor?: string;
+  schemeColorXml?: string;
   styleColor?: string;
   noFill?: true;
   lineAppearance?: ChartLineAppearance;
