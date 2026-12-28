@@ -37,3 +37,18 @@ describe("#3495 auto-fit box growing inside a group", () => {
     expect(members(narrow + rect(75, 40)).shapes[1]?.y).toBeCloseTo(40);
   });
 });
+
+describe("#3551 background of a grown box in a group", () => {
+  const back = `<wps:wsp><wps:spPr>${xfrm(0, 0, 150, 60)}<a:prstGeom prst="rect"/></wps:spPr></wps:wsp>`;
+
+  it("grows with the box it surrounds", () => {
+    const { shapes } = members(back + box(5, 8));
+    const [background, text] = shapes;
+    const foot = (s?: { y: number; height: number }) => (s?.y ?? 0) + (s?.height ?? 0);
+    expect(foot(background)).toBeGreaterThanOrEqual(foot(text));
+  });
+
+  it("stays as it was when the box fits", () => {
+    expect(members(back + box(5, 1)).shapes[0]?.height).toBeCloseTo(60);
+  });
+});
