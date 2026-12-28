@@ -15,6 +15,8 @@ import type { PositionedRun } from "./docx-wrap.js";
 export interface LayoutLine {
   /** Left edge of the text column, where the line number is drawn from. */
   columnX?: number;
+  /** Frames, drop caps and `w:suppressLineNumbers` paragraphs take no line number. */
+  unnumbered?: boolean;
   barOffsets?: number[];
   bidi?: boolean;
   tableCell?: TextSpan["tableCell"];

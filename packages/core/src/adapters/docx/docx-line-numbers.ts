@@ -18,6 +18,7 @@ export function assignLineNumbers(pages: DocxLayoutPage[], fallback: DocxPageSet
     )
       next = config.start;
     for (const line of page.lines) {
+      if (line.unnumbered) continue;
       if (next % config.countBy === 0) line.lineNumber = next;
       next++;
     }
