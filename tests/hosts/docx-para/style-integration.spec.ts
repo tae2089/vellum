@@ -25,3 +25,22 @@ test("DOCX positions tabs inherited from the paragraph style #2761", async ({ pa
   ).toBe(true);
   await captureTable(page, info, 2761);
 });
+
+test("DOCX hides text from a character style and shows a direct clear #2760", async ({
+  page,
+}, info) => {
+  const styles =
+    '<w:styles><w:style w:type="character" w:styleId="Quiet"><w:rPr><w:vanish/></w:rPr></w:style></w:styles>';
+  const row = (label: string, direct = "") =>
+    `<w:p><w:r><w:rPr><w:rStyle w:val="Quiet"/>${direct}</w:rPr><w:t>${label}</w:t></w:r></w:p>`;
+  await recordTextPaint(page);
+  await openDocxParts(
+    page,
+    row("Hidden style") + row("Visible override", '<w:vanish w:val="0"/>'),
+    { "word/styles.xml": styles },
+  );
+  const paint = await readTextPaint(page);
+  expect(paint.map(({ text }) => text)).toContain("Visible override");
+  expect(paint.map(({ text }) => text)).not.toContain("Hidden style");
+  await captureTable(page, info, 2760);
+});

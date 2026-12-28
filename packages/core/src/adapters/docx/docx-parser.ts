@@ -118,12 +118,13 @@ function parseRunItems(
     }
     const runXml = rubyRunXml(node);
     const rPrXml = matchTagBlocks(runXml.split("<w:ruby", 1)[0] ?? "", "w:rPr")[0]?.body ?? "";
-    if (resolveToggle(rPrXml, "w:vanish")) continue;
+    const runDef = mergeRunCharStyle(rPrXml, ctx.styles, styleDef);
+    if (resolveToggle(rPrXml, "w:vanish", Boolean(runDef?.vanish))) continue;
     if (!ctx.runBudget.canConsumeRun()) {
       ctx.runBudget.tryConsumeRun();
       break;
     }
-    const style = parseRunStyle(rPrXml, mergeRunCharStyle(rPrXml, ctx.styles, styleDef));
+    const style = parseRunStyle(rPrXml, runDef);
     const target = segments.some((s) => s.kind === "pageBreak") ? postBreakExtras : preBreakExtras;
     parseRunContent(runXml, ctx, target, style, hyperlink, getCurrentRuns, (xml) => {
       parseSingleRunBody(

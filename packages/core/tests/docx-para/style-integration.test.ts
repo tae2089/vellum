@@ -27,3 +27,14 @@ test("#2761 merges style tabs with direct clear and insertion", async () => {
     { posPt: 144, align: "right" },
   ]);
 });
+
+test("#2760 hides runs by character style unless directly cleared", async () => {
+  const styles =
+    '<w:style w:type="character" w:styleId="Quiet"><w:rPr><w:vanish/></w:rPr></w:style>';
+  const body =
+    '<w:p><w:r><w:rPr><w:rStyle w:val="Quiet"/></w:rPr><w:t>Hidden style</w:t></w:r><w:r><w:rPr><w:rStyle w:val="Quiet"/><w:vanish w:val="0"/></w:rPr><w:t>Visible override</w:t></w:r></w:p>';
+  const first = (await parseStyled(body, styles)).blocks[0];
+  expect(first?.kind === "paragraph" ? first.runs.map((run) => run.text) : []).toEqual([
+    "Visible override",
+  ]);
+});
