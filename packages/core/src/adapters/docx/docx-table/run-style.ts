@@ -60,6 +60,7 @@ export function parseRunStyle(runProps: string, inherited?: DocxStyleDef): DocxR
       colorRaw === "auto"
         ? DEFAULT_RUN_STYLE.color
         : (normalizeHexColor(colorRaw) ?? styleDef?.color ?? DEFAULT_RUN_STYLE.color),
+    ...(extra.textFillColor ? { color: extra.textFillColor } : {}),
     highlight: extra.highlight ?? null,
     ...resolveRunFonts(rPrXml, styleDef),
     ...(vertAlign ? { vertAlign } : {}),

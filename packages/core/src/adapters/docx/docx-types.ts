@@ -21,7 +21,7 @@ export interface DocxParagraphBorders {
   right?: DocxBorderEdge;
 }
 
-export interface DocxRunStyle {
+export interface DocxRunStyle extends DocxRunEffects {
   inline?: DocxImageBlock | DocxShapeBlock;
   ruby?: { text: string; fontSize: number; raise: number; color: string; fontFamily: string };
   bold: boolean;
@@ -134,6 +134,8 @@ export interface DocxParagraph {
   listSuffix?: "nothing" | "space" | "tab";
   /** `w:defaultTabStop` of the document settings, in points (#2613). */
   defaultTabStopPt?: number;
+  /** `w:textAlignment`: where smaller text sits in its line (#2614). */
+  textAlignment?: "top" | "center" | "bottom" | "baseline" | "auto";
   pageBreakBefore?: boolean;
   defaultFontSize?: number;
 }
@@ -339,6 +341,7 @@ export interface DocxRelationship {
   type: string;
 }
 
+import type { DocxRunEffects } from "./docx-table/run-effects.js";
 import type { DocxStyleDef } from "./docx-table/style-def.js";
 
 export type { DocxTableStyleDef, DocxTableStyleRegion } from "./docx-table/style-types.js";

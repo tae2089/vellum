@@ -6,7 +6,7 @@
  */
 
 export const DOCX_UNSUPPORTED_FEATURE_RE =
-  /<(?:w:ruby|w:pict|w:footnoteReference|w:endnoteReference|w:numPr|w:txbxContent|v:textbox|w:gridSpan|w:vMerge|w:gridCol|w:tcPr|w:trPr|w:tblStyle|w:tblPr|w:tblGrid|w:tblBorders|w:vanish|w:webHidden|w:highlight|w:vertAlign|w:shd|w:caps|w:smallCaps|w:dstrike|w:em|w:outline|w:position|w:bdr|w:charScale|w:rFonts|w:tabs|w:pBdr|w:keepNext|w:keepLines|w:contextualSpacing|w:suppressLineNumbers|w:pageBreakBefore|w:framePr|w:ptab|w:sym|w:fldChar|w:instrText|w:fldSimple|m:f|m:rad|m:sSup|m:sSub|m:m|c:chart)\b/i;
+  /<(?:w:ruby|w:pict|w:footnoteReference|w:endnoteReference|w:numPr|w:txbxContent|v:textbox|w:gridSpan|w:vMerge|w:gridCol|w:tcPr|w:trPr|w:tblStyle|w:tblPr|w:tblGrid|w:tblBorders|w:vanish|w:webHidden|w:highlight|w:vertAlign|w:shd|w:caps|w:smallCaps|w:dstrike|w:em|w:outline|w:position|w:bdr|w:charScale|w:rFonts|w:tabs|w:pBdr|w:keepNext|w:keepLines|w:contextualSpacing|w:suppressLineNumbers|w:textAlignment|w:eastAsianLayout|w14:textFill|w14:glow|w:pageBreakBefore|w:framePr|w:ptab|w:sym|w:fldChar|w:instrText|w:fldSimple|m:f|m:rad|m:sSup|m:sSub|m:m|c:chart)\b/i;
 
 const DOCX_UNSUPPORTED_ATTR_RE =
   /<w:hyperlink\b[^>]*\bw:anchor\s*=|<w:spacing\b[^>]*\bw:line(?:Rule)?\s*=|<w:ind\b[^>]*\bw:(?:right|end)\s*=/i;
