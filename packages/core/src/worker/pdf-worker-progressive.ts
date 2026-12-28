@@ -1,5 +1,6 @@
 import { VellumError } from "../errors.js";
 import { extractFileName } from "../source-file-name.js";
+import { rereadRuntimeMarks } from "./pdfium-annot-reread.js";
 import { createPdfiumAvailSession } from "./pdfium-avail.js";
 import {
   type ProgressiveOpenParams,
@@ -164,6 +165,7 @@ export class WorkerProgressiveController {
       throw new VellumError("FETCH_FAILED", "Incomplete PDF download.");
     // Close the old PDFium document before disposing its availability callbacks (#876).
     runtime.reloadPdfBytesPreservingState(bytes);
+    rereadRuntimeMarks(runtime, bytes);
     this.commit(null, true);
   }
 

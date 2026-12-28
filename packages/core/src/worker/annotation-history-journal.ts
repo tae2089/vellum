@@ -64,6 +64,13 @@ export function seedStoreHistoryBase(
   JOURNALS.set(storeHandle, { base: annotations.map(cloneAnnot), undo: [], redo: [] });
 }
 
+/** Corrects what a mark was when it was imported, so that Undo returns to the right value. */
+export function patchHistoryBase(storeHandle: number, annotation: Annotation): void {
+  const journal = JOURNALS.get(storeHandle);
+  if (journal)
+    journal.base = journal.base.map((a) => (a.id === annotation.id ? cloneAnnot(annotation) : a));
+}
+
 function pushEntry(journal: StoreJournal, entry: HistoryEntry): void {
   journal.undo.push(entry);
   if (journal.undo.length > MAX_UNDO_HISTORY) {
