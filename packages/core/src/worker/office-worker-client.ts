@@ -14,6 +14,7 @@ import {
 import { VellumError } from "../errors.js";
 import type { EngineOptions } from "../types.js";
 import { resolveSafeWasmBaseUrl } from "../url-policy.js";
+import { canUseNodeOfficeWorker, resolveNodeWasmBaseUrl } from "./office-node-worker.js";
 import type { DocxWorkerLayoutResult } from "./office-worker.js";
 import { dispatchOfficeTask } from "./office-worker-session.js";
 
@@ -58,8 +59,14 @@ function runInWorker<T>(
   fallback: (input: Uint8Array) => Promise<T>,
 ): Promise<T> {
   const assetIntegrity = officeIntegrity(options.assetIntegrity);
-  const wasmBaseUrl =
-    options.assetsPath || assetIntegrity
+  const useNodeWorker = canUseNodeOfficeWorker();
+  const wasmBaseUrl = useNodeWorker
+    ? resolveNodeWasmBaseUrl(
+        options.assetsPath,
+        options.allowedAssetOrigins,
+        assetIntegrity !== undefined,
+      )
+    : options.assetsPath || assetIntegrity
       ? resolveSafeWasmBaseUrl(options.assetsPath ?? "/vellum-assets", options.allowedAssetOrigins)
       : undefined;
   if (!canUseSeparateModuleWorker()) {
@@ -77,7 +84,7 @@ function runInWorker<T>(
 }
 
 function canUseSeparateModuleWorker(): boolean {
-  if (typeof Worker === "undefined") return false;
+  if (typeof Worker === "undefined") return canUseNodeOfficeWorker();
   if (typeof navigator !== "undefined") {
     const ua = navigator.userAgent;
     if (/AppleWebKit/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|FxiOS/i.test(ua)) {
