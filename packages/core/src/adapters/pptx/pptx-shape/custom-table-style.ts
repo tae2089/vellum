@@ -25,6 +25,10 @@ const regions = [
   "lastCol",
   "firstRow",
   "lastRow",
+  "nwCell",
+  "neCell",
+  "swCell",
+  "seCell",
 ] as const;
 type Region = (typeof regions)[number];
 type Fill = Pick<PptxTableCell, "fillColor" | "fillGradient" | "fillImagePath" | "noFill">;
@@ -88,7 +92,15 @@ function regionsForCell(table: PptxTable, { row, col, lastRow, lastCol }: CellIn
   if (lastC) all.push("lastCol");
   if (firstR) all.push("firstRow");
   if (lastR) all.push("lastRow");
-  return all;
+  const corners = [
+    [firstR, firstC, "nwCell"],
+    [firstR, lastC, "neCell"],
+    [lastR, firstC, "swCell"],
+    [lastR, lastC, "seCell"],
+  ] as const;
+  return all.concat(
+    corners.filter(([rowActive, colActive]) => rowActive && colActive).map((entry) => entry[2]),
+  );
 }
 
 function mergeBorders(
@@ -97,8 +109,9 @@ function mergeBorders(
   region: Region,
   at: CellIndex,
 ) {
-  const singleRow = region === "firstRow" || region === "lastRow";
-  const singleCol = region === "firstCol" || region === "lastCol";
+  const corner = region.endsWith("Cell");
+  const singleRow = corner || region === "firstRow" || region === "lastRow";
+  const singleCol = corner || region === "firstCol" || region === "lastCol";
   const left = singleCol || at.col === 0 ? edges.left : edges.insideV;
   const right = singleCol || at.col === at.lastCol ? edges.right : edges.insideV;
   const top = singleRow || at.row === 0 ? edges.top : edges.insideH;
