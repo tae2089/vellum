@@ -2,12 +2,13 @@ import { expect, test } from "vitest";
 import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
 
-async function parseBody(body: string, numbering = "") {
+async function parseBody(body: string, numbering = "", settings = "") {
   const xml = `<w:document><w:body>${body}</w:body></w:document>`;
   const encode = new TextEncoder();
   const archive = buildStoredZip([
     { name: "word/document.xml", data: encode.encode(xml) },
     ...(numbering ? [{ name: "word/numbering.xml", data: encode.encode(numbering) }] : []),
+    ...(settings ? [{ name: "word/settings.xml", data: encode.encode(settings) }] : []),
   ]);
   return parseDocxArchive(archive, "paragraph-mark.docx");
 }
@@ -69,5 +70,17 @@ test("#2545 paragraph units use the mark font and the computed line height", asy
     indentRight: 16,
     spaceBefore: 32,
     spaceAfter: 16,
+  });
+});
+
+test("#2546 automatic spacing overrides explicit twips unless switched off", async () => {
+  const p =
+    '<w:p><w:pPr><w:spacing w:before="40" w:after="60" w:beforeAutospacing="1" w:afterAutospacing="0"/></w:pPr><w:r><w:t>Auto spacing</w:t></w:r></w:p>';
+  expect((await parseBody(p)).blocks[0]).toMatchObject({ spaceBefore: 14, spaceAfter: 3 });
+  const settings =
+    "<w:settings><w:compat><w:doNotUseHTMLParagraphAutoSpacing/></w:compat></w:settings>";
+  expect((await parseBody(p, "", settings)).blocks[0]).toMatchObject({
+    spaceBefore: 5,
+    spaceAfter: 3,
   });
 });

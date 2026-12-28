@@ -38,3 +38,27 @@ test("DOCX applies hundredths of a character and a line #2545", async ({ page },
   );
   await captureTable(page, info, 2545);
 });
+
+test("DOCX applies automatic space above and below the paragraph #2546", async ({ page }, info) => {
+  await recordTextPaint(page);
+  const props = (setting = "") => `<w:spacing w:before="0" w:after="0" ${setting}/>`;
+  await openTable(
+    page,
+    [
+      row("Reference one", props()),
+      row("Reference two", props()),
+      row("Automatic before and after", props('w:beforeAutospacing="1" w:afterAutospacing="1"')),
+      row("Following text", props()),
+    ].join(""),
+  );
+  const paint = await readTextPaint(page);
+  const y = (label: string) => {
+    const point = paint.find(({ text }) => text === label);
+    expect(point).toBeDefined();
+    return point?.y ?? 0;
+  };
+  const normal = y("Reference two") - y("Reference one");
+  expect(y("Automatic before and after") - y("Reference two")).toBeGreaterThan(normal + 7);
+  expect(y("Following text") - y("Automatic before and after")).toBeGreaterThan(normal + 7);
+  await captureTable(page, info, 2546);
+});

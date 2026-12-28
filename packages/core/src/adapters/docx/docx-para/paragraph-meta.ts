@@ -26,6 +26,7 @@ interface ParagraphMetaContext {
   docDefaults: DocxStyleDef;
   defaultParagraphStyleId?: string;
   defaultTabStopPt: number;
+  autoParagraphSpacePt: number;
   numbering: DocxNumberingMap;
 }
 
@@ -76,6 +77,7 @@ export function buildParagraphMeta(
         boxProps.lineSpacing,
         styleDef.spaceBefore ?? 0,
         styleDef.spaceAfter ?? 6,
+        ctx.autoParagraphSpacePt,
       ),
       ...boxProps,
       ...resolveParagraphIndent(
