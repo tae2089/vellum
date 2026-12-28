@@ -1,6 +1,7 @@
 import { resolveCellTextX } from "./xlsx-alignment.js";
 import { fitGeneralNumber, type XlsxDisplayCell } from "./xlsx-cell/general-fit.js";
 import { scriptRunSize } from "./xlsx-cell/script-run.js";
+import { spreadLineYs, spreadVertAlign } from "./xlsx-cell/vert-spread.js";
 import { computeVertStartY } from "./xlsx-cell-style-draw.js";
 import {
   anchorPieces,
@@ -187,12 +188,13 @@ export function layoutXlsxCellText(
   if (turned) return { ...base, ...placeRotatedLines(cell, rect, align, ranges.map(slice), lineH) };
 
   const shift = cell.runs?.length ? 0 : baselineShift(cell);
-  const startY = computeVertStartY(rect, ranges.length, lineH, cell.vertAlign) + shift;
+  const startY = computeVertStartY(rect, ranges.length, lineH, spreadVertAlign(cell)) + shift;
+  const spread = spreadLineYs(cell, rect, ranges.length, lineH);
   const x = resolveCellTextX(rect, align, indent);
   const lines = ranges.map((range, i) => {
     const pieces = spreadPieces(cell, slice(range), range.last, rect.w - 16 - indent, measure);
     anchorPieces(pieces, align, x);
-    return { y: startY + i * lineH, pieces };
+    return { y: spread?.[i] ?? startY + i * lineH, pieces };
   });
   return { ...base, lines, align };
 }
