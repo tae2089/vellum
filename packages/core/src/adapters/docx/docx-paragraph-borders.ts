@@ -1,6 +1,7 @@
 import type { DocxLayoutPage, LayoutParagraphBox } from "./docx-layout-types.js";
 import { strokeDocxBorderEdge } from "./docx-para/edge-stroke.js";
 import { paintDocxShading } from "./docx-para/shading-pattern.js";
+import { type BorderSide, strokeBevelEdge } from "./docx-table/border-3d.js";
 import type { DocxBlock, DocxParagraph, DocxParagraphBorders } from "./docx-types.js";
 
 export function sameParagraphBorders(a: DocxParagraphBorders | undefined, b: DocxParagraphBorders) {
@@ -113,13 +114,14 @@ function drawBox(
   const bottom = next ? (box.y + box.height + next.y) / 2 : box.y + box.height;
   const b = box.borders;
   if (!b) return;
-  const edges: Array<[typeof b.top, number, number, number, number]> = [
-    [prev ? b.between : b.top, box.x, top, box.x + box.width, top],
-    [next ? undefined : b.bottom, box.x, bottom, box.x + box.width, bottom],
-    [b.left, box.x, top, box.x, bottom],
-    [b.right, box.x + box.width, top, box.x + box.width, bottom],
+  const edges: Array<[BorderSide, typeof b.top, number, number, number, number]> = [
+    ["top", prev ? b.between : b.top, box.x, top, box.x + box.width, top],
+    ["bottom", next ? undefined : b.bottom, box.x, bottom, box.x + box.width, bottom],
+    ["left", b.left, box.x, top, box.x, bottom],
+    ["right", b.right, box.x + box.width, top, box.x + box.width, bottom],
   ];
-  for (const [edge, x1, y1, x2, y2] of edges) {
-    if (edge) strokeDocxBorderEdge(ctx, edge, x1, y1, x2, y2);
+  for (const [side, edge, x1, y1, x2, y2] of edges) {
+    if (edge && !strokeBevelEdge(ctx, edge, [x1, y1, x2, y2], side))
+      strokeDocxBorderEdge(ctx, edge, x1, y1, x2, y2);
   }
 }
