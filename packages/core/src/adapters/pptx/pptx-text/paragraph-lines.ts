@@ -61,6 +61,7 @@ function buildWrappedLine(
     text,
     align: para.align,
     ...(para.marginRight ? { marginRight: para.marginRight } : {}),
+    ...(para.fontAlign ? { fontAlign: para.fontAlign } : {}),
     ...(isJustified ? { justifyTargetWidth: geom.availW } : {}),
     ...(idx === 0 ? pickPptxLineBulletFields(para, markerX) : {}),
     ...(entry.softWrap ? { softWrap: true } : {}),

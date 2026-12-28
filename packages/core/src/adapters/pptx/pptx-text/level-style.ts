@@ -31,6 +31,7 @@ export interface PptxLevelStyle extends PptxBulletStyleProps, PptxParaSpacing {
   marginLeft?: number;
   marginRight?: number;
   indent?: number;
+  fontAlign?: string;
   tabStops?: PptxTabStop[];
   defTabSz?: number;
 }
@@ -108,6 +109,8 @@ function parseSingleLevelStyle(
   };
   const align = parseAlignAttr(getXmlAttr(header, "algn"));
   if (align) out.align = align;
+  const fontAlign = getXmlAttr(header, "fontAlgn");
+  if (fontAlign) out.fontAlign = fontAlign;
   const marL = emuToPt(getXmlAttr(header, "marL"), -1);
   if (marL >= 0) out.marginLeft = marL;
   const marR = emuToPt(getXmlAttr(header, "marR"), -1);
