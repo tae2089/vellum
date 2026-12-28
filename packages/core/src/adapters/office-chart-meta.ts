@@ -124,10 +124,10 @@ function parseTickLabelRotation(body: string): Pick<OoxmlChartAxis, "tickLabelRo
 }
 
 /** Reads a chart number format attribute without interpreting quoted mask characters. */
-export function parseChartNumFmt(body: string): string | undefined {
+export function parseChartNumFmt(body: string, keepGeneral = false): string | undefined {
   const numFmtAttr = /<c:numFmt\b[^>]*\bformatCode\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(body);
   const numFmtRaw = numFmtAttr?.[1] ?? numFmtAttr?.[2];
-  return numFmtRaw && numFmtRaw.trim().toLowerCase() !== "general"
+  return numFmtRaw && (keepGeneral || numFmtRaw.trim().toLowerCase() !== "general")
     ? decodeXmlEntities(numFmtRaw.trim())
     : undefined;
 }
