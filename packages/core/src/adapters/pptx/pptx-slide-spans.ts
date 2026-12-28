@@ -1,9 +1,10 @@
 import type { TextSpan } from "../../types.js";
-import { registerSearchWidths, runOffsets } from "../office-search-widths.js";
+import { registerSearchRects, registerSearchWidths, runOffsets } from "../office-search-widths.js";
 import { pushPptxTableSpans } from "./pptx-table-render.js";
 import { measurePptxRunText } from "./pptx-text-layout.js";
 import { getPptxSpanMeasurer, transformPptxLineRect } from "./pptx-text-render.js";
-import type { PptxSlide } from "./pptx-types.js";
+import type { PptxSlide, PptxTextBox } from "./pptx-types.js";
+import { textRotation } from "./pptx-word-art.js";
 import { layoutPptxTextBoxLines, type PptxLaidOutLine } from "./pptx-wrap.js";
 
 function lineSearchOffsets(
@@ -24,6 +25,29 @@ function lineSearchOffsets(
   }
   const start = line.text.length - line.text.trimStart().length;
   return offsets.slice(start, start + span.text.length + 1);
+}
+
+/** One area per character, so that a highlight follows the slope of a turned line (#2585). */
+function turnedRects(
+  line: PptxLaidOutLine,
+  box: PptxTextBox,
+  offsets: number[],
+  page: { width: number; height: number },
+  start: number,
+  end: number,
+) {
+  return offsets.slice(start, end).flatMap((from, i) => {
+    const width = ((offsets[start + i + 1] ?? from) - from) * line.width;
+    if (width <= 0) return [];
+    const x = line.x + from * line.width;
+    const r = transformPptxLineRect(x, line.y, width, line.height, box);
+    return {
+      left: r.x / page.width,
+      top: r.y / page.height,
+      width: r.w / page.width,
+      height: r.h / page.height,
+    };
+  });
 }
 
 export function buildPptxSlideSpans(
@@ -77,6 +101,12 @@ export function buildPptxSlideSpans(
         registerSearchWidths(span.rect, () => {
           return lineSearchOffsets(line, span, measurer);
         });
+        if (textRotation(box) % 360 !== 0) {
+          const page = { width: slideW, height: slideH };
+          registerSearchRects(span.rect, (start, end) =>
+            turnedRects(line, box, lineSearchOffsets(line, span, measurer), page, start, end),
+          );
+        }
       }
     }
   }
