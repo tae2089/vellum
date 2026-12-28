@@ -1,6 +1,7 @@
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { createEmptyDocxPage } from "./docx-layout-extras.js";
 import type { NoteSetup } from "./docx-page/note-settings.js";
+import { noteOnPage } from "./docx-page/note-text.js";
 import type { DocxFootnote, DocxPageSetup, DocxRunStyle } from "./docx-types.js";
 import { wrapRuns } from "./docx-wrap.js";
 
@@ -282,7 +283,11 @@ function appendEndnotes(
   if (!last || !endnotes.length) return;
   const setup = { ...(last.pageSetup ?? defaultSetup), ...last.bodyMargins };
   const contentWidth = Math.max(100, setup.widthPt - setup.marginLeft - setup.marginRight);
-  let lines = wrapNotesToLines(endnotes, contentWidth);
+  const number = last.displayPageNumber ?? last.pageIndex + 1;
+  let lines = wrapNotesToLines(
+    endnotes.map((note) => noteOnPage(note, number, pages.length, setup.pageNumberFormat)),
+    contentWidth,
+  );
   // Footnotes that continue on later pages come first; endnotes then follow them there.
   if (pages.length === body.bodyPages) {
     const texts = textBuffers[body.bodyPages - 1] ?? [];
@@ -344,7 +349,11 @@ export function layoutDocxFootnotesAndEndnotes(
     if (!plan || !page || !texts) continue;
     const setup = { ...(page.pageSetup ?? defaultSetup), ...page.bodyMargins };
     const contentWidth = Math.max(100, setup.widthPt - setup.marginLeft - setup.marginRight);
-    const wrapped = wrapNotesToLines(plan.notes, contentWidth);
+    const number = page.displayPageNumber ?? page.pageIndex + 1;
+    const wrapped = wrapNotesToLines(
+      plan.notes.map((note) => noteOnPage(note, number, pages.length, setup.pageNumberFormat)),
+      contentWidth,
+    );
     const overflow = placeNotesOnPage(
       page,
       texts,
