@@ -101,7 +101,7 @@ export interface DocxParagraphFrame {
   yAlign?: "top" | "center" | "bottom" | "inside" | "outside";
 }
 
-export interface DocxParagraph extends AutoSpaceFlags {
+export interface DocxParagraph extends AutoSpaceFlags, Patterned {
   frame?: DocxParagraphFrame;
   bidi?: boolean;
   kind: "paragraph";
@@ -135,7 +135,6 @@ export interface DocxParagraph extends AutoSpaceFlags {
   listMarker?: string;
   /** Run formatting of the list marker (`w:lvl/w:rPr`, #2768). */
   listMarkerStyle?: DocxRunStyle;
-  /** The picture drawn in place of the marker text (`w:lvlPicBulletId`, #3366). */
   listMarkerImage?: DocxImageBlock;
   listSuffix?: "nothing" | "space" | "tab";
   /** `w:defaultTabStop` of the document settings, in points (#2613). */
@@ -206,7 +205,7 @@ export interface DocxTableFloatProps {
 }
 
 export type DocxCellMargins = Partial<Record<"left" | "right" | "top" | "bottom", number>>;
-export interface DocxTableCell {
+export interface DocxTableCell extends Patterned {
   nestedTables?: Array<{ before: number; table: DocxTable }>;
   margins?: DocxCellMargins;
   paragraphs: DocxParagraph[];
@@ -355,6 +354,7 @@ export interface DocxRelationship {
 
 import type { AutoSpaceFlags } from "./docx-table/flow-flags.js";
 import type { DocxRunEffects } from "./docx-table/run-effects.js";
+import type { Patterned } from "./docx-table/shading-pattern-props.js";
 import type { DocxStyleDef } from "./docx-table/style-def.js";
 
 export type { DocxTableStyleDef, DocxTableStyleRegion } from "./docx-table/style-types.js";

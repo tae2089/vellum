@@ -11,6 +11,7 @@ import { contrastParagraph } from "./docx-table/auto-contrast.js";
 import { type PlacedCellMedia, placeInParagraph } from "./docx-table/cell-media.js";
 import { tableLayoutMode } from "./docx-table/no-wrap-widths.js";
 import { type RowProperties, rowPlacement, rowProperties } from "./docx-table/row-exception.js";
+import { parseShadingPattern } from "./docx-table/shading-pattern-props.js";
 import {
   parseGridBefore,
   parseRowHeight,
@@ -185,6 +186,7 @@ function parseTableCell(
   tctx: TableParseCtx,
 ): DocxTableCell {
   const tcPr = directProperty(tcXml, "w:tcPr", "w:tbl");
+  const shadingPattern = parseShadingPattern(tcPr);
   const shading = cellShading(tcPr, tctx.shading ?? region?.shading ?? tctx.tblStyle?.shading);
   const { borders, borderColor, borderSizePt } = resolveCellBorderFields(
     tcPr,
@@ -212,6 +214,7 @@ function parseTableCell(
     colSpan,
     ...(vMerge ? { vMerge } : {}),
     ...(shading ? { shading } : {}),
+    ...(shadingPattern ? { shadingPattern } : {}),
     ...(borderColor ? { borderColor } : {}),
     ...(borderSizePt !== undefined ? { borderSizePt } : {}),
     ...(borders !== undefined ? { borders } : {}),
