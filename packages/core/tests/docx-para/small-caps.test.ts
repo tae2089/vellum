@@ -35,3 +35,33 @@ test("#2599 small caps only shrink lowercase graphemes while preserving source t
   ]);
   expect(estimateTextWidth(text, style)).toBeCloseTo(lines[0]?.width ?? 0);
 });
+
+test("#3371 measures only ruby lowercase letters at small size without breaking the annotation group", () => {
+  const style = {
+    ...DEFAULT_RUN_STYLE,
+    fontSize: 24,
+    smallCaps: true,
+    ruby: { text: "안내", fontSize: 10, raise: 21, color: "#111827", fontFamily: "sans-serif" },
+  };
+  const text = "abc ABC";
+  const { lines } = layoutParagraphIntoLines(
+    {
+      kind: "paragraph",
+      align: "left",
+      indentLeft: 0,
+      spaceBefore: 0,
+      spaceAfter: 0,
+      runs: [{ text, style }],
+    },
+    0,
+    0,
+    43,
+  );
+  expect(lines).toHaveLength(1);
+  expect(lines[0]?.runs).toHaveLength(1);
+  expect(lines[0]?.runs[0]).toMatchObject({ text, style: { ruby: style.ruby } });
+  const { ruby, ...base } = style;
+  const width =
+    estimateTextWidth("abc", base) + estimateTextWidth(" ABC", { ...base, smallCaps: false });
+  expect(lines[0]?.width).toBeCloseTo(width);
+});

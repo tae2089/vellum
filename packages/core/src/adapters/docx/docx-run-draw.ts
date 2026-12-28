@@ -1,10 +1,11 @@
 import { graphemes } from "../../graphemes.js";
 import type { LayoutLine } from "./docx-layout.js";
-import { getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
+import { estimateTextWidth, getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
 import { canvasBidiOverride } from "./docx-para/bidi-override.js";
 import { isEastAsianBox, paintEastAsianBox } from "./docx-para/east-asian-layout.js";
 import { strokeDocxRunBorder } from "./docx-para/edge-stroke.js";
 import { docxShadingFill } from "./docx-para/shading-pattern.js";
+import { smallCapsSpans } from "./docx-para/small-caps.js";
 
 const UNDERLINE_DASH_MAP = new Map<string, number[]>([
   ["dotted", [1.5, 2]],
@@ -199,6 +200,23 @@ function drawScaledOrSpacedText(
   ctx.restore();
 }
 
+function drawRubyBaseSpans(
+  ctx: CanvasRenderingContext2D,
+  spans: ReturnType<typeof smallCapsSpans>,
+  x: number,
+  y: number,
+  scale: number,
+  spacing: number,
+): void {
+  const font = ctx.font;
+  for (const { text, style } of spans) {
+    ctx.font = font.replace(/\d+(?:\.\d+)?px/, `${getEffectiveFontSize(style)}px`);
+    drawScaledOrSpacedText(ctx, getRunDisplayText(text, style), x, y, scale, spacing, style);
+    x += estimateTextWidth(text, style);
+  }
+  ctx.font = font;
+}
+
 function drawRunBox(
   ctx: CanvasRenderingContext2D,
   run: LayoutLine["runs"][number],
@@ -244,6 +262,26 @@ function drawGlow(
   ctx.restore();
 }
 
+function runInkPainter(
+  ctx: CanvasRenderingContext2D,
+  run: LayoutLine["runs"][number],
+  display: string,
+  effSize: number,
+): (x: number, y: number) => void {
+  const { style } = run;
+  if (isEastAsianBox(style)) {
+    return (x, y) => paintEastAsianBox(ctx, display, x, y, run.width, effSize, style);
+  }
+  const scale = style.charScalePct && style.charScalePct > 0 ? style.charScalePct / 100 : 1;
+  const spacing = style.charSpacingPt ?? 0;
+  if (style.ruby && style.smallCaps) {
+    const spans = smallCapsSpans(run.text, style);
+    if (style.directionOverride?.direction === "rtl") spans.reverse();
+    return (x, y) => drawRubyBaseSpans(ctx, spans, x, y, scale, spacing);
+  }
+  return (x, y) => drawScaledOrSpacedText(ctx, display, x, y, scale, spacing, style);
+}
+
 /** Draws run text supporting `charScalePct`, `charSpacingPt`, `outline`, `textBorder`, and `emphasisMark` (#1583, #1708). */
 export function drawRunTextAndMarks(
   ctx: CanvasRenderingContext2D,
@@ -260,20 +298,13 @@ export function drawRunTextAndMarks(
     return;
   }
   const display = getRunDisplayText(run.text, style);
-  const scaleX = style.charScalePct && style.charScalePct > 0 ? style.charScalePct / 100 : 1;
-  const spacing = style.charSpacingPt ?? 0;
+  const paint = runInkPainter(ctx, run, display, effSize);
   const fillCol = style.textFillColor ?? (isLink ? "#2563eb" : style.color);
   drawRunBox(ctx, run, rx, ry, effSize);
   ctx.fillStyle = fillCol;
   ctx.strokeStyle = fillCol;
   ctx.lineWidth = Math.max(0.6, effSize / 20);
-  const draw = (dx: number, dy: number) => {
-    if (isEastAsianBox(style)) {
-      paintEastAsianBox(ctx, display, rx + dx, ry + dy, run.width, effSize, style);
-    } else {
-      drawScaledOrSpacedText(ctx, display, rx + dx, ry + dy, scaleX, spacing, style);
-    }
-  };
+  const draw = (dx: number, dy: number) => paint(rx + dx, ry + dy);
   if (style.shadow || style.emboss || style.imprint) {
     ctx.save();
     const d = Math.max(0.6, effSize / 18) * (style.imprint ? -1 : 1);
