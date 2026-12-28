@@ -99,6 +99,18 @@ interface Entry {
   gap: number;
 }
 
+function hasObjectsBelow(page: DocxLayoutPage, top: number): boolean {
+  const lists = [
+    page.cells,
+    page.frameRects,
+    page.images,
+    page.shapes,
+    page.charts,
+    page.paraBoxes,
+  ];
+  return lists.some((list) => list?.some((item) => item.y + item.height > top + 0.5));
+}
+
 // Reuse measured line widths and heights. Only the last page of each text section
 // is balanced; preceding pages keep the full-column pagination from normal flow.
 export class ColumnBalance {
@@ -131,15 +143,8 @@ export class ColumnBalance {
     this.entries = [];
     if (!page || page !== st.current || entries.length < 2 || this.constrained) return;
     // A table, floating object or decorated paragraph must move together with its text.
-    if (
-      page.cells.length ||
-      page.frameRects?.length ||
-      page.images.length ||
-      page.shapes.length ||
-      page.charts?.length ||
-      page.paraBoxes?.length
-    )
-      return;
+    // Those above the section stay where they are and do not matter (#2901).
+    if (hasObjectsBelow(page, st.sectionTopY)) return;
     const limit = st.bottomLimit - st.sectionTopY;
     if (limit <= 0 || pack(entries, limit) > st.columnCount) return;
     let lo = 0,
