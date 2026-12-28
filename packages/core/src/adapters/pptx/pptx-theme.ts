@@ -3,6 +3,7 @@ import { matchBalancedTags } from "../office-xml-balance.js";
 import {
   blendColors,
   hslToRgb,
+  parseColorRgba,
   parsePatternFgRatio,
   resolveHslColor,
   resolvePresetColor,
@@ -17,8 +18,8 @@ import {
 import { parseGradientPath, parseGradientTiling } from "./pptx-gradient-path.js";
 import { parseDrawingPercent } from "./pptx-shape/drawing-percent.js";
 import { linearToSrgb, parseScrgbChannels, srgbToLinear } from "./pptx-shape/linear-color.js";
-import { type PictureTile, parseBlipFillTile } from "./pptx-shape/picture-tile.js";
 import { resolveSystemColor } from "./pptx-shape/system-color.js";
+import { copyThemeStyleMatrix, registerThemeStyleMatrix } from "./pptx-shape/theme-style-matrix.js";
 import type { PptxGradientFill, PptxGradientStop, PptxPatternFill } from "./pptx-types.js";
 
 export { getThemeFontScheme, type PptxFontScheme, type PptxThemeFontGroup };
@@ -122,15 +123,13 @@ function transformColor(rgb: Rgb, tag: string, amount: number): Rgb {
 
 /** DrawingML operations are ordered. Hue offsets use 60,000 units per degree. */
 function applyColorModifiers(base: string | Rgb, body: string) {
-  let rgb: Rgb =
-    typeof base === "string"
-      ? [
-          Number.parseInt(base.slice(1, 3), 16) / 255,
-          Number.parseInt(base.slice(3, 5), 16) / 255,
-          Number.parseInt(base.slice(5, 7), 16) / 255,
-        ]
-      : base;
+  let rgb: Rgb;
   let alpha = 1;
+  if (typeof base === "string") {
+    const [r, g, b, a] = parseColorRgba(base);
+    rgb = [r / 255, g / 255, b / 255];
+    alpha = a;
+  } else rgb = base;
   for (const node of matchBalancedTags(body, modifiers)) {
     const raw = getXmlAttr(node.attrs, "val") ?? "";
     const amount =
@@ -191,6 +190,7 @@ function applyColorMap(
   definedThemeSlots.set(palette, defined);
   sourceThemeColors.set(palette, raw);
   setThemeFontScheme(palette, getThemeFontScheme(raw));
+  copyThemeStyleMatrix(raw, palette);
   return palette;
 }
 
@@ -236,6 +236,7 @@ export function parseThemeColors(themeXml: string, masterXml?: string): PptxThem
   }
   const masterMap = masterXml ? matchTagBlocks(masterXml, "p:clrMap")[0]?.header : undefined;
   setThemeFontScheme(theme, parsePptxFontScheme(themeXml));
+  registerThemeStyleMatrix(theme, themeXml);
   return applyColorMap(theme, theme, masterMap ?? "", true);
 }
 
@@ -345,45 +346,8 @@ export function parseBlipFillImagePath(
   return rId ? rels.get(rId) : undefined;
 }
 
-export interface PptxBackgroundStyle {
-  color?: string;
-  gradient?: PptxGradientFill;
-  imagePath?: string;
-  imageTile?: PictureTile;
-}
-
-/** Extracts slide/layout/master background solid color, gradient, or picture fill (#1456, #1475). */
-export function parseSlideBackgroundRich(
-  xml: string,
-  theme: PptxThemeColors,
-  rels?: ReadonlyMap<string, string>,
-): PptxBackgroundStyle | null {
-  const bg = matchTagBlocks(xml, "p:bg")[0];
-  if (!bg) return null;
-  const bgPr = matchTagBlocks(bg.body, "p:bgPr")[0];
-  if (bgPr) {
-    if (matchTagBlocks(bgPr.body, "a:noFill").length > 0) return null;
-    const imagePath = parseBlipFillImagePath(bgPr.body, rels);
-    if (imagePath) return { imagePath, imageTile: parseBlipFillTile(bgPr.body) };
-    const solid = matchTagBlocks(bgPr.body, "a:solidFill")[0];
-    if (solid) {
-      const color = resolveDrawingColor(solid.body, theme);
-      return color ? { color } : null;
-    }
-    const gradient = parseGradientFill(bgPr.body, theme);
-    if (gradient) return { color: gradient.stops[0]?.color, gradient };
-    const patt = parsePatternFill(bgPr.body, theme);
-    if (patt) return { color: patt.blendedColor };
-  }
-  const bgRef = matchTagBlocks(bg.body, "p:bgRef")[0];
-  if (bgRef) {
-    const color = resolveDrawingColor(bgRef.body, theme);
-    return color ? { color } : null;
-  }
-  return null;
-}
-
-/** Extracts slide/layout/master background color, returning `null` when absent so callers can cascade. */
-export function parseSlideBackground(xml: string, theme: PptxThemeColors): string | null {
-  return parseSlideBackgroundRich(xml, theme)?.color ?? null;
-}
+export {
+  type PptxBackgroundStyle,
+  parseSlideBackground,
+  parseSlideBackgroundRich,
+} from "./pptx-shape/background-style.js";
