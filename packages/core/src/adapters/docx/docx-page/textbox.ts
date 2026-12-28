@@ -9,6 +9,7 @@ import {
   parseRunStyle,
   parseTabStops,
 } from "../docx-xml.js";
+import { resolveBodyFields } from "./body-fields.js";
 
 /** What a text box says and how it sits in its shape (`wps:bodyPr`). */
 export interface TextboxContent {
@@ -109,7 +110,13 @@ export function layoutTextboxes(pages: DocxLayoutPage[]): void {
   for (const page of pages) {
     for (const shape of page.shapes) {
       const textbox = (shape as LayoutShape & { textbox?: TextboxContent }).textbox;
-      if (textbox && !shape.rot && !shape.vertical) shape.lines = textboxLines(shape, textbox);
+      if (!textbox || shape.rot || shape.vertical) continue;
+      const context = {
+        pageNumber: page.displayPageNumber ?? page.pageIndex + 1,
+        totalPages: pages.length,
+        format: page.pageSetup?.pageNumberFormat,
+      };
+      shape.lines = textboxLines(shape, textbox).map((line) => resolveBodyFields(line, context));
     }
   }
 }

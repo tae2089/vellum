@@ -4,6 +4,7 @@ import { layoutParagraphIntoLines, pushLineArtifacts } from "../docx-layout-extr
 import type { DocxLayoutPage, LayoutLine } from "../docx-layout-types.js";
 import { rememberStyle } from "../docx-page-fields.js";
 import type { DocxParagraph } from "../docx-types.js";
+import { type FieldContext, resolveBodyFields } from "./body-fields.js";
 import { remainingParagraph } from "./column-reflow.js";
 import { floatSegments } from "./float-segments.js";
 
@@ -38,7 +39,17 @@ interface Queue {
   started: boolean;
 }
 
-function place(st: LayoutState, block: DocxParagraph, line: LayoutLine) {
+/** The numbers a page field on the current page shows. */
+export function fieldContext(st: LayoutState): FieldContext {
+  return {
+    pageNumber: st.displayPageNumber,
+    totalPages: st.totalPages,
+    format: st.pageSetup.pageNumberFormat,
+  };
+}
+
+function place(st: LayoutState, block: DocxParagraph, placed: LayoutLine) {
+  const line = resolveBodyFields(placed, fieldContext(st));
   rememberStyle(st.current, block);
   st.balance.record(st, line, block);
   st.current.lines.push(line);

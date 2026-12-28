@@ -90,6 +90,16 @@ function hasVisibleParagraphContent(pXml: string): boolean {
   );
 }
 
+/** `w:fldSimple` page fields become the complex form, which the run parser computes (#2743). */
+function expandSimplePageFields(xml: string): string {
+  const char = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
+  return xml.replace(
+    /<w:fldSimple\b[^>]*\bw:instr=(["'])(\s*(?:PAGE|NUMPAGES)\b[\s\S]*?)\1[^>]*?(?:\/>|>([\s\S]*?)<\/w:fldSimple>)/g,
+    (_, _quote: string, instr: string, inner = "") =>
+      `${char("begin")}<w:r><w:instrText>${instr}</w:instrText></w:r>${char("separate")}${inner}${char("end")}`,
+  );
+}
+
 /** Splits DOCX body XML into sections preserving per-section page size, margins, and orientation. */
 export function parseBodySections(
   bodyXml: string,
@@ -117,7 +127,7 @@ export function parseBodySections(
   const pushParagraph = (
     pFull: string,
   ): { sectPr?: DocxPageSetup & { sectionType?: string }; sectPrXml?: string } => {
-    const { blocks, sectPr, sectPrXml } = parseParagraph(pFull);
+    const { blocks, sectPr, sectPrXml } = parseParagraph(expandSimplePageFields(pFull));
     currentBlocks.push(...blocks);
     totalBlocks += blocks.length;
     if (totalBlocks > DOCX_MAX_BLOCKS) {

@@ -14,17 +14,18 @@ import {
   createEmptyDocxPage,
   layoutParagraphIntoLines,
   pushLineArtifacts,
-  pushParagraphBox,
   resolveParaFlowMetrics,
 } from "./docx-layout-extras.js";
 import type { DocxLayoutPage, DocxLayoutResult } from "./docx-layout-types.js";
 import { assignLineNumbers } from "./docx-line-numbers.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
 import { layoutChartBlock, layoutImageBlock, layoutShapeBlock } from "./docx-page/block-layout.js";
+import { resolveBodyFields, usesPageCount } from "./docx-page/body-fields.js";
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
 import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
-import { emitLaidLines, type Fragment } from "./docx-page/line-flow.js";
+import { emitLaidLines, fieldContext } from "./docx-page/line-flow.js";
 import { pageSetupFor } from "./docx-page/mirror-margins.js";
+import { borderSpace, boxFragments } from "./docx-page/paragraph-decor.js";
 import { layoutTextboxes } from "./docx-page/textbox.js";
 import { indexPageFields } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
@@ -43,6 +44,8 @@ export { estimateTextWidth, type PositionedRun };
 
 export interface LayoutState {
   doc: DocxParsedDocument;
+  /** The page count of the previous pass, shown by `NUMPAGES` fields in the body. */
+  totalPages: number;
   balance: ColumnBalance;
   pages: DocxLayoutPage[];
   outline: OutlineItem[];
@@ -112,34 +115,6 @@ function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStar
   st.sectionMaxY = st.marginTop;
   st.dropCapBottomY = 0;
   st.dropCapIndentX = 0;
-}
-
-/** One shading and border box for each part of a paragraph (#2954). */
-function boxFragments(
-  block: DocxParagraph,
-  fragments: Fragment[],
-  start: Pick<Fragment, "page" | "left" | "width">,
-  prevBlock?: DocxParsedDocument["blocks"][number],
-): void {
-  if (!block.shading && !block.borders) return;
-  for (const [i, part] of fragments.entries()) {
-    // A float beside the first part narrows its box; later parts take their column.
-    const first = part.page === start.page && part.left === start.left;
-    const width = first ? start.width : part.width;
-    const prev = i ? undefined : prevBlock;
-    pushParagraphBox(part.page, block, part.left, width, part.top, part.bottom, prev);
-  }
-}
-
-/** `w:space` of a border edge, unless a neighbor with the same borders shares it (#2855). */
-function borderSpace(
-  block: DocxParagraph,
-  side: "top" | "bottom",
-  neighbor?: DocxParsedDocument["blocks"][number],
-): number {
-  const space = block.borders?.[side]?.spacePt ?? 0;
-  if (!space || neighbor?.kind !== "paragraph") return space;
-  return JSON.stringify(neighbor.borders) === JSON.stringify(block.borders) ? 0 : space;
 }
 
 function layoutParagraphBlock(
@@ -286,6 +261,7 @@ function dispatchDocxBlock(
       },
       recordLines: (lines) => {
         for (const line of lines) {
+          Object.assign(line, resolveBodyFields(line, fieldContext(st)));
           st.curTexts.push(pushLineArtifacts(st.current, line, st.textCursor, st.linkCounter));
         }
       },
@@ -311,6 +287,13 @@ function addDetachedText(
 }
 
 export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
+  const first = layoutPass(doc, 1);
+  // `NUMPAGES` in the body needs the page count: lay out once more when it is used (#2743).
+  if (first.pages.length === 1 || !usesPageCount(doc)) return first;
+  return layoutPass(doc, first.pages.length);
+}
+
+function layoutPass(doc: DocxParsedDocument, totalPages: number): DocxLayoutResult {
   const { widthPt, heightPt, marginTop, marginRight, marginBottom, marginLeft } = doc.pageSetup;
   const contentWidth = Math.max(100, widthPt - marginLeft - marginRight);
   const firstPage = createEmptyDocxPage(0, widthPt, heightPt, doc.pageSetup);
@@ -320,6 +303,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
   const firstTexts: string[] = [];
   const st: LayoutState = {
     doc,
+    totalPages,
     pages: [firstPage],
     outline: [],
     textBuffers: [firstTexts],
