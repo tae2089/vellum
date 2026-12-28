@@ -1,0 +1,156 @@
+import type { AnnotationKind } from "../annotation-types.js";
+import { scanPdfDictEntries, skipPdfValue } from "../pdf-dict-strip.js";
+import { hasPdfByteToken, parseIndirectObjects, splitObjectStream } from "../pdf-object-parser.js";
+import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { savePdfDocument } from "./pdfium-page-ops.js";
+import type { PdfiumModule } from "./pdfium-types.js";
+import { withWasmBuffers } from "./wasm-memory.js";
+
+interface BorderStyle {
+  /** Left, bottom, right, top. */
+  rect: number[];
+  width: number;
+}
+
+const numbers = (text: string) => (text.match(/[-+]?(?:\d+\.?\d*|\.\d+)/g) ?? []).map(Number);
+
+const orderedRect = ([x0 = 0, y0 = 0, x1 = 0, y1 = 0]: number[]) => [
+  Math.min(x0, x1),
+  Math.min(y0, y1),
+  Math.max(x0, x1),
+  Math.max(y0, y1),
+];
+
+function entries(dict: string): Map<string, string> {
+  return new Map(
+    scanPdfDictEntries(dict).map((e) => [e.decodedKey, dict.slice(e.valueStart, e.valueEnd)]),
+  );
+}
+
+/** `/BS /W` of one dictionary with a `/Rect`; a `/BS` without `/W` means 1pt. */
+function borderStyle(
+  dict: Map<string, string>,
+  objectText: (number: number) => string,
+): BorderStyle | null {
+  const rect = dict.get("/Rect");
+  let style = dict.get("/BS");
+  if (!rect || !style) return null;
+  const ref = /^(\d+)\s+\d+\s+R$/.exec(style);
+  if (ref) style = objectText(Number(ref[1]));
+  if (!style.startsWith("<<")) return null;
+  const width = entries(style).get("/W");
+  return { rect: orderedRect(numbers(rect)), width: width === undefined ? 1 : Number(width) };
+}
+
+/** Annotations are objects of their own, or dictionaries written inside an `/Annots` array. */
+function collectStyles(
+  text: string,
+  objectText: (number: number) => string,
+  found: BorderStyle[],
+): void {
+  if (text.startsWith("[")) {
+    for (let at = text.indexOf("<<"); at >= 0; ) {
+      const end = skipPdfValue(text, at);
+      collectStyles(text.slice(at, end), objectText, found);
+      at = text.indexOf("<<", end);
+    }
+    return;
+  }
+  if (!text.startsWith("<<")) return;
+  const dict = entries(text);
+  const style = borderStyle(dict, objectText);
+  if (style) found.push(style);
+  const annots = dict.get("/Annots");
+  if (annots) collectStyles(annots, objectText, found);
+}
+
+/** Every `/BS` in the plain objects of a file; those packed in object streams are not seen. */
+function readStyles(bytes: Uint8Array): BorderStyle[] {
+  const bodies = new Map<number, Uint8Array>();
+  // A later revision of an object replaces the earlier one.
+  for (const object of parseIndirectObjects(bytes)) {
+    const stream = splitObjectStream(object.bodyBytes);
+    const body = stream ? object.bodyBytes.subarray(0, stream.dictEnd) : object.bodyBytes;
+    bodies.set(object.objectNumber, body);
+  }
+  const objectText = (number: number) =>
+    decodeRawLatin1(bodies.get(number) ?? new Uint8Array()).trim();
+  const found: BorderStyle[] = [];
+  for (const [number, body] of bodies) {
+    // Most objects have nothing to say, so they are not even decoded.
+    if (hasPdfByteToken(body, "/BS")) collectStyles(objectText(number), objectText, found);
+  }
+  return found;
+}
+
+function annotRect(pdfium: PdfiumModule, annot: number): number[] | null {
+  return withWasmBuffers(pdfium, ({ malloc }) => {
+    const ptr = malloc(16, "annot border rect");
+    if (!pdfium._FPDFAnnot_GetRect(annot, ptr)) return null;
+    return orderedRect(Array.from(pdfium.HEAPF32.slice(ptr >> 2, (ptr >> 2) + 4)));
+  });
+}
+
+const widthsAt = (styles: readonly BorderStyle[], rect: readonly number[]) =>
+  new Set(
+    styles
+      .filter((s) => s.rect.every((v, i) => Math.abs(v - (rect[i] ?? 0)) < 0.01))
+      .map((s) => s.width),
+  );
+
+/** Larger files with object streams keep the default width instead of being saved again. */
+export const MAX_RESAVE_BYTES = 16 * 1024 * 1024;
+
+export type ApplyBorderStyle = (annot: number, kind: AnnotationKind, pageWidth: number) => void;
+
+/**
+ * PDFium only reports `/Border`, but `/BS /W` is what counts when both are written (#2467).
+ * Its API cannot look inside `/BS`, so the dictionaries are read from the file's own bytes, once
+ * and only if some annotation has one. Annotations packed in object streams are not in them; only
+ * then, and only for files up to `MAX_RESAVE_BYTES`, PDFium writes an unpacked copy.
+ * They are matched by `/Rect`; an ambiguous match changes nothing, and so does any failure.
+ * Widths below 1pt are stored as a share of the page width, the unit of thin lines.
+ *
+ * `source` gives the whole file, or nothing while a document is still being downloaded.
+ */
+export function borderStyleReader(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  source: () => Uint8Array | undefined,
+): ApplyBorderStyle {
+  let file: { plain: BorderStyle[]; canUnpack: boolean } | null | undefined;
+  let unpacked: BorderStyle[] | undefined;
+  const readFile = () => {
+    const bytes = source();
+    if (!bytes) return null;
+    const canUnpack = bytes.length <= MAX_RESAVE_BYTES && hasPdfByteToken(bytes, "/ObjStm");
+    return { plain: readStyles(bytes), canUnpack };
+  };
+  const widthOf = (rect: number[]): number | undefined => {
+    if (file === undefined) file = readFile();
+    if (!file) return undefined;
+    let widths = widthsAt(file.plain, rect);
+    if (!widths.size && file.canUnpack) {
+      unpacked ??= readStyles(new Uint8Array(savePdfDocument(pdfium, docHandle)));
+      widths = widthsAt(unpacked, rect);
+    }
+    return widths.size === 1 ? [...widths][0] : undefined;
+  };
+  return (annot, kind, pageWidth) => {
+    if (!("strokeWidth" in kind)) return;
+    const hasStyle = withWasmBuffers(pdfium, ({ utf8 }) =>
+      Boolean(pdfium._FPDFAnnot_HasKey?.(annot, utf8("BS", "annot border style"))),
+    );
+    const rect = hasStyle ? annotRect(pdfium, annot) : null;
+    if (!rect) return;
+    let width: number | undefined;
+    try {
+      width = widthOf(rect);
+    } catch {
+      // The annotation is still imported, with the width PDFium reports.
+      return;
+    }
+    if (width === undefined || !(width > 0)) return;
+    kind.strokeWidth = width >= 1 ? width : width / pageWidth;
+  };
+}
