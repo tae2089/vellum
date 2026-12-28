@@ -145,7 +145,7 @@ describe("docx-parser", () => {
     if (styled?.kind === "paragraph") {
       expect(styled.align).toBe("center");
       expect(styled.runs[0]?.style.bold).toBe(true);
-      expect(styled.runs[0]?.style.highlight).toBe("#fef08a");
+      expect(styled.runs[0]?.style.highlight).toBe("#ffff00");
       expect(styled.runs[1]?.hyperlink).toBe("https://github.com/tae2089/vellum");
     }
 
