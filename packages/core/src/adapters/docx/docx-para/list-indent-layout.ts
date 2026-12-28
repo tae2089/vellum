@@ -10,7 +10,7 @@ function markerInkShift(para: DocxParagraph): number {
     fontFamily: "sans-serif",
     fontSize: para.runs[0]?.style.fontSize ?? para.defaultFontSize ?? 11,
   };
-  const width = estimateTextWidth(para.listMarker, style);
+  const width = para.listMarkerImage?.widthPt ?? estimateTextWidth(para.listMarker, style);
   return align === "center" ? width / 2 : width;
 }
 

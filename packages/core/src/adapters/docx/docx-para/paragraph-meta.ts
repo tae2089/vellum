@@ -106,6 +106,7 @@ export function buildParagraphMeta(
       listSuffix: resolveDocxListSuffix(pPr, styleDef, ctx.numbering),
       listMarkerAlign: listIndent?.markerAlign,
       listMarkerStyle: marker?.style,
+      listMarkerImage: marker?.hidden ? undefined : listIndent?.markerImage,
     },
   };
 }

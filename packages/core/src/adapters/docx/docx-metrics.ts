@@ -379,8 +379,9 @@ export function listMarkerWidth(para: DocxParagraph, minimumTabWidth = 16): numb
       fontFamily: "sans-serif",
     };
 
-  const text = para.listMarker + (para.listSuffix === "nothing" ? "" : " ");
-  const width = estimateTextWidth(text, markerStyle);
+  const pictureWidth = para.listMarkerImage?.widthPt;
+  const text = (pictureWidth ? "" : para.listMarker) + (para.listSuffix === "nothing" ? "" : " ");
+  const width = (pictureWidth ?? 0) + estimateTextWidth(text, markerStyle);
   return para.listSuffix === "nothing" || para.listSuffix === "space"
     ? width
     : Math.max(minimumTabWidth, width);

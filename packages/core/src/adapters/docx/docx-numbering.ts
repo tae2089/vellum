@@ -8,7 +8,7 @@ import {
 } from "./docx-numbering-fmt.js";
 import { readFirstLineIndent } from "./docx-para/indent.js";
 import { numberingStyleTargets } from "./docx-para/numbering-links.js";
-import type { DocxStyleDef } from "./docx-types.js";
+import type { DocxImageBlock, DocxStyleDef } from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks, parseMeasure } from "./docx-xml.js";
 
 export interface DocxNumLevel {
@@ -23,7 +23,8 @@ export interface DocxNumLevel {
   firstLineIndent?: number;
   markerAlign?: "left" | "center" | "right";
   markerRunProps?: string;
-  pictureBullet?: boolean;
+  pictureBulletId?: string;
+  markerImage?: DocxImageBlock;
   legal?: boolean;
   restart?: number;
   suffix?: "nothing" | "space" | "tab";
@@ -43,12 +44,13 @@ function parseLevelOptions(body: string, ilvl: number): Partial<DocxNumLevel> {
   const restart = Number(val("w:lvlRestart") ?? Number.NaN);
   const suffix = val("w:suff");
   const markerAlign = val("w:lvlJc");
+  const pictureBulletId = val("w:lvlPicBulletId") ?? undefined;
   const markerRunProps = body.includes("<w:rPr")
     ? matchBalancedTags(body, ["w:rPr", "w:pPr"]).find(({ tag }) => tag === "w:rPr")?.body
     : undefined;
   return {
     ...(markerRunProps ? { markerRunProps } : {}),
-    ...(val("w:lvlPicBulletId") ? { pictureBullet: true } : {}),
+    ...(pictureBulletId !== undefined ? { pictureBulletId } : {}),
     ...(markerAlign === "left" || markerAlign === "center" || markerAlign === "right"
       ? { markerAlign }
       : {}),
@@ -146,6 +148,7 @@ function applyLevelOverrides(
 export function parseNumbering(
   xml: string,
   styles?: ReadonlyMap<string, Pick<DocxStyleDef, "numId">>,
+  pictureBullets?: ReadonlyMap<string, DocxImageBlock>,
 ): DocxNumberingMap {
   const abstractBlocks = matchTagBlocks(xml, "w:abstractNum");
   const instances = matchTagBlocks(xml, "w:num");
@@ -170,7 +173,19 @@ export function parseNumbering(
     const root = resolved.get(0);
     if (root) numMap.set(numId, { ...root, abstractNumId: absId });
   }
+  bindPictureBullets(numMap, pictureBullets);
   return numMap;
+}
+
+function bindPictureBullets(
+  numbering: DocxNumberingMap,
+  pictures?: ReadonlyMap<string, DocxImageBlock>,
+): void {
+  if (!pictures?.size) return;
+  for (const level of numbering.values()) {
+    const image = pictures.get(level.pictureBulletId ?? "");
+    if (image && level.numFmt !== "none") level.markerImage = image;
+  }
 }
 
 export interface DocxNumberingStats {
@@ -247,9 +262,9 @@ function extractNumPr(
   return { numId, ilvl: Number.isFinite(parsedIlvl) && parsedIlvl >= 0 ? parsedIlvl : 0 };
 }
 
-function fallbackPictureBullet(warnings: string[] | undefined): string {
+function pictureBulletPlaceholder(level: DocxNumLevel, warnings: string[] | undefined): string {
   const warning = documentWarnings.docxPictureBullet;
-  if (warnings && !warnings.includes(warning)) warnings.push(warning);
+  if (!level.markerImage && warnings && !warnings.includes(warning)) warnings.push(warning);
   return "•";
 }
 
@@ -282,7 +297,7 @@ export function resolveDocxListMarker(
   resetDeeperLevels(sharedLevels, ref.ilvl, state.stats, numbering, ref.numId);
 
   if (lvl.numFmt === "none") return undefined;
-  if (lvl.pictureBullet) return fallbackPictureBullet(warnings);
+  if (lvl.pictureBulletId !== undefined) return pictureBulletPlaceholder(lvl, warnings);
   if (lvl.numFmt === "bullet") {
     if (!isPrintableBullet(lvl.lvlText)) return "•";
     const clipped = clampNumberingText(lvl.lvlText, DOCX_MAX_LIST_MARKER_LENGTH);
@@ -342,6 +357,7 @@ export function resolveDocxListIndent(
       firstLine?: number;
       markerAlign?: DocxNumLevel["markerAlign"];
       markerRunProps?: string;
+      markerImage?: DocxImageBlock;
     }
   | undefined {
   const ref = extractNumPr(pPr, styleDef);
@@ -352,6 +368,7 @@ export function resolveDocxListIndent(
     firstLine: lvl?.firstLineIndent,
     markerAlign: lvl?.markerAlign,
     markerRunProps: lvl?.markerRunProps,
+    markerImage: lvl?.markerImage,
   };
 }
 

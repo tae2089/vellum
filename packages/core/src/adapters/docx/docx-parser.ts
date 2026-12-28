@@ -21,6 +21,7 @@ import {
 import { markBidiOverrideRuns, readBidiOverride } from "./docx-para/bidi-override.js";
 import { applyDocxFinalParagraphView } from "./docx-para/hidden-marks.js";
 import { parseWithLinkTooltip } from "./docx-para/link-tooltip.js";
+import { numberingPictureBullets } from "./docx-para/numbering-pictures.js";
 import { isSuppressedParagraphMark } from "./docx-para/paragraph-mark.js";
 import { buildParagraphMeta } from "./docx-para/paragraph-meta.js";
 import { stripPreviousFormatting } from "./docx-para/property-revisions.js";
@@ -264,6 +265,7 @@ export async function parseDocxArchive(
     relsXml,
     stylesXml,
     numberingXml,
+    numberingRelsXml,
     commentsXml,
     footnotesXml,
     endnotesXml,
@@ -274,6 +276,7 @@ export async function parseDocxArchive(
       relsPath,
       "word/styles.xml",
       "word/numbering.xml",
+      "word/_rels/numbering.xml.rels",
       "word/comments.xml",
       "word/footnotes.xml",
       "word/endnotes.xml",
@@ -295,7 +298,13 @@ export async function parseDocxArchive(
     defaultParagraphStyleId: ps.defaultParagraphStyleId,
     defaultTabStopPt: readDefaultTabStop(settingsXml),
     autoParagraphSpacePt: paragraphAutoSpace(settingsXml),
-    numbering: numberingXml ? parseNumbering(numberingXml, ps.styles) : new Map(),
+    numbering: numberingXml
+      ? parseNumbering(
+          numberingXml,
+          ps.styles,
+          numberingPictureBullets(numberingXml, numberingRelsXml, media),
+        )
+      : new Map(),
     listCounters: createDocxNumberingState(),
     runBudget: createDocxRunBudget({ warnings: sharedWarnings }),
     charts,
