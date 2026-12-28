@@ -25,9 +25,10 @@ describe("#2511 long text in a header table cell", () => {
       const runs = lines.flatMap((line) =>
         line.runs.map((run) => ({ ...run, right: run.x + run.width })),
       );
+      // The column is 75pt, with 5.4pt kept beside the text on both sides (#3430).
       for (const run of runs.filter((r) => r.text !== "next"))
-        expect(run.right).toBeLessThanOrEqual(75);
-      expect(runs.find((r) => r.text === "next")?.x).toBe(75);
+        expect(run.right).toBeLessThanOrEqual(69.6);
+      expect(runs.find((r) => r.text === "next")?.x).toBeCloseTo(80.4);
       expect(
         runs
           .map((r) => r.text)
