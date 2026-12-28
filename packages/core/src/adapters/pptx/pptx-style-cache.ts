@@ -5,6 +5,7 @@ import { readZipEntryText } from "../office-zip.js";
 import { mergeBulletStyleProps } from "./pptx-bullet-utils.js";
 import { findEntry } from "./pptx-helpers.js";
 import { parsePptxRels } from "./pptx-links.js";
+import { readThemeRelationships } from "./pptx-shape/theme-background-rels.js";
 import { parseLstStyle } from "./pptx-text/level-style.js";
 import {
   buildPptxTextStyleCascade,
@@ -266,7 +267,12 @@ export async function resolveCachedThemeColors<TBoxes, TElements>(
   const hit = cache.themes.get(cacheKey);
   if (hit) return hit;
   const themeXml = await getCachedZipXml(bytes, entries, themeEntry?.name, cache.xml, budget);
-  const parsed = parseThemeColors(themeXml, master.xml || undefined);
+  const relationships = await readThemeRelationships(
+    themeEntry?.name,
+    (path) => getCachedZipXml(bytes, entries, path, cache.xml, budget),
+    themeXml,
+  );
+  const parsed = parseThemeColors(themeXml, master.xml || undefined, relationships);
   if (stats) stats.themeParses += 1;
   cache.themes.set(cacheKey, parsed);
   return parsed;
