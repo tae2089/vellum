@@ -1,4 +1,6 @@
 import { decodeXmlEntities } from "../xml-entities.js";
+import { readChartFrame } from "./office-chart/chart-frame.js";
+import { parseMajorTickMark } from "./office-chart/major-tick-marks.js";
 import { parseManualChartLayout } from "./office-chart/manual-layout.js";
 import { parseUnsignedChartVal } from "./office-chart/series-order.js";
 import { extractSolidFillHex } from "./office-chart-format.js";
@@ -158,6 +160,7 @@ function parseSingleAxis(body: string): OoxmlChartAxis {
     ...parseTickLabelRotation(body),
     ...parseLogBase(scaling),
     ...parseValueAxisTicks(body),
+    ...parseMajorTickMark(body),
     ...(parseBoolTagVal(body, "c:delete") === true ? { deleted: true } : {}),
     ...(tickLblPos ? { tickLblPos } : {}),
     ...(orientation === "minMax" || orientation === "maxMin" ? { orientation } : {}),
@@ -169,25 +172,7 @@ function parseSingleAxis(body: string): OoxmlChartAxis {
 }
 
 function hasAxisMeta(ax: OoxmlChartAxis | undefined): ax is OoxmlChartAxis {
-  return Boolean(
-    ax &&
-      (ax.min !== undefined ||
-        ax.max !== undefined ||
-        ax.title !== undefined ||
-        ax.numFmt !== undefined ||
-        ax.tickLblPos !== undefined ||
-        ax.orientation !== undefined ||
-        ax.crosses !== undefined ||
-        ax.crossesAt !== undefined ||
-        ax.crossBetween !== undefined ||
-        ax.deleted !== undefined ||
-        ax.tickLblSkip !== undefined ||
-        ax.tickLabelRotation !== undefined ||
-        ax.logBase !== undefined ||
-        ax.majorUnit !== undefined ||
-        ax.majorGridlines !== undefined ||
-        ax.displayUnit !== undefined),
-  );
+  return Boolean(ax && Object.keys(ax).length);
 }
 
 /** Parses category/date axis and primary/secondary value axis metadata from `c:plotArea`. */
@@ -254,17 +239,19 @@ export function parseLegendMeta(
 export function parseChartAppearance(
   xml: string,
   plot?: BalancedTagMatch,
-): Pick<OoxmlChart, "date1904" | "firstSliceAngle" | "styleId" | "displayBlanksAs"> {
+): Pick<OoxmlChart, "date1904" | "firstSliceAngle" | "styleId" | "displayBlanksAs" | "frame"> {
   const date1904 = parseDate1904Flag(xml);
   const styleNode = matchBalancedTags(xml, ["c:style", "c:chart", "c:plotArea"])[0];
   const styleId = styleNode?.tag === "c:style" ? parseUnsignedChartVal(styleNode.attrs) : undefined;
   const firstSliceAngle = plot?.tag === "c:pieChart" ? parseFirstSliceAngle(plot.body) : undefined;
   const displayBlanksAs = parseChartDisplayBlanks(xml);
+  const frame = readChartFrame(xml);
   return {
     ...(date1904 ? { date1904: true } : {}),
     ...(firstSliceAngle !== undefined ? { firstSliceAngle } : {}),
     ...(styleId !== undefined && styleId >= 1 && styleId <= 48 ? { styleId } : {}),
     ...(displayBlanksAs ? { displayBlanksAs } : {}),
+    ...(frame ? { frame } : {}),
   };
 }
 

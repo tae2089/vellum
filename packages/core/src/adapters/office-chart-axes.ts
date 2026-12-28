@@ -4,7 +4,9 @@ import {
   valueAxisCoordinate,
 } from "./office-chart/axis-crossing.js";
 import { drawAxisLines } from "./office-chart/axis-lines.js";
+import { drawVerticalAxisTitles } from "./office-chart/axis-titles.js";
 import { resolveLogRange } from "./office-chart/log-axis.js";
+import { markChartCategoryTicks, markChartValueTicks } from "./office-chart/major-tick-marks.js";
 import {
   drawValueGrid,
   drawVerticalValueTicks,
@@ -209,38 +211,6 @@ export function computeAxisRange(
   return fitLinearAxis(bounded, axisMeta, automatic, percentStacked);
 }
 
-function drawVerticalAxisTitles(
-  ctx: CanvasRenderingContext2D,
-  plot: PlotRect,
-  options: AxisDrawOptions | undefined,
-): void {
-  const b = options?.bounds;
-  if (!options || !b) return;
-  if (options.valTitle && !options.valueAxis?.deleted) {
-    const atRight = options.valueAxis?.crosses === "max" && !options.secValTitle;
-    drawAxisTitleText(
-      ctx,
-      options.valTitle,
-      atRight ? b.x + b.width - 10 : b.x + 10,
-      plot.y + plot.h / 2,
-      atRight ? Math.PI / 2 : -Math.PI / 2,
-    );
-  }
-  if (options.secValTitle && !options.secondaryValueAxis?.deleted) {
-    drawAxisTitleText(
-      ctx,
-      options.secValTitle,
-      b.x + b.width - 10,
-      plot.y + plot.h / 2,
-      Math.PI / 2,
-    );
-  }
-  if (options.catTitle && !options.categoryAxis?.deleted) {
-    const titleY = b.y + b.height - (options.hasLegend ? 23 : 8) - (options.legendExtraBottom ?? 0);
-    drawAxisTitleText(ctx, options.catTitle, plot.x + plot.w / 2, titleY, 0);
-  }
-}
-
 export function drawVerticalAxes(
   ctx: CanvasRenderingContext2D,
   cats: readonly string[],
@@ -257,7 +227,8 @@ export function drawVerticalAxes(
   const valueCrossing = resolveCategoryCrossing(cats.length, options?.valueAxis) ?? 0;
   const valueX = x + valueCrossing * w;
   const rightTicks = valueCrossing === 1 && !secondaryRange;
-  const tickX = valueX + (rightTicks ? 4 : -4);
+  const outward = rightTicks ? 1 : -1;
+  const tickX = valueX + 4 * outward;
   const ticks = valueAxisTicks(primaryRange);
   drawValueGrid(ctx, plot, primaryRange, options?.valueAxis, false, ticks.values);
   if (secondaryRange) {
@@ -290,6 +261,20 @@ export function drawVerticalAxes(
     secondary: secondaryRange && !options?.secondaryValueAxis?.deleted ? x + w : undefined,
   });
 
+  markChartCategoryTicks(
+    ctx,
+    plot,
+    cats.length,
+    options?.categoryAxis,
+    { stationary: categoryY, parallel: true, outward: 1 },
+    options?.midCategory,
+    options?.categoryOrientation === "maxMin",
+  );
+  markChartValueTicks(ctx, plot, primaryRange, ticks.values, options?.valueAxis, {
+    stationary: valueX,
+    parallel: false,
+    outward,
+  });
   if (secondaryRange && !options?.hideSecondaryValueLabels) {
     ctx.textAlign = "left";
     drawVerticalValueTicks(ctx, plot, secondaryRange, valueAxisTicks(secondaryRange), x + w + 4, {
@@ -371,6 +356,20 @@ export function drawHorizontalAxes(
     }
   }
 
+  markChartCategoryTicks(
+    ctx,
+    plot,
+    cats.length,
+    options?.categoryAxis,
+    { stationary: categoryX, parallel: false, outward: -1 },
+    false,
+    options?.categoryOrientation === "maxMin",
+  );
+  markChartValueTicks(ctx, plot, range, ticks.values, options?.valueAxis, {
+    stationary: valueY,
+    parallel: true,
+    outward: 1,
+  });
   drawHorizontalCategoryLabels(ctx, cats, plot, options);
   if (options?.valTitle && options.bounds && !options.valueAxis?.deleted) {
     const titleY =
