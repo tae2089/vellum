@@ -53,3 +53,17 @@ test("DOCX avoids opening and closing punctuation at invalid soft line edges #28
   expect(lines.slice(0, -1).filter((line) => /[(「]$/.test(line))).toEqual([]);
   await captureTable(page, info, 2887);
 });
+
+test("DOCX uses the available line width when wordWrap is off #2697", async ({ page }, info) => {
+  const normal = row("기본한글 internationalization");
+  const anywhere = row("분할한글 internationalization").replace(
+    "<w:p>",
+    '<w:p><w:pPr><w:wordWrap w:val="0"/></w:pPr>',
+  );
+  await recordTextPaint(page);
+  await openTable(page, normal + anywhere + section);
+  const paint = await readTextPaint(page);
+  expect(paint.find(({ text }) => text.startsWith("기본"))?.text.trimEnd()).toBe("기본한글");
+  expect(paint.find(({ text }) => text.startsWith("분할"))?.text).toMatch(/^분할한글 [a-z]+$/);
+  await captureTable(page, info, 2697);
+});
