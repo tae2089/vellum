@@ -156,7 +156,10 @@ function collectParagraphRuns(pXml: string, ctx: ParseContext, styleDef: DocxSty
       fieldState,
     );
   parseLinkedRuns(cleanP, ctx, segments, parseSlice);
-  return { segments, preBreakExtras, postBreakExtras };
+  // Parsing a leading page break may create an empty run segment before it.
+  // It is not a paragraph and must not claim the list marker before the break.
+  const contentSegments = segments.filter((seg) => seg.kind === "pageBreak" || seg.runs.length > 0);
+  return { segments: contentSegments, preBreakExtras, postBreakExtras };
 }
 
 function resolveParagraphStyle(pPr: string, ctx: ParseContext) {
