@@ -7,7 +7,7 @@ import { parseVMerge } from "./docx-notes.js";
 import { isVisibleRow } from "./docx-row-visibility.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
 import {
-  paragraphOverride,
+  cellParagraphStyle,
   parseTableLookFlags,
   rowRegion,
   type TableLook,
@@ -50,7 +50,7 @@ function collectCellBlocks(
   tcXml: string,
   parseNested: (xml: string) => DocxTable,
   parseBlocks: (pXml: string, cellStyleOverride?: Partial<DocxStyleDef>) => DocxBlock[],
-  overrideFor: (pXml: string) => Partial<DocxStyleDef> | undefined,
+  styleFor: (pXml: string) => ReturnType<typeof cellParagraphStyle>,
 ) {
   const nestedTables: NonNullable<DocxTableCell["nestedTables"]> = [];
   const paragraphs: DocxParagraph[] = [];
@@ -60,8 +60,9 @@ function collectCellBlocks(
       nestedTables.push({ before: paragraphs.length, table: parseNested(p.full) });
       continue;
     }
-    for (const blk of parseBlocks(p.full, overrideFor(p.full))) {
-      if (blk.kind === "paragraph") paragraphs.push(blk);
+    const { override, align } = styleFor(p.full);
+    for (const blk of parseBlocks(p.full, override)) {
+      if (blk.kind === "paragraph") paragraphs.push(align ? { ...blk, align } : blk);
       else if (isCellMediaBlock(blk)) media.push(blk);
     }
   }
@@ -205,8 +206,9 @@ function cellShading(tcPr: string, inherited: string | undefined): string | unde
   return normalizeHexColor(fill ?? null) ?? inherited;
 }
 
-function parseVerticalAlign(tcPr: string): DocxTableCell["vAlign"] {
-  const value = getXmlAttr(matchTagBlocks(tcPr, "w:vAlign")[0]?.header ?? "", "w:val");
+function parseVerticalAlign(tcPr: string, inherited?: string): DocxTableCell["vAlign"] {
+  const own = matchTagBlocks(tcPr, "w:vAlign")[0];
+  const value = own ? getXmlAttr(own.header, "w:val") : inherited;
   return value === "center" || value === "bottom" ? value : undefined;
 }
 
@@ -231,12 +233,12 @@ function parseTableCell(
   const margins = parseCellMargins(tcPr, "w:tcMar", tctx.margins);
   const textDirection = parseCellTextDirection(tcPr);
   const vMerge = parseVMerge(tcPr);
-  const vAlign = parseVerticalAlign(tcPr);
+  const vAlign = parseVerticalAlign(tcPr, region?.vAlign);
   const { paragraphs, media, nestedTables } = collectCellBlocks(
     tcXml,
     tctx.parseNested,
     tctx.parseBlocks,
-    (pXml) => paragraphOverride(pXml, tctx.tblStyle, region),
+    (pXml) => cellParagraphStyle(pXml, tctx.tblStyle, region),
   );
   return {
     paragraphs,

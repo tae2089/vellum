@@ -141,9 +141,16 @@ function mergeRegion(
 }
 
 function mergeTableStyle(parent: DocxTableStyleDef, child: DocxTableStyleDef): DocxTableStyleDef {
+  const whole = mergeRegion(parent.whole, child.whole);
   const firstRow = mergeRegion(parent.firstRow, child.firstRow);
   const band1H = mergeRegion(parent.band1H, child.band1H);
-  return { ...parent, ...child, ...(firstRow ? { firstRow } : {}), ...(band1H ? { band1H } : {}) };
+  return {
+    ...parent,
+    ...child,
+    ...(whole ? { whole } : {}),
+    ...(firstRow ? { firstRow } : {}),
+    ...(band1H ? { band1H } : {}),
+  };
 }
 
 /** Applies `w:basedOn` to table styles, region by region, with the same depth cap (#2784). */

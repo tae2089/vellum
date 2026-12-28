@@ -1,5 +1,10 @@
 import { directProperty } from "../docx-horizontal-merge.js";
-import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "../docx-types.js";
+import type {
+  DocxAlign,
+  DocxStyleDef,
+  DocxTableStyleDef,
+  DocxTableStyleRegion,
+} from "../docx-types.js";
 import { getXmlAttr, isOnValue, matchTagBlocks } from "../docx-xml.js";
 
 export interface TableLook {
@@ -35,8 +40,17 @@ export function parseTableLookFlags(
   return { firstRow, bandRow };
 }
 
-/** The conditional region that styles row `r`, if any. */
+/** Whole-table formatting with the conditional region of row `r` on top. */
 export function rowRegion(
+  style: DocxTableStyleDef | undefined,
+  look: TableLook,
+  r: number,
+): DocxTableStyleRegion | undefined {
+  const region = conditionalRegion(style, look, r);
+  return style?.whole || region ? { ...style?.whole, ...region } : undefined;
+}
+
+function conditionalRegion(
   style: DocxTableStyleDef | undefined,
   look: TableLook,
   r: number,
@@ -61,17 +75,21 @@ function regionRunProps(region: DocxTableStyleRegion | undefined): Partial<DocxS
  * Table style formatting for one cell paragraph. A table style ranks below the
  * paragraph style, so whatever that style chain sets itself is left out (#2777).
  */
-export function paragraphOverride(
+export function cellParagraphStyle(
   paragraphXml: string,
   style: DocxTableStyleDef | undefined,
   region: DocxTableStyleRegion | undefined,
-): Partial<DocxStyleDef> | undefined {
-  const props = regionRunProps(region);
+): { override?: Partial<DocxStyleDef>; align?: DocxAlign } {
   const pPr = directProperty(paragraphXml, "w:pPr", "w:r");
   const id = getXmlAttr(matchTagBlocks(pPr, "w:pStyle")[0]?.header ?? "", "w:val");
   const own = style?.paragraphStyle?.(id);
-  const kept = Object.entries(props).filter(
+  const kept = Object.entries(regionRunProps(region)).filter(
     ([key]) => own?.[key as keyof DocxStyleDef] === undefined,
   );
-  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+  const direct = matchTagBlocks(pPr, "w:jc").length > 0;
+  const align = direct || own?.align !== undefined ? undefined : region?.align;
+  return {
+    ...(kept.length > 0 ? { override: Object.fromEntries(kept) } : {}),
+    ...(align ? { align } : {}),
+  };
 }
