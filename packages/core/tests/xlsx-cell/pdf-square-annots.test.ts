@@ -8,6 +8,7 @@ import { bakeAnnotationsAndSave } from "../../src/worker/pdfium-annot-export.js"
 import { getImportedPdfAnnotations } from "../../src/worker/pdfium-annot-sync.js";
 import { preparePdfDocument } from "../../src/worker/pdfium-document.js";
 import { loadPdfBytesHandle } from "../../src/worker/pdfium-page-ops.js";
+import { encryptedObjectStreamPdf } from "./encrypted-objstm-pdf.js";
 import { annotationPdf, HAS_WASM, loadWasm, objectStreamPdf } from "./pdf-annot-helpers.js";
 
 const square = (entries: string) =>
@@ -115,5 +116,34 @@ describe.skipIf(!HAS_WASM)("#2467 where the /BS dictionary is", () => {
       expect(kind.strokeWidth).toBe(2);
       expect(listStoreAnnotations(core, storeHandle)).toHaveLength(1);
     }
+  });
+});
+
+describe.skipIf(!HAS_WASM)("#3475 a /BS dictionary in an object stream", () => {
+  const styled = square("/BS << /W 7 >> /IC []");
+
+  it("is read from a file too large to be saved again", async () => {
+    const small = objectStreamPdf(styled);
+    // A comment pads the file past the size PDFium copies; readers skip it.
+    const padding = new Uint8Array(17 * 1024 * 1024).fill(0x20);
+    const head = small.indexOf(0x0a) + 1;
+    const large = new Uint8Array(head + padding.length + 2 + small.length);
+    large.set(small.subarray(0, head));
+    large.set(new TextEncoder().encode("%"), head);
+    large.set(padding, head + 1);
+    large.set([0x0a], head + 1 + padding.length);
+    large.set(small.subarray(head), head + 2 + padding.length);
+    const { xfdf } = await roundTrip([], [], large);
+    expect(xfdf).toContain('width="7.0000"');
+  });
+
+  it("is read from an encrypted object stream through an unpacked copy", async () => {
+    const { annotations, xfdf } = await roundTrip(
+      [],
+      [],
+      new Uint8Array(encryptedObjectStreamPdf("", [styled])),
+    );
+    expect(annotations[0]?.kind).toMatchObject({ strokeWidth: 7, fill: null });
+    expect(xfdf).toContain('width="7.0000"');
   });
 });
