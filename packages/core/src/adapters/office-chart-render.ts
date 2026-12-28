@@ -1,4 +1,4 @@
-import { reserveAxisTitlePadding } from "./office-chart/axis-title-padding.js";
+import { reserveAxisTickPadding } from "./office-chart/axis-title-padding.js";
 import {
   type AxisDrawOptions,
   type CategoryLabelLayout,
@@ -17,6 +17,7 @@ import {
   resolveChartCartesianPlan,
   resolveUnsupportedChartLabel,
 } from "./office-chart-geometry.js";
+import { reserveRotatedCategoryPadding } from "./office-chart-labels.js";
 import { drawChartLegend, resolveLegendItems, shouldShowLegend } from "./office-chart-legend.js";
 import type { OoxmlChart, OoxmlChartAxis } from "./office-chart-parser.js";
 import {
@@ -55,7 +56,7 @@ function resolvePlotPadding(
   const isBoxedPlot = chart.type !== "pie" && chart.type !== "unsupported";
   const horizontal = isHorizontalBar(chart);
   const baseSide = computeChartSidePadding(chart, isBoxedPlot, horizontal, hasSecondary);
-  const side = plan ? reserveAxisTitlePadding(ctx, chart, plan, baseSide, bounds.width) : baseSide;
+  const side = plan ? reserveAxisTickPadding(ctx, chart, plan, baseSide, bounds.width) : baseSide;
   const plotW = Math.max(20, bounds.width - side.padLeft - side.padRight);
   const catLayout =
     isBoxedPlot && !horizontal && !hideTickLabels(chart.catAxis)
@@ -70,7 +71,14 @@ function resolvePlotPadding(
         )
       : undefined;
   return {
-    plot: computeChartPlotRect(chart, bounds, hasLegend, hasSecondary, catLayout, side),
+    plot: computeChartPlotRect(
+      chart,
+      bounds,
+      hasLegend,
+      hasSecondary,
+      catLayout,
+      reserveRotatedCategoryPadding(catLayout, side, bounds.width),
+    ),
     ...(catLayout ? { catLayout } : {}),
   };
 }

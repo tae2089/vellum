@@ -278,6 +278,7 @@ export function drawVerticalAxes(
       axis: options?.valueAxis,
       percentStacked,
       fmt: options?.valFmt,
+      bounds: options?.bounds,
     });
   }
 
@@ -293,6 +294,7 @@ export function drawVerticalAxes(
       axis: options?.secondaryValueAxis,
       percentStacked: false,
       fmt: options?.secValFmt,
+      bounds: options?.bounds,
     });
   }
 
@@ -316,6 +318,7 @@ export function drawVerticalAxes(
       options?.midCategory,
       stride,
       options?.categoryOrientation === "maxMin",
+      options,
     );
   }
   drawVerticalAxisTitles(ctx, plot, options);

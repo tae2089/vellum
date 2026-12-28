@@ -9,7 +9,13 @@ export function chartSeries(values: number[], color = "FF0080", categories?: str
     <c:val><c:numLit>${points(values.map(String))}</c:numLit></c:val></c:ser>`;
 }
 
-export async function openChart(p: Page, plotXml: string, width = 500, height = 300) {
+export async function openChart(
+  p: Page,
+  plotXml: string,
+  width = 500,
+  height = 300,
+  chartExtras = "",
+) {
   return openSlide(
     p,
     `<p:graphicFrame><p:xfrm><a:off x="508000" y="508000"/><a:ext cx="${width * 12700}" cy="${height * 12700}"/></p:xfrm><a:graphic><a:graphicData><c:chart r:id="rIdChart"/></a:graphicData></a:graphic></p:graphicFrame>`,
@@ -18,7 +24,7 @@ export async function openChart(p: Page, plotXml: string, width = 500, height = 
         '<Relationships><Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>',
       ),
       "ppt/charts/chart1.xml": new TextEncoder().encode(
-        `<c:chartSpace><c:chart><c:plotArea>${plotXml}</c:plotArea></c:chart></c:chartSpace>`,
+        `<c:chartSpace><c:chart><c:plotArea>${plotXml}</c:plotArea>${chartExtras}</c:chart></c:chartSpace>`,
       ),
     },
   );

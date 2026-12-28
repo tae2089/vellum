@@ -114,6 +114,46 @@ function drawWrappedCategoryLabels(
   }
 }
 
+type CategoryLabelArea = { x: number; right: number; bottom: number };
+
+export function reserveRotatedCategoryPadding(
+  layout: CategoryLabelLayout | undefined,
+  side: { padLeft: number; padRight: number },
+  width: number,
+): { padLeft: number; padRight: number } {
+  if (layout?.mode !== "rotated") return side;
+  const rotation = layout.rotation ?? -ROTATE_RAD;
+  const extra = Math.min(width * 0.38, layout.maxRotatedLen * Math.abs(Math.cos(rotation)) + 6);
+  return rotation < 0
+    ? { ...side, padLeft: Math.max(side.padLeft, extra) }
+    : { ...side, padRight: Math.max(side.padRight, extra) };
+}
+
+function rotatedLabelLimit(
+  maxLen: number,
+  x: number,
+  y: number,
+  rotation: number,
+  area?: CategoryLabelArea,
+): number {
+  if (!area) return maxLen;
+  const side = rotation < 0 ? x - area.x : area.right - x;
+  const across = (side - 5) / Math.max(0.01, Math.abs(Math.cos(rotation)));
+  const down = (area.bottom - y - 5) / Math.max(0.01, Math.abs(Math.sin(rotation)));
+  return Math.min(maxLen, across, down);
+}
+
+function categoryLabelArea(options?: AxisDrawOptions): CategoryLabelArea | undefined {
+  const bounds = options?.bounds;
+  if (!bounds) return undefined;
+  const bottomInset = (options.hasLegend ? 20 : 3) + (options.catTitle ? 14 : 0);
+  return {
+    x: bounds.x,
+    right: bounds.x + bounds.width,
+    bottom: bounds.y + bounds.height - bottomInset,
+  };
+}
+
 function drawRotatedCategoryLabels(
   ctx: CanvasRenderingContext2D,
   plot: { x: number; y: number; w: number; h: number },
@@ -123,14 +163,18 @@ function drawRotatedCategoryLabels(
   specifiedStride: number | undefined,
   reversed: boolean,
   rotation: number,
+  area?: CategoryLabelArea,
 ): void {
   const step = plot.w / labels.length;
   const stride = specifiedStride ?? (step < 14 ? Math.ceil(14 / Math.max(1, step)) : 1);
   for (let i = 0; i < labels.length; i += stride) {
     const cx = categoryPointX(plot, i, labels.length, midCategory, reversed);
-    const text = truncateWithEllipsis(labels[i] ?? "", maxRotatedLen, AXIS_LABEL_FONT_SIZE, ctx);
+    const cy = plot.y + plot.h + 6;
+    const limit = rotatedLabelLimit(maxRotatedLen, cx, cy, rotation, area);
+    if (limit < AXIS_LABEL_FONT_SIZE) continue;
+    const text = truncateWithEllipsis(labels[i] ?? "", limit, AXIS_LABEL_FONT_SIZE, ctx);
     ctx.save();
-    ctx.translate(cx, plot.y + plot.h + 6);
+    ctx.translate(cx, cy);
     ctx.rotate(rotation);
     ctx.textAlign = rotation > 0 ? "left" : "right";
     ctx.textBaseline = "middle";
@@ -147,6 +191,7 @@ export function drawVerticalCategoryLabels(
   midCategory = false,
   specifiedStride?: number,
   reversed = false,
+  options?: AxisDrawOptions,
 ): void {
   const { labels, mode, wrappedLines, maxRotatedLen } = layout;
   if (labels.length === 0) return;
@@ -169,6 +214,7 @@ export function drawVerticalCategoryLabels(
       specifiedStride ?? layout.autoStride,
       reversed,
       layout.rotation ?? -ROTATE_RAD,
+      categoryLabelArea(options),
     );
     return;
   }
