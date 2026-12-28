@@ -248,7 +248,7 @@ function parseSingleSeries(
 ): OoxmlChartSeries {
   const order = parseSeriesOrder(serXml);
   const txBlock = extractFirstTagBody(serXml, "c:tx");
-  const name = txBlock ? (extractFirstTagBody(txBlock, "c:v")?.trim() ?? "Series") : "Series";
+  const name = extractFirstTagBody(txBlock ?? "", "c:v")?.trim() ?? "";
   const catBlock = extractFirstTagBody(serXml, "c:cat");
   const categories = extractStringPoints(catBlock, budget);
   const yBlock = extractFirstTagBody(serXml, "c:val") ?? extractFirstTagBody(serXml, "c:yVal");
