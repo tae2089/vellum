@@ -186,6 +186,8 @@ export interface PptxConnector {
 export interface PptxImage extends PptxResolvedLink {
   strokeGeometry?: StrokeGeometry;
   fillColor?: string;
+  fillGradient?: PptxGradientFill;
+  fillPattern?: PptxPatternFill;
   /** Fractional destination insets for an explicitly stretched picture. */
   fillRect?: { l: number; t: number; r: number; b: number };
   corrections?: import("./pptx-picture-effects.js").PictureEffect[];

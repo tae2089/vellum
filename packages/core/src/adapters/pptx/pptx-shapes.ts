@@ -283,6 +283,8 @@ function walkPicture(
     ...(srcRect ? { srcRect } : {}),
     ...(fillRect ? { fillRect } : {}),
     ...(st.fillColor ? { fillColor: st.fillColor } : {}),
+    ...(st.fillGradient ? { fillGradient: st.fillGradient } : {}),
+    ...(st.fillPattern ? { fillPattern: st.fillPattern } : {}),
     ...(st.shapeType ? { shapeType: st.shapeType } : {}),
     ...(st.adjustments ? { adjustments: st.adjustments } : {}),
     ...(st.strokeColor ? { strokeColor: st.strokeColor, strokeWidth: st.strokeWidth ?? 1 } : {}),
