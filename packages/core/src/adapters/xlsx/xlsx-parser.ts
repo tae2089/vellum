@@ -29,6 +29,7 @@ import {
   type XlsxCharBudget,
   type XlsxParseLimitOptions,
 } from "./xlsx-caps.js";
+import { chartTheme } from "./xlsx-cell/chart-theme.js";
 import { parseXlsxSheetCharts } from "./xlsx-charts.js";
 import {
   colIndexToLetters,
@@ -310,7 +311,8 @@ async function loadWorkbookSheets(
         `Sheet "${name}" truncated: omitted ${parsed.omittedCells} cell(s) beyond display limit.`,
       );
     }
-    const drawn = await parseXlsxSheetCharts(bytes, entries, sheetEntry.name, xml, budget);
+    const theme = chartTheme(styles.themeSlots);
+    const drawn = await parseXlsxSheetCharts(bytes, entries, sheetEntry.name, xml, budget, theme);
     attachDrawnObjectsToSheet(parsed.sheet, drawn, warnings, expandSheetBoundsForAnchors);
     sheets.push(parsed.sheet);
   }
