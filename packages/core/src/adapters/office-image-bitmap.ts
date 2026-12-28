@@ -221,7 +221,7 @@ export async function decodeOfficeImageBitmap(
     const copy = new Uint8Array(prep.bytes.byteLength);
     copy.set(prep.bytes);
     const bitmap = await createImageBitmap(new Blob([copy], { type: prep.mime }));
-    if (prep.mime === "image/png") rememberOfficeBitmapDensity(bitmap, prep.bytes);
+    rememberOfficeBitmapDensity(bitmap, prep.bytes);
     const stored = OfficeBitmapCache.store(cache, mediaPath, bitmap, {
       ...(contentKey ? { contentKey } : {}),
       ...(options?.protectedKeys ? { protectedKeys: options.protectedKeys } : {}),

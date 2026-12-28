@@ -3,6 +3,7 @@ import {
   MAX_RENDER_PIXELS,
   MAX_RENDER_SIDE_PX,
 } from "./canvas-limits.js";
+import { jpegPhysicalPixelScale } from "./pptx/pptx-shape/jpeg-density.js";
 
 /** Default per-document Office image bitmap LRU budget in total pixels (~128 MiB RGBA). */
 export const DEFAULT_OFFICE_IMAGE_MAX_TOTAL_PIXELS = 32 * 1024 * 1024;
@@ -121,9 +122,9 @@ function pngPhysicalPixelScale(bytes: Uint8Array): PixelScale | undefined {
   }
 }
 
-/** ImageBitmap has dimensions in pixels, but does not expose PNG's physical density. */
+/** ImageBitmap exposes pixel dimensions but not the physical density of the encoded image. */
 export function rememberOfficeBitmapDensity(bitmap: ImageBitmap, bytes: Uint8Array): void {
-  const scale = pngPhysicalPixelScale(bytes);
+  const scale = pngPhysicalPixelScale(bytes) ?? jpegPhysicalPixelScale(bytes);
   if (scale) bitmapPixelScales.set(bitmap, scale);
 }
 
