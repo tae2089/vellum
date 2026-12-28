@@ -1,4 +1,4 @@
-import { contrastRuns } from "./docx-table/auto-contrast.js";
+import { contrastParagraph } from "./docx-table/auto-contrast.js";
 import { type AutoSpaceFlags, parseParaFlowFlags } from "./docx-table/flow-flags.js";
 import { parseBorderPatch, resolveBorders } from "./docx-table/paragraph-box.js";
 import { parseRunEffects } from "./docx-table/run-effects.js";
@@ -288,10 +288,10 @@ export function createParagraphFromMeta(
     headingLevel,
     ...rest
   } = meta;
-  return {
+  const paragraph: DocxParagraph = {
     ...rest,
     kind: "paragraph",
-    runs: contrastRuns(splitScriptFonts(runs), meta.shading),
+    runs: splitScriptFonts(runs),
     headingLevel: isFirst ? headingLevel : null,
     spaceBefore: isFirst ? spaceBefore : 0,
     ...(isFirst && firstLineIndent !== 0 ? { firstLineIndent } : {}),
@@ -301,6 +301,7 @@ export function createParagraphFromMeta(
     ...(isFirst && pageBreakBefore ? { pageBreakBefore: true } : {}),
     ...(isFirst && dropCap ? { dropCap } : {}),
   };
+  return contrastParagraph(paragraph, meta.shading);
 }
 
 /** Resolves paragraph left/start/right/end indent, shading, borders, lineSpacing, and dropCap (#1216, #1582, #1705). */

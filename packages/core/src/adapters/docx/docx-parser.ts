@@ -46,6 +46,7 @@ import {
 } from "./docx-sections.js";
 import { mergeRunCharStyle } from "./docx-style-props.js";
 import { parseStylesWithDefaults } from "./docx-styles.js";
+import { contrastPage } from "./docx-table/auto-contrast.js";
 import { dropDeletedContent } from "./docx-table/deleted-content.js";
 import { applyDocxTheme } from "./docx-table/theme.js";
 import { parseDocxTable } from "./docx-table-parser.js";
@@ -337,6 +338,7 @@ export async function parseDocxArchive(
   const parts = buildOptionalDocxParts(footnotesXml, endnotesXml, warnings);
   labelDocxNotes(blocks, firstPageSetup, parts);
   const pageBackground = resolvePageBackground(docXml, settingsXml);
+  contrastPage(blocks, pageBackground);
   return {
     title: fileName || "DOCX Document",
     pageSetup: firstPageSetup,

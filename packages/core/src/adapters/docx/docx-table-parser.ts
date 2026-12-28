@@ -7,7 +7,7 @@ import { parseVMerge } from "./docx-notes.js";
 import { prepareParagraphXml } from "./docx-page/paragraph-xml.js";
 import { isVisibleRow } from "./docx-row-visibility.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
-import { contrastRuns } from "./docx-table/auto-contrast.js";
+import { contrastParagraph } from "./docx-table/auto-contrast.js";
 import { type PlacedCellMedia, placeInParagraph } from "./docx-table/cell-media.js";
 import { type RowProperties, rowProperties } from "./docx-table/row-exception.js";
 import {
@@ -63,8 +63,8 @@ function styledParagraph(
   fill: string | undefined,
 ): DocxParagraph {
   // A paragraph with its own fill already chose its text colour against it.
-  const runs = paragraph.shading ? paragraph.runs : contrastRuns(paragraph.runs, fill);
-  return { ...paragraph, runs, ...format };
+  const lit = paragraph.shading ? paragraph : contrastParagraph(paragraph, fill);
+  return { ...lit, ...format };
 }
 
 function collectCellBlocks(
