@@ -22,6 +22,8 @@ export function createZipReadBudget(maxTotalBytes = ZIP_MAX_TOTAL_BYTES): ZipRea
 }
 
 const textDecoder = new TextDecoder("utf-8");
+const utf16LeDecoder = new TextDecoder("utf-16le");
+const utf16BeDecoder = new TextDecoder("utf-16be");
 
 export interface ZipEntryMeta {
   name: string;
@@ -219,5 +221,8 @@ export async function readZipEntryText(
   options?: { maxBytes?: number; budget?: ZipReadBudget },
 ): Promise<string> {
   const data = await readZipEntryBytes(bytes, entry, options);
+  // OPC XML may carry a UTF-16 BOM. ZIP entry names are decoded separately as UTF-8.
+  if (data[0] === 0xff && data[1] === 0xfe) return utf16LeDecoder.decode(data);
+  if (data[0] === 0xfe && data[1] === 0xff) return utf16BeDecoder.decode(data);
   return textDecoder.decode(data);
 }
