@@ -9,6 +9,7 @@ const core = [
   ["p", "presentationml", "main"],
   ["a", "drawingml", "main"],
   ["c", "drawingml", "chart"],
+  ["cdr", "drawingml", "chartDrawing"],
   ["xdr", "drawingml", "spreadsheetDrawing"],
   ["wp", "drawingml", "wordprocessingDrawing"],
   ["dgm", "drawingml", "diagram"],
