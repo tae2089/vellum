@@ -52,6 +52,8 @@ export interface LayoutCell {
   floatRect?: { x: number; y: number; width: number; height: number };
   /** True when this cell was repeated on a subsequent page via `w:tblHeader` (#1219). */
   isRepeatedHeader?: boolean;
+  /** Text past the box is cut off (exact row height). */
+  clipContent?: boolean;
   lines: LayoutLine[];
 }
 

@@ -8,6 +8,7 @@ import { drawShape } from "./docx-drawing-shape.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { drawLineNumbers } from "./docx-line-numbers.js";
 import { estimateTextWidth, getEffectiveFontSize } from "./docx-metrics.js";
+import { drawCellLines } from "./docx-page/cell-clip.js";
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
 import { drawListMarker, lineBaseline, runBaseline } from "./docx-page/list-marker.js";
 import { drawBorderLine, pageBorderPlan } from "./docx-page/page-borders.js";
@@ -189,7 +190,9 @@ function drawCell(
   if (isVerticalTextDirection(cell.textDirection)) {
     drawVerticalCellLines(ctx, cell, fontOptions);
   } else {
-    for (const line of cell.lines) drawStyledLine(ctx, line, fontOptions);
+    drawCellLines(ctx, cell, () => {
+      for (const line of cell.lines) drawStyledLine(ctx, line, fontOptions);
+    });
   }
 }
 
