@@ -1,6 +1,7 @@
 import type { PageTextContent, TextSpan } from "../types.js";
 import { pdfRectToNormalized } from "./pdfium-coords.js";
 import { spanAngle } from "./pdfium-text-angle.js";
+import { slantedGlyph, slantedSpans } from "./pdfium-text-skew.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
@@ -132,6 +133,8 @@ export function extractPageText(
 
   const boxPtr = checkedMalloc(pdfium, 32, "char box buffer");
   const chars: RawCharBox[] = [];
+  const slanted: NonNullable<ReturnType<typeof slantedGlyph>>[] = [];
+  let skewed: TextSpan[] = [];
   let fullText = "";
   let grouped: TextSpan[] = [];
 
@@ -164,6 +167,13 @@ export function extractPageText(
       const top = pdfium.HEAPF64[base + 3];
       const rawFontSize = pdfium._FPDFText_GetFontSize(textPage, i);
       const boxHeight = Math.abs(top - bottom);
+      const size = boxHeight > rawFontSize * 1.15 ? boxHeight : rawFontSize;
+      // A slanted glyph's box is a square around it; its line is found by its origin instead.
+      const glyph = slantedGlyph(pdfium, textPage, { index: i, char: ch, fontSize: rawFontSize });
+      if (glyph) {
+        slanted.push(glyph);
+        continue;
+      }
       chars.push({
         index: i,
         char: ch,
@@ -171,7 +181,7 @@ export function extractPageText(
         right,
         bottom,
         top,
-        fontSize: boxHeight > rawFontSize * 1.15 ? boxHeight : rawFontSize,
+        fontSize: size,
       });
     }
     const quarters = pdfium._FPDFPage_GetRotation?.(page) ?? 0;
@@ -179,6 +189,7 @@ export function extractPageText(
       const angle = spanAngle(pdfium, textPage, span.charStart, quarters);
       return angle ? { ...span, angle } : span;
     });
+    skewed = slantedSpans(pdfium, page, slanted, quarters, pageWidth, pageHeight);
   } finally {
     pdfium._free(boxPtr);
     pdfium._FPDFText_ClosePage(textPage);
@@ -189,7 +200,11 @@ export function extractPageText(
     pageWidth,
     pageHeight,
     fullText,
-    spans: grouped.map((span) => {
+    spans: [...placed(grouped), ...skewed].sort((a, b) => a.charStart - b.charStart),
+  };
+
+  function placed(spans: TextSpan[]) {
+    return spans.map((span) => {
       const pdfLeft = span.rect.left * pageWidth;
       const pdfTop = pageHeight - span.rect.top * pageHeight;
       const pdfRight = (span.rect.left + span.rect.width) * pageWidth;
@@ -201,6 +216,6 @@ export function extractPageText(
           height: pageHeight,
         }),
       };
-    }),
-  };
+    });
+  }
 }
