@@ -13,8 +13,10 @@ import { type ChartErrorBar, drawErrorBars, parseErrorBars } from "./error-bars.
 import { themedColor } from "./theme-color.js";
 import { type ChartTrendline, drawTrendlines, parseTrendlines } from "./trendline.js";
 import {
+  type ChartUserObject,
   type ChartUserShape,
   drawChartUserShapes,
+  isPicture,
   parseChartDrawing,
   parseChartUserShapes,
 } from "./user-shapes.js";
@@ -27,7 +29,7 @@ export interface ChartExtras {
   trendlines?: Record<number, ChartTrendline[]>;
   errorBars?: Record<number, ChartErrorBar[]>;
   dataTable?: ChartDataTable;
-  userShapes?: ChartUserShape[];
+  userShapes?: ChartUserObject[];
 }
 
 /** The `c:ser` blocks of the plot area with the `c:idx` they are known by. */
@@ -57,6 +59,14 @@ function perSeries<T>(
 
 /** Spread into the parsed chart. */
 export { parseChartUserShapes };
+
+/** The relationship ids of the pictures a chart drawing needs decoded (#3734). */
+export function chartDrawingPictures(drawingXml: string): string[] {
+  const ids = parseChartDrawing(drawingXml).shapes.flatMap((object) =>
+    isPicture(object) ? [object.relId] : [],
+  );
+  return [...new Set(ids)];
+}
 
 export function parseChartExtras(_xml: string, plotArea: string): { extras?: ChartExtras } {
   const trendlines = perSeries(plotArea, "<c:trendline", parseTrendlines);
@@ -101,8 +111,9 @@ export function drawChartExtras(
   plan: ChartCartesianPlan | undefined,
   plot: PlotRect,
   bounds: ChartBounds,
+  bitmapByPath?: ReadonlyMap<string, CanvasImageSource | null>,
 ): void {
-  const extras = extrasOf(chart);
+  const extras = extrasOf(bitmapByPath ? withChartPictures(chart, bitmapByPath) : chart);
   if (!extras) return;
   // Shapes lie on the chart itself, so they are drawn for pie charts too, over everything else.
   if (plan) drawPlotExtras(ctx, chart, extras, plan, plot, bounds);
@@ -126,8 +137,22 @@ function drawPlotExtras(
  * Adds the shapes of the chart's `chartDrawing` part (the one `c:userShapes` points to) to a
  * parsed chart, and drops "user shapes" from the features it reports as missing (#3393).
  */
-export function attachChartUserShapes(chart: OoxmlChart, drawingXml: string): OoxmlChart {
-  const { shapes: userShapes, incomplete } = parseChartDrawing(drawingXml);
+export function attachChartUserShapes(
+  chart: OoxmlChart,
+  drawingXml: string,
+  pictures?: ReadonlyMap<string, CanvasImageSource | string>,
+): OoxmlChart {
+  const drawing = parseChartDrawing(drawingXml);
+  let incomplete = drawing.incomplete;
+  const userShapes = drawing.shapes.flatMap((object): ChartUserObject[] => {
+    if (!isPicture(object)) return [object];
+    const source = pictures?.get(object.relId);
+    incomplete ||= !source;
+    if (!source) return [];
+    return [
+      typeof source === "string" ? { ...object, path: source } : { ...object, image: source },
+    ];
+  });
   if (!userShapes.length) return chart;
   const extras = extrasOf(chart);
   // The notice stays while a picture or an unplaceable group member is left out.
@@ -180,7 +205,9 @@ export function resolveChartExtrasTheme(
       }),
     ]),
   );
-  const userShapes = extras.userShapes?.map((shape) => themedShape(shape, theme));
+  const userShapes = extras.userShapes?.map((shape) =>
+    isPicture(shape) ? shape : themedShape(shape, theme),
+  );
   const next: ChartExtras = {
     ...extras,
     ...(extras.trendlines ? { trendlines } : {}),
@@ -188,4 +215,35 @@ export function resolveChartExtrasTheme(
     ...(extras.dataTable ? { dataTable: themedTable(extras.dataTable, theme) } : {}),
   };
   return { ...chart, ...{ extras: next } };
+}
+
+const picturesOf = (chart: OoxmlChart) => (extrasOf(chart)?.userShapes ?? []).filter(isPicture);
+
+/** The archive paths of the pictures still to be decoded, for the host's media loading. */
+export function chartPicturePaths(chart: OoxmlChart): string[] {
+  return picturesOf(chart).flatMap((picture) => (picture.path ? [picture.path] : []));
+}
+
+/**
+ * The chart with its decoded pictures, ready to draw; the shared chart is not changed. Call it
+ * before the chart is rendered, so that the notice names a picture that failed to decode.
+ */
+export function withChartPictures(
+  chart: OoxmlChart,
+  bitmaps: ReadonlyMap<string, CanvasImageSource | null>,
+): OoxmlChart {
+  const extras = extrasOf(chart);
+  if (!extras?.userShapes || !chartPicturePaths(chart).length) return chart;
+  let missing = false;
+  const userShapes = extras.userShapes.map((object) => {
+    if (!isPicture(object) || !object.path) return object;
+    const image = bitmaps.get(object.path);
+    missing ||= !image;
+    return image ? { ...object, image } : object;
+  });
+  const next = { ...chart, ...{ extras: { ...extras, userShapes } } };
+  // A picture that could not be decoded is reported like one that was never there.
+  if (missing && !chart.omittedFeatures?.includes("user shapes"))
+    next.omittedFeatures = [...(chart.omittedFeatures ?? []), "user shapes"];
+  return next;
 }
