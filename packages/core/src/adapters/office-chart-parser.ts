@@ -1,5 +1,5 @@
 import { decodeXmlEntities } from "../xml-entities.js";
-import { extractDirectChartTitle } from "./office-chart/chart-title.js";
+import { readChartTitle, resolveChartTitle } from "./office-chart/chart-title.js";
 import type { OoxmlChart, OoxmlChartSeries, OoxmlChartType } from "./office-chart/chart-types.js";
 import {
   type ChartDataLabels,
@@ -269,8 +269,8 @@ function parsePlotsInArea(
  * explicitly instead of drawing them as bars (#1027).
  */
 export function parseOoxmlChartXml(xml: string): OoxmlChart {
-  const titleText = extractDirectChartTitle(xml);
-  const title = titleText ? decodeXmlEntities(titleText) : undefined;
+  const titleSource = readChartTitle(xml);
+  const title = titleSource.text;
   const plotArea = extractFirstTagBody(xml, "c:plotArea") ?? xml;
   const plots = matchBalancedTags(plotArea, CHART_PLOT_TAGS);
   if (plots.length === 0) {
@@ -296,7 +296,7 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
       ...legendMeta,
       ...parseChartAppearance(xml, plots[0]),
       ...axesMeta,
-      ...(title ? { title } : {}),
+      ...resolveChartTitle(titleSource, parsed.series),
       series: parsed.series,
     };
   } catch (err) {
