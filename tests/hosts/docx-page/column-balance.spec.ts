@@ -14,3 +14,10 @@ test("#3410 DOCX columns of unequal width share a section", async ({ page: p }) 
   const lefts = async () => new Set((await spans(p)).map((s) => Math.round(s.x)));
   await expect.poll(async () => (await lefts()).size).toBe(2);
 });
+
+test("#3424 DOCX columns with a shaded paragraph are shared", async ({ page: p }) => {
+  const body = `${rows('<w:shd w:fill="DBEAFE"/>')}<w:sectPr><w:cols w:num="2"/></w:sectPr>`;
+  await openFloats(p, body);
+  const lefts = async () => new Set((await spans(p)).map((s) => Math.round(s.x)));
+  await expect.poll(async () => (await lefts()).size).toBe(2);
+});
