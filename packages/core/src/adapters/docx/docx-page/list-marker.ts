@@ -1,6 +1,7 @@
 import { lineTextOffset } from "../docx-inline.js";
 import type { LayoutLine } from "../docx-layout-types.js";
 import { drawRunDecoration } from "../docx-run-draw.js";
+import type { PositionedRun } from "../docx-wrap.js";
 
 /** Canvas font and color of a list marker: its own run style when the line carries one. */
 export function listMarkerFont(line: LayoutLine): { font: string; color: string } {
@@ -29,6 +30,18 @@ export function lineFontSize(line: LayoutLine): number {
 /** Where the text of a line stands on the canvas (#2875, #2587, #2614). */
 export function lineBaseline(line: LayoutLine): number {
   return line.y + (line.baseline ?? lineTextOffset(line) + lineFontSize(line) * 0.85);
+}
+
+/**
+ * The baseline of one run: super/subscript and `w:position` first, then the extra shift
+ * layout gives it for `w:textAlignment` (#2614).
+ */
+export function runBaseline(run: PositionedRun, lineY: number): number {
+  const { style } = run;
+  const script =
+    style.vertAlign === "superscript" ? -0.35 : style.vertAlign === "subscript" ? 0.2 : 0;
+  const { baselineShift = 0 } = run as PositionedRun & { baselineShift?: number };
+  return lineY + style.fontSize * script - (style.positionPt ?? 0) + baselineShift;
 }
 
 /** Draws the marker left of the line, with its underline and strike when it has a style. */

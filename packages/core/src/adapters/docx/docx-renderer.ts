@@ -9,7 +9,7 @@ import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { drawLineNumbers } from "./docx-line-numbers.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
-import { drawListMarker, lineBaseline } from "./docx-page/list-marker.js";
+import { drawListMarker, lineBaseline, runBaseline } from "./docx-page/list-marker.js";
 import { drawBorderLine, pageBorderPlan } from "./docx-page/page-borders.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
@@ -59,12 +59,7 @@ function drawStyledLine(
     const rx = line.x + run.x;
     const { style } = run;
     const effSize = getEffectiveFontSize(style);
-    const ry =
-      (style.vertAlign === "superscript"
-        ? baselineY - style.fontSize * 0.35
-        : style.vertAlign === "subscript"
-          ? baselineY + style.fontSize * 0.2
-          : baselineY) - (style.positionPt ?? 0);
+    const ry = runBaseline(run, baselineY);
     ctx.font = formatCanvasFont(style, fontOptions);
     drawRunTextAndMarks(ctx, run, rx, ry, effSize, Boolean(run.hyperlink));
     if (style.ruby && run.width > 0) {
