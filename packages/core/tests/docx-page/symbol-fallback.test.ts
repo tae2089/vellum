@@ -21,7 +21,8 @@ describe("#2508 common bullets and codes outside the tables", () => {
   });
 
   it("keeps the earlier stand-ins for other fonts", () => {
-    expect(sym("Webdings", ["F0B7", "F06E"])).toBe("•■");
+    // Webdings F06E is a disc in the font itself (#3468).
+    expect(sym("Webdings", ["F0B7", "F06E"])).toBe("•●");
     expect(sym("Wingdings 2", ["F0A8"])).toBe("☐");
     expect(sym("Wingdings", ["F0E1"])).toBe("↑");
   });

@@ -38,6 +38,46 @@ const WINGDINGS: Record<number, string> = {
   254: "☑",
 };
 
+/** A run of characters from `first`, one code each; a space marks a code left out. */
+function from(first: number, chars: string): Record<number, string> {
+  return Object.fromEntries(
+    Array.from(chars, (char, i) => [first + i, char]).filter(([, char]) => char !== " "),
+  );
+}
+
+// Read off the glyphs of the fonts themselves (#3468). Plain shapes stand in where the exact
+// Unicode character is missing from common fonts.
+const WEBDINGS: Record<number, string> = {
+  ...from(0x24, "🕶🏆🎖🔗"),
+  ...from(0x33, "◀▶▲▼⏪⏩⏮⏭⏸■●"),
+  ...from(0x4e, "👁👂"),
+  ...from(0x59, "♥"),
+  ...from(0x61, "✔🚲□"),
+  ...from(0x67, "■🚑ℹ"),
+  ...from(0x6e, "●"),
+  ...from(0x72, "✖❓"),
+  ...from(0x77, "⛳🚫⊖🚭"),
+};
+const WINGDINGS_2: Record<number, string> = {
+  ...from(0x4f, "✕✓☒☑☒☒⊗⊗⦸⦸"),
+  ...from(0x69, "⓪①②③④⑤⑥⑦⑧⑨⑩⓿❶❷❸❹❺❻❼❽❾❿"),
+  ...from(0x97, "● ○"),
+  ...from(0xa0, "▪■■□"),
+};
+const WINGDINGS_3: Record<number, string> = {
+  ...from(0x21, "←→↑↓↖↗↙↘"),
+  ...from(0x66, "←→↑↓↖↗↙↘↔↕"),
+  ...from(0x70, "▲▼△▽◀▶◁▷◣◢◤◥"),
+  ...from(0x81, "▴▾◂▸"),
+  ...from(0xd1, "←→↑↓↖↗↙↘"),
+};
+const DINGBATS: Record<string, Record<number, string>> = {
+  wingdings: WINGDINGS,
+  "wingdings 2": WINGDINGS_2,
+  "wingdings 3": WINGDINGS_3,
+  webdings: WEBDINGS,
+};
+
 /** Stand-ins for private use codes that no table above covers, whatever the font. */
 const PRIVATE_USE: Record<number, string> = {
   252: "✓",
@@ -68,7 +108,8 @@ export function symbolChar(font: string, code: number): string | undefined {
   // Word stores symbol codes in the private use area, `F0xx`.
   const byte = code >= 0xf000 && code <= 0xf0ff ? code - 0xf000 : code;
   const name = font.toLowerCase();
-  if (name === "wingdings") return WINGDINGS[byte];
+  const dingbats = DINGBATS[name];
+  if (dingbats) return dingbats[byte];
   if (name !== "symbol") return undefined;
   const char = byte >= 0xa0 ? SYMBOL_HIGH[byte - 0xa0] : SYMBOL_LOW[byte - 0x20];
   return char === " " && byte !== 0x20 ? undefined : char;
@@ -76,6 +117,6 @@ export function symbolChar(font: string, code: number): string | undefined {
 
 /** Text typed in a symbol font, as Unicode that any font can show. */
 export function symbolText(font: string, text: string): string | undefined {
-  if (!/^(?:symbol|wingdings)$/i.test(font)) return undefined;
+  if (!/^(?:symbol|webdings|wingdings(?: [23])?)$/i.test(font)) return undefined;
   return Array.from(text, (char) => symbolChar(font, char.codePointAt(0) ?? 0) ?? char).join("");
 }
