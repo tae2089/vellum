@@ -4,6 +4,7 @@ import { type ParagraphFieldFrame, parseSingleRunBody } from "../docx-run-parser
 import { layoutDocxTable } from "../docx-table-layout.js";
 import type {
   DocxImageBlock,
+  DocxPageSetup,
   DocxParagraph,
   DocxRelationship,
   DocxRun,
@@ -19,6 +20,7 @@ import {
 import { resolveBodyFields } from "./body-fields.js";
 import { contrastTextbox } from "./dark-page.js";
 import { localizeMonths } from "./month-name.js";
+import { snapLines, textboxGrid } from "./objects/textbox-grid.js";
 import { expandGroup } from "./shape-group.js";
 import { stackedContent } from "./stacked-textbox.js";
 import { verticalContent } from "./vertical-textbox.js";
@@ -76,7 +78,9 @@ function paragraph(
     ? (parseTabStops(pPr) ??
       Array.from({ length: 16 }, (_, i) => ({ posPt: (i + 1) * 36, align: "left" as const })))
     : undefined;
+  const offGrid = /<w:snapToGrid\b[^>]*w:val="(?:0|false|off)"/.test(pPr);
   return {
+    ...(offGrid ? { offGrid } : {}),
     ...(tabs ? { tabs } : {}),
     kind: "paragraph",
     headingLevel: null,
@@ -200,7 +204,12 @@ export function autoFitHeight(textbox: TextboxContent, width: number): number {
   return shape.height;
 }
 
-function textboxContent(page: DocxLayoutPage, shape: LayoutShape, textbox: TextboxContent) {
+function textboxContent(
+  page: DocxLayoutPage,
+  shape: LayoutShape,
+  textbox: TextboxContent,
+  grid?: DocxPageSetup,
+) {
   const { paragraphs, insets, anchor, tables = [] } = textbox;
   const x = shape.x + insets.left;
   const width = Math.max(1, shape.width - insets.left - insets.right);
@@ -217,7 +226,7 @@ function textboxContent(page: DocxLayoutPage, shape: LayoutShape, textbox: Textb
     y += block.spaceBefore;
     const laid = layoutParagraphIntoLines(block, x, y, width);
     lines.push(...laid.lines);
-    y += laid.totalHeight + block.spaceAfter;
+    y += snapLines(laid.lines, laid.totalHeight, block, grid) + block.spaceAfter;
   }
   // Tables are only known now: the box still grows to show them.
   if (textbox.autoFit) shape.height = Math.max(shape.height, y + insets.bottom - shape.y);
@@ -239,10 +248,11 @@ function hasPicture({ paragraphs, tableXml }: TextboxContent): boolean {
 function boxContent(page: DocxLayoutPage, shape: LayoutShape, textbox: TextboxContent) {
   const upright = (box: LayoutShape, content: TextboxContent) => textboxContent(page, box, content);
   // Pictures are not turned: a vertical box that holds one stays upright, so that none is lost.
-  if (hasPicture(textbox)) return upright(shape, textbox);
+  const grid = () => textboxGrid(page.pageSetup, shape, textbox);
+  if (hasPicture(textbox)) return textboxContent(page, shape, textbox, grid());
   if (textbox.stacked) return { lines: stackedContent(shape, textbox), cells: [] };
   if (textbox.vertical) return { lines: [], cells: verticalContent(shape, textbox, upright) };
-  return upright(shape, textbox);
+  return textboxContent(page, shape, textbox, grid());
 }
 
 /** Wraps the text of every text box into lines inside its shape (#2594). */

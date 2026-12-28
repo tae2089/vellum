@@ -253,6 +253,7 @@ function dispatchDocxBlock(st: LayoutState, index: number): void {
       tableIndex: st.tableCount++,
       startX: columnLeft(st),
       getStartX: () => columnLeft(st),
+      pageSetup: () => st.pageSetup,
       mirroredPage: () => pageSetupFor(st.pageSetup, st.displayPageNumber) !== st.pageSetup,
       contentWidth: st.columnWidth,
       get marginTop() {
