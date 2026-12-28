@@ -18,6 +18,7 @@ import {
   resolveAnchorBounds,
 } from "./xlsx-overlays.js";
 import { drawXlsxHeaderFooter } from "./xlsx-page/header-footer-draw.js";
+import { prepareHeaderFooterPictures } from "./xlsx-page/header-footer-images.js";
 import type { XlsxPaperLayout, XlsxPrintRows } from "./xlsx-page/print-pagination.js";
 import { prepareShapeBulletBitmaps } from "./xlsx-page/shape-bullets.js";
 import { paintSheetBackground, prepareSheetBackground } from "./xlsx-page/sheet-background.js";
@@ -169,11 +170,17 @@ function reportPageArea(
   });
 }
 
+function paperHeaderFooter(sheet: XlsxSheet, paper?: XlsxPaperLayout, printPage?: XlsxPrintPage) {
+  if (!paper?.numbering || !printPage) return undefined;
+  return sheet.printSettings?.headerFooter;
+}
+
 function drawPaperHeaderFooter(
   ctx: CanvasRenderingContext2D,
   sheet: XlsxSheet,
   paper: XlsxPaperLayout | undefined,
   fontStack: string,
+  bitmaps?: ReadonlyMap<string, ImageBitmap | null>,
 ): void {
   const saved = sheet.printSettings?.headerFooter;
   if (!saved || !paper?.numbering) return;
@@ -185,7 +192,7 @@ function drawPaperHeaderFooter(
     right: x + w,
     scale: paper.contentScale,
   };
-  drawXlsxHeaderFooter(ctx, saved, paper.numbering, page, fontStack);
+  drawXlsxHeaderFooter(ctx, saved, paper.numbering, page, fontStack, bitmaps);
 }
 
 export async function renderXlsxSheetToCanvas(
@@ -228,6 +235,12 @@ export async function renderXlsxSheetToCanvas(
     bitmapCache,
     onWarning,
   );
+  const headerPictures = await prepareHeaderFooterPictures(
+    paperHeaderFooter(sheet, paper, printPage),
+    media,
+    bitmapCache,
+    onWarning,
+  );
   if (OfficeBitmapCache.isDisposed(bitmapCache)) return;
   const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
   const cfMap = getCachedConditionalFillMap(sheet);
@@ -240,7 +253,7 @@ export async function renderXlsxSheetToCanvas(
   ctx.scale(renderSize.effectiveScale, renderSize.effectiveScale);
   ctx.translate(-width / 2, -height / 2);
   paintSheetBackground(ctx, background, layout, Boolean(sheet.rightToLeft), onWarning);
-  drawPaperHeaderFooter(ctx, sheet, paper, fontStack);
+  drawPaperHeaderFooter(ctx, sheet, paper, fontStack, headerPictures);
   if (printPage) {
     const { x, y, w, h } = printPage.contentArea;
     ctx.beginPath();
