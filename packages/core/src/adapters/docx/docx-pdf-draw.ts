@@ -1,4 +1,6 @@
 import type { LayoutLine } from "./docx-layout.js";
+import type { LayoutParagraphBox } from "./docx-layout-types.js";
+import type { DocxBorderEdge } from "./docx-types.js";
 
 export { drawChartCmdsPdf } from "./docx-pdf-chart.js";
 
@@ -83,4 +85,54 @@ export function drawMissingImagePdfPlaceholder(
     `0.580 0.639 0.722 RG 1 w [4 3] 0 d ${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)} re S [] 0 d`,
     `BT /F1 9 Tf 0.278 0.333 0.412 rg 1 0 0 1 ${(x + 8).toFixed(2)} ${(y + h / 2 - 3).toFixed(2)} Tm ([Image unavailable: ${escapeAscii(base)}]) Tj ET`,
   );
+}
+
+const DASHES: Record<string, string> = { dashed: "[3 2] 0 d ", dotted: "[1 1.5] 0 d " };
+
+function edgeCommand(edge: DocxBorderEdge, x1: number, y1: number, x2: number, y2: number): string {
+  const [r, g, b] = hexToRgb01(edge.color);
+  const dash = DASHES[edge.style ?? ""] ?? "";
+  return `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} RG ${edge.sizePt.toFixed(2)} w ${dash}${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S${dash ? " [] 0 d" : ""}`;
+}
+
+function pushShading(cmds: string[], box: LayoutParagraphBox, top: number, bottom: number): void {
+  if (!box.shading) return;
+  const [r, g, b] = hexToRgb01(box.shading);
+  cmds.push(
+    `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${box.x.toFixed(2)} ${bottom.toFixed(2)} ${box.width.toFixed(2)} ${(top - bottom).toFixed(2)} re f`,
+  );
+}
+
+function pushBox(
+  cmds: string[],
+  box: LayoutParagraphBox,
+  prev: LayoutParagraphBox | undefined,
+  next: LayoutParagraphBox | undefined,
+  pageH: number,
+): void {
+  const top = pageH - (prev ? (prev.y + prev.height + box.y) / 2 : box.y);
+  const bottom = pageH - (next ? (box.y + box.height + next.y) / 2 : box.y + box.height);
+  const right = box.x + box.width;
+  pushShading(cmds, box, top, bottom);
+  const borders = box.borders ?? {};
+  const edges: [DocxBorderEdge | undefined, number, number, number, number][] = [
+    [prev ? borders.between : borders.top, box.x, top, right, top],
+    [next ? undefined : borders.bottom, box.x, bottom, right, bottom],
+    [borders.left, box.x, top, box.x, bottom],
+    [borders.right, right, top, right, bottom],
+  ];
+  for (const [edge, ...at] of edges) if (edge) cmds.push(edgeCommand(edge, ...at));
+}
+
+/** Paragraph shading and borders; paragraphs that share a border meet halfway (#2511). */
+export function pushParagraphBoxesPdf(
+  cmds: string[],
+  boxes: readonly LayoutParagraphBox[] | undefined,
+  pageH: number,
+): void {
+  for (const [i, box] of (boxes ?? []).entries()) {
+    const prev = box.joinsPrevious ? boxes?.[i - 1] : undefined;
+    const next = boxes?.[i + 1]?.joinsPrevious ? boxes[i + 1] : undefined;
+    pushBox(cmds, box, prev, next, pageH);
+  }
 }

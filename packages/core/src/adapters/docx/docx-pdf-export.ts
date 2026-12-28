@@ -6,6 +6,7 @@ import {
   drawMissingImagePdfPlaceholder,
   drawRunDecorationsPdf,
   hexToRgb01,
+  pushParagraphBoxesPdf,
   selectAsciiPdfFont,
 } from "./docx-pdf-draw.js";
 import { embedTrueTypeFontPdf, hasCanvas2dRuntime, parseTrueTypeMetrics } from "./docx-pdf-font.js";
@@ -182,6 +183,8 @@ function drawHeaderFooterCmds(
   totalPages: number,
   ctx: PdfExportCtx,
 ): void {
+  // Placed header and footer lines are drawn with the body's lines, over their pictures (#2511).
+  if (page.headerFooter?.length) return;
   const ps = page.pageSetup ?? doc.pageSetup;
   const pageNo = page.pageIndex + 1;
   const secPageNo = page.sectionPageNumber ?? pageNo;
@@ -218,6 +221,7 @@ function buildPageStream(
 ): string {
   const cmds: string[] = [];
   drawHeaderFooterCmds(cmds, page, doc, totalPages, ctx);
+  pushParagraphBoxesPdf(cmds, page.paraBoxes, page.height);
   for (const cell of page.cells) drawCellCmds(cmds, cell, page.height, ctx);
   for (const shape of page.shapes) drawShapeCmds(cmds, shape, page.height, ctx);
   for (const ch of page.charts ?? []) {
@@ -255,7 +259,8 @@ function buildPageStream(
       `0.58 0.64 0.72 RG 0.75 w ${ps.marginLeft.toFixed(2)} ${dy.toFixed(2)} m ${(ps.marginLeft + 140).toFixed(2)} ${dy.toFixed(2)} l S`,
     );
   }
-  for (const line of page.lines) drawLineCmds(cmds, line, page.height, ctx);
+  for (const line of [...(page.headerFooter ?? []), ...page.lines])
+    drawLineCmds(cmds, line, page.height, ctx);
   return cmds.join("\n");
 }
 
