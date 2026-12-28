@@ -2,6 +2,7 @@ import { parseCmapTable } from "../../fonts/sfnt-cmap.js";
 import { mathBox } from "../office-math/box.js";
 import type { MathItem } from "../office-math/items.js";
 import { getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
+import { type TextGradient, textGradientPaint } from "./docx-table/text-gradient.js";
 import type { DocxRunStyle } from "./docx-types.js";
 
 export interface EmbeddedTtfMetrics {
@@ -235,6 +236,14 @@ export function hasCanvas2dRuntime(): boolean {
   return createRasterCanvas(1, 1) !== null;
 }
 
+type TextPaint = { textGradient?: TextGradient; textFillColor?: string };
+
+/** Paint that PDF text operators cannot give: a gradient, or a colour with transparency. */
+export function needsPaintedText(style: DocxRunStyle): boolean {
+  const { textGradient, textFillColor } = style as DocxRunStyle & TextPaint;
+  return Boolean(textGradient) || /^#[0-9a-f]{8}$/i.test(textFillColor ?? "");
+}
+
 /** Rasterizes a non-ASCII run to a transparent `/DeviceRGB` + `/SMask` PDF Image XObject (#645). */
 export function rasterizeRunToPdfImage(
   text: string,
@@ -265,9 +274,15 @@ export function rasterizeRunToPdfImage(
   const { ctx } = surface;
   ctx.scale(scale, scale);
   ctx.font = fontCss;
-  ctx.fillStyle = colorHex;
   ctx.textBaseline = "alphabetic";
   const baselineFromTop = effSize * 1.05;
+  const { textGradient, textFillColor } = style as TextPaint;
+  // The screen's own gradient over the run's box, or its colour with transparency (#3720).
+  const canvas = ctx as CanvasRenderingContext2D;
+  ctx.fillStyle =
+    textGradientPaint(canvas, textGradient, 0, baselineFromTop, advancePt, effSize) ??
+    textFillColor ??
+    colorHex;
   ctx.fillText(display, 0, baselineFromTop);
   const imgData = ctx.getImageData(0, 0, pxW, pxH).data;
   const rgb = new Uint8Array(pxW * pxH * 3);
