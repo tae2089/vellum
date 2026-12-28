@@ -80,7 +80,7 @@ function paintShapeStroke(
       ? resolveLinearGradientFill(ctx, box.strokeGradient, box.x, box.y, box.width, box.height, box)
       : strokeColor;
     ctx.lineWidth = (box.doubleStroke ? sw / 3 : sw) * widthScale;
-    applyLineDash(ctx, box.dashStyle, ctx.lineWidth);
+    applyLineDash(ctx, box.dashStyle, ctx.lineWidth / widthScale);
     if (!box.doubleStroke) {
       ctx.stroke();
       return;
