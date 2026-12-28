@@ -208,6 +208,13 @@ function parseTableStyleRegion(xml: string): DocxTableStyleRegion {
   };
 }
 
+/** Lower-case `w:tblStylePr` types that differ from their part name. */
+const TABLE_PART_TYPES: Record<string, DocxTablePart> = {
+  band2horz: "band2H",
+  band1vert: "band1V",
+  band2vert: "band2V",
+};
+
 const TABLE_PARTS: readonly DocxTablePart[] = [
   "lastRow",
   "firstCol",
@@ -225,12 +232,22 @@ function parseConditionalRegions(
   for (const block of blocks) {
     const type = getXmlAttr(block.header, "w:type")?.toLowerCase();
     const region = parseTableStyleRegion(block.body);
-    const part = TABLE_PARTS.find((name) => name.toLowerCase() === type);
+    const part =
+      TABLE_PART_TYPES[type ?? ""] ?? TABLE_PARTS.find((name) => name.toLowerCase() === type);
     if (part) out.parts = { ...out.parts, [part]: region };
     else if (type === "firstrow") out.firstRow = region;
     else if (type === "band1horz" || type === "band1h") out.band1H = region;
   }
   return out;
+}
+
+function parseBandSizes(tblPr: string): Pick<DocxTableStyleDef, "rowBandSize" | "colBandSize"> {
+  const rows = parseIntAttr(tblPr, "w:tblStyleRowBandSize", "w:val");
+  const cols = parseIntAttr(tblPr, "w:tblStyleColBandSize", "w:val");
+  return {
+    ...(rows > 0 ? { rowBandSize: rows } : {}),
+    ...(cols > 0 ? { colBandSize: cols } : {}),
+  };
 }
 
 function parseTableStyleBlock(block: XmlBlock): DocxTableStyleDef | null {
@@ -251,6 +268,7 @@ function parseTableStyleBlock(block: XmlBlock): DocxTableStyleDef | null {
     ...(shading ? { shading } : {}),
     ...border,
     ...(Object.keys(whole).length > 0 ? { whole } : {}),
+    ...parseBandSizes(tblPr),
     ...parseConditionalRegions(conditional),
   };
 }
