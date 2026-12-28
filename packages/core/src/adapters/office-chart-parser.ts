@@ -1,4 +1,5 @@
 import { decodeXmlEntities } from "../xml-entities.js";
+import { extractDirectChartTitle } from "./office-chart/chart-title.js";
 import type { OoxmlChart, OoxmlChartSeries, OoxmlChartType } from "./office-chart/chart-types.js";
 import {
   type ChartDataLabels,
@@ -61,15 +62,6 @@ function mapPlotTagToType(tag: string): { type: OoxmlChartType; unsupported?: st
   if (tag === "c:lineChart") return { type: "line" };
   if (tag === "c:pieChart") return { type: "pie" };
   return { type: "unsupported", unsupported: tag.slice(2) };
-}
-
-function extractDirectChartTitle(xml: string): string {
-  const chartNode = matchBalancedTags(xml, ["c:chart"])[0];
-  const scope = chartNode ? chartNode.body : xml;
-  const direct = matchBalancedTags(scope, ["c:title", "c:plotArea"]).find(
-    (n) => n.tag === "c:title",
-  );
-  return direct ? extractAllTagBodies(direct.body, "a:t").join("").trim() : "";
 }
 
 function parsePointIndex(attrs: string, fallbackIdx: number): number {
