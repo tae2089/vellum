@@ -13,7 +13,7 @@ const DOCX_UNSUPPORTED_ATTR_RE =
 
 // `ooxml_stream.rs` reads "off" as on and drops lengths written with a unit (#2990).
 const DOCX_UNSUPPORTED_VALUE_RE =
-  /<w:(?:b|i|u|strike)\b[^>]*\bw:val\s*=\s*["']off["']|<w:(?:sz|ind|spacing)\b[^>]*\bw:(?:val|left|start|firstLine|hanging|before|after)\s*=\s*["']\s*-?\d+(?:\.\d+)?(?:mm|cm|in|pt|pc|pi)\s*["']/i;
+  /<w:color\b[^>]*\bw:themeColor\b|<w:(?:b|i|u|strike)\b[^>]*\bw:val\s*=\s*["']off["']|<w:(?:sz|ind|spacing)\b[^>]*\bw:(?:val|left|start|firstLine|hanging|before|after)\s*=\s*["']\s*-?\d+(?:\.\d+)?(?:mm|cm|in|pt|pc|pi)\s*["']/i;
 
 const DOCX_TABLE_RICH_CONTENT_RE = /<(?:w:drawing|w:hyperlink|w:pPr|w:rPr|w:tcPr|w:trPr)\b/i;
 
