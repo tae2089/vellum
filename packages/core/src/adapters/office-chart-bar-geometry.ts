@@ -21,6 +21,7 @@ interface BarGeometryParams {
   baseVal: number;
   span: number;
   range: ValueRange;
+  axisPlot: PlotRect;
   axisStart: number;
   axisLen: number;
   catStart: number;
@@ -61,6 +62,32 @@ function resolveBarPaint(
   };
 }
 
+function barAxisInterval(
+  p: BarGeometryParams,
+  normVal: number,
+  acc: number,
+  isPos: boolean,
+): [number, number] {
+  if (p.stacked && p.range.logBase) {
+    const a = valueAxisCoordinate(p.axisPlot, p.range, Math.max(p.range.minVal, acc), p.horizontal);
+    const b = valueAxisCoordinate(
+      p.axisPlot,
+      p.range,
+      Math.max(p.range.minVal, acc + normVal),
+      p.horizontal,
+    );
+    return [Math.min(a, b), Math.max(a, b)];
+  }
+  const fraction = p.range.logBase
+    ? axisValueFraction(p.range, normVal) - axisValueFraction(p.range, p.baseVal)
+    : (p.stacked ? normVal : normVal - p.baseVal) / p.span;
+  const length = Math.abs(fraction) * p.axisLen;
+  const offset = (acc / p.span) * p.axisLen;
+  const positiveDirection = p.horizontal === isPos;
+  const start = positiveDirection ? p.basePos + offset : p.basePos - offset - length;
+  return [start, start + length];
+}
+
 function makeSingleBarRect(
   p: BarGeometryParams,
   item: IndexedChartSeries,
@@ -72,20 +99,9 @@ function makeSingleBarRect(
   acc: number,
 ): ChartBarRect {
   const isPos = p.stacked ? normVal >= 0 : normVal - p.baseVal >= 0;
-  const fraction = p.range.logBase
-    ? axisValueFraction(p.range, normVal) - axisValueFraction(p.range, p.baseVal)
-    : (p.stacked ? normVal : normVal - p.baseVal) / p.span;
-  const rawLen = Math.abs(fraction) * p.axisLen;
-  const offset = (acc / p.span) * p.axisLen;
-  const rawStart = p.horizontal
-    ? isPos
-      ? p.basePos + offset
-      : p.basePos - offset - rawLen
-    : isPos
-      ? p.basePos - offset - rawLen
-      : p.basePos + offset;
+  const [rawStart, rawEnd] = barAxisInterval(p, normVal, acc, isPos);
   const barStart = Math.max(p.axisStart, Math.min(p.axisStart + p.axisLen, rawStart));
-  const barEnd = Math.max(p.axisStart, Math.min(p.axisStart + p.axisLen, rawStart + rawLen));
+  const barEnd = Math.max(p.axisStart, Math.min(p.axisStart + p.axisLen, rawEnd));
   const size = Math.max(0, barEnd - barStart);
   const baseCoord = p.catStart + slotIdx * p.groupSize;
   const primaryCoord = baseCoord + p.clusterInset + (p.stacked ? 0 : seriesIdx * p.seriesStep);
@@ -174,6 +190,11 @@ function dateSlotParams(
   };
 }
 
+function resolveBarBaseline(range: ValueRange, stacked: boolean, axis?: OoxmlChartAxis): number {
+  if (stacked) return range.logBase ? range.minVal : 0;
+  return resolveValueCrossing(range, axis) ?? Math.max(range.minVal, Math.min(range.maxVal, 0));
+}
+
 /** Computes exact bar rectangles (including negative bars below the baseline) in top-down coords. */
 export function computeBarGroupGeometry(
   items: readonly IndexedChartSeries[],
@@ -192,10 +213,7 @@ export function computeBarGroupGeometry(
   const groupSize = plot.dateScale
     ? Math.max(1, catLen * plot.dateScale.halfDay * 2)
     : catLen / count;
-  const baseVal = stacked
-    ? 0
-    : (resolveValueCrossing(range, options?.categoryAxis) ??
-      Math.max(range.minVal, Math.min(range.maxVal, 0)));
+  const baseVal = resolveBarBaseline(range, stacked, options?.categoryAxis);
   const basePos = valueAxisCoordinate(plot, range, baseVal, horizontal);
   const orientation = options?.categoryOrientation;
   // On a bottom-up category axis, the series offsets must increase upwards too.
@@ -207,6 +225,7 @@ export function computeBarGroupGeometry(
     baseVal,
     span,
     range,
+    axisPlot: plot,
     axisStart: horizontal ? plot.x : plot.y,
     axisLen: horizontal ? plot.w : plot.h,
     catStart: horizontal ? plot.y : plot.x,
