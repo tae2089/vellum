@@ -1,3 +1,4 @@
+import type { VellumLocale } from "../../i18n.js";
 import type { ChartCartesianPlan } from "../office-chart-geometry.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import type { OoxmlChart } from "./chart-types.js";
@@ -57,23 +58,54 @@ export function unsupportedChartFeatures(xml: string, plotArea: string, plots: P
   return features;
 }
 
-function unsupportedNotice(chart: OoxmlChart): string | undefined {
-  const series = chart.omittedPlots ?? [];
-  const features = chart.omittedFeatures ?? [];
-  if (series.length && features.length)
-    return `Unsupported chart content: ${[...series, ...features].join(", ")}`;
-  if (series.length) return `Unsupported chart series: ${series.join(", ")}`;
-  if (features.length) return `Unsupported chart features: ${features.join(", ")}`;
-  return undefined;
+const koreanChartNames = new Map([
+  ["barChart", "막대형"],
+  ["lineChart", "꺾은선형"],
+  ["pieChart", "원형"],
+  ["areaChart", "영역형"],
+  ["scatterChart", "분산형"],
+  ["pie3DChart", "3D 원형"],
+  ["doughnutChart", "도넛형"],
+  ["bubbleChart", "거품형"],
+  ["radarChart", "방사형"],
+  ["trendline", "추세선"],
+  ["up/down bars", "상승·하락 막대"],
+  ["data table", "데이터 표"],
+  ["error bars", "오차 막대"],
+  ["user shapes", "사용자 도형"],
+  ["unknown", "알 수 없는 종류"],
+]);
+
+export function chartNoticeName(name: string, locale: VellumLocale): string {
+  return locale === "ko" ? (koreanChartNames.get(name) ?? name) : name;
 }
 
-export function chartNotice(chart: OoxmlChart, plan?: ChartCartesianPlan): string | undefined {
-  const unsupported = unsupportedNotice(chart);
+function unsupportedNotice(chart: OoxmlChart, locale: VellumLocale): string | undefined {
+  const series = chart.omittedPlots ?? [];
+  const features = chart.omittedFeatures ?? [];
+  if (!series.length && !features.length) return undefined;
+  const ko = locale === "ko";
+  const labels = ko
+    ? ["지원하지 않는 차트 내용", "지원하지 않는 차트 계열", "지원하지 않는 차트 기능"]
+    : ["Unsupported chart content", "Unsupported chart series", "Unsupported chart features"];
+  const index = series.length && features.length ? 0 : series.length ? 1 : 2;
+  return `${labels[index]}: ${[...series, ...features].map((name) => chartNoticeName(name, locale)).join(", ")}`;
+}
+
+export function chartNotice(
+  chart: OoxmlChart,
+  plan?: ChartCartesianPlan,
+  locale: VellumLocale = "en",
+): string | undefined {
+  const unsupported = unsupportedNotice(chart, locale);
   const fallback =
     plan?.stacked &&
     ((chart.valAxis?.logBase && !plan.primaryRange.logBase) ||
       (chart.secondaryValAxis?.logBase && plan.secondaryRange && !plan.secondaryRange.logBase));
   if (!fallback) return unsupported;
-  const label = "Log scale unavailable for this stacked chart";
+  const label =
+    locale === "ko"
+      ? "이 누적 차트는 로그 축을 사용할 수 없습니다"
+      : "Log scale unavailable for this stacked chart";
   return unsupported ? `${unsupported} · ${label}` : label;
 }
