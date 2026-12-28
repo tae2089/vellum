@@ -105,6 +105,14 @@ function themedFonts(attrs: string, theme: Theme): string {
   return out;
 }
 
+/** Border sides, the text border and the underline all name their colour `w:color` (#3443). */
+const LINES = "top|left|bottom|right|start|end|insideH|insideV|between|bar|bdr|tl2br|tr2bl|u";
+const THEMED_TAGS = new RegExp(`<w:(color|shd|rFonts|${LINES})(\\s[^>]*?)(\\/?)>`, "g");
+
+function themedLine(attrs: string, theme: Theme): string {
+  return themedColor(attrs, theme, ["w:themeColor", "w:color", "w:themeTint", "w:themeShade"]);
+}
+
 const THEMED: Record<string, (attrs: string, theme: Theme) => string> = {
   color: (a, t) => themedColor(a, t, ["w:themeColor", "w:val", "w:themeTint", "w:themeShade"]),
   shd: (a, t) =>
@@ -113,15 +121,15 @@ const THEMED: Record<string, (attrs: string, theme: Theme) => string> = {
 };
 
 /**
- * Writes the theme's colours and fonts into the `w:color`, `w:shd` and `w:rFonts`
- * of a WordprocessingML part, so every later reader sees literal values (#2474, #2754).
+ * Writes the theme's colours and fonts into the `w:color`, `w:shd`, `w:rFonts` and line
+ * elements of a WordprocessingML part, so every later reader sees literal values (#2474, #2754).
  */
 export function applyDocxTheme(xml: string, themeXml: string): string {
   if (!themeXml || !/theme/i.test(xml)) return xml;
   const theme = parseTheme(themeXml);
   return xml.replace(
-    /<w:(color|shd|rFonts)(\s[^>]*?)(\/?)>/g,
+    THEMED_TAGS,
     (_, tag: string, attrs: string, close: string) =>
-      `<w:${tag}${THEMED[tag]?.(attrs, theme) ?? attrs}${close}>`,
+      `<w:${tag}${(THEMED[tag] ?? themedLine)(attrs, theme)}${close}>`,
   );
 }
