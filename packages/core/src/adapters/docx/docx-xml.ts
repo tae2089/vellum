@@ -221,8 +221,9 @@ export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionT
     marginTop: twips(pgMar, "w:top", DEFAULT_PAGE_SETUP.marginTop),
     marginRight: twips(pgMar, "w:right", DEFAULT_PAGE_SETUP.marginRight),
     marginBottom: twips(pgMar, "w:bottom", DEFAULT_PAGE_SETUP.marginBottom),
-    // The binding gutter widens the left margin (`w:gutterAtTop` is not read, #2476).
+    // The binding gutter widens the left margin (#2476); `moveGutterToTop` moves it (#3451).
     marginLeft: twips(pgMar, "w:left", DEFAULT_PAGE_SETUP.marginLeft) + twips(pgMar, "w:gutter", 0),
+    ...(twips(pgMar, "w:gutter", 0) > 0 ? { gutterPt: twips(pgMar, "w:gutter", 0) } : {}),
     ...(Number.isFinite(colsRaw) && colsRaw > 1 ? { columnCount: colsRaw } : {}),
     ...(colsRaw > 1 && Number.isFinite(gap) && gap >= 0 ? { columnGap: gap / 20 } : {}),
     ...parseColumns(colsBlock),
