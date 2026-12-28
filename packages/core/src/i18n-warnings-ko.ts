@@ -196,8 +196,8 @@ export const koreanWarnings = {
     "길이 한도를 초과한 일부 조건부 서식 수식을 잘랐습니다.",
   "PPTX picture bullet (a:buBlip) could not be resolved; using fallback bullet.":
     "PPTX 그림 글머리 기호(a:buBlip)를 찾을 수 없어 대체 기호를 표시합니다.",
-  "DOCX header or footer pictures, tables, borders and text formatting are not shown.":
-    "DOCX 머리글과 바닥글의 그림, 표, 테두리, 글자 서식은 표시하지 않습니다.",
+  "Some DOCX header or footer shapes and embedded objects are not shown.":
+    "DOCX 머리글과 바닥글의 일부 도형과 포함된 개체는 표시하지 않습니다.",
   "Unsupported legacy VML picture omitted.": "지원하지 않는 이전 형식의 VML 그림을 생략했습니다.",
   "Custom geometry (a:custGeom) is missing a:pathLst; skipped fallback fill.":
     "사용자 지정 도형(a:custGeom)에 a:pathLst가 없어 대체 채우기를 생략했습니다.",

@@ -141,16 +141,21 @@ function drawHeaderFooter(
   page: DocxLayoutPage,
   doc: DocxParsedDocument,
   totalPages: number,
+  fontOptions?: DocxFontRenderOptions,
 ): void {
-  ctx.font = "400 9px sans-serif";
+  ctx.save();
   ctx.textAlign = "left";
   for (const line of page.headerFooter ?? headerFooterLines(page, doc, totalPages)) {
     for (const run of line.runs) {
-      ctx.fillStyle = run.hyperlink ? "#2563eb" : run.style.color;
+      const color = run.hyperlink ? "#2563eb" : run.style.color;
+      ctx.font = formatCanvasFont(run.style, fontOptions);
+      ctx.fillStyle = color;
       ctx.fillText(run.text, line.x + run.x, line.y);
-      if (run.hyperlink) ctx.fillRect(line.x + run.x, line.y + 9.5, run.width, 0.6);
+      const under = run.hyperlink || run.style.underline;
+      if (under) ctx.fillRect(line.x + run.x, line.y + run.style.fontSize + 0.5, run.width, 0.6);
     }
   }
+  ctx.restore();
 }
 function drawVerticalCellLines(
   ctx: CanvasRenderingContext2D,
@@ -266,7 +271,7 @@ export async function renderDocxPageToCanvas(
 
   drawPageBorders(ctx, page, page.pageSetup ?? doc.pageSetup);
   drawPageWatermark(ctx, page, doc);
-  drawHeaderFooter(ctx, page, doc, totalPages);
+  drawHeaderFooter(ctx, page, doc, totalPages, fontOptions);
   const drawImages = (behind: boolean) => {
     for (const img of page.images) {
       if (Boolean(img.behindDoc) !== behind) continue;

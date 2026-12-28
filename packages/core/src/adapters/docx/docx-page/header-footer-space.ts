@@ -1,6 +1,7 @@
 import { resolveHeaderFooterEntryForPage } from "../docx-header-footer.js";
 import type { DocxLayoutPage } from "../docx-layout-types.js";
 import type { DocxPageSetup, DocxParsedDocument } from "../docx-types.js";
+import { headerFooterHeight } from "./header-footer-lines.js";
 
 export const HEADER_FOOTER_LINE_HEIGHT = 12;
 
@@ -8,9 +9,9 @@ export function headerTop(setup: DocxPageSetup): number {
   return Math.max(16, setup.marginTop * 0.4);
 }
 
-export function footerTop(pageHeight: number, setup: DocxPageSetup, lines: number): number {
+export function footerTop(pageHeight: number, setup: DocxPageSetup, height: number): number {
   const last = pageHeight - Math.max(24, setup.marginBottom * 0.5);
-  return last - Math.max(0, lines - 1) * HEADER_FOOTER_LINE_HEIGHT;
+  return last - Math.max(0, height - HEADER_FOOTER_LINE_HEIGHT);
 }
 
 interface FlowState {
@@ -22,7 +23,7 @@ interface FlowState {
   noteSpace: { reserved: number };
 }
 
-function lineCount(doc: DocxParsedDocument, page: DocxLayoutPage, side: "headers" | "footers") {
+function contentHeight(doc: DocxParsedDocument, page: DocxLayoutPage, side: "headers" | "footers") {
   const set = page.pageSetup?.[side] ?? doc[side];
   const fallback = (side === "headers" ? doc.headerText : doc.footerText) ?? "";
   const pageNo = page.displayPageNumber ?? page.pageIndex + 1;
@@ -34,16 +35,16 @@ function lineCount(doc: DocxParsedDocument, page: DocxLayoutPage, side: "headers
     pageNo,
     page.sectionPageNumber ?? pageNo,
   );
-  return text.split("\n").filter(Boolean).length;
+  return headerFooterHeight(text);
 }
 
 /** Moves the body out of the way of a header or footer taller than its margin (#2512). */
 export function reserveHeaderFooter(doc: DocxParsedDocument, st: FlowState): void {
   const page = st.current;
   const setup = page.pageSetup ?? st.pageSetup;
-  const header = lineCount(doc, page, "headers");
-  const footer = lineCount(doc, page, "footers");
-  const top = header ? headerTop(setup) + header * HEADER_FOOTER_LINE_HEIGHT : 0;
+  const header = contentHeight(doc, page, "headers");
+  const footer = contentHeight(doc, page, "footers");
+  const top = header ? headerTop(setup) + header : 0;
   const bottom = footer ? st.heightPt - footerTop(st.heightPt, setup, footer) : 0;
   // A header cannot take more than half of the page, a footer more than a quarter.
   const marginTop = Math.max(st.pageSetup.marginTop, Math.min(top, st.heightPt / 2));

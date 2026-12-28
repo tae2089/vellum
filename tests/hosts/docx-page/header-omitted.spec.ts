@@ -3,8 +3,7 @@ import { captureTable } from "../docx-table-fixture";
 import { openFloats } from "./float-fixture";
 
 test("#2511 DOCX reports header content it does not show", async ({ page: p }, info) => {
-  const header =
-    '<w:hdr><w:p><w:r><w:rPr><w:b/><w:color w:val="FF0000"/></w:rPr><w:t>title</w:t></w:r></w:p></w:hdr>';
+  const header = "<w:hdr><w:p><w:r><w:t>title</w:t></w:r><w:r><w:object/></w:r></w:p></w:hdr>";
   await openFloats(
     p,
     '<w:p><w:r><w:t>body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rh"/></w:sectPr>',

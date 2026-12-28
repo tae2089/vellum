@@ -3,7 +3,6 @@ import type { DocxRelationship } from "../docx-types.js";
 import { decodeXmlEntities, getXmlAttr } from "../docx-xml.js";
 
 // A link stays in the template as `\uE002url\uE003text\uE002\uE003` until it is laid out.
-export const LINK_MARK = /\uE002([^\uE003]*)\uE003/g;
 
 const linkMark = (url: string) => `<w:t>\uE002${url.replaceAll("<", "%3C")}\uE003</w:t>`;
 
