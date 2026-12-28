@@ -1,6 +1,7 @@
 import { extendedShape } from "./pptx-extra-presets.js";
 import { gradientPattern } from "./pptx-gradient-path.js";
 import type {
+  PptxDashStyle,
   PptxGradientFill,
   PptxImage,
   PptxParsedPresentation,
@@ -272,20 +273,22 @@ const DASH_PATTERN_MAP = new Map<string, readonly number[]>([
   ["lgDash", [9, 4]],
   ["dashDot", [5, 2.5, 1.5, 2.5]],
   ["lgDashDot", [9, 3, 1.5, 3]],
+  ["lgDashDotDot", [9, 3, 1.5, 3, 1.5, 3]],
   ["sysDashDot", [4, 2, 1.2, 2]],
   ["sysDashDotDot", [4, 2, 1.2, 2, 1.2, 2]],
 ]);
 
-/** Applies OOXML `<a:prstDash>` line dash pattern onto `ctx` (#1572). */
+/** Applies preset and custom DrawingML dash patterns to the canvas. */
 export function applyLineDash(
   ctx: CanvasRenderingContext2D,
-  dashStyle: string | undefined,
+  dashStyle: PptxDashStyle | undefined,
   strokeWidth: number,
 ): void {
   if (typeof ctx.setLineDash !== "function" || !dashStyle || dashStyle === "solid") return;
-  const pattern = DASH_PATTERN_MAP.get(dashStyle);
+  const preset = typeof dashStyle === "string";
+  const pattern = preset ? DASH_PATTERN_MAP.get(dashStyle) : dashStyle;
   if (!pattern) return;
-  const scale = Math.max(1, strokeWidth);
+  const scale = preset ? Math.max(1, strokeWidth) : strokeWidth;
   ctx.setLineDash(pattern.map((v) => v * scale));
 }
 

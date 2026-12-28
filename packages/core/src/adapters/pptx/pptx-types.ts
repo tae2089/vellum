@@ -97,6 +97,9 @@ export interface PptxCustomGeom {
   warning?: string;
 }
 
+/** A dash preset name or custom dash and gap lengths relative to line width. */
+export type PptxDashStyle = string | readonly number[];
+
 export interface PptxTextBox extends PptxResolvedLink {
   x: number;
   y: number;
@@ -111,7 +114,7 @@ export interface PptxTextBox extends PptxResolvedLink {
   strokeGradient?: PptxGradientFill;
   doubleStroke?: boolean;
   strokeWidth?: number;
-  dashStyle?: string;
+  dashStyle?: PptxDashStyle;
   shapeType?: string;
   adjustments?: Partial<Record<"adj" | "adj1" | "adj2", number>>;
   customGeom?: PptxCustomGeom;
@@ -135,7 +138,7 @@ export interface PptxConnector {
   height: number;
   strokeColor: string;
   strokeWidth: number;
-  dashStyle?: string;
+  dashStyle?: PptxDashStyle;
   rot?: number;
   flipH?: boolean;
   flipV?: boolean;
@@ -163,7 +166,7 @@ export interface PptxImage extends PptxResolvedLink {
   strokeGradient?: PptxGradientFill;
   doubleStroke?: boolean;
   strokeWidth?: number;
-  dashStyle?: string;
+  dashStyle?: PptxDashStyle;
   /** `[0..1]` opacity from `<a:alphaModFix amt="..."/>` (`1/100000` units) (#1674). */
   opacity?: number;
 }
