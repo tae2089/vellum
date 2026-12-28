@@ -51,3 +51,36 @@ test("composed and decomposed Korean and accents highlight in both cells #2889",
   }
   await captureSheet(p, info, 2889);
 });
+
+test("clipped search text marks its whole cell instead of unrelated visible text #2938", async ({
+  page: p,
+}, info) => {
+  const tail = `Visible ${"wide ".repeat(20)}TOKEN`;
+  const head = `TOKEN ${"wide ".repeat(20)}ending`;
+  const makeCell = (ref: string, text: string, extra = "") =>
+    `<c r="${ref}" ${extra} t="inlineStr"><is><t>${text}</t></is></c>`;
+  const sheet = `<sheetData><row r="1">${makeCell("A1", tail)}${makeCell("B1", "blocker")}</row><row r="2">${makeCell("C2", "blocker")}${makeCell("D2", head, 's="1"')}</row></sheetData>`;
+  await openStyledSheet(
+    p,
+    '<cellXfs><xf/><xf applyAlignment="1"><alignment horizontal="right"/></xf></cellXfs>',
+    sheet,
+  );
+  await p.locator('[data-action="toggle-search"]').click();
+  const hits = p.locator(".search-hit");
+  const measureWhole = async (cellText: string) => {
+    await search(p, cellText);
+    await expect(p.locator(".search-count")).toHaveText("1 / 1");
+    return await hits.first().boundingBox();
+  };
+  const whole = [await measureWhole(tail), await measureWhole(head)];
+  await search(p, "TOKEN");
+  await expect(p.locator(".search-count")).toHaveText("1 / 2");
+  await expect(hits).toHaveCount(2);
+  for (const [i, fullCell] of whole.entries()) {
+    const clipped = await hits.nth(i).boundingBox();
+    if (!fullCell || !clipped) throw new Error("Missing highlights");
+    expect(Math.abs(clipped.x - fullCell.x)).toBeLessThan(2);
+    expect(Math.abs(clipped.width - fullCell.width)).toBeLessThan(2);
+  }
+  await captureSheet(p, info, 2938);
+});

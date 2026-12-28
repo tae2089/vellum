@@ -109,8 +109,10 @@ export function registerXlsxCellSearch(
       rect,
       layout.mergeByOrigin.get(key),
     );
-    // Text shown differently from what was indexed, such as `###`, has no matching offsets.
-    if (text.source !== visibleCell(sheet, source).value) return [];
-    return xlsxTextRangeRects(text, start, end, layout, measure);
+    // Keep the hit discoverable, but mark the entire cell if the actual text is not painted.
+    // Returning no rectangles would let common search invent a character-width approximation.
+    if (text.source !== visibleCell(sheet, source).value) return [area];
+    const painted = xlsxTextRangeRects(text, start, end, layout, measure);
+    return painted.length > 0 ? painted : [area];
   });
 }
