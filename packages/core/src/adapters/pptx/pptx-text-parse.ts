@@ -88,6 +88,7 @@ function parseRunStyle(
       ...(colors.highlightColor ? { highlightColor: colors.highlightColor } : {}),
       ...mergeRunFontsWithFallback(rPr.body, theme, fallback),
       ...(letterSpacingPt !== undefined ? { letterSpacingPt } : {}),
+      ...(link.tooltip ? { tooltip: link.tooltip } : {}),
       ...(link.hyperlink ? { hyperlink: link.hyperlink } : {}),
       ...(link.destSlidePath ? { destSlidePath: link.destSlidePath } : {}),
       color: pickRunColor(colors.color, hasLink, theme, fallback.color),

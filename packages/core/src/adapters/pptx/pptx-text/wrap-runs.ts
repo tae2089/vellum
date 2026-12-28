@@ -1,4 +1,5 @@
 import { graphemes } from "../../../graphemes.js";
+import type { PptxResolvedLink } from "../pptx-links.js";
 import {
   applyTabStopsToRuns,
   measurePptxRunText,
@@ -160,6 +161,7 @@ function canMergeRun(last: PptxPositionedRun | undefined, run: PptxRun): last is
     last.csFont === run.csFont &&
     last.letterSpacingPt === run.letterSpacingPt &&
     last.hyperlink === run.hyperlink &&
+    (last as PptxResolvedLink).tooltip === (run as PptxResolvedLink).tooltip &&
     last.destSlidePath === run.destSlidePath &&
     last.destSlideIndex === run.destSlideIndex &&
     last.color === run.color

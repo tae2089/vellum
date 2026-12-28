@@ -1,6 +1,6 @@
 import type { PageLink } from "../../types.js";
 import { isSafeExternalUrl } from "../../url-policy.js";
-import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { normalizeZipPath } from "./pptx-helpers.js";
 import { type PptxRichTableCell, resolveCellVertAngle } from "./pptx-table-cell.js";
 import { pushPptxTableSpans } from "./pptx-table-render.js";
@@ -30,6 +30,8 @@ export function parsePptxRels(xml: string, baseDir: string): Map<string, string>
 }
 
 export interface PptxResolvedLink {
+  /** The author's screen tip for this link (`a:hlinkClick/@tooltip`). */
+  tooltip?: string;
   hyperlink?: string;
   destSlidePath?: string;
   destSlideIndex?: number;
@@ -46,11 +48,13 @@ export function parsePptxRunLink(
   const action = getXmlAttr(hl.header, "action")?.toLowerCase() ?? "";
   const rawTarget = rId ? rels?.get(rId) : undefined;
   if (!rawTarget) return {};
+  const tip = getXmlAttr(hl.header, "tooltip");
+  const extra = tip ? { tooltip: decodeXmlEntities(tip) } : {};
   if (action.includes("hlinksldjump") || /\/slides\/slide\d+\.xml$/i.test(`/${rawTarget}`)) {
-    return { destSlidePath: rawTarget.replace(/^\/+/, "").toLowerCase() };
+    return { destSlidePath: rawTarget.replace(/^\/+/, "").toLowerCase(), ...extra };
   }
   if (isSafeExternalUrl(rawTarget)) {
-    return { hyperlink: rawTarget };
+    return { hyperlink: rawTarget, ...extra };
   }
   return {};
 }
@@ -190,6 +194,7 @@ export function buildPptxSlideLinks(
       rect: { left: r.x / slideW, top: r.y / slideH, width: r.w / slideW, height: r.h / slideH },
       uri: target.destSlideIndex !== undefined ? null : (target.hyperlink ?? null),
       destPageIndex: target.destSlideIndex ?? null,
+      ...(target.tooltip ? { tooltip: target.tooltip } : {}),
     });
   };
   // Object regions precede text links so a run can override its parent shape.
