@@ -5,6 +5,7 @@ import type {
   LayoutLine,
   LayoutShape,
 } from "./docx-layout.js";
+import type { LayoutClip } from "./docx-layout-types.js";
 import type { FloatTableRect } from "./docx-table-float.js";
 import type {
   DocxCellMediaBlock,
@@ -19,6 +20,8 @@ export interface PositionedCellMedia {
   relY: number;
   width: number;
   height: number;
+  /** Relative to the cell like `relX` and `relY`. */
+  clip?: LayoutClip;
 }
 
 export interface PendingCell {
@@ -36,6 +39,7 @@ export interface PendingCell {
   vAlign?: "center" | "bottom";
   /** Exact-height row whose text runs past it. */
   clipContent?: boolean;
+  clipHeight?: number;
   lines: LayoutLine[];
   media: PositionedCellMedia[];
   height: number;
@@ -120,22 +124,18 @@ export function emitCellMedia(
   for (const m of items) {
     const x = m.relX + colShift;
     const y = pageY + m.relY;
+    const clip = m.clip && { ...m.clip, x: m.clip.x + colShift, y: pageY + m.clip.y };
     if (cb.positionMedia) {
-      cb.positionMedia({ ...m, relX: x, relY: y });
+      cb.positionMedia({ ...m, relX: x, relY: y, clip });
       continue;
     }
+    const box = { x, y, width: m.width, height: m.height, ...(clip ? { clip } : {}) };
     if (m.block.kind === "image") {
-      cb.pushImage?.({ ...m.block, x, y, width: m.width, height: m.height });
+      cb.pushImage?.({ ...m.block, ...box });
     } else if (m.block.kind === "shape") {
-      cb.pushShape?.({
-        ...m.block,
-        x,
-        y,
-        width: m.width,
-        height: m.height,
-      });
+      cb.pushShape?.({ ...m.block, ...box });
     } else if (m.block.kind === "chart") {
-      cb.pushChart?.({ chart: m.block.chart, x, y, width: m.width, height: m.height });
+      cb.pushChart?.({ chart: m.block.chart, ...box });
     }
   }
 }
@@ -257,8 +257,12 @@ function emitRowCell(
   }
   const aligned = c.vAlign && { content: c.height, share: c.vAlign === "center" ? 0.5 : 1 };
   const top = y + (aligned ? alignmentOffset(rowHeight, aligned) : 0);
+  const clip = c.clipHeight
+    ? { x: c.startX + colShift, y, width: c.spanW, height: c.clipHeight }
+    : undefined;
   const positionedLines = c.lines.map((l) => ({
     ...l,
+    ...(clip ? { clip } : {}),
     x: l.x + colShift,
     y: top + l.y,
     ...(opts.isRepeatedHeader ? { isRepeatedHeader: true } : {}),
