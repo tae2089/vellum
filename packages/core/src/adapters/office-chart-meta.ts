@@ -1,6 +1,7 @@
 import { decodeXmlEntities } from "../xml-entities.js";
+import { parseUnsignedChartVal } from "./office-chart/series-order.js";
 import { extractSolidFillHex } from "./office-chart-format.js";
-import type { OoxmlChartAxis } from "./office-chart-parser.js";
+import type { OoxmlChart, OoxmlChartAxis } from "./office-chart-parser.js";
 import { extractAllTagBodies, matchBalancedTags } from "./office-xml-balance.js";
 
 function parseBoolTagVal(body: string, tag: string): boolean | undefined {
@@ -228,16 +229,29 @@ export function parseChartAxesMeta(
  * Bare plot snippets without `<c:chart>` return `{}` (backward-compatible default: shown).
  * Charts WITH `<c:chart>` and no `<c:legend>` (or `<c:delete val="1"/>`) return `showLegend: false`.
  */
-export function parseLegendMeta(xml: string): { showLegend?: boolean; legendPos?: string } {
+export function parseLegendMeta(
+  xml: string,
+): Pick<OoxmlChart, "showLegend" | "legendPos" | "deletedLegendEntries"> {
   const chartNode = matchBalancedTags(xml, ["c:chart"])[0];
   if (!chartNode) return {};
   const legendNode = matchBalancedTags(chartNode.body, ["c:legend", "c:plotArea", "c:title"]).find(
     (n) => n.tag === "c:legend",
   );
   if (!legendNode) return { showLegend: false };
-  if (parseBoolTagVal(legendNode.body, "c:delete") === true) return { showLegend: false };
+  const nodes = matchBalancedTags(legendNode.body, ["c:legendEntry", "c:delete", "c:extLst"]);
+  const deleted = nodes.find((n) => n.tag === "c:delete");
+  if (deleted && parseBoolTagVal(deleted.full, "c:delete") === true) return { showLegend: false };
+  const deletedLegendEntries: number[] = [];
+  for (const entry of nodes) {
+    if (entry.tag !== "c:legendEntry" || parseBoolTagVal(entry.body, "c:delete") !== true) continue;
+    const index = parseUnsignedChartVal(matchBalancedTags(entry.body, ["c:idx"])[0]?.attrs ?? "");
+    if (index !== undefined) deletedLegendEntries.push(index);
+  }
   const pos = /<c:legendPos\b[^>]*\bval\s*=\s*["']([^"']+)["']/i.exec(legendNode.body)?.[1];
-  return pos ? { legendPos: pos } : {};
+  return {
+    ...(pos ? { legendPos: pos } : {}),
+    ...(deletedLegendEntries.length > 0 ? { deletedLegendEntries } : {}),
+  };
 }
 
 /** Parses optional `<c:date1904>` epoch flag from `<c:chartSpace>`. */

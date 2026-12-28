@@ -1,5 +1,5 @@
 import { decodeXmlEntities } from "../xml-entities.js";
-import { parseSeriesOrder, sortOrderedSeries } from "./office-chart/series-order.js";
+import { parseSeriesOrdering, sortOrderedSeries } from "./office-chart/series-order.js";
 import { parseChartSeriesPaint } from "./office-chart/theme-fill.js";
 import {
   extractFormatCode,
@@ -47,6 +47,7 @@ export interface OoxmlChartAxis {
 export interface OoxmlChartSeries {
   name: string;
   order?: number;
+  index?: number;
   categories: string[];
   values: number[];
   /** Per-series plot type for combo charts (`c:barChart` + `c:lineChart`) (#1027). */
@@ -85,6 +86,7 @@ export interface OoxmlChart {
   showLegend?: boolean;
   /** Legend position code (`b`, `t`, `l`, `r`, `tr`) when present. */
   legendPos?: string;
+  deletedLegendEntries?: number[];
   /** True when workbook/chart uses the 1904 Excel date epoch (`c:date1904`). */
   date1904?: boolean;
   /** Parsed category/date axis metadata (#1601). */
@@ -248,7 +250,7 @@ function parseSingleSeries(
   isSecondary: boolean,
   plotShowVal: boolean | undefined,
 ): OoxmlChartSeries {
-  const order = parseSeriesOrder(serXml);
+  const ordering = parseSeriesOrdering(serXml);
   const txBlock = extractFirstTagBody(serXml, "c:tx");
   const name = extractFirstTagBody(txBlock ?? "", "c:v")?.trim() ?? "";
   const catBlock = extractFirstTagBody(serXml, "c:cat");
@@ -263,7 +265,7 @@ function parseSingleSeries(
   const categoryFormatCode = extractFormatCode(catBlock);
   return {
     name: decodeXmlEntities(name),
-    ...(order !== undefined ? { order } : {}),
+    ...ordering,
     categories,
     values,
     seriesType,

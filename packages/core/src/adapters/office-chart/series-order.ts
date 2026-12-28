@@ -1,9 +1,20 @@
 import type { OoxmlChartSeries } from "../office-chart-parser.js";
+import { matchBalancedTags } from "../office-xml-balance.js";
 
-export function parseSeriesOrder(xml: string): number | undefined {
-  const raw = /<c:order\b[^>]*\bval\s*=\s*["']([0-9]+)["']/.exec(xml)?.[1];
-  const order = Number(raw);
-  return order <= 0xffffffff ? order : undefined;
+export function parseUnsignedChartVal(attributes: string): number | undefined {
+  const raw = /\bval\s*=\s*["']([0-9]+)["']/.exec(attributes)?.[1];
+  const value = Number(raw);
+  return value <= 0xffffffff ? value : undefined;
+}
+
+export function parseSeriesOrdering(xml: string): Pick<OoxmlChartSeries, "index" | "order"> {
+  const nodes = matchBalancedTags(xml, ["c:idx", "c:order", "c:dPt", "c:dLbls", "c:extLst"]);
+  const index = parseUnsignedChartVal(nodes.find((n) => n.tag === "c:idx")?.attrs ?? "");
+  const order = parseUnsignedChartVal(nodes.find((n) => n.tag === "c:order")?.attrs ?? "");
+  return {
+    ...(index !== undefined ? { index } : {}),
+    ...(order !== undefined ? { order } : {}),
+  };
 }
 
 export function sortOrderedSeries(series: OoxmlChartSeries[]): OoxmlChartSeries[] {
