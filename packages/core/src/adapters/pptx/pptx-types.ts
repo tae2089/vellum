@@ -132,6 +132,7 @@ export interface PptxTextBox extends PptxResolvedLink {
 }
 
 export interface PptxConnector {
+  strokeGradient?: PptxGradientFill;
   x: number;
   y: number;
   width: number;
