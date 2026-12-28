@@ -30,6 +30,14 @@ function createLabeler(notes: DocxFootnote[]) {
   };
 }
 
+/** Note runs keep the relationship ID until their part's targets are known (#2591). */
+function resolveNoteLinks(notes: DocxFootnote[] = [], targets: Record<string, string> = {}) {
+  for (const run of notes.flatMap((note) => note.runs ?? [])) {
+    const { linkId } = run as DocxRun & { linkId?: string };
+    if (linkId && targets[linkId]) run.hyperlink = targets[linkId];
+  }
+}
+
 /** Resolve labels before measuring runs, building text spans or indexing text. */
 export function labelDocxNotes(
   blocks: DocxBlock[],
@@ -37,6 +45,8 @@ export function labelDocxNotes(
   parts: { footnotes?: DocxFootnote[]; endnotes?: DocxFootnote[] },
 ): void {
   if (!parts.footnotes && !parts.endnotes) return;
+  resolveNoteLinks(parts.footnotes, (setup as NoteSetup).footnoteLinks);
+  resolveNoteLinks(parts.endnotes, (setup as NoteSetup).endnoteLinks);
   const foot = createLabeler(parts.footnotes ?? []);
   const end = createLabeler(parts.endnotes ?? []);
   let section = setup;
