@@ -35,6 +35,7 @@ pub enum XmlToken<'a> {
 
 #[derive(Debug)]
 pub struct XmlStreamTokenizer<'a> {
+    src: &'a str,
     bytes: &'a [u8],
     pos: usize,
     depth: usize,
@@ -51,6 +52,7 @@ impl<'a> XmlStreamTokenizer<'a> {
             return Err(XmlStreamError::InputTooLarge(MAX_XML_INPUT_BYTES));
         }
         Ok(Self {
+            src: xml,
             bytes: xml.as_bytes(),
             pos: 0,
             depth: 0,
@@ -64,7 +66,7 @@ impl<'a> XmlStreamTokenizer<'a> {
     }
 
     fn slice_str(&self, start: usize, end: usize) -> Result<&'a str, XmlStreamError> {
-        std::str::from_utf8(&self.bytes[start..end]).map_err(|_| XmlStreamError::InvalidUtf8)
+        self.src.get(start..end).ok_or(XmlStreamError::InvalidUtf8)
     }
 
     fn find_subslice(&self, needle: &[u8]) -> Option<usize> {

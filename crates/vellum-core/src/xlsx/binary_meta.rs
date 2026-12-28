@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::xlsx::cell_map::XlsxCellMap;
 use crate::xlsx::types::{
     XlsxBandStyle, XlsxCell, XlsxColHiddenRange, XlsxColStyleRange, XlsxColWidthRange,
     XlsxHiddenSummary, XlsxSheetModel, XlsxTextRun,
@@ -37,7 +38,7 @@ pub(crate) fn cell_style_value(c: &XlsxCell) -> Option<serde_json::Value> {
     insert_ser(&mut m, "patternFill", c.pattern_fill.as_ref());
     insert_ser(&mut m, "color", c.color.as_ref());
     insert_ser(&mut m, "fontSize", c.font_size.as_ref());
-    insert_ser(&mut m, "fontName", c.font_name.as_ref());
+    insert_ser(&mut m, "fontName", c.font_name.as_deref().as_ref());
     insert_ser(&mut m, "align", c.align.as_ref());
     insert_ser(&mut m, "specialAlign", c.special_align.as_ref());
     insert_ser(&mut m, "vertAlign", c.vert_align.as_ref());
@@ -170,7 +171,7 @@ pub(crate) struct BinErrMeta<'a> {
 
 fn collect_cell_extras(sh: &XlsxSheetModel) -> Option<BTreeMap<String, serde_json::Value>> {
     let mut extras = BTreeMap::new();
-    for (key, c) in &sh.cells {
+    for c in sh.cells.values() {
         if c.hyperlink.is_none()
             && c.hyperlink_location.is_none()
             && c.hyperlink_tooltip.is_none()
@@ -191,7 +192,7 @@ fn collect_cell_extras(sh: &XlsxSheetModel) -> Option<BTreeMap<String, serde_jso
         );
         insert_ser(&mut m, "hyperlinkCell", c.hyperlink_cell.as_ref());
         insert_ser(&mut m, "comment", c.comment.as_ref());
-        extras.insert(key.clone(), serde_json::Value::Object(m));
+        extras.insert(format!("{}:{}", c.row, c.col), serde_json::Value::Object(m));
     }
     (!extras.is_empty()).then_some(extras)
 }
@@ -241,6 +242,6 @@ pub(crate) fn build_sheet_meta(sh: &XlsxSheetModel) -> BinSheetMeta<'_> {
         cell_extras: collect_cell_extras(sh),
         print_settings: &sh.print_settings,
         visible_cell_count: sh.cells.len(),
-        hidden_cell_count: sh.hidden_cells.as_ref().map_or(0, BTreeMap::len),
+        hidden_cell_count: sh.hidden_cells.as_ref().map_or(0, XlsxCellMap::len),
     }
 }

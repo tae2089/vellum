@@ -192,8 +192,7 @@ pub fn apply_in_cell_images(
         let Some(entry) = catalog.get(&vm) else {
             continue;
         };
-        let key = format!("{row}:{col}");
-        let Some(cell) = sheet.cells.get_mut(&key) else {
+        let Some(cell) = sheet.cells.get_mut_rc(row, col) else {
             continue;
         };
         if cell.raw_type != "e" {

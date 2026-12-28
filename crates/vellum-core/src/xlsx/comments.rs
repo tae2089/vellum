@@ -81,15 +81,14 @@ pub fn apply_sheet_comments(sheet: &mut XlsxSheetModel, comments_xml: &str) {
                                 .and_then(|i| authors.get(i))
                                 .filter(|a| !a.is_empty())
                                 .cloned();
-                            let key = format!("{row}:{col}");
                             let band = resolve_band_style(sheet, row, col);
-                            let cell = sheet.cells.entry(key).or_insert_with(|| {
+                            let cell = sheet.cells.entry_rc(row, col).or_insert_with(|| {
                                 let mut c = XlsxCell {
                                     row,
                                     col,
                                     cell_ref: format!("{}{}", col_index_to_letters(col), row + 1),
                                     value: String::new(),
-                                    raw_type: "s".to_string(),
+                                    raw_type: std::borrow::Cow::Borrowed("s"),
                                     ..Default::default()
                                 };
                                 if let Some(b) = band {

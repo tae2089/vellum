@@ -2,11 +2,12 @@
 //! Deduplicates cell styles into a style table and packs cell records as 48-byte binary structs
 //! + a single UTF-8 string pool (indexed by UTF-16 offsets) to keep WASM->JS transfer < 20%.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use crate::xlsx::binary_meta::{
     BinErrMeta, BinMediaEntry, BinOkMeta, build_sheet_meta, cell_style_value,
 };
+use crate::xlsx::cell_map::XlsxCellMap;
 use crate::xlsx::parse_xlsx_workbook;
 use crate::xlsx::types::{
     XlsxCell, XlsxCellBorders, XlsxParseOptions, XlsxPatternFill, XlsxTextRun, XlsxUnderline,
@@ -256,7 +257,7 @@ pub fn parse_xlsx_workbook_binary(
     let total_cells: usize = wb
         .sheets
         .iter()
-        .map(|s| s.cells.len() + s.hidden_cells.as_ref().map_or(0, BTreeMap::len))
+        .map(|s| s.cells.len() + s.hidden_cells.as_ref().map_or(0, XlsxCellMap::len))
         .sum();
     let mut records = Vec::with_capacity(total_cells * RECORD_BYTES);
     let mut pool = StrPool::with_capacity(total_cells.saturating_mul(12));

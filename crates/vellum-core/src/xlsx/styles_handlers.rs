@@ -45,9 +45,9 @@ pub(crate) fn handle_font_start(
         }
         "name" => {
             if let Some(v) = find_attr(attrs, "val") {
-                f.font_name = Some(
+                f.font_name = Some(std::sync::Arc::from(
                     decode_entities_bounded(v, entity_budget).unwrap_or_else(|_| v.to_string()),
-                );
+                ));
             }
         }
         "color" => {

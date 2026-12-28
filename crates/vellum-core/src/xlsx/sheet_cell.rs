@@ -1,8 +1,9 @@
 //! Cell accumulator, style projection, and budget tracking for worksheet parsing (#3872).
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
 
-use crate::xlsx::numfmt::{format_xlsx_number, format_xlsx_text};
+use crate::xlsx::cell_map::XlsxCellMap;
+use crate::xlsx::numfmt::{format_xlsx_number_val, format_xlsx_text};
 use crate::xlsx::numfmt_date::parse_iso_date_to_serial;
 use crate::xlsx::shared_strings::{ParsedSharedStrings, unescape_ooxml_hex};
 use crate::xlsx::sheet_meta::ColMetaState;
@@ -28,8 +29,7 @@ pub(crate) struct CellAcc {
     pub active: bool,
     pub row: u32,
     pub col: u32,
-    pub cell_ref: String,
-    pub raw_type: String,
+    pub raw_type: &'static str,
     pub style_idx: usize,
     pub val_buf: String,
     pub has_val_tag: bool,
@@ -51,27 +51,35 @@ impl CellAcc {
         row_idx: u32,
         fallback_col: u32,
     ) -> Result<(), XlsxParseError> {
-        let cell_ref = find_attr(attrs, "r").map_or_else(
-            || format!("{}{}", col_index_to_letters(fallback_col), row_idx + 1),
-            str::to_string,
-        );
-        let (row, col) = parse_cell_ref(&cell_ref);
+        let (row, col) = match find_attr(attrs, "r") {
+            Some(r) => parse_cell_ref(r),
+            None => (row_idx, fallback_col),
+        };
         if row >= XLSX_MAX_ROWS || col >= XLSX_MAX_COLS {
+            let cell_ref = find_attr(attrs, "r").map_or_else(
+                || format!("{}{}", col_index_to_letters(fallback_col), row_idx + 1),
+                str::to_string,
+            );
             return Err(XlsxParseError::document_open_failed(format!(
                 "XLSX cell \"{cell_ref}\" exceeds Excel row/column limits."
             )));
         }
-        let raw_type = find_attr(attrs, "t")
-            .filter(|t| matches!(*t, "s" | "b" | "str" | "inlineStr" | "d" | "e"))
-            .unwrap_or("n");
+        let raw_type = match find_attr(attrs, "t") {
+            Some("s") => "s",
+            Some("b") => "b",
+            Some("str") => "str",
+            Some("inlineStr") => "inlineStr",
+            Some("d") => "d",
+            Some("e") => "e",
+            _ => "n",
+        };
         let style_idx = find_attr(attrs, "s")
             .and_then(|s| s.parse::<usize>().ok())
             .unwrap_or(0);
         self.active = true;
         self.row = row;
         self.col = col;
-        self.cell_ref = cell_ref;
-        self.raw_type = raw_type.to_string();
+        self.raw_type = raw_type;
         self.style_idx = style_idx;
         self.val_buf.clear();
         self.has_val_tag = false;
@@ -96,10 +104,10 @@ impl CellAcc {
         if !self.active {
             return Ok(());
         }
-        let s = if is_cdata {
-            std::borrow::Cow::Borrowed(t)
+        let s = if is_cdata || !t.contains('&') {
+            Cow::Borrowed(t)
         } else {
-            std::borrow::Cow::Owned(
+            Cow::Owned(
                 crate::xml_stream::decode_entities_bounded(t, entity_budget)
                     .map_err(|e| XlsxParseError::document_open_failed(e.to_string()))?,
             )
@@ -131,7 +139,7 @@ impl CellAcc {
         let num_fmt_id = style.and_then(|s| s.num_fmt_id);
 
         let mut shared_string_index = None;
-        let raw_value = match self.raw_type.as_str() {
+        let raw_value = match self.raw_type {
             "inlineStr" => unescape_ooxml_hex(&self.inline_buf),
             "s" => {
                 if let Ok(idx) = self.val_buf.trim().parse::<usize>() {
@@ -166,10 +174,20 @@ impl CellAcc {
         } else {
             None
         };
+        let raw_numeric_value = if self.raw_type == "n" && !safe_raw.is_empty() {
+            safe_raw
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+        } else {
+            date_serial.filter(|v| v.is_finite())
+        };
         let (value, fmt_color, mut runs) = format_cell_value(
-            &self.raw_type,
+            self.raw_type,
             &safe_raw,
-            date_serial,
+            raw_numeric_value,
+            date_serial.is_some(),
             num_fmt_id,
             shared_string_index,
             shared,
@@ -190,15 +208,6 @@ impl CellAcc {
             }
         }
 
-        let raw_numeric_value = if self.raw_type == "n" && !safe_raw.is_empty() {
-            safe_raw
-                .trim()
-                .parse::<f64>()
-                .ok()
-                .filter(|v| v.is_finite())
-        } else {
-            date_serial.filter(|v| v.is_finite())
-        };
         let general_format = if self.raw_type == "n" {
             let is_gen = num_fmt_id.is_none()
                 || num_fmt_id
@@ -213,9 +222,9 @@ impl CellAcc {
         let mut cell = XlsxCell {
             row: self.row,
             col: self.col,
-            cell_ref: std::mem::take(&mut self.cell_ref),
+            cell_ref: String::new(),
             value,
-            raw_type: std::mem::take(&mut self.raw_type),
+            raw_type: Cow::Borrowed(self.raw_type),
             shared_string_index,
             raw_numeric_value,
             formula: self.has_formula.then(|| {
@@ -257,7 +266,8 @@ fn has_run_style(r: &crate::xlsx::types::XlsxTextRun) -> bool {
 fn format_cell_value(
     raw_type: &str,
     safe_raw: &str,
-    date_serial: Option<f64>,
+    numeric_value: Option<f64>,
+    is_date_serial: bool,
     num_fmt_id: Option<u32>,
     shared_string_index: Option<usize>,
     shared: &ParsedSharedStrings,
@@ -268,15 +278,17 @@ fn format_cell_value(
     Option<String>,
     Option<Vec<crate::xlsx::types::XlsxTextRun>>,
 ) {
-    if raw_type == "n" || date_serial.is_some() {
-        let num_str = date_serial.map_or_else(|| safe_raw.to_string(), |d| d.to_string());
-        let fmt_id = if date_serial.is_some() {
+    if raw_type == "n" || is_date_serial {
+        let Some(num) = numeric_value else {
+            return (safe_raw.to_string(), None, None);
+        };
+        let fmt_id = if is_date_serial {
             num_fmt_id.or(Some(14))
         } else {
             num_fmt_id
         };
-        let res = format_xlsx_number(
-            &num_str,
+        let res = format_xlsx_number_val(
+            num,
             fmt_id,
             &styles.custom_formats,
             date1904,
@@ -342,8 +354,8 @@ pub(crate) fn commit_cell(
     cell: XlsxCell,
     sheet_name: &str,
     col_meta: &ColMetaState,
-    cells: &mut BTreeMap<String, XlsxCell>,
-    hidden_cells: &mut BTreeMap<String, XlsxCell>,
+    cells: &mut XlsxCellMap,
+    hidden_cells: &mut XlsxCellMap,
     max_row: &mut u32,
     max_col: &mut u32,
     has_visible_cell: &mut bool,
@@ -363,14 +375,13 @@ pub(crate) fn commit_cell(
     }
     budgets.used_cell_chars = next_chars;
     budgets.remaining_cells = budgets.remaining_cells.saturating_sub(1);
-    let key = format!("{}:{}", cell.row, cell.col);
     if col_meta.is_col_hidden(cell.col) {
-        hidden_cells.insert(key, cell);
+        hidden_cells.insert_rc(cell.row, cell.col, cell);
     } else {
         *max_row = (*max_row).max(cell.row);
         *max_col = (*max_col).max(cell.col);
         *has_visible_cell = true;
-        cells.insert(key, cell);
+        cells.insert_rc(cell.row, cell.col, cell);
     }
     Ok(())
 }

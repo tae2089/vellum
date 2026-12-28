@@ -244,27 +244,29 @@ pub fn apply_sheet_hyperlinks(
         }
         for row in r0..=r1 {
             for col in c0..=c1 {
-                let key = format!("{row}:{col}");
-                if let Some(cell) = sheet.cells.get_mut(&key) {
+                if let Some(cell) = sheet.cells.get_mut_rc(row, col) {
                     apply_link_to_cell(cell, url.as_deref(), location, link.tooltip.as_deref());
-                } else if let Some(cell) = blank_links.get_mut(&key) {
-                    apply_link_to_cell(cell, url.as_deref(), location, link.tooltip.as_deref());
-                } else if blank_links.len() < 10_000 {
-                    let mut cell = XlsxCell {
-                        row,
-                        col,
-                        cell_ref: format!("{}{}", col_index_to_letters(col), row + 1),
-                        value: String::new(),
-                        raw_type: "str".to_string(),
-                        ..Default::default()
-                    };
-                    if apply_link_to_cell(
-                        &mut cell,
-                        url.as_deref(),
-                        location,
-                        link.tooltip.as_deref(),
-                    ) {
-                        blank_links.insert(key, cell);
+                } else {
+                    let key = format!("{row}:{col}");
+                    if let Some(cell) = blank_links.get_mut(&key) {
+                        apply_link_to_cell(cell, url.as_deref(), location, link.tooltip.as_deref());
+                    } else if blank_links.len() < 10_000 {
+                        let mut cell = XlsxCell {
+                            row,
+                            col,
+                            cell_ref: format!("{}{}", col_index_to_letters(col), row + 1),
+                            value: String::new(),
+                            raw_type: std::borrow::Cow::Borrowed("str"),
+                            ..Default::default()
+                        };
+                        if apply_link_to_cell(
+                            &mut cell,
+                            url.as_deref(),
+                            location,
+                            link.tooltip.as_deref(),
+                        ) {
+                            blank_links.insert(key, cell);
+                        }
                     }
                 }
             }
