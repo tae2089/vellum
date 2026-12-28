@@ -1,7 +1,11 @@
 import { documentWarnings } from "../../document-warnings.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { parseCellRef } from "./xlsx-cols.js";
-import { readXlsxHeaderFooter } from "./xlsx-page/header-footer.js";
+import {
+  hasMissingHeaderPictures,
+  readXlsxHeaderFooter,
+  type XlsxHeaderFooter,
+} from "./xlsx-page/header-footer.js";
 import { xlsxPaperStock } from "./xlsx-page/print-paper-stock.js";
 import { parseXlsxDefinedNames } from "./xlsx-range-ref.js";
 import type { XlsxPrintSettings, XlsxSheet } from "./xlsx-types.js";
@@ -131,22 +135,20 @@ function titleAndOptionSettings(titles: PrintArea[], sheetXml: string): Partial<
 /** Excel's "Normal" margins, so that a header has room when the file states none. */
 const NORMAL_MARGINS = { left: 0.7, right: 0.7, top: 0.75, bottom: 0.75 };
 
-/** Header and footer text is printed; their pictures (`&G`) are not. */
 function headerFooterSettings(
   setup: string,
   sheetXml: string,
   warnings: string[],
   themeSlots: readonly string[],
+  pictures: XlsxHeaderFooter["pictures"],
 ): Partial<XlsxPrintSettings> {
   const saved = readXlsxHeaderFooter(sheetXml);
   if (!saved) return {};
-  const headerFooter = { ...saved, themeSlots };
-  const codes = [headerFooter.odd, headerFooter.even, headerFooter.first].flatMap((pair) => [
-    pair?.header ?? "",
-    pair?.footer ?? "",
-  ]);
-  const picture = codes.some((code) => code.replaceAll("&&", "").includes("&G"));
-  if (picture && !warnings.includes(documentWarnings.xlsxHeaderFooter)) {
+  const headerFooter = { ...saved, themeSlots, ...(pictures ? { pictures } : {}) };
+  if (
+    hasMissingHeaderPictures(headerFooter) &&
+    !warnings.includes(documentWarnings.xlsxHeaderFooter)
+  ) {
     warnings.push(documentWarnings.xlsxHeaderFooter);
   }
   const first = Number.parseInt(getXmlAttr(setup, "firstPageNumber") ?? "", 10);
@@ -161,6 +163,7 @@ export function parseXlsxPrintSettings(
   sheet: XlsxSheet,
   warnings: string[],
   themeSlots: readonly string[] = [],
+  pictures?: XlsxHeaderFooter["pictures"],
 ): void {
   const sheetXml = withoutCustomViews(sourceXml);
   const rowBreaks = manualBreaks(sheetXml, "rowBreaks");
@@ -180,7 +183,7 @@ export function parseXlsxPrintSettings(
   const orientation = getXmlAttr(pageSetup, "orientation");
   const paperSize = xlsxPaperStock(getXmlAttr(pageSetup, "paperSize"));
   const titles = parsePrintAreas(builtInName(names, sheet.name, "_xlnm.print_titles"));
-  const headerFooter = headerFooterSettings(pageSetup, sheetXml, warnings, themeSlots);
+  const headerFooter = headerFooterSettings(pageSetup, sheetXml, warnings, themeSlots, pictures);
   sheet.printSettings = {
     ...titleAndOptionSettings(titles, sheetXml),
     ...(headerFooter.headerFooter ? { margins: NORMAL_MARGINS } : {}),

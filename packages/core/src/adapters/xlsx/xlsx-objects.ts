@@ -4,6 +4,7 @@ import { applyConditionalRuleDetails } from "./xlsx-cf-rules.js";
 import { applyWorkbookSheetComments } from "./xlsx-comments.js";
 import { formulaResultWarnings } from "./xlsx-formula-warnings.js";
 import { parseSheetRels } from "./xlsx-links.js";
+import { readHeaderFooterPictures } from "./xlsx-page/header-footer-images.js";
 import { applyInCellImages } from "./xlsx-page/in-cell-images.js";
 import { applyPivotStyles } from "./xlsx-page/pivot-tables.js";
 import { readSheetBackground } from "./xlsx-page/sheet-background.js";
@@ -246,7 +247,10 @@ export async function applyWorkbookSheetExtras(
   applyConditionalRuleDetails(sheetXml, sheet, themeSlots, warnings);
   parseXlsxSparklines(sheetXml, sheet, themeSlots);
   await applyWorkbookSheetControls(bytes, entries, sheetPath, sheetXml, sheet, warnings, budget);
-  if (wbXml) parseXlsxPrintSettings(wbXml, sheetXml, sheet, warnings, themeSlots);
+  if (wbXml) {
+    const pictures = await readHeaderFooterPictures(bytes, entries, sheetPath, sheetXml, budget);
+    parseXlsxPrintSettings(wbXml, sheetXml, sheet, warnings, themeSlots, pictures);
+  }
   sheet.frozenPane = readXlsxFrozenPane(sheetXml);
   await applyInCellImages(bytes, entries, sheetXml, sheet, warnings, budget);
   warnings.push(...formulaResultWarnings(sheet));

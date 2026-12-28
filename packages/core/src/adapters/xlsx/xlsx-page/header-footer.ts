@@ -7,6 +7,12 @@ export interface XlsxHeaderFooterPair {
   footer?: string;
 }
 
+export interface XlsxHeaderPicture {
+  path: string;
+  width?: number;
+  height?: number;
+}
+
 /** The saved print header and footer codes of a sheet, with their distance from the paper edge. */
 export interface XlsxHeaderFooter {
   odd: XlsxHeaderFooterPair;
@@ -16,6 +22,7 @@ export interface XlsxHeaderFooter {
   headerMargin: number;
   footerMargin: number;
   scaleWithDoc: boolean;
+  pictures?: ReadonlyMap<string, XlsxHeaderPicture>;
   /** The workbook theme colors in spreadsheet index order, for `&K` theme codes. */
   themeSlots?: readonly string[];
 }
@@ -80,6 +87,7 @@ interface Style {
 
 interface Segment extends Style {
   text: string;
+  picture?: true;
 }
 
 export type XlsxHeaderSections = Record<"left" | "center" | "right", Segment[][]>;
@@ -165,6 +173,7 @@ export function parseXlsxHeaderCodes(
       section = next;
       style = PLAIN;
     } else if (toggle) style = { ...style, [toggle]: !style[toggle] };
+    else if (letter === "G") sections[section].at(-1)?.push({ ...style, text: "", picture: true });
     else write(fieldText(letter, numbering, now));
   };
   let at = 0;
@@ -184,10 +193,49 @@ export function parseXlsxHeaderCodes(
   return sections;
 }
 
+type PageKind = "odd" | "even" | "first";
+export function headerFooterKind(saved: XlsxHeaderFooter, numbering: XlsxPageNumbering): PageKind {
+  if (saved.first && numbering.first) return "first";
+  return saved.even && numbering.page % 2 === 0 ? "even" : "odd";
+}
+
 export function headerFooterPair(
   saved: XlsxHeaderFooter,
   numbering: XlsxPageNumbering,
 ): XlsxHeaderFooterPair {
-  if (saved.first && numbering.first) return saved.first;
-  return saved.even && numbering.page % 2 === 0 ? saved.even : saved.odd;
+  return saved[headerFooterKind(saved, numbering)] ?? saved.odd;
+}
+
+export function headerFooterPictureKey(
+  section: keyof XlsxHeaderSections,
+  side: keyof XlsxHeaderFooterPair,
+  kind: PageKind,
+): string {
+  const edge = section === "left" ? "L" : section === "right" ? "R" : "C";
+  return `${edge}${side === "header" ? "H" : "F"}${kind === "odd" ? "" : kind.toUpperCase()}`;
+}
+
+const EMPTY_NUMBERING: XlsxPageNumbering = {
+  page: 1,
+  total: 1,
+  first: true,
+  sheetName: "",
+  fileName: "",
+};
+export function hasMissingHeaderPictures(saved: XlsxHeaderFooter): boolean {
+  for (const kind of ["odd", "even", "first"] as const) {
+    for (const side of ["header", "footer"] as const) {
+      const code = saved[kind]?.[side];
+      if (!code?.includes("&G")) continue;
+      const sections = parseXlsxHeaderCodes(code, EMPTY_NUMBERING);
+      for (const section of ["left", "center", "right"] as const) {
+        if (
+          !saved.pictures?.has(headerFooterPictureKey(section, side, kind)) &&
+          sections[section].some((line) => line.some((segment) => segment.picture))
+        )
+          return true;
+      }
+    }
+  }
+  return false;
 }
