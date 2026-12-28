@@ -6,7 +6,10 @@ import {
   mergeChartDataLabels,
   parseChartDataLabels,
 } from "./office-chart/data-labels.js";
-import { selectSupportedChartPlots } from "./office-chart/plot-support.js";
+import {
+  selectSupportedChartPlots,
+  unsupportedChartFeatures,
+} from "./office-chart/plot-support.js";
 import { parseSeriesOrdering, sortOrderedSeries } from "./office-chart/series-order.js";
 import {
   applyDefaultChartStyle,
@@ -309,9 +312,11 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
     const parsed = parsePlotsInArea(plots, secondaryValAxIds);
     const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds);
     const legendMeta = parseLegendMeta(xml);
+    const omittedFeatures = unsupportedChartFeatures(plotArea, plots);
     return applyDefaultChartStyle({
       type: first.type,
       ...(omitted.length ? { omittedPlots: omitted } : {}),
+      ...(omittedFeatures.length ? { omittedFeatures } : {}),
       ...(first.unsupported ? { unsupportedType: first.unsupported } : {}),
       ...(parsed.barDir ? { barDir: parsed.barDir } : {}),
       ...(parsed.grouping ? { grouping: parsed.grouping } : {}),

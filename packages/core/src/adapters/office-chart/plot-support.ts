@@ -1,4 +1,4 @@
-import type { matchBalancedTags } from "../office-xml-balance.js";
+import { matchBalancedTags } from "../office-xml-balance.js";
 import type { OoxmlChart } from "./chart-types.js";
 
 type Plots = ReturnType<typeof matchBalancedTags>;
@@ -21,8 +21,21 @@ export function selectSupportedChartPlots(plots: Plots): { supported: Plots; omi
   return { supported: kept, omitted };
 }
 
+export function unsupportedChartFeatures(plotArea: string, plots: Plots): string[] {
+  const features: string[] = [];
+  if (plots.some(({ body }) => /<c:trendline(?:\s|\/?>)/.test(body))) features.push("trendline");
+  if (plots.some(({ body }) => /<c:upDownBars(?:\s|\/?>)/.test(body)))
+    features.push("up/down bars");
+  if (matchBalancedTags(plotArea, ["c:dTable"])[0]) features.push("data table");
+  return features;
+}
+
 export function chartNotice(chart: OoxmlChart): string | undefined {
-  return chart.omittedPlots?.length
-    ? `Unsupported chart series: ${chart.omittedPlots.join(", ")}`
-    : undefined;
+  const series = chart.omittedPlots ?? [];
+  const features = chart.omittedFeatures ?? [];
+  if (series.length && features.length)
+    return `Unsupported chart content: ${[...series, ...features].join(", ")}`;
+  if (series.length) return `Unsupported chart series: ${series.join(", ")}`;
+  if (features.length) return `Unsupported chart features: ${features.join(", ")}`;
+  return undefined;
 }
