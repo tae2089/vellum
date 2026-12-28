@@ -1,5 +1,6 @@
 import { graphemes } from "../../graphemes.js";
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
+import { eastAsianBoxHeight, isEastAsianBox } from "./docx-para/east-asian-layout.js";
 import { groupOfficeLineUnits } from "./docx-para/office-line-break.js";
 import { buildTabLeader } from "./docx-para/tab-leader.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
@@ -151,7 +152,13 @@ function flushTabLine(st: TabWrapState): void {
   st.lines.push({
     runs: st.curRuns,
     width: st.cursorX,
-    height: computeDocxLineHeight(st.maxFont, st.lineSpacing),
+    height: st.curRuns.reduce(
+      (height, run) =>
+        st.lineSpacing?.rule === "exact"
+          ? height
+          : Math.max(height, eastAsianBoxHeight(run.text, run.style)),
+      computeDocxLineHeight(st.maxFont, st.lineSpacing),
+    ),
   });
   st.curRuns = [];
   st.cursorX = 0;
@@ -163,6 +170,7 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
   const last = st.curRuns.at(-1);
   if (
     last &&
+    !isEastAsianBox(run.style) &&
     text !== "\t" &&
     last.text !== "\t" &&
     Math.abs(last.x + last.width - st.cursorX) < 0.01 &&
@@ -202,6 +210,12 @@ function breakTabToken(st: TabWrapState, token: string, run: DocxRun): void {
 
 function appendWrappedText(st: TabWrapState, text: string, run: DocxRun): void {
   if (!text) return;
+  if (isEastAsianBox(run.style)) {
+    const width = estimateTextWidth(text, run.style);
+    if (overflowsTabLine(st, width)) flushTabLine(st);
+    pushFrag(st, text, width, run);
+    return;
+  }
   for (const group of groupOfficeLineUnits(tokenizeFragment(text), (unit) => unit, st.kinsoku)) {
     const token = group.join("");
     const tokenW = group.reduce((sum, unit) => sum + estimateTextWidth(unit, run.style), 0);

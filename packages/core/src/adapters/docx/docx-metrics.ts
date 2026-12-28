@@ -1,4 +1,5 @@
 import { distributeLine } from "./docx-distribute.js";
+import { eastAsianBoxWidth, isEastAsianBox } from "./docx-para/east-asian-layout.js";
 import { buildTabLeader } from "./docx-para/tab-leader.js";
 import type { DocxAlign, DocxParagraph, DocxRun, DocxRunStyle, DocxTabStop } from "./docx-types.js";
 import type { PositionedRun } from "./docx-wrap.js";
@@ -177,6 +178,7 @@ function estimateFallbackCharWidth(ch: string, effSize: number): number {
 export function estimateTextWidth(text: string, style: DocxRunStyle): number {
   const clean = text.replaceAll("\n", "");
   if (!clean) return 0;
+  if (isEastAsianBox(style)) return eastAsianBoxWidth(clean, style, estimateTextWidth);
   const display = getRunDisplayText(clean, style);
   const effSize = getEffectiveFontSize(style);
   const scale = style.charScalePct && style.charScalePct > 0 ? style.charScalePct / 100 : 1;
@@ -301,7 +303,7 @@ export function layoutTabbedParagraphLine(
 function countSpaces(runs: PositionedRun[]): number {
   let count = 0;
   for (const r of runs) {
-    if (r.style.inline) continue;
+    if (r.style.inline || isEastAsianBox(r.style)) continue;
     for (const ch of r.text) if (ch === " ") count += 1;
   }
   return count;
@@ -313,7 +315,7 @@ function splitRunForJustify(
   perSpace: number,
   out: PositionedRun[],
 ): void {
-  if (r.style.inline || !r.text.includes(" ")) {
+  if (r.style.inline || isEastAsianBox(r.style) || !r.text.includes(" ")) {
     out.push({ ...r, x: r.x + stretch.shift });
     return;
   }
