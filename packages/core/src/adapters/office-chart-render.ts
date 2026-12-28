@@ -16,7 +16,7 @@ import {
   resolveUnsupportedChartLabel,
 } from "./office-chart-geometry.js";
 import { drawChartLegend, resolveLegendItems, shouldShowLegend } from "./office-chart-legend.js";
-import type { OoxmlChart } from "./office-chart-parser.js";
+import type { OoxmlChart, OoxmlChartAxis } from "./office-chart-parser.js";
 import {
   type IndexedSeries,
   renderBarGroup,
@@ -34,6 +34,10 @@ function drawUnsupportedChart(
   ctx.textAlign = "center";
   ctx.fillText(resolveUnsupportedChartLabel(chart), plot.x + plot.w / 2, plot.y + plot.h / 2);
   ctx.textAlign = "left";
+}
+
+function hideTickLabels(axis?: OoxmlChartAxis): boolean {
+  return axis?.deleted === true || axis?.tickLblPos === "none";
 }
 
 function resolvePlotPadding(
@@ -55,7 +59,7 @@ function resolvePlotPadding(
   );
   const plotW = Math.max(20, bounds.width - padLeft - padRight);
   const catLayout =
-    isBoxedPlot && !horizontal && chart.catAxis?.tickLblPos !== "none"
+    isBoxedPlot && !horizontal && !hideTickLabels(chart.catAxis)
       ? planCategoryLabelLayout(cats, plotW, catFmt, chart.date1904 ?? false, ctx)
       : undefined;
   return {
@@ -78,13 +82,14 @@ function buildAxisOptions(
     ...(valFmt ? { valFmt } : {}),
     ...(secValFmt ? { secValFmt } : {}),
     date1904: chart.date1904 ?? false,
-    hideCategoryLabels: chart.catAxis?.tickLblPos === "none",
+    hideCategoryLabels: hideTickLabels(chart.catAxis),
     categoryOrientation: chart.catAxis?.orientation ?? "minMax",
     categoryAxis: chart.catAxis,
     midCategory: chart.type === "line" && chart.valAxis?.crossBetween === "midCat",
     valueAxis: chart.valAxis,
-    hideValueLabels: chart.valAxis?.tickLblPos === "none",
-    hideSecondaryValueLabels: chart.secondaryValAxis?.tickLblPos === "none",
+    secondaryValueAxis: chart.secondaryValAxis,
+    hideValueLabels: hideTickLabels(chart.valAxis),
+    hideSecondaryValueLabels: hideTickLabels(chart.secondaryValAxis),
     ...(chart.catAxis?.title ? { catTitle: chart.catAxis.title } : {}),
     ...(chart.valAxis?.title ? { valTitle: chart.valAxis.title } : {}),
     ...(chart.secondaryValAxis?.title ? { secValTitle: chart.secondaryValAxis.title } : {}),
