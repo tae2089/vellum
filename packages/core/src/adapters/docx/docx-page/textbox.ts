@@ -11,6 +11,7 @@ import {
   parseTabStops,
 } from "../docx-xml.js";
 import { resolveBodyFields } from "./body-fields.js";
+import { contrastTextbox } from "./dark-page.js";
 import { expandGroup } from "./shape-group.js";
 import { VERTICAL_CELL_PAD } from "./vertical-cell.js";
 
@@ -222,14 +223,15 @@ function verticalContent(shape: LayoutShape, textbox: TextboxContent): LayoutCel
 }
 
 /** Wraps the text of every text box into lines inside its shape (#2594). */
-export function layoutTextboxes(pages: DocxLayoutPage[]): void {
+export function layoutTextboxes(pages: DocxLayoutPage[], pageBackground?: string): void {
   for (const page of pages) {
     page.shapes = page.shapes.flatMap(expandGroup);
     // Listed with the pictures so that they are decoded, exported and found.
     page.images.push(...page.shapes.flatMap((shape) => shape.picture ?? []));
     for (const shape of page.shapes) {
-      const textbox = (shape as LayoutShape & { textbox?: TextboxContent }).textbox;
-      if (!textbox || textbox.stacked) continue;
+      const own = (shape as LayoutShape & { textbox?: TextboxContent }).textbox;
+      if (!own || own.stacked) continue;
+      const textbox = contrastTextbox(page, shape, own, pageBackground);
       const context = {
         pageNumber: page.displayPageNumber ?? page.pageIndex + 1,
         totalPages: pages.length,
