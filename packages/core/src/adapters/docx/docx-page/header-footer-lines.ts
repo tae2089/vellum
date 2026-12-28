@@ -6,7 +6,7 @@ import { estimateTextWidth } from "../docx-metrics.js";
 import { resolvePageFields } from "../docx-page-fields.js";
 import { buildTabLeader } from "../docx-para/tab-leader.js";
 import type { DocxPageSetup, DocxParsedDocument, DocxRunStyle } from "../docx-types.js";
-import { wrapCell } from "./header-cell-wrap.js";
+import { type CellPlace, layoutRow, placeCells, rowCells } from "./header/table-layout.js";
 import { footerTop, HEADER_FOOTER_LINE_HEIGHT, headerTop } from "./header-footer-space.js";
 import { CELL_BREAK, HEADER_MARK } from "./header-rich.js";
 import type { HeaderTab } from "./header-tabs.js";
@@ -35,14 +35,18 @@ interface Piece {
   heavyTabLeader?: boolean;
   /** The next piece of the cell starts a new line. */
   newLine?: boolean;
+  paragraph?: string;
 }
 
 interface Line {
   groups: Piece[][];
   /** Tab stops of the template line this one came from. */
   stops?: HeaderTab[];
-  /** A table row takes this many lines; its borders are drawn once around them. */
-  rows?: number;
+  /** Height of a table row; its borders are drawn once around its lines. */
+  rowHeight?: number;
+  cells?: CellPlace[];
+  gap?: number;
+  gapAfter?: number;
   /** Column widths and `side:color:size` edges of the borders around the line. */
   borders: string[];
 }
@@ -88,7 +92,9 @@ function parseGroup(group: string, reader: Reader): Piece[] {
     const [, url, format, image, border] = mark;
     if (url !== undefined) reader.href = url && isSafeExternalUrl(url) ? url : undefined;
     if (format !== undefined) reader.style = format ? formatted(format) : STYLE;
-    if (border !== undefined) reader.borders.push(border);
+    if (border?.startsWith("~"))
+      pieces.push({ text: "", style: reader.style, paragraph: border.slice(1) });
+    else if (border !== undefined) reader.borders.push(border);
     if (image !== undefined) pieces.push(picturePiece(image, reader.style));
   }
   push(group.slice(at));
@@ -102,33 +108,18 @@ function parseLine(line: string): Line {
   return { groups, borders: reader.borders };
 }
 
-/** The pieces of each paragraph of a cell. */
-function paragraphs(group: Piece[]): Piece[][] {
-  const out: Piece[][] = [[]];
-  for (const piece of group) {
-    if (piece.newLine) out.push([]);
-    else out.at(-1)?.push(piece);
-  }
-  return out;
-}
-
 /** A table row becomes as many lines as its longest cell needs at the column widths. */
 function wrapRow(content: Line): Line[] {
-  const widths = content.borders
-    .map((spec) => spec.split("|")[0])
-    .find(Boolean)
-    ?.split(",");
-  if (!widths) return [content];
-  const cells = content.groups.map((group, i) =>
-    paragraphs(group).flatMap((paragraph) => wrapCell(paragraph, Number(widths[i]) || 1)),
-  );
-  const count = Math.max(1, ...cells.map((cell) => cell.length));
-  return Array.from({ length: count }, (_, row) => ({
+  const spec = content.borders.find((border) => border.split("|")[0]);
+  if (!spec) return [content];
+  const lines: Line[] = layoutRow(content.groups, spec).map((row, i) => ({
     ...content,
-    groups: cells.map((cell) => cell[row] ?? []),
-    borders: row ? [] : content.borders,
-    ...(row ? {} : { rows: count }),
+    ...row,
+    borders: i ? [] : content.borders,
   }));
+  const [first] = lines;
+  if (first) first.rowHeight = lines.reduce((sum, line) => sum + lineSpace(line), 0);
+  return lines;
 }
 
 /** The lines a template shows, each with the tab stops of its template line. */
@@ -152,19 +143,23 @@ function lineHeight({ groups, borders }: Line): number {
   );
 }
 
+const lineSpace = (line: Line) => (line.gap ?? 0) + lineHeight(line) + (line.gapAfter ?? 0);
+
 /** Heights of the lines of a header or footer template, for the space it takes. */
 export function headerFooterHeight(text: string): number {
-  return templateLines(text).reduce((sum, line) => sum + lineHeight(line), 0);
+  return templateLines(text).reduce((sum, line) => sum + lineSpace(line), 0);
 }
 
 /** Horizontal position of every piece, measured from the left margin. */
-function placePieces(groups: Piece[][], stops: HeaderTab[], width: number, align: string) {
+function placePieces(content: Line, width: number, align: string) {
+  const { groups, stops = [], cells } = content;
   const sized = groups.map((pieces) =>
     pieces.map((piece) => ({
       ...piece,
       width: piece.anchor ? 0 : (piece.image?.width ?? estimateTextWidth(piece.text, piece.style)),
     })),
   );
+  if (cells) return placeCells(sized, cells);
   const resolved = stops
     .map((stop) => ({ ...stop, posPt: stop.relative ? stop.posPt * width : stop.posPt }))
     .sort((a, b) => a.posPt - b.posPt);
@@ -231,29 +226,25 @@ const edge = (spec: string) => {
   return { side, border: { style: "single" as const, color: `#${color}`, sizePt: Number(size) } };
 };
 
-/** Borders of a paragraph, or of the cells of a table row. */
+/** Borders of a paragraph, or borders and shading of the cells of a table row. */
 function borderBoxes(spec: string, line: LayoutLine): LayoutParagraphBox[] {
   const [columns = "", list = ""] = spec.split("|");
-  const borders = Object.fromEntries(list.split(",").map((e) => [edge(e).side, edge(e).border]));
-  const box = { x: line.x, y: line.y, height: line.height };
-  if (!columns) return [{ ...box, width: line.width, borders }];
-  let x = line.x;
-  return columns.split(",").map((value) => {
-    const width = Number(value);
-    const inside = borders.insideV;
-    const cell = {
-      ...box,
-      x,
-      width,
-      borders: {
-        ...borders,
-        left: borders.left ?? inside,
-        right: borders.right ?? inside,
-      },
-    };
-    x += width;
-    return cell;
-  });
+  const borders = Object.fromEntries(
+    list
+      .split(",")
+      .filter(Boolean)
+      .map((e) => [edge(e).side, edge(e).border]),
+  );
+  const box = { y: line.y, height: line.height };
+  if (!columns) return [{ ...box, x: line.x, width: line.width, borders }];
+  const inside = borders.insideV;
+  return rowCells(spec).map((cell) => ({
+    ...box,
+    x: line.x + cell.x,
+    width: cell.width,
+    ...(cell.shading ? { shading: `#${cell.shading}` } : {}),
+    borders: { ...borders, left: borders.left ?? inside, right: borders.right ?? inside },
+  }));
 }
 
 /** Header pictures lie under all text, whatever `behindDoc` says (#2511). */
@@ -335,9 +326,11 @@ function entryLines(
 ): LayoutLine[] {
   const parsed = templateLines(resolvePageFields(entry.text, page), entry.tabs);
   const width = page.width - setup.marginLeft - setup.marginRight;
-  let y = top(parsed.reduce((sum, line) => sum + lineHeight(line), 0));
+  let y = top(parsed.reduce((sum, line) => sum + lineSpace(line), 0));
   return parsed.map((content) => {
     const height = lineHeight(content);
+    const rowTop = y;
+    y += content.gap ?? 0;
     const line: LayoutLine = {
       x: setup.marginLeft,
       y,
@@ -346,13 +339,14 @@ function entryLines(
       align: "left",
       runs: [],
     };
-    y += height;
-    const pieces = placePieces(content.groups, content.stops ?? [], width, entry.align);
+    y += height + (content.gapAfter ?? 0);
+    const pieces = placePieces(content, width, entry.align);
     fillLine(page, setup, line, pieces);
     for (const spec of content.borders) {
       page.paraBoxes ??= [];
-      const height = line.height * (content.rows ?? 1);
-      page.paraBoxes.push(...borderBoxes(spec, { ...line, height }));
+      const row = content.rowHeight;
+      const box = row ? { ...line, y: rowTop, height: row } : line;
+      page.paraBoxes.push(...borderBoxes(spec, box));
     }
     return line;
   });

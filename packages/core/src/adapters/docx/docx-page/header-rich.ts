@@ -1,5 +1,6 @@
 import type { DocxRelationship } from "../docx-types.js";
 import { getXmlAttr, matchTagBlocks } from "../docx-xml.js";
+import { CELL_BREAK, edges, tableRows } from "./header/table-mark.js";
 
 /**
  * Formatting, pictures and borders travel inside the header template as private marks, the
@@ -8,8 +9,7 @@ import { getXmlAttr, matchTagBlocks } from "../docx-xml.js";
 export const HEADER_MARK =
   /\uE002([^\uE003]*)\uE003|\uE005([^\uE006]*)\uE006|\uE008([^\uE009]*)\uE009|\uE00A([^\uE00B]*)\uE00B/g;
 
-/** Starts a new line inside a table cell. */
-export const CELL_BREAK = "\uE00C";
+export { CELL_BREAK };
 
 const text = (value: string) => `<w:r><w:t>${value}</w:t></w:r>`;
 
@@ -51,45 +51,6 @@ function markRuns(xml: string, rels?: ReadonlyMap<string, DocxRelationship>): st
     if (!format || !/<w:(?:t|fldChar)\b/.test(run)) return run;
     return `${text(`\uE005${format}\uE006`)}${run}${text("\uE005\uE006")}`;
   });
-}
-
-/** `side:color:size` for each visible border edge. */
-function edges(borders: string, sides: string[]): string[] {
-  return sides.flatMap((side) => {
-    const header = new RegExp(`<w:${side}\\b[^>]*>`).exec(borders)?.[0];
-    if (!header || /w:val="(?:none|nil)"/.test(header)) return [];
-    const color = /w:color="([0-9a-fA-F]{6})"/.exec(header)?.[1]?.toLowerCase() ?? "000000";
-    const size = (Number(getXmlAttr(header, "w:sz")) || 4) / 8;
-    return [`${side}:${color}:${size}`];
-  });
-}
-
-/** Each table row becomes a paragraph with a tab stop at the start of every cell. */
-function tableRows(table: string): string {
-  const widths = [...table.matchAll(/<w:gridCol\b[^>]*w:w="(\d+)"/g)].map((m) => Number(m[1]));
-  const borders = matchTagBlocks(table, "w:tblBorders")[0]?.body ?? "";
-  const lines = edges(borders, ["top", "bottom", "left", "right", "insideV"]);
-  const grid = widths.length ? `${widths.map((w) => w / 20).join(",")}|${lines.join(",")}` : "";
-  const start = (cell: number) => widths.slice(0, cell).reduce((sum, w) => sum + w, 0);
-  const stops = widths
-    .slice(1)
-    .map((_, i) => `<w:tab w:val="left" w:pos="${start(i + 1)}"/>`)
-    .join("");
-  return matchTagBlocks(table, "w:tr")
-    .map((row) => {
-      const cells = matchTagBlocks(row.body, "w:tc").map((cell) =>
-        matchTagBlocks(cell.body, "w:p")
-          .map((paragraph) =>
-            matchTagBlocks(paragraph.body, "w:r")
-              .map((run) => run.full)
-              .join(""),
-          )
-          .join(text(CELL_BREAK)),
-      );
-      const mark = grid ? text(`\uE00A${grid}\uE00B`) : "";
-      return `<w:p><w:pPr><w:tabs>${stops}</w:tabs></w:pPr>${mark}${cells.join("<w:r><w:tab/></w:r>")}</w:p>`;
-    })
-    .join("");
 }
 
 function markParagraphBorders(xml: string): string {
