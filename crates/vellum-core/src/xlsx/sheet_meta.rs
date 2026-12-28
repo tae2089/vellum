@@ -208,3 +208,27 @@ pub fn apply_no_row_fit(sheet: &mut XlsxSheetModel, custom_rows: &BTreeSet<u32>)
         }
     }
 }
+
+pub fn apply_zero_height_default(
+    rows: u32,
+    stored_rows: &BTreeSet<u32>,
+    hidden_rows: &mut BTreeSet<u32>,
+) {
+    for r in 0..rows {
+        if !stored_rows.contains(&r) {
+            hidden_rows.insert(r);
+        }
+    }
+}
+
+pub fn attach_col_meta(sheet: &mut XlsxSheetModel, col_meta: ColMetaState) {
+    sheet.col_widths = col_meta.widths;
+    sheet.col_width_ranges = (!col_meta.width_ranges.is_empty()).then_some(col_meta.width_ranges);
+    sheet.hidden_cols =
+        (!col_meta.hidden_cols.is_empty()).then(|| col_meta.hidden_cols.iter().copied().collect());
+    sheet.hidden_col_ranges =
+        (!col_meta.hidden_ranges.is_empty()).then_some(col_meta.hidden_ranges);
+    sheet.col_styles = (!col_meta.col_styles.is_empty()).then_some(col_meta.col_styles);
+    sheet.col_style_ranges =
+        (!col_meta.col_style_ranges.is_empty()).then_some(col_meta.col_style_ranges);
+}
