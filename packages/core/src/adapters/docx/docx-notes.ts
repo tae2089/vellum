@@ -119,14 +119,17 @@ export function extractChartFromRun(
   const rel = rId ? rels.get(rId) : undefined;
   const chartPath = rel ? resolveWordPath(rel.target).toLowerCase() : "";
   const chart = charts.get(chartPath);
-  if (chart) return { kind: "chart", chart, widthPt, heightPt };
-  return {
+  const anchor = parseAnchor(runXml);
+  const floating = anchor ? { anchor } : {};
+  if (chart) return Object.assign({ kind: "chart" as const, chart, widthPt, heightPt }, floating);
+  const fallback: DocxChartBlock = {
     kind: "chart",
     chart: { type: "bar", title: "[Unsupported chart]", series: [] },
     widthPt,
     heightPt,
     fallbackText: "[Unsupported chart]",
   };
+  return Object.assign(fallback, floating);
 }
 
 export function parseChartXmlSafe(xml: string): OoxmlChart {
