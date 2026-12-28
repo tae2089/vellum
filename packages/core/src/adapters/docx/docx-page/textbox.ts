@@ -25,7 +25,7 @@ import { verticalContent } from "./vertical-textbox.js";
 
 type Rels = ReadonlyMap<string, DocxRelationship>;
 
-const TABLE_MARK = "\uE00E";
+export const TABLE_MARK = "\uE00E";
 
 /** What a text box says and how it sits in its shape (`wps:bodyPr`). */
 export interface TextboxContent {
