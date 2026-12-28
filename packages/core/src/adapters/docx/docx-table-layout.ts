@@ -287,11 +287,11 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
     const totalH = rows.reduce((s, r) => s + r.rowHeight, 0);
     const size = { x: baseStartX, width: tableWidth, height: totalH };
     const taken = f.noOverlap ? (cb.floatRects?.() ?? []) : [];
-    const originY = clearOfFloats(floatOriginY(f, cb, totalH), size, taken);
-    const floatRect = buildFloatTableRect(baseStartX, originY, tableWidth, totalH, f);
-    let cy = originY;
+    const { x, y } = clearOfFloats(floatOriginY(f, cb, totalH), size, taken, cb);
+    const floatRect = buildFloatTableRect(x, y, tableWidth, totalH, f);
+    let cy = y;
     for (const row of rows) {
-      emitWholeRow(row, cb, activeVMerge, { fixedY: cy, fixedShift: 0, floatRect });
+      emitWholeRow(row, cb, activeVMerge, { fixedY: cy, fixedShift: x - baseStartX, floatRect });
       cy += row.rowHeight;
     }
     return;

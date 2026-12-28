@@ -73,19 +73,48 @@ export function buildFloatTableRect(
   };
 }
 
-/** The first top at or below `y` where the table covers none of the taken areas (#2894). */
+type Box = { x: number; width: number; height: number };
+
+const covers = (rect: FloatTableRect, box: Box, x: number, y: number) =>
+  !(x + box.width <= rect.x || x >= rect.x + rect.width) &&
+  !(y + box.height <= rect.y || y >= rect.y + rect.height);
+
+/** A place right or left of `rect` at `y`, inside the margins and clear of everything. */
+function besideRect(
+  rect: FloatTableRect,
+  table: Box,
+  y: number,
+  taken: readonly FloatTableRect[],
+  area: { startX: number; contentWidth: number },
+): number | undefined {
+  // The same distance from text a floating table keeps by default.
+  const gap = 6;
+  return [rect.x + rect.width + gap, rect.x - gap - table.width].find(
+    (x) =>
+      x >= area.startX &&
+      x + table.width <= area.startX + area.contentWidth &&
+      !taken.some((other) => covers(other, table, x, y)),
+  );
+}
+
+/**
+ * Where a table that may not overlap stands: beside what is in its way when there is room
+ * (#3415), else at the first top at or below `y` that covers none of the taken areas (#2894).
+ */
 export function clearOfFloats(
   y: number,
-  table: { x: number; width: number; height: number },
+  table: Box,
   taken: readonly FloatTableRect[],
-): number {
+  area: { startX: number; contentWidth: number },
+): { x: number; y: number } {
   let top = y;
   for (const rect of [...taken].sort((a, b) => a.y - b.y)) {
-    const beside = table.x + table.width <= rect.x || table.x >= rect.x + rect.width;
-    const clear = top + table.height <= rect.y || top >= rect.y + rect.height;
-    if (!beside && !clear) top = rect.y + rect.height;
+    if (!covers(rect, table, table.x, top)) continue;
+    const x = besideRect(rect, table, top, taken, area);
+    if (x !== undefined) return { x, y: top };
+    top = rect.y + rect.height;
   }
-  return top;
+  return { x: table.x, y: top };
 }
 
 /** Collect all text wrap regions on the current page, including paragraph frames. */

@@ -32,11 +32,11 @@ function place(overlap: string, secondX: number) {
 describe("DOCX floating tables that may not overlap (#2894)", () => {
   const never = '<w:tblOverlap w:val="never"/>';
 
-  it("moves the second table below the first", () => {
+  it("moves the second table beside the first, where there is room (#3415)", () => {
     const [first, second] = place(never, 600);
     expect(first).toEqual([0, 10]);
-    expect(second?.[0]).toBe(30);
-    expect(second?.[1]).toBeGreaterThanOrEqual(30);
+    // 100pt wide, 6pt of text padding and the same gap after it.
+    expect(second).toEqual([112, 10]);
   });
 
   it("leaves tables apart, or allowed to overlap, where they are", () => {
