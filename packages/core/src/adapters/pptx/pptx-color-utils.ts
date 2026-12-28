@@ -1,5 +1,5 @@
 import { parseDrawingPercent } from "./pptx-shape/drawing-percent.js";
-import { parseScrgbChannels } from "./pptx-shape/linear-color.js";
+import { linearToSrgb, parseScrgbChannels, srgbToLinear } from "./pptx-shape/linear-color.js";
 import { patternTile } from "./pptx-shape/pattern-tile.js";
 import type { PptxPatternFill } from "./pptx-types.js";
 
@@ -279,6 +279,20 @@ function parseColorRgba(color: string): [number, number, number, number] {
     ];
   }
   return [128, 128, 128, 1];
+}
+
+/** Tint or shade RGB in linear light without changing the fill opacity. */
+export function tonePptxColor(color: string, amount: number): string {
+  const [r, g, b, alpha] = parseColorRgba(color);
+  const intensity = clamp01(Math.abs(amount));
+  const sample = (v: number) =>
+    linearToSrgb(srgbToLinear(v / 255) * (1 - intensity) + (amount > 0 ? intensity : 0));
+  const [red, green, blue] = [sample(r), sample(g), sample(b)] as const;
+  if (alpha < 1) {
+    const byte = (n: number) => Math.round(clamp01(n) * 255);
+    return `rgba(${byte(red)}, ${byte(green)}, ${byte(blue)}, ${alpha})`;
+  }
+  return toHex(red, green, blue);
 }
 
 /** Estimates foreground coverage ratio `[0..1]` for OOXML `ST_PresetPatternVal` (#1670). */
