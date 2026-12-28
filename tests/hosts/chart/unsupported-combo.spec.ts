@@ -2,12 +2,12 @@ import { expect, test } from "@playwright/test";
 import { captureSlide } from "../pptx-table-fixture";
 import { chartSeries, openChart } from "./chart-fixture";
 
-test("#2921 keeps the bar and shows a notice when the area plot is omitted", async ({
+test("#2921 keeps the bar and shows a notice when the radar plot is omitted", async ({
   page,
 }, info) => {
   const canvas = await openChart(
     page,
-    `<c:areaChart>${chartSeries([12, 8], "00DD00")}</c:areaChart><c:barChart>${chartSeries([5, 10])}</c:barChart>`,
+    `<c:radarChart>${chartSeries([12, 8], "00DD00")}</c:radarChart><c:barChart>${chartSeries([5, 10])}</c:barChart>`,
     500,
     300,
     "<c:legend/>",

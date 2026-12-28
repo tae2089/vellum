@@ -5,6 +5,7 @@ import type { ChartLineOverlay } from "./office-chart/horizontal-line-overlay.js
 import { lineSeriesForAxis, stackChartLines } from "./office-chart/line-stack.js";
 import { applyManualChartRect } from "./office-chart/manual-layout.js";
 import { isHorizontalLineCombo } from "./office-chart/plot-support.js";
+import { prepareAreaSeries } from "./office-chart/plots/area.js";
 import {
   type CategoryLabelLayout,
   computeAxisRange,
@@ -30,6 +31,7 @@ export interface IndexedChartSeries {
   colorIndex: number;
   spanBlanks?: true;
   plotValues?: number[];
+  areaBaseValues?: number[];
 }
 
 export interface ChartBarRect {
@@ -94,6 +96,8 @@ export interface ChartCartesianPlan {
   secondaryRange: ValueRange | null;
   primaryBars: IndexedChartSeries[];
   secondaryBars: IndexedChartSeries[];
+  primaryAreas?: IndexedChartSeries[];
+  secondaryAreas?: IndexedChartSeries[];
   primaryLines: IndexedChartSeries[];
   secondaryLines: IndexedChartSeries[];
   valFmt?: string;
@@ -235,7 +239,7 @@ export function resolveChartCartesianPlan(chart: OoxmlChart): ChartCartesianPlan
     chart.type === "line" &&
     indexed.every(({ series }) => (series.seriesType ?? chart.type) === "line");
   const prepare = (items: IndexedChartSeries[]) =>
-    stackLines ? stackChartLines(items, percentStacked) : items;
+    stackLines ? stackChartLines(items, percentStacked) : prepareAreaSeries(items);
   const primary = prepare(indexed.filter((it) => it.series.axis !== "secondary"));
   const secondary = prepare(indexed.filter((it) => it.series.axis === "secondary"));
   const pSeries = primary.length > 0 ? primary.map(lineSeriesForAxis) : chart.series;
@@ -274,6 +278,8 @@ export function resolveChartCartesianPlan(chart: OoxmlChart): ChartCartesianPlan
     secondaryRange,
     primaryBars: pBars,
     secondaryBars: sBars,
+    primaryAreas: primary.filter(({ series }) => (series.seriesType ?? chart.type) === "area"),
+    secondaryAreas: secondary.filter(({ series }) => (series.seriesType ?? chart.type) === "area"),
     primaryLines: isPureLine ? primary : pLines,
     secondaryLines: sLines,
     ...(valFmt ? { valFmt } : {}),

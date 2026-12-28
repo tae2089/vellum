@@ -80,6 +80,7 @@ function extractFirstTagBody(xml: string, tag: string): string | undefined {
 function mapPlotTagToType(tag: string): { type: OoxmlChartType; unsupported?: string } {
   if (tag === "c:barChart") return { type: "bar" };
   if (tag === "c:lineChart") return { type: "line" };
+  if (tag === "c:areaChart") return { type: "area" };
   if (tag === "c:pieChart") return { type: "pie" };
   return { type: "unsupported", unsupported: tag.slice(2) };
 }
@@ -225,6 +226,7 @@ function parseSeriesInBlock(
   budget.seriesCount += serBlocks.length;
   const plotLabels = parseChartDataLabels(blockXml);
   const gapWidth = parseBarGapWidth(blockXml, seriesType);
+  const areaGrouping = seriesType === "area" ? readAreaGrouping(blockXml) : undefined;
   const connector =
     seriesType === "line" || seriesType === "bar"
       ? parseChartConnector(blockXml, seriesType === "line" ? "c:dropLines" : "c:serLines")
@@ -235,6 +237,7 @@ function parseSeriesInBlock(
     ...(varyColors ? { varyColors: true as const } : {}),
     ...(connector ? { connector } : {}),
     ...(gapWidth !== undefined ? { gapWidth } : {}),
+    ...(areaGrouping ? { areaGrouping } : {}),
   }));
 }
 
@@ -249,9 +252,14 @@ function readPlotGrouping(xml: string): string | undefined {
   return /<c:grouping\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(xml)?.[1];
 }
 
-function readSingleLineGrouping(plots: ReturnType<typeof matchBalancedTags>): string | undefined {
+function readAreaGrouping(xml: string): OoxmlChartSeries["areaGrouping"] {
+  const grouping = readPlotGrouping(xml);
+  return grouping === "stacked" || grouping === "percentStacked" ? grouping : "standard";
+}
+
+function readSinglePlotGrouping(plots: ReturnType<typeof matchBalancedTags>): string | undefined {
   const first = plots[0];
-  return plots.length === 1 && first?.tag === "c:lineChart"
+  return plots.length === 1 && (first?.tag === "c:lineChart" || first?.tag === "c:areaChart")
     ? readPlotGrouping(first.body)
     : undefined;
 }
@@ -269,7 +277,7 @@ function parsePlotsInArea(
   const series: OoxmlChartSeries[] = [];
   const isCombo = plots.length > 1;
   let barDir: string | undefined;
-  let grouping = readSingleLineGrouping(plots);
+  let grouping = readSinglePlotGrouping(plots);
   let hasSecondaryAxis = false;
 
   for (const plot of plots) {

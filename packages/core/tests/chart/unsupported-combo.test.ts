@@ -3,7 +3,7 @@ import { resolveLegendItems } from "../../src/adapters/office-chart-legend.js";
 import { parseOoxmlChartXml } from "../../src/adapters/office-chart-parser.js";
 
 test.each([
-  ["<c:barChart>", "barChart", "areaChart"],
+  ["<c:barChart>", "barChart", "radarChart"],
   ["<c:lineChart>", "lineChart", "scatterChart"],
 ])(
   "#2921 keeps the supported part of %s and reports the omitted plot",
