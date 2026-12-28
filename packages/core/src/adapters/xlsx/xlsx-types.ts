@@ -152,6 +152,8 @@ export interface XlsxSheetImage {
 }
 
 export interface XlsxSheetShape extends ShapeStyle {
+  /** Fractional subrectangle inside this shape's worksheet anchor (cached SmartArt). */
+  anchorRegion?: { x: number; y: number; w: number; h: number };
   href?: string;
   fromCol: number;
   fromRow: number;

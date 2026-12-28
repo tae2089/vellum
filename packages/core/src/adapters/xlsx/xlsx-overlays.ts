@@ -15,7 +15,7 @@ import { buildConditionalFillMap, type XlsxConditionalStyle } from "./xlsx-cf-ev
 import { containInCellImage, placeInCellImages } from "./xlsx-page/in-cell-images.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
 import { paintShape, positionShapeRuns } from "./xlsx-shape.js";
-import type { XlsxSheet } from "./xlsx-types.js";
+import type { XlsxSheet, XlsxSheetShape } from "./xlsx-types.js";
 
 export { buildConditionalFillMap, type XlsxConditionalStyle };
 
@@ -86,21 +86,25 @@ function resolveTwoCellSize(
   };
 }
 
-function resolveAnchorBounds(
-  anchor: {
-    fromCol: number;
-    fromRow: number;
-    toCol: number;
-    toRow: number;
-    fromColOffPx?: number;
-    fromRowOffPx?: number;
-    toColOffPx?: number;
-    toRowOffPx?: number;
-    widthPx?: number;
-    heightPx?: number;
-    absX?: number;
-    absY?: number;
-  },
+type DrawingAnchor = Pick<
+  XlsxSheetShape,
+  | "fromCol"
+  | "fromRow"
+  | "toCol"
+  | "toRow"
+  | "fromColOffPx"
+  | "fromRowOffPx"
+  | "toColOffPx"
+  | "toRowOffPx"
+  | "widthPx"
+  | "heightPx"
+  | "absX"
+  | "absY"
+  | "anchorRegion"
+>;
+
+function resolveWorksheetAnchorBounds(
+  anchor: DrawingAnchor,
   layout: XlsxGridLayout,
   minW: number,
   minH: number,
@@ -131,6 +135,24 @@ function resolveAnchorBounds(
     minW,
     minH,
   );
+}
+
+export function resolveAnchorBounds(
+  anchor: DrawingAnchor,
+  layout: XlsxGridLayout,
+  minW: number,
+  minH: number,
+): PictureBounds | null {
+  const box = resolveWorksheetAnchorBounds(anchor, layout, minW, minH);
+  const region = anchor.anchorRegion;
+  return box && region
+    ? {
+        x: box.x + region.x * box.width,
+        y: box.y + region.y * box.height,
+        width: region.w * box.width,
+        height: region.h * box.height,
+      }
+    : box;
 }
 
 export function computeXlsxOverflowWidth(
