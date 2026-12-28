@@ -1,6 +1,6 @@
 import { resolveValueCrossing, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
 import { reserveAxisTickPadding } from "./office-chart/axis-title-padding.js";
-import { drawChartFrame } from "./office-chart/chart-frame.js";
+import { drawChartFrame, styleChartText } from "./office-chart/chart-frame.js";
 import { chartExtrasSpace, drawChartExtras } from "./office-chart/extras/index.js";
 import {
   drawHorizontalChartLineOverlay,
@@ -323,7 +323,6 @@ function renderCartesianPlot(
   }
 }
 
-/** Fallback names for ordinary category slots when no category list was saved. */
 function defaultCategoryNames(chart: OoxmlChart, series: readonly OoxmlChartSeries[]): string[] {
   if (chart.type === "pie" || chart.type === "unsupported") return [];
   const count = Math.max(0, ...series.map((item) => item.values.length));
@@ -332,9 +331,10 @@ function defaultCategoryNames(chart: OoxmlChart, series: readonly OoxmlChartSeri
 
 export function renderOoxmlChartToCanvas(
   ctx: CanvasRenderingContext2D,
-  chart: OoxmlChart,
+  input: OoxmlChart,
   bounds: { x: number; y: number; width: number; height: number },
 ): void {
+  const chart = styleChartText(input);
   const legendItems = resolveLegendItems(chart);
   const hasLegend = shouldShowLegend(chart, legendItems);
   const plan =
@@ -366,7 +366,7 @@ export function renderOoxmlChartToCanvas(
   );
 
   ctx.save();
-  drawChartFrame(ctx, bounds, chart.frame);
+  drawChartFrame(ctx, bounds, chart.frame, chart.styleSurface?.background);
   if (bounds.height < 90 && typeof ctx.clip === "function" && typeof ctx.rect === "function") {
     ctx.beginPath();
     ctx.rect(bounds.x, bounds.y, bounds.width, bounds.height);

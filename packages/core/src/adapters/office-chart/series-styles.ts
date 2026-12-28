@@ -19,6 +19,16 @@ function schemeAccent(index: number, theme: ReadonlyMap<string, string>): string
   return theme.get(`accent${slot + 1}`) ?? CHART_PALETTE[slot] ?? "#2563eb";
 }
 
+/** The default chart-space background groups; explicit chart fills are resolved separately. */
+export function builtInChartSurface(
+  style: number,
+  theme: ReadonlyMap<string, string>,
+): { background: string; foreground?: string } {
+  if (style >= 41)
+    return { background: theme.get("dk1") ?? "#101010", foreground: theme.get("lt1") ?? "#ffffff" };
+  return { background: theme.get(style >= 33 ? "lt1" : "bg1") ?? theme.get("lt1") ?? "#ffffff" };
+}
+
 /** Office's legacy built-in styles repeat six groups of eight colored palettes. */
 export function builtInChartPalette(
   style: number,
