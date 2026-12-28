@@ -31,8 +31,10 @@ describe("#2195 vertical table cells in a PDF exported from DOCX", () => {
     expect(pdf).not.toContain("[object Object]");
     const turned = pdf.slice(pdf.indexOf(`q ${matrix}`));
     expect(pdf).toContain(`q ${matrix}`);
-    // 세로 as UTF-16 in the Korean font, then the ASCII letters.
-    expect(turned).toContain("<C138B85C> Tj");
+    // 세로 as UTF-16 in the Korean font, then the ASCII letters. In a tbRl cell each Korean
+    // character stands on its own (#3727).
+    for (const piece of direction === "tbRl" ? ["<C138> Tj", "<B85C> Tj"] : ["<C138B85C> Tj"])
+      expect(turned).toContain(piece);
     expect(turned).toContain("( AB) Tj");
   });
 });

@@ -19,6 +19,7 @@ import {
   pushUniqueDocWarning,
 } from "./docx-pdf-draw.js";
 import { embedTrueTypeFontPdf, hasCanvas2dRuntime, parseTrueTypeMetrics } from "./docx-pdf-font.js";
+import { pushShapedRunPdf, writeChartText } from "./docx-pdf-gradient.js";
 import {
   collectEmbeddedImages,
   drawRunDecorationsPdf,
@@ -82,16 +83,6 @@ function emitStyledPdfRun(
   return actualWidth;
 }
 
-/** A chart label, written as body text is so that Korean shows and can be found. */
-function writeChartText(
-  cmds: string[],
-  text: string,
-  look: { size: number; bold: boolean; color: string },
-  ctx: PdfExportCtx,
-): void {
-  emitSimplePdfText(cmds, text, 0, 0, look.size, look.color, ctx, look.bold);
-}
-
 function drawLineCmds(cmds: string[], line: LayoutLine, pageH: number, ctx: PdfExportCtx): void {
   if (line.listMarker) {
     const fontSize = line.runs[0]?.style.fontSize ?? 11;
@@ -109,7 +100,15 @@ function drawLineCmds(cmds: string[], line: LayoutLine, pageH: number, ctx: PdfE
       Math.abs(layoutRx - prevLayoutEndX) < 0.05
         ? Math.max(layoutRx, prevPdfEndX)
         : layoutRx;
-    const drawnW = emitStyledPdfRun(cmds, run, rx, pageH - line.y - run.style.fontSize, ctx);
+    const drawnW = pushShapedRunPdf(
+      cmds,
+      run,
+      rx,
+      pageH - line.y - run.style.fontSize,
+      run.style.fontSize,
+      false,
+      (r, px, py) => emitStyledPdfRun(cmds, r, px, py, ctx),
+    );
     prevLayoutEndX = layoutRx + run.width;
     prevPdfEndX = rx + drawnW;
   }
@@ -133,11 +132,12 @@ function drawVerticalCellLinesPdf(
       const across = pad + colOffset + effSize + acrossShift;
       const x = up ? cell.x + across : cell.x + cell.width - across;
       const y = up ? pageH - cell.y - cell.height + pad : pageH - cell.y - pad;
-      // A turned frame, so Korean is drawn and made searchable as in upright lines (#2195). The
-      // slight lean gives the invisible search text a width, without which PDFium drops it.
       const turn = up ? "0 1 -1 0" : "0 -1 1 0";
       cmds.push(`q ${turn} ${x.toFixed(2)} ${y.toFixed(2)} cm 1 0.01 0 1 0 0 cm`);
-      emitStyledPdfRun(cmds, run, run.x, 0, ctx);
+      const stands = !up && !cell.sideways;
+      pushShapedRunPdf(cmds, run, run.x, 0, effSize, stands, (r, px, py) =>
+        emitStyledPdfRun(cmds, r, px, py, ctx),
+      );
       cmds.push("Q");
     }
   }
@@ -153,8 +153,6 @@ function drawCellCmds(cmds: string[], cell: LayoutCell, pageH: number, ctx: PdfE
   }
   pushCellBordersPdf(cmds, cell, pageH, hexToRgb01);
   const vertical = isVerticalTextDirection(cell.textDirection);
-  // As on screen: vertical text never leaves its cell (#3490), and neither does text that
-  // outgrows an exactly tall row (#2846).
   const clip = vertical || cell.clipContent;
   if (clip)
     cmds.push(
@@ -169,7 +167,6 @@ function drawShapeCmds(cmds: string[], shape: LayoutShape, pageH: number, ctx: P
   drawShapePathPdf(cmds, shape, pageH);
   openShapePdf(cmds, shape, pageH);
   if (shape.lines) {
-    // A text box's own lines and tables, not the one-line fallback (#3414).
     clipShapePdf(cmds, shape, pageH);
     for (const cell of shape.cells ?? []) drawCellCmds(cmds, cell, pageH, ctx);
     for (const line of shape.lines) drawLineCmds(cmds, line, pageH, ctx);
@@ -187,7 +184,6 @@ function drawHeaderFooterCmds(
   totalPages: number,
   ctx: PdfExportCtx,
 ): void {
-  // Placed header and footer lines are drawn with the body's lines, over their pictures (#2511).
   if (page.headerFooter?.length) return;
   const ps = page.pageSetup ?? doc.pageSetup;
   const pageNo = page.pageIndex + 1;
