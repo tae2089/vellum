@@ -64,6 +64,8 @@ export interface LayoutImage {
 export interface LayoutShape extends ShapeProperties {
   /** Painted under the text (`behindDoc`). */
   behind?: boolean;
+  /** The wrapped text of a text box; `text` is only the fallback for rotated boxes. */
+  lines?: LayoutLine[];
   shapeType: string;
   x: number;
   y: number;

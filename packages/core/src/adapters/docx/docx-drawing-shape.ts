@@ -89,6 +89,6 @@ export function drawShape(ctx: CanvasRenderingContext2D, sh: LayoutShape) {
   ctx.lineWidth = sh.strokeWidth ?? 1;
   paintPath(ctx, sh);
   ctx.restore();
-  if (sh.text) paintLabel(ctx, sh, sh.text);
+  if (sh.text && !sh.lines) paintLabel(ctx, sh, sh.text);
   ctx.restore();
 }
