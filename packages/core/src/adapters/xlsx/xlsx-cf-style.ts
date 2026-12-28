@@ -24,6 +24,7 @@ export function conditionalCell(
   if (display.text !== cell.value) result.runs = undefined;
   // The rule's own format replaces General, so its number is no longer shortened to fit.
   result.generalFormat = undefined;
+  result.fillText = display.fill;
   result.value = display.text;
   result.color = display.color ?? cell.color;
   return result;

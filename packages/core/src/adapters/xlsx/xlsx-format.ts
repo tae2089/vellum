@@ -4,6 +4,7 @@ import {
   formatXlsxNumber as formatXlsxNumberImpl,
   formatXlsxNumberWithColor as formatXlsxNumberWithColorImpl,
   formatXlsxText as formatXlsxTextImpl,
+  type XlsxFormatted,
 } from "./xlsx-numfmt.js";
 import { parseValidatedCustomNumFmts } from "./xlsx-numfmt-limits.js";
 import {
@@ -132,7 +133,7 @@ export function formatXlsxNumberWithColor(
   customFormats: ReadonlyMap<number, string>,
   date1904 = false,
   indexedColors?: readonly string[],
-): { text: string; color?: string } {
+): XlsxFormatted {
   return formatXlsxNumberWithColorImpl(
     rawValue,
     numFmtId,
@@ -149,7 +150,7 @@ export function formatXlsxText(
   numFmtId: number | undefined,
   customFormats: ReadonlyMap<number, string>,
   indexedColors?: readonly string[],
-): { text: string; color?: string } {
+): XlsxFormatted {
   return formatXlsxTextImpl(rawText, numFmtId, customFormats, BUILTIN_FORMATS, indexedColors);
 }
 

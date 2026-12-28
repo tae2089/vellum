@@ -1,4 +1,5 @@
 import { resolveCellTextX } from "./xlsx-alignment.js";
+import { fillPieces } from "./xlsx-cell/fill-char.js";
 import { fitGeneralNumber, type XlsxDisplayCell } from "./xlsx-cell/general-fit.js";
 import { mirrorPieces } from "./xlsx-cell/reading-order.js";
 import type { XlsxRowFitCell } from "./xlsx-cell/row-fit.js";
@@ -152,7 +153,7 @@ export function measureXlsxTextRows(
  * plain and rich text alike. `extent` is the horizontal room, neighbours included (#2744, #2825).
  */
 export function layoutXlsxCellText(
-  cell: XlsxCell,
+  cell: XlsxDisplayCell,
   rect: XlsxTextBox,
   extent: { x: number; w: number },
   measure: XlsxTextMeasure,
@@ -205,6 +206,9 @@ export function layoutXlsxCellText(
   const startY = computeVertStartY(rect, ranges.length, lineH, spreadVertAlign(cell)) + shift;
   const spread = spreadLineYs(cell, rect, ranges.length, lineH);
   const x = resolveCellTextX(rect, align, indent);
+  const padded = { left: rect.x + 8 + indent, right: rect.x + rect.w - 8 };
+  const filled = fillPieces(cell.fillText, ranges.length, source, segments, padded, measure);
+  if (filled) return { ...base, lines: [{ y: startY, pieces: filled }], align: "left" };
   const lines = ranges.map((range, i) => {
     const pieces = spreadPieces(cell, slice(range), range.last, rect.w - 16 - indent, measure);
     anchorPieces(pieces, align, x);

@@ -11,6 +11,7 @@ import {
   resolveCellValue,
 } from "./xlsx-cols.js";
 import { formatXlsxNumberWithColor, formatXlsxText, type XlsxParsedStyles } from "./xlsx-format.js";
+import type { XlsxFormatted } from "./xlsx-numfmt.js";
 import { parseIsoDateToSerial } from "./xlsx-numfmt-date.js";
 import { stripPhoneticRuns } from "./xlsx-phonetic.js";
 import { detectXlsxCellHasCachedValue } from "./xlsx-share-summary.js";
@@ -128,11 +129,11 @@ function resolveCellDisplay(
       date1904,
       styles.indexedColors,
     );
-    return { value: res.text, fmtColor: res.color, dateSerial, runs: undefined };
+    return { value: res.text, fmtColor: res.color, dateSerial, runs: undefined, fill: res.fill };
   }
   const isText = rawType === "s" || rawType === "str" || rawType === "inlineStr";
-  if (!isText) return { value: rawValue, fmtColor: undefined, dateSerial: null, runs: undefined };
-  const fmt =
+  if (!isText) return { value: rawValue, dateSerial: null };
+  const fmt: XlsxFormatted =
     rawType === "s"
       ? lookupOrFormatSharedString(numFmtId, sharedStringIndex, formattedSharedCache, () =>
           formatXlsxText(rawValue, numFmtId, styles.customFormats, styles.indexedColors),
@@ -146,7 +147,7 @@ function resolveCellDisplay(
       : rawType === "inlineStr"
         ? parseXlsxRichRuns(body, styles.themeSlots, styles.indexedColors)
         : undefined;
-  return { value: fmt.text, fmtColor: fmt.color, dateSerial: null, runs };
+  return { value: fmt.text, fmtColor: fmt.color, dateSerial: null, runs, fill: fmt.fill };
 }
 
 function readRawCellValue(
@@ -233,6 +234,7 @@ export function parseXlsxCellBlock(
     ...pickCellStyleProps(style),
     ...(disp.fmtColor ? { color: disp.fmtColor } : {}),
     ...(disp.runs ? { runs: disp.runs } : {}),
+    ...(disp.fill ? { fillText: disp.fill } : {}),
   };
 }
 
