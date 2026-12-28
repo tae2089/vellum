@@ -8,6 +8,7 @@ import {
   readTwipsAttr,
   resolveToggle,
 } from "../docx-xml.js";
+import { scriptView } from "./complex-script.js";
 
 function resolveVertAlign(
   rPrXml: string,
@@ -32,7 +33,8 @@ function resolveRunFontFamily(rPrXml: string, styleDef?: DocxStyleDef): string {
   );
 }
 
-export function parseRunStyle(rPrXml: string, styleDef?: DocxStyleDef): DocxRunStyle {
+export function parseRunStyle(runProps: string, inherited?: DocxStyleDef): DocxRunStyle {
+  const { rPr: rPrXml, style: styleDef } = scriptView(runProps, inherited);
   const szRaw = getXmlAttr(matchTagBlocks(rPrXml, "w:sz")[0]?.header ?? "", "w:val");
   const parsedSize = parseMeasure(szRaw, 2) / 2;
   const colorRaw = getXmlAttr(matchTagBlocks(rPrXml, "w:color")[0]?.header ?? "", "w:val");
