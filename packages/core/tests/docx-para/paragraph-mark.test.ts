@@ -2,13 +2,14 @@ import { expect, test } from "vitest";
 import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
 
-async function parseBody(body: string, numbering = "", settings = "") {
+async function parseBody(body: string, numbering = "", settings = "", styles = "") {
   const xml = `<w:document><w:body>${body}</w:body></w:document>`;
   const encode = new TextEncoder();
   const archive = buildStoredZip([
     { name: "word/document.xml", data: encode.encode(xml) },
     ...(numbering ? [{ name: "word/numbering.xml", data: encode.encode(numbering) }] : []),
     ...(settings ? [{ name: "word/settings.xml", data: encode.encode(settings) }] : []),
+    ...(styles ? [{ name: "word/styles.xml", data: encode.encode(styles) }] : []),
   ]);
   return parseDocxArchive(archive, "paragraph-mark.docx");
 }
@@ -72,6 +73,46 @@ test("#2545 paragraph units use the mark font and the computed line height", asy
     spaceBefore: 32,
     spaceAfter: 16,
   });
+});
+
+test("#3365 inherits relative indent and spacing while respecting direct units and disabled flags", async () => {
+  const base =
+    '<w:style w:type="paragraph" w:styleId="Base"><w:pPr><w:ind w:leftChars="250" w:rightChars="100" w:hangingChars="100"/><w:spacing w:line="400" w:lineRule="exact" w:beforeLines="150" w:after="80" w:afterAutospacing="1"/></w:pPr><w:rPr><w:sz w:val="40"/></w:rPr></w:style>';
+  const child = '<w:style w:type="paragraph" w:styleId="Child"><w:basedOn w:val="Base"/></w:style>';
+  const cleared =
+    '<w:style w:type="paragraph" w:styleId="Clear"><w:basedOn w:val="Child"/><w:pPr><w:ind w:leftChars="0" w:hangingChars="0"/><w:spacing w:beforeLines="0" w:afterAutospacing="off"/></w:pPr></w:style>';
+  const row = (id: string, direct = "") =>
+    `<w:p><w:pPr><w:pStyle w:val="${id}"/>${direct}</w:pPr><w:r><w:t>Text</w:t></w:r></w:p>`;
+  const override =
+    '<w:ind w:left="180" w:hanging="90"/><w:spacing w:before="80" w:afterAutospacing="off"/>';
+  const doc = await parseBody(
+    row("Child") + row("Child", override) + row("Clear"),
+    "",
+    "",
+    `<w:styles>${base}${child}${cleared}</w:styles>`,
+  );
+  expect(doc.blocks[0]).toMatchObject({
+    indentLeft: 50,
+    firstLineIndent: -20,
+    indentRight: 20,
+    spaceBefore: 30,
+    spaceAfter: 14,
+  });
+  expect(doc.blocks[1]).toMatchObject({
+    indentLeft: 9,
+    firstLineIndent: -4.5,
+    indentRight: 20,
+    spaceBefore: 4,
+    spaceAfter: 4,
+  });
+  const clearedBlock = doc.blocks[2];
+  expect(clearedBlock).toMatchObject({
+    indentLeft: 0,
+    indentRight: 20,
+    spaceBefore: 0,
+    spaceAfter: 4,
+  });
+  expect(clearedBlock?.kind === "paragraph" && (clearedBlock.firstLineIndent ?? 0)).toBe(0);
 });
 
 test("#2546 automatic spacing overrides explicit twips unless switched off", async () => {
