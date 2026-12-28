@@ -41,6 +41,8 @@ export interface RustAnnotation {
   createdAt: string | null;
   inReplyTo?: string | null;
   status?: AnnotationStatus | null;
+  /** A review note on a shape; a WASM build without the field drops it (#2466). */
+  contents?: string;
   kind: RustAnnotationKind;
 }
 

@@ -5,6 +5,7 @@ import type {
   AnnotationStatus,
 } from "../annotation-types.js";
 import type { PageInfo } from "../types.js";
+import { shapeNote } from "./annotation-shape-note.js";
 import {
   clamp01,
   getPageGeom,
@@ -292,6 +293,17 @@ function serializeBody(
   }
 }
 
+/** Adds a shape's note as its last child element. */
+function withShapeNote(tag: string, body: string, annotation: Annotation): string {
+  const note = shapeNote(annotation);
+  if (note === null) return body;
+  const child = `<contents>${escapeXml(note)}</contents></${tag}>`;
+  const closing = `</${tag}>`;
+  return body.endsWith(closing)
+    ? `${body.slice(0, -closing.length)}${child}`
+    : `${body.replace(/\s*\/>$/, ">")}${child}`;
+}
+
 /**
  * Serializes annotations to ISO XFDF XML with PDF bottom-left point coordinates,
  * honoring page `/CropBox`, `/Rotate`, timezone offsets, redact overlay text, and
@@ -318,7 +330,8 @@ export function serializeAnnotationsToPdfXfdf(
     }
     if (a.inReplyTo) attrs += ` inreplyto="${escapeXml(a.inReplyTo)}"`;
     if (a.status) attrs += ` state="${statusToXfdf(a.status)}"`;
-    lines.push(`    <${tag} ${attrs}${serializeBody(tag, a.color, a.kind, geom).trimEnd()}`);
+    const body = serializeBody(tag, a.color, a.kind, geom).trimEnd();
+    lines.push(`    <${tag} ${attrs}${withShapeNote(tag, body, a)}`);
   }
   lines.push("  </annots>", "</xfdf>", "");
   return lines.join("\n");

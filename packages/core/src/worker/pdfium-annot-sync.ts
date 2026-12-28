@@ -1,6 +1,7 @@
 import type { Annotation } from "../annotation-types.js";
 import type { PageInfo } from "../types.js";
 import { clearStoreHistoryJournal, seedStoreHistoryBase } from "./annotation-history-scrub.js";
+import { readShapeNote } from "./annotation-shape-note.js";
 import { addStoreAnnotation } from "./annotation-store-bridge.js";
 import { type ApplyBorderStyle, borderStyleReader } from "./pdfium-annot-border.js";
 import {
@@ -20,9 +21,8 @@ import { withWasmBuffers } from "./wasm-memory.js";
 export const MAX_IMPORTED_ANNOTATIONS = 5_000;
 const TRACKERS = new Map<number, ImportedPdfAnnotationTracker>();
 
-function buildFallbackAnnotId(pageIndex: number, annotIndex: number): string {
-  return `pdf-annot-p${pageIndex}-${annotIndex}`;
-}
+const buildFallbackAnnotId = (pageIndex: number, annotIndex: number): string =>
+  `pdf-annot-p${pageIndex}-${annotIndex}`;
 
 function indexPageAnnotations(
   pdfium: PdfiumModule,
@@ -100,6 +100,7 @@ function readSingleAnnotation(
       color: resolveAnnotColor(pdfium, annot, parsedKind.colorOverride),
       author: authorRaw || null,
       createdAt: parsePdfDateToIso(dateRaw),
+      ...readShapeNote(pdfium, annot, parsedKind.kind),
       ...(inReplyTo ? { inReplyTo } : {}),
       ...(status ? { status } : {}),
       kind: parsedKind.kind,
