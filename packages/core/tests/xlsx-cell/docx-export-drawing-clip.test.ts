@@ -34,7 +34,7 @@ describe("#3486 a drawing cut at an exact row in a PDF exported from DOCX", () =
   it("cuts the picture and the shape at their clip", async () => {
     const pdf = await exported({ clip });
     expect(pdf.split("q 72.00 760.00 100.00 10.00 re W n")).toHaveLength(3);
-    expect(pdf).toMatch(/re W n\n1\.000 0\.000 0\.000 rg [^\n]+ re f\nQ/);
+    expect(pdf).toMatch(/re W n\nq\n1\.000 0\.000 0\.000 rg [^\n]+ re f\nQ\nQ/);
   });
 
   it("leaves drawings without a clip as they were", async () => {
