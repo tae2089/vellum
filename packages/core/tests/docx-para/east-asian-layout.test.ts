@@ -24,3 +24,12 @@ test("#2490 upright text has the width of one column and reserves height", () =>
   expect(line?.width).toBeLessThanOrEqual(20);
   expect(line?.height).toBeGreaterThan(70);
 });
+
+test("#3370 compresses an upright column into a normal line without changing its width or text", () => {
+  const text = "세워쓰기";
+  const layout = (vertCompress = false) =>
+    wrapRuns([{ text, style: { ...base, eastAsianLayout: { vert: true, vertCompress } } }], 400)[0];
+  expect(layout(true)?.width).toBeCloseTo(layout(false)?.width ?? 0);
+  expect(layout(true)?.height).toBeCloseTo(20 * 1.45);
+  expect(layout(true)?.runs[0]?.text).toBe(text);
+});

@@ -36,6 +36,21 @@ test("#3369 ranges crossing combined rows return separate rectangles", () => {
   expect(painted[1]?.left).toBeLessThan(painted[0]?.left ?? 0);
 });
 
+test("#3370 compression shrinks search boxes along the vertical axis only", () => {
+  const style = {
+    ...DEFAULT_RUN_STYLE,
+    fontSize,
+    eastAsianLayout: { vert: true, vertCompress: true },
+  };
+  const input = span("가나다라");
+  const first = eastAsianRunSearchRects(input, style, pageSize, 0, 1)[0];
+  const last = eastAsianRunSearchRects(input, style, pageSize, 3, 4)[0];
+  expect(last?.width).toBe(first?.width);
+  expect(((last?.top ?? 0) - (first?.top ?? 0)) * pageSize.height).toBeCloseTo(
+    (3 * fontSize * 1.45) / 4.25,
+  );
+});
+
 test("#3369 vertical run uses its own ink geometry even on an oversized line", () => {
   const run = {
     text: "가나다",
