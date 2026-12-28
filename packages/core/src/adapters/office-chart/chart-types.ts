@@ -83,6 +83,7 @@ export interface OoxmlChartSeries {
 }
 
 export interface OoxmlChart {
+  titleRuns?: import("./chart-title.js").ChartTitleRun[][];
   extras?: ChartExtras;
   type: OoxmlChartType;
   title?: string;

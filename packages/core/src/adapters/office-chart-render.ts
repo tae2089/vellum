@@ -346,7 +346,7 @@ export function renderOoxmlChartToCanvas(
   const catSeries = categorySeries.find((series) => series.categories.some(Boolean));
   const cats = catSeries?.categories ?? defaultCategoryNames(chart, categorySeries);
   const catFmt = catSeries ? (chart.catAxis?.numFmt ?? catSeries.categoryFormatCode) : undefined;
-  const titleLayout = planChartTitle(ctx, chart.title, bounds, chart.textAppearance);
+  const titleLayout = planChartTitle(ctx, chart, bounds);
   const notice = chartNotice(chart, plan);
   const extrasBottom = chartExtrasSpace(chart, bounds);
   const noticeTop = chart.title ? titleLayout.extraTop + 24 : 0;
