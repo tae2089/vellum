@@ -265,8 +265,8 @@ function dispatchDocxBlock(
   recordMaxY(st);
 }
 
-/** Appended after the body so that body offsets stay as they were (#2590). */
-function addHeaderFooterText(
+/** Text boxes and headers follow the body, so that body offsets stay as they were (#2590). */
+function addDetachedText(
   pages: DocxLayoutPage[],
   doc: DocxParsedDocument,
   linkCounter: { value: number },
@@ -274,7 +274,7 @@ function addHeaderFooterText(
   for (const page of pages) {
     page.headerFooter = headerFooterLines(page, doc, pages.length);
     const textCursor = { value: page.fullText.length };
-    for (const line of page.headerFooter)
+    for (const line of [...page.shapes.flatMap((s) => s.lines ?? []), ...page.headerFooter])
       page.fullText += pushLineArtifacts(page, line, textCursor, linkCounter);
   }
 }
@@ -349,7 +349,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
   }
   layoutTextboxes(st.pages);
   indexPageFields(st.pages, doc);
-  addHeaderFooterText(st.pages, doc, st.linkCounter);
+  addDetachedText(st.pages, doc, st.linkCounter);
   resolveBookmarks(st.pages);
   return { pages: st.pages, outline: st.outline };
 }
