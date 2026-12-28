@@ -29,6 +29,7 @@ export function computeFilledPageRanges(
     for (let page = Math.floor(fromRow / rowsPerPage); page <= last; page++) filled.add(page);
   };
   for (const cell of sheet.cells.values()) mark(cell.row, cell.row);
+  for (const cell of sheet.linkOnlyCells ?? []) mark(cell.row, cell.row);
   for (const merge of sheet.merges) mark(merge.startRow, merge.endRow);
   for (const line of sheet.sparklines ?? []) mark(line.row, line.row);
   for (const drawn of [sheet.charts, sheet.images, sheet.shapes, sheet.controls]) {

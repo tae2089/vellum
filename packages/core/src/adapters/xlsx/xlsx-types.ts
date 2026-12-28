@@ -275,6 +275,8 @@ export interface XlsxSheet {
   rows: number;
   cols: number;
   cells: Map<string, XlsxCell>;
+  /** Clickable cells with an explicit hyperlink but no stored data-cell record. */
+  linkOnlyCells?: XlsxCell[];
   hiddenCells?: Map<string, XlsxCell>;
   merges: XlsxMergeRange[];
   colWidths: Map<number, number>;

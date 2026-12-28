@@ -1,8 +1,17 @@
 import { isSafeExternalUrl } from "../../url-policy.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
-import { normalizeZipPath, parseCellRef } from "./xlsx-cols.js";
+import { colIndexToLetters, isColHidden, normalizeZipPath, parseCellRef } from "./xlsx-cols.js";
 import type { XlsxCell, XlsxSheet } from "./xlsx-types.js";
+
+const MAX_BLANK_LINKS_PER_SHEET = 4096;
+const MAX_BLANK_LINKS_PER_BOOK = 20_000;
+const noHiddenCols = new Set<number>();
+const blankLinksPerBook = new WeakMap<ZipReadBudget, number>();
+// Worksheet relationship resolution precedes workbook target resolution. Hold link-only cells
+// until their final sheet and visibility are known, without changing the parsed data-cell map.
+const pendingBlankLinks = new WeakMap<ReadonlyMap<string, XlsxCell>, Map<string, XlsxCell>>();
 
 /** Loads worksheet `.rels` and applies `<hyperlinks>` to parsed cells (#1597). */
 export async function applyWorkbookSheetHyperlinks(
@@ -13,7 +22,7 @@ export async function applyWorkbookSheetHyperlinks(
   cells: Map<string, XlsxCell>,
   budget: ZipReadBudget,
 ): Promise<void> {
-  if (sheetXml.includes("<hyperlink")) {
+  if (/<(?:[\w.-]+:)?hyperlink\b/.test(sheetXml)) {
     await applyExplicitLinks(bytes, entries, sheetPath, sheetXml, cells, budget);
   }
   applyFormulaHyperlinks(cells);
@@ -34,7 +43,10 @@ async function applyExplicitLinks(
   const relsEntry = entries.find((e) => e.name.toLowerCase() === relsPath);
   const relsXml = relsEntry ? await readZipEntryText(bytes, relsEntry, { budget }) : "";
   const rels = relsXml ? parseSheetRels(relsXml, dir) : new Map<string, string>();
-  applySheetHyperlinks(sheetXml, rels, cells);
+  const used = blankLinksPerBook.get(budget) ?? 0;
+  const limit = Math.min(MAX_BLANK_LINKS_PER_SHEET, MAX_BLANK_LINKS_PER_BOOK - used);
+  applySheetHyperlinks(sheetXml, rels, cells, limit);
+  blankLinksPerBook.set(budget, used + (pendingBlankLinks.get(cells)?.size ?? 0));
 }
 
 /** Parses worksheet `.rels` preserving full external URLs (http/https/mailto/tel) (#1597). */
@@ -54,12 +66,20 @@ export function parseSheetRels(xml: string, baseDir = "xl/worksheets"): Map<stri
   return rels;
 }
 
+function validLinkCell(ref: string) {
+  if (!/^\$?[a-z]{1,3}\$?[1-9]\d{0,6}$/i.test(ref.trim())) return null;
+  const cell = parseCellRef(ref.replaceAll("$", ""));
+  return cell.row < XLSX_MAX_ROWS && cell.col < XLSX_MAX_COLS ? cell : null;
+}
+
 function expandHyperlinkCells(ref: string): Array<{ row: number; col: number }> {
-  const [startRef, endRef] = ref.split(":");
-  if (!startRef) return [];
-  const s = parseCellRef(startRef);
+  const [startRef = "", endRef, extra] = ref.split(":");
+  if (extra !== undefined) return [];
+  const s = validLinkCell(startRef);
+  if (!s) return [];
   if (!endRef) return [s];
-  const e = parseCellRef(endRef);
+  const e = validLinkCell(endRef);
+  if (!e) return [];
   const r0 = Math.min(s.row, e.row);
   const r1 = Math.max(s.row, e.row);
   const c0 = Math.min(s.col, e.col);
@@ -76,16 +96,17 @@ function applyLinkToCell(
   cell: XlsxCell,
   extUri: string | undefined,
   location: string | null,
-): void {
+): boolean {
   if (extUri && isSafeExternalUrl(extUri)) {
     cell.hyperlink = extUri;
   } else if (location) {
     cell.hyperlinkLocation = location;
   } else {
-    return;
+    return false;
   }
   if (!cell.color) cell.color = "#2563eb";
   cell.underline = true;
+  return true;
 }
 
 // Read literal strings only. Never evaluate expressions, cell references or nested formulas.
@@ -104,12 +125,26 @@ export function applyFormulaHyperlinks(cells: ReadonlyMap<string, XlsxCell>): vo
   }
 }
 
+function addBlankLink(
+  blank: Map<string, XlsxCell>,
+  key: string,
+  pos: { row: number; col: number },
+  uri: string | undefined,
+  location: string | null,
+) {
+  const ref = `${colIndexToLetters(pos.col)}${pos.row + 1}`;
+  const cell: XlsxCell = { ...pos, ref, value: "", rawType: "str" };
+  if (applyLinkToCell(cell, uri, location)) blank.set(key, cell);
+}
+
 /** Applies `<hyperlinks>` definitions from worksheet XML onto parsed cells (#1597). */
 export function applySheetHyperlinks(
   sheetXml: string,
   sheetRels: ReadonlyMap<string, string>,
   cells: Map<string, XlsxCell>,
+  blankLimit = MAX_BLANK_LINKS_PER_SHEET,
 ): void {
+  const blank = pendingBlankLinks.get(cells) ?? new Map<string, XlsxCell>();
   for (const hl of matchTagBlocks(sheetXml, "hyperlink")) {
     const ref = getXmlAttr(hl.header, "ref");
     if (!ref) continue;
@@ -117,10 +152,13 @@ export function applySheetHyperlinks(
     const location = getXmlAttr(hl.header, "location");
     const extUri = rId ? sheetRels.get(rId) : undefined;
     for (const pos of expandHyperlinkCells(ref)) {
-      const cell = cells.get(`${pos.row}:${pos.col}`);
+      const key = `${pos.row}:${pos.col}`;
+      const cell = cells.get(key) ?? blank.get(key);
       if (cell) applyLinkToCell(cell, extUri, location);
+      else if (blank.size < blankLimit) addBlankLink(blank, key, pos, extUri, location);
     }
   }
+  if (blank.size > 0) pendingBlankLinks.set(cells, blank);
 }
 
 function definedTargets(xml: string) {
@@ -137,18 +175,39 @@ function definedTargets(xml: string) {
   return names;
 }
 
+function attachBlankLinks(sheet: XlsxSheet, resolve: (cell: XlsxCell) => void) {
+  const blank = pendingBlankLinks.get(sheet.cells);
+  if (!blank) return;
+  pendingBlankLinks.delete(sheet.cells);
+  for (const cell of blank.values()) {
+    if (
+      sheet.hiddenRows?.has(cell.row) ||
+      isColHidden(sheet.hiddenCols ?? noHiddenCols, sheet.hiddenColRanges ?? [], cell.col)
+    )
+      continue;
+    resolve(cell);
+    if (!cell.hyperlink && cell.hyperlinkSheetIndex === undefined) continue;
+    sheet.linkOnlyCells ??= [];
+    sheet.linkOnlyCells.push(cell);
+    sheet.rows = Math.max(sheet.rows, cell.row + 1);
+    sheet.cols = Math.max(sheet.cols, cell.col + 1);
+  }
+}
+
 /** Resolve only visible sheets and direct A1 ranges, never evaluate workbook formulas. */
 export function resolveWorkbookHyperlinkTargets(sheets: readonly XlsxSheet[], xml = ""): void {
   const names = definedTargets(xml);
   const index = new Map(sheets.map((sheet, i) => [sheet.name.toLowerCase(), i]));
   for (const sheet of sheets) {
     const source = sheet.name.toLowerCase();
-    for (const cell of sheet.cells.values()) {
-      if (!cell.hyperlinkLocation) continue;
+    const resolve = (cell: XlsxCell) => {
+      if (!cell.hyperlinkLocation) return;
       const raw = cell.hyperlinkLocation.trim().replace(/^#/, "").toLowerCase();
       const target = (names.get(`${source}!${raw}`) ?? names.get(`!${raw}`) ?? raw).toLowerCase();
       assignDestination(cell, source, target, index);
-    }
+    };
+    for (const cell of sheet.cells.values()) resolve(cell);
+    attachBlankLinks(sheet, resolve);
   }
 }
 

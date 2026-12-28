@@ -275,11 +275,11 @@ function findPageIndexForRow(pageRanges: ReadonlyArray<[number, number]>, row: n
 
 /** Buckets sheet cells into sorted page ranges in a single pass (#1688). */
 export function bucketCellsByPageRanges(
-  cells: ReadonlyMap<string, XlsxCell>,
+  cells: Iterable<XlsxCell>,
   pageRanges: ReadonlyArray<[number, number]>,
 ): XlsxCell[][] {
   const buckets: XlsxCell[][] = pageRanges.map(() => []);
-  for (const cell of cells.values()) {
+  for (const cell of cells) {
     const idx = findPageIndexForRow(pageRanges, cell.row);
     if (idx >= 0) buckets[idx]?.push(cell);
   }
