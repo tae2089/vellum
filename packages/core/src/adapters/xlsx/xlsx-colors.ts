@@ -242,6 +242,14 @@ export function resolvePatternFillColor(
   return blendHexColors(fg ?? "#000000", bg ?? "#ffffff", weight);
 }
 
+function pathBox(header: string) {
+  const side = (name: string) => {
+    const value = Number.parseFloat(getXmlAttr(header, name) ?? "0");
+    return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+  };
+  return { left: side("left"), right: side("right"), top: side("top"), bottom: side("bottom") };
+}
+
 /** Parses OOXML `<gradientFill>` into representative fill color and stop list (#1695, #1733). */
 export function parseXlsxGradientFill(
   body: string,
@@ -252,6 +260,7 @@ export function parseXlsxGradientFill(
   if (!grad) return undefined;
   const degreeRaw = Number.parseFloat(getXmlAttr(grad.header, "degree") ?? "0");
   const degree = Number.isFinite(degreeRaw) ? degreeRaw : 0;
+  const path = getXmlAttr(grad.header, "type") === "path" ? pathBox(grad.header) : undefined;
   const stops: Array<{ position: number; color: string }> = [];
   for (const stop of matchTagBlocks(grad.body, "stop")) {
     const posRaw = Number.parseFloat(getXmlAttr(stop.header, "position") ?? "0");
@@ -269,7 +278,7 @@ export function parseXlsxGradientFill(
   const firstColor = stops[0]?.color;
   return {
     ...(firstColor ? { fill: firstColor } : {}),
-    ...(stops.length >= 2 ? { gradientFill: { degree, stops } } : {}),
+    ...(stops.length >= 2 ? { gradientFill: { degree, stops, ...(path && { path }) } } : {}),
   };
 }
 
