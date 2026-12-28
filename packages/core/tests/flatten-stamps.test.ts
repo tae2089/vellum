@@ -219,7 +219,7 @@ describe("flattened preset stamps (#1527)", () => {
     expect(api._FPDFPageObj_Destroy).toHaveBeenCalledExactlyOnceWith(border);
   });
 
-  it("does not apply the flattened stamp tilt to the editable annotation appearance", () => {
+  it("tilts the editable annotation appearance like a flattened stamp (#3754)", () => {
     const { pdfium, outline, label } = fixture(42);
     const objects = createAnnotationPageObjects(
       pdfium,
@@ -232,7 +232,7 @@ describe("flattened preset stamps (#1527)", () => {
     );
     expect(objects).toEqual([border, text]);
     expect(label.value).toBe("DRAFT");
-    expectStampGeometry(outline, 117.5, 45.5, { x: 210, y: 624, angle: 0 });
+    expectStampGeometry(outline, 117.5, 45.5);
   });
 
   it("preserves a decoded image stamp even when its label matches a text preset", () => {
