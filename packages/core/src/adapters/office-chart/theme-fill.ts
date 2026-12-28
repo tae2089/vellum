@@ -2,6 +2,7 @@ import { extractSolidFillHex } from "../office-chart-format.js";
 import type { OoxmlChart, OoxmlChartSeries } from "../office-chart-parser.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import { resolveDrawingColor } from "../pptx/pptx-theme.js";
+import { resolveChartFrameTheme } from "./chart-frame.js";
 import { builtInChartPalette } from "./series-styles.js";
 
 type SeriesPaint = Pick<OoxmlChartSeries, "color" | "schemeColor" | "schemeColorXml" | "noFill">;
@@ -109,6 +110,7 @@ export function resolveChartTheme(
 ): OoxmlChart {
   if (
     !chart.styleId &&
+    !chart.frame?.gradientXml &&
     !chart.series.some((series) => series.schemeColor !== undefined || series.varyColors)
   )
     return chart;
@@ -118,6 +120,7 @@ export function resolveChartTheme(
   const accents = Array.from({ length: 6 }, (_, i) => theme.get(`accent${i + 1}`));
   return {
     ...chart,
+    ...(chart.frame?.gradientXml ? { frame: resolveChartFrameTheme(chart.frame, theme) } : {}),
     series: chart.series.map((series, index) => {
       const color = resolveSeriesSchemeColor(series, theme);
       const styleColor = seriesPalette[index];
