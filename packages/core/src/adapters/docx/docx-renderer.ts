@@ -185,12 +185,17 @@ function drawVerticalCellLines(
   ctx.restore();
 }
 
+function drawShapes(ctx: CanvasRenderingContext2D, page: DocxLayoutPage, behind: boolean) {
+  for (const shape of page.shapes) if (Boolean(shape.behind) === behind) drawShape(ctx, shape);
+}
+
 function drawPageLayers(
   ctx: CanvasRenderingContext2D,
   page: DocxLayoutPage,
   fontOptions?: DocxFontRenderOptions,
 ): void {
   drawParagraphBoxes(ctx, page.paraBoxes);
+  drawShapes(ctx, page, true);
   for (const rule of page.columnRules ?? []) {
     ctx.fillStyle = "#111827";
     ctx.fillRect(rule.x - 0.375, rule.top, 0.75, rule.bottom - rule.top);
@@ -208,7 +213,7 @@ function drawPageLayers(
     }
   }
   for (const line of page.lines) drawStyledLine(ctx, line, fontOptions);
-  for (const shape of page.shapes) drawShape(ctx, shape);
+  drawShapes(ctx, page, false);
   for (const ch of page.charts ?? []) {
     renderOoxmlChartToCanvas(ctx, ch.chart, {
       x: ch.x,
