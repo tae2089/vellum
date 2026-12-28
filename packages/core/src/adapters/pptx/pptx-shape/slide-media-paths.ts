@@ -1,3 +1,4 @@
+import { chartPicturePaths } from "../../office-chart/extras/index.js";
 import type { PptxSlide, PptxTable } from "../pptx-types.js";
 
 function collectTableMedia(table: PptxTable, paths: Set<string>): void {
@@ -17,6 +18,10 @@ export function collectSlideMediaPaths(slide: PptxSlide): string[] {
     for (const para of box.paragraphs) {
       if (para.bulletImagePath) paths.add(para.bulletImagePath);
     }
+  }
+  // Give existing slide pictures the same priority under the shared media budget.
+  for (const { chart } of slide.charts ?? []) {
+    for (const path of chartPicturePaths(chart)) paths.add(path);
   }
   return [...paths];
 }
