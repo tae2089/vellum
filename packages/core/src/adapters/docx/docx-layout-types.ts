@@ -72,6 +72,8 @@ export interface LayoutImage {
   behindDoc?: boolean;
   /** A floating header picture: painted before the header text too. */
   underText?: boolean;
+  /** A member of a shape group: painted with the shapes, not in a picture layer. */
+  grouped?: boolean;
   pictureStyle?: PictureStyle;
   mediaPath: string;
   x: number;
@@ -84,6 +86,8 @@ export interface LayoutShape extends ShapeProperties {
   clip?: LayoutClip;
   /** Painted under the text (`behindDoc`). */
   behind?: boolean;
+  /** The picture this member of a shape group shows. */
+  picture?: LayoutImage;
   /** The wrapped text of a text box; `text` is only the fallback for the PDF export. */
   lines?: LayoutLine[];
   /** The cells of the tables inside a text box, drawn over the shape. */

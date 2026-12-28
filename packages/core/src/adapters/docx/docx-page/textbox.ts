@@ -225,6 +225,8 @@ function verticalContent(shape: LayoutShape, textbox: TextboxContent): LayoutCel
 export function layoutTextboxes(pages: DocxLayoutPage[]): void {
   for (const page of pages) {
     page.shapes = page.shapes.flatMap(expandGroup);
+    // Listed with the pictures so that they are decoded, exported and found.
+    page.images.push(...page.shapes.flatMap((shape) => shape.picture ?? []));
     for (const shape of page.shapes) {
       const textbox = (shape as LayoutShape & { textbox?: TextboxContent }).textbox;
       if (!textbox || textbox.stacked) continue;

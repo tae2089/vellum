@@ -4,7 +4,7 @@ import { parseAnchor } from "./docx-anchor.js";
 import { shapeProperties } from "./docx-drawing-shape.js";
 import { notePieces } from "./docx-page/note-text.js";
 import { shapeColors } from "./docx-page/shape-colors.js";
-import { fitGroup, groupMembers } from "./docx-page/shape-group.js";
+import { fitGroup, groupMembers, groupRotation } from "./docx-page/shape-group.js";
 import { autoFitHeight, parseTextbox } from "./docx-page/textbox.js";
 import { stripBalancedXmlTags } from "./docx-run-parser.js";
 import type {
@@ -211,20 +211,34 @@ function readExtentPt(spPr: string, runXml: string): { widthPt: number; heightPt
 }
 
 /** A shape group is one block whose members are placed after layout (#2475). */
-function extractGroupFromRun(runXml: string): DocxShapeBlock | null {
+function extractGroupFromRun(
+  runXml: string,
+  rels?: Map<string, DocxRelationship>,
+): DocxShapeBlock | null {
   const group = matchTagBlocks(runXml, "wpg:wgp")[0];
   if (!group || isHidden(runXml)) return null;
-  const members = groupMembers(group.body, extractShapeFromRun);
+  const members = groupMembers(group.body, extractShapeFromRun, (pic) =>
+    rels ? extractImageFromRun(pic, rels) : null,
+  );
   if (!members.length) return null;
   const anchor = parseAnchor(runXml);
   const block: DocxShapeBlock = { kind: "shape", shapeType: "group", ...readExtentPt("", runXml) };
-  const grouped = Object.assign(block, { members }, anchor ? { anchor } : {});
+  const groupRot = groupRotation(group.body);
+  const grouped = Object.assign(
+    block,
+    { members },
+    anchor ? { anchor } : {},
+    groupRot ? { groupRot } : {},
+  );
   fitGroup(grouped);
   return grouped;
 }
 
-export function extractShapeFromRun(runXml: string): DocxShapeBlock | null {
-  if (runXml.includes("<wpg:wgp")) return extractGroupFromRun(runXml);
+export function extractShapeFromRun(
+  runXml: string,
+  rels?: Map<string, DocxRelationship>,
+): DocxShapeBlock | null {
+  if (runXml.includes("<wpg:wgp")) return extractGroupFromRun(runXml, rels);
   const wsp = matchTagBlocks(runXml, "wps:wsp")[0];
   if (!wsp || isHidden(runXml)) return null;
   const prst = matchTagBlocks(wsp.body, "a:prstGeom")[0];
