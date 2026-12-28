@@ -190,7 +190,8 @@ function parseTableCell(
   tctx: TableParseCtx,
 ): DocxTableCell {
   const tcPr = directProperty(tcXml, "w:tcPr", "w:tbl");
-  const shadingPattern = parseShadingPattern(tcPr);
+  const own = parseShadingPattern(tcPr);
+  const shadingPattern = own === undefined ? region?.shadingPattern : own;
   const shading = cellShading(tcPr, tctx.shading ?? region?.shading ?? tctx.tblStyle?.shading);
   const { borders, borderColor, borderSizePt } = resolveCellBorderFields(
     tcPr,
