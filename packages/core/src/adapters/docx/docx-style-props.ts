@@ -5,6 +5,7 @@ import { parseRunEffects } from "./docx-table/run-effects.js";
 import { splitScriptFonts } from "./docx-table/script-fonts.js";
 import type {
   DocxBorderEdge,
+  DocxImageBlock,
   DocxLineSpacing,
   DocxParagraph,
   DocxParagraphBorders,
@@ -260,6 +261,7 @@ export interface ParagraphMeta extends AutoSpaceFlags {
   wordWrap?: boolean;
   listMarkerAlign?: DocxParagraph["listMarkerAlign"];
   listMarkerStyle?: DocxRunStyle;
+  listMarkerImage?: DocxImageBlock;
   defaultTabStopPt?: number;
   textAlignment?: DocxParagraph["textAlignment"];
   frame?: DocxParagraph["frame"];
@@ -283,6 +285,7 @@ export function createParagraphFromMeta(
     listMarker,
     listMarkerAlign,
     listMarkerStyle,
+    listMarkerImage,
     dropCap,
     spaceBefore,
     headingLevel,
@@ -298,6 +301,7 @@ export function createParagraphFromMeta(
     ...(isFirst && listMarker ? { listMarker } : {}),
     ...(isFirst && listMarker && listMarkerAlign ? { listMarkerAlign } : {}),
     ...(isFirst && listMarker && listMarkerStyle ? { listMarkerStyle } : {}),
+    ...(isFirst && listMarkerImage ? { listMarkerImage } : {}),
     ...(isFirst && pageBreakBefore ? { pageBreakBefore: true } : {}),
     ...(isFirst && dropCap ? { dropCap } : {}),
   };
