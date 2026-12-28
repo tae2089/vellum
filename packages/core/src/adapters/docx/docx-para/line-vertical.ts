@@ -1,11 +1,28 @@
 import { lineTextOffset } from "../docx-inline.js";
 import type { LayoutLine } from "../docx-layout-types.js";
-import type { DocxRunStyle } from "../docx-types.js";
+import { getEffectiveFontSize } from "../docx-metrics.js";
+import type { DocxParagraph, DocxRunStyle } from "../docx-types.js";
 
 export function largestLineFont(line: LayoutLine): number {
   return line.runs.reduce(
     (size, run) => Math.max(size, run.style.fontSize),
     Math.max(1, line.listMarkerStyle?.fontSize ?? 0),
+  );
+}
+
+const TEXT_ALIGNMENT_FACTOR = { top: -0.85, center: -0.325, bottom: 0.2 };
+
+export function alignLineText(line: LayoutLine, align: DocxParagraph["textAlignment"]): void {
+  if (align !== "top" && align !== "center" && align !== "bottom") return;
+  const font = largestLineFont(line);
+  line.baseline ??= lineTextOffset(line) + font * 0.85;
+  line.runs = line.runs.map((run) =>
+    run.style.inline
+      ? run
+      : {
+          ...run,
+          baselineShift: (font - getEffectiveFontSize(run.style)) * TEXT_ALIGNMENT_FACTOR[align],
+        },
   );
 }
 

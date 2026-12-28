@@ -16,6 +16,8 @@ export interface PositionedRun {
   hyperlink?: string;
   tooltip?: string;
   heavyTabLeader?: boolean;
+  /** Additional vertical shift from paragraph text alignment, in points. */
+  baselineShift?: number;
   bookmarks?: string[];
   footnoteRefId?: string;
   endnoteRefId?: string;

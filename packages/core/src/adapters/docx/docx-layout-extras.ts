@@ -2,7 +2,7 @@ import { lineTextOffset, placeInline } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { justifyPositionedRuns } from "./docx-metrics.js";
 import { keepNextGroupHeight, paragraphSpacing } from "./docx-para/keep-next.js";
-import { applyLineBaseline } from "./docx-para/line-vertical.js";
+import { alignLineText, applyLineBaseline } from "./docx-para/line-vertical.js";
 import {
   addRunLink,
   positionedRunRect,
@@ -217,6 +217,7 @@ function buildDocxLayoutLine(
     ...marker,
   };
   applyLineBaseline(line, para.lineSpacing?.rule === "exact");
+  alignLineText(line, para.textAlignment);
   return line;
 }
 
