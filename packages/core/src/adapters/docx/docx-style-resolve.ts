@@ -7,6 +7,10 @@ function mergeStyleDef(parent: DocxStyleDef, child: DocxStyleDef): DocxStyleDef 
     ...parent,
     ...child,
     headingLevel: child.headingLevel ?? parent.headingLevel,
+    // Borders merge side by side: a child style keeps the sides it does not mention.
+    ...(parent.paraBorders || child.paraBorders
+      ? { paraBorders: { ...parent.paraBorders, ...child.paraBorders } }
+      : {}),
   };
 }
 
