@@ -1,3 +1,4 @@
+import { categoryPointX } from "./office-chart/axis-crossing.js";
 import {
   estimateTextWidth,
   formatChartCategory,
@@ -58,11 +59,11 @@ function drawWrappedCategoryLabels(
   plot: { x: number; y: number; w: number; h: number },
   labels: readonly string[],
   wrappedLines: readonly ([string, string] | null)[],
+  midCategory: boolean,
 ): void {
-  const step = plot.w / labels.length;
   ctx.textAlign = "center";
   for (let i = 0; i < labels.length; i++) {
-    const cx = plot.x + (i + 0.5) * step;
+    const cx = categoryPointX(plot, i, labels.length, midCategory);
     const pair = wrappedLines[i];
     if (pair) {
       ctx.fillText(pair[0], cx, plot.y + plot.h + 10);
@@ -78,11 +79,12 @@ function drawRotatedCategoryLabels(
   plot: { x: number; y: number; w: number; h: number },
   labels: readonly string[],
   maxRotatedLen: number,
+  midCategory: boolean,
 ): void {
   const step = plot.w / labels.length;
   const stride = step < 14 ? Math.ceil(14 / Math.max(1, step)) : 1;
   for (let i = 0; i < labels.length; i += stride) {
-    const cx = plot.x + (i + 0.5) * step;
+    const cx = categoryPointX(plot, i, labels.length, midCategory);
     const text = truncateWithEllipsis(labels[i] ?? "", maxRotatedLen, AXIS_LABEL_FONT_SIZE, ctx);
     ctx.save();
     ctx.translate(cx, plot.y + plot.h + 6);
@@ -99,6 +101,7 @@ export function drawVerticalCategoryLabels(
   ctx: CanvasRenderingContext2D,
   plot: { x: number; y: number; w: number; h: number },
   layout: CategoryLabelLayout,
+  midCategory = false,
 ): void {
   const { labels, mode, wrappedLines, maxRotatedLen } = layout;
   if (labels.length === 0) return;
@@ -107,11 +110,11 @@ export function drawVerticalCategoryLabels(
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
 
   if (mode === "wrapped" && wrappedLines) {
-    drawWrappedCategoryLabels(ctx, plot, labels, wrappedLines);
+    drawWrappedCategoryLabels(ctx, plot, labels, wrappedLines, midCategory);
     return;
   }
   if (mode === "rotated" && canRotate) {
-    drawRotatedCategoryLabels(ctx, plot, labels, maxRotatedLen);
+    drawRotatedCategoryLabels(ctx, plot, labels, maxRotatedLen, midCategory);
     return;
   }
 
@@ -119,7 +122,7 @@ export function drawVerticalCategoryLabels(
   ctx.textAlign = "center";
   const maxWidth = Math.max(10, step - 3);
   for (let i = 0; i < labels.length; i++) {
-    const cx = plot.x + (i + 0.5) * step;
+    const cx = categoryPointX(plot, i, labels.length, midCategory);
     const text = truncateWithEllipsis(labels[i] ?? "", maxWidth, AXIS_LABEL_FONT_SIZE, ctx);
     ctx.fillText(text, cx, plot.y + plot.h + 11);
   }

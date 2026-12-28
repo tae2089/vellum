@@ -131,8 +131,9 @@ export function strokeSeriesLine(
   catCount: number,
   drawMarkers: boolean,
   valFmt?: string,
+  midCategory = false,
 ): void {
-  const segments = computeLineSegments(item, range, plot, catCount);
+  const segments = computeLineSegments(item, range, plot, catCount, midCategory);
   if (segments.length === 0) return;
   const color = resolveSeriesColor(item.series, item.colorIndex);
   const points = segments.flat();
