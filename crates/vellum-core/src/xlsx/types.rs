@@ -4,6 +4,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::xlsx::types_extra::{
+    XlsxCellRef, XlsxComment, XlsxConditionalRule, XlsxDxfStyle, XlsxFrozenPane, XlsxPrintArea,
+    XlsxTableStyleCatalog,
+};
 use crate::xlsx_stream_types::XlsxStreamMerge;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -205,6 +209,18 @@ pub struct XlsxCell {
     pub borders: Option<XlsxCellBorders>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runs: Option<Vec<XlsxTextRun>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperlink: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperlink_location: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperlink_tooltip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperlink_sheet_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hyperlink_cell: Option<XlsxCellRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment: Option<XlsxComment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -282,20 +298,24 @@ pub struct XlsxSheetModel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_row_height: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub table_styles: Option<XlsxTableStyleCatalogStub>,
+    pub table_styles: Option<XlsxTableStyleCatalog>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conditional_rules: Option<Vec<XlsxConditionalRule>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dxfs: Option<Vec<XlsxDxfStyle>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date1904: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manual_row_breaks: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manual_col_breaks: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub print_area: Option<XlsxPrintArea>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frozen_pane: Option<XlsxFrozenPane>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link_only_cells: Option<Vec<String>>,
     pub print_settings: BTreeMap<String, serde_json::Value>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct XlsxTableStyleCatalogStub {
-    pub custom: BTreeMap<String, serde_json::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub default_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub default_pivot_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub normal_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]

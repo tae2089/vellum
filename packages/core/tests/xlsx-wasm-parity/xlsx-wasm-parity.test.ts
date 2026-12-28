@@ -144,9 +144,15 @@ describe("#3869 XLSX TS vs Rust WASM parity harness", () => {
     console.info("[#3869 Rust vs TS XLSX parity gaps]", JSON.stringify(gapSummary, null, 2));
   });
 
-  it("#3872 full Rust WASM workbook parser matches golden baselines for cells-styles-numfmt and merges-hidden", () => {
+  it("#3872/#3873 full Rust WASM workbook parser matches all 4 golden baselines with 0 diffs", () => {
     expect(typeof wasm._vellum_rs_parse_xlsx_workbook).toBe("function");
-    const targetIds = new Set(["cells-styles-numfmt", "merges-hidden"]);
+    expect(typeof wasm._vellum_rs_parse_xlsx_workbook_bin).toBe("function");
+    const targetIds = new Set([
+      "cells-styles-numfmt",
+      "merges-hidden",
+      "cf-tables-print",
+      "links-comments",
+    ]);
     for (const sample of corpus.filter((s) => targetIds.has(s.id))) {
       const res = parseXlsxWorkbookWithWasm(sample.bytes, sample.fileName, undefined, wasm);
       expect(res, `[${sample.id}] null WASM result`).not.toBeNull();

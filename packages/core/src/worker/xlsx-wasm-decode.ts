@@ -19,6 +19,7 @@ function colLetters(col: number): string {
 interface BinSheetMeta extends Record<string, unknown> {
   visibleCellCount: number;
   hiddenCellCount: number;
+  cellExtras?: Record<string, Record<string, unknown>>;
 }
 
 interface BinOkMeta {
@@ -96,6 +97,17 @@ function decodeCellBatch(
   return { cells, nextOffset: pos };
 }
 
+function applyCellExtras(
+  cells: Record<string, Record<string, unknown>>,
+  cellExtras: Record<string, Record<string, unknown>> | undefined,
+): void {
+  if (!cellExtras) return;
+  for (const [key, extra] of Object.entries(cellExtras)) {
+    const cell = cells[key];
+    if (cell) Object.assign(cell, extra);
+  }
+}
+
 /**
  * Decodes a `VXW1` binary frame produced by `_vellum_rs_parse_xlsx_workbook_bin` directly
  * from a Uint8Array slice (typically a view into WASM linear memory).
@@ -125,9 +137,10 @@ export function decodeXlsxWorkbookBinary(bytes: Uint8Array): DecodedXlsxEnvelope
 
   const sheets: Array<Record<string, unknown>> = [];
   for (const shMeta of meta.sheets) {
-    const { visibleCellCount, hiddenCellCount, ...rest } = shMeta;
+    const { visibleCellCount, hiddenCellCount, cellExtras, ...rest } = shMeta;
     const vis = decodeCellBatch(view, cursor, visibleCellCount, pool, meta.styles, meta.runsTable);
     cursor = vis.nextOffset;
+    applyCellExtras(vis.cells, cellExtras);
     const sheetObj: Record<string, unknown> = { ...rest, cells: vis.cells };
     if (hiddenCellCount > 0) {
       const hid = decodeCellBatch(view, cursor, hiddenCellCount, pool, meta.styles, meta.runsTable);

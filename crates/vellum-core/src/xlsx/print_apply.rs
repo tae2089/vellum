@@ -1,0 +1,255 @@
+//! Print area, print titles, and `printSettings` application onto `XlsxSheetModel` (#3873).
+
+use std::collections::{BTreeMap, HashMap};
+
+use crate::xlsx::print::PrintCapture;
+use crate::xlsx::types::XlsxSheetModel;
+use crate::xlsx::types_extra::{XlsxHeaderFooter, XlsxHeaderFooterPair, XlsxPrintArea};
+use crate::xlsx_stream::parse_cell_ref;
+
+const MAX_ROW: u32 = 1_048_575;
+const MAX_COL: u32 = 16_383;
+
+#[derive(Default)]
+struct ParsedArea {
+    cols: Option<(u32, u32)>,
+    rows: Option<(u32, u32)>,
+}
+
+fn split_area_part(s: &str) -> Option<(&str, &str)> {
+    let col_end = s.bytes().take_while(u8::is_ascii_alphabetic).count();
+    let (col, row) = (&s[..col_end], &s[col_end..]);
+    if col.len() > 3 || row.len() > 7 || !row.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((col, row))
+}
+
+fn parse_print_area_item(raw: &str) -> Option<ParsedArea> {
+    let tail = raw.rsplit('!').next().unwrap_or(raw);
+    let cleaned: String = tail
+        .chars()
+        .filter(|&c| c != '$' && !c.is_whitespace())
+        .collect();
+    if cleaned.is_empty() {
+        return None;
+    }
+    let mut parts = cleaned.split(':');
+    let a = parts.next()?;
+    let b = parts.next().unwrap_or(a);
+    if parts.next().is_some() {
+        return None;
+    }
+    let (col_a, row_a) = split_area_part(a)?;
+    let (col_b, row_b) = split_area_part(b)?;
+    let mut area = ParsedArea::default();
+    if !col_a.is_empty() && !col_b.is_empty() {
+        let ca = parse_cell_ref(&format!("{col_a}1")).1;
+        let cb = parse_cell_ref(&format!("{col_b}1")).1;
+        area.cols = Some((ca.min(cb), ca.max(cb)));
+    }
+    let ra: u32 = row_a.parse().unwrap_or(0);
+    let rb: u32 = row_b.parse().unwrap_or(0);
+    if ra > 0 && rb > 0 {
+        area.rows = Some(((ra - 1).min(rb - 1), (ra - 1).max(rb - 1)));
+    }
+    (area.cols.is_some() || area.rows.is_some()).then_some(area)
+}
+
+fn split_print_area_list(list: &str) -> Vec<ParsedArea> {
+    let mut items = Vec::new();
+    let mut cur = String::new();
+    let mut in_quote = false;
+    for ch in list.chars() {
+        if ch == '\'' {
+            in_quote = !in_quote;
+            cur.push(ch);
+        } else if ch == ',' && !in_quote {
+            if let Some(a) = parse_print_area_item(&cur) {
+                items.push(a);
+            }
+            cur.clear();
+        } else {
+            cur.push(ch);
+        }
+    }
+    if !cur.is_empty()
+        && let Some(a) = parse_print_area_item(&cur)
+    {
+        items.push(a);
+    }
+    items
+}
+
+fn built_in_name<'a>(
+    names: &'a HashMap<String, String>,
+    sheet_name: &str,
+    name: &str,
+) -> Option<&'a str> {
+    let local_key = format!("{sheet_name}!{name}").to_ascii_lowercase();
+    if let Some(v) = names.get(&local_key) {
+        return Some(v.as_str());
+    }
+    let shared_key = format!("!{name}").to_ascii_lowercase();
+    let shared = names.get(&shared_key)?;
+    let Some(bang) = shared.rfind('!') else {
+        return Some(shared.as_str());
+    };
+    let owner = shared[..bang].trim().trim_matches('\'').replace("''", "'");
+    owner
+        .eq_ignore_ascii_case(sheet_name)
+        .then_some(shared.as_str())
+}
+
+fn build_header_footer(cap: &PrintCapture, theme_slots: &[String]) -> Option<XlsxHeaderFooter> {
+    let mk_pair = |h: &str, f: &str| XlsxHeaderFooterPair {
+        header: (!h.is_empty()).then(|| h.to_string()),
+        footer: (!f.is_empty()).then(|| f.to_string()),
+    };
+    let odd = mk_pair(&cap.odd_header, &cap.odd_footer);
+    let even = cap
+        .hf_different_odd_even
+        .then(|| mk_pair(&cap.even_header, &cap.even_footer));
+    let first = cap
+        .hf_different_first
+        .then(|| mk_pair(&cap.first_header, &cap.first_footer));
+    let written = |s: &Option<String>| {
+        s.as_deref().is_some_and(|code| {
+            let stripped = code.replace("&L", "").replace("&C", "").replace("&R", "");
+            !stripped.trim().is_empty()
+        })
+    };
+    let has_any = [Some(&odd), even.as_ref(), first.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|p| written(&p.header) || written(&p.footer));
+    if !has_any {
+        return None;
+    }
+    Some(XlsxHeaderFooter {
+        odd,
+        even,
+        first,
+        header_margin: if cap.has_margins {
+            cap.margin_header
+        } else {
+            0.3
+        },
+        footer_margin: if cap.has_margins {
+            cap.margin_footer
+        } else {
+            0.3
+        },
+        scale_with_doc: cap.hf_scale_with_doc,
+        align_with_margins: Some(cap.hf_align_with_margins),
+        theme_slots: Some(theme_slots.to_vec()),
+    })
+}
+
+#[allow(clippy::implicit_hasher)]
+pub fn apply_print_capture(
+    cap: &PrintCapture,
+    sheet: &mut XlsxSheetModel,
+    defined_names: &HashMap<String, String>,
+    theme_slots: &[String],
+) {
+    if let Some(fp) = cap.frozen_pane {
+        sheet.frozen_pane = Some(fp);
+    }
+    if !cap.row_breaks.is_empty() {
+        sheet.manual_row_breaks = Some(cap.row_breaks.iter().copied().collect());
+    }
+    if !cap.col_breaks.is_empty() {
+        sheet.manual_col_breaks = Some(cap.col_breaks.iter().copied().collect());
+    }
+    let areas = built_in_name(defined_names, &sheet.name, "_xlnm.print_area")
+        .map_or_default(split_print_area_list);
+    if let Some(area) = areas.last() {
+        let (sr, er) = area.rows.unwrap_or((0, MAX_ROW));
+        let (sc, ec) = area.cols.unwrap_or((0, MAX_COL));
+        sheet.print_area = Some(XlsxPrintArea {
+            start_row: sr,
+            start_col: sc,
+            end_row: er,
+            end_col: ec,
+        });
+    }
+
+    let mut ps: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    let titles = built_in_name(defined_names, &sheet.name, "_xlnm.print_titles")
+        .map_or_default(split_print_area_list);
+    if let Some((a, b)) = titles
+        .iter()
+        .find_map(|t| t.cols.is_none().then_some(t.rows).flatten())
+    {
+        ps.insert("titleRows".to_string(), serde_json::json!([a, b]));
+    }
+    if let Some((a, b)) = titles
+        .iter()
+        .find_map(|t| t.rows.is_none().then_some(t.cols).flatten())
+    {
+        ps.insert("titleCols".to_string(), serde_json::json!([a, b]));
+    }
+    if cap.headings {
+        ps.insert("headings".to_string(), serde_json::json!(true));
+    }
+    if cap.grid_lines {
+        ps.insert("gridLines".to_string(), serde_json::json!(true));
+    }
+    if let Some(hf) = build_header_footer(cap, theme_slots) {
+        ps.insert(
+            "margins".to_string(),
+            serde_json::json!({ "left": 0.7, "right": 0.7, "top": 0.75, "bottom": 0.75 }),
+        );
+        if let Ok(v) = serde_json::to_value(hf) {
+            ps.insert("headerFooter".to_string(), v);
+        }
+        if cap.use_first_page_number
+            && let Some(first) = cap.first_page_number
+        {
+            ps.insert("firstPageNumber".to_string(), serde_json::json!(first));
+        }
+    }
+    if cap.fit_to_page {
+        ps.insert(
+            "fitToPages".to_string(),
+            serde_json::json!({
+                "width": cap.fit_to_width.unwrap_or(1),
+                "height": cap.fit_to_height.unwrap_or(1),
+            }),
+        );
+    } else if let Some(scale) = cap.scale
+        && (10..=400).contains(&scale)
+    {
+        ps.insert(
+            "scale".to_string(),
+            serde_json::json!(f64::from(scale) / 100.0),
+        );
+    }
+    if cap.has_margins {
+        ps.insert(
+            "margins".to_string(),
+            serde_json::json!({
+                "left": cap.margin_left,
+                "right": cap.margin_right,
+                "top": cap.margin_top,
+                "bottom": cap.margin_bottom,
+            }),
+        );
+    }
+    if areas.len() == 1
+        && let Some((c0, c1)) = areas[0].cols
+    {
+        ps.insert("cols".to_string(), serde_json::json!([c0, c1]));
+    }
+    if cap.page_order_over_then_down {
+        ps.insert("overThenDown".to_string(), serde_json::json!(true));
+    }
+    if let Some(o) = &cap.orientation {
+        ps.insert("orientation".to_string(), serde_json::json!(o));
+    }
+    if let Some(p) = cap.paper_size {
+        ps.insert("paperSize".to_string(), serde_json::json!(p));
+    }
+    sheet.print_settings = ps;
+}

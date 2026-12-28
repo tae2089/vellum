@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use crate::xlsx::colors::resolve_pattern_fill_color;
 use crate::xlsx::types::{
     XlsxBandStyle, XlsxBorderSide, XlsxCellBorders, XlsxGradientFill, XlsxGradientStop,
-    XlsxPatternFill, XlsxTableStyleCatalogStub, XlsxUnderline,
+    XlsxPatternFill, XlsxUnderline,
 };
+use crate::xlsx::types_extra::{XlsxDxfStyle, XlsxTableStyleCatalog};
 use crate::xml_stream::find_attr;
 
 #[derive(Debug, Clone, Default)]
@@ -77,7 +78,8 @@ pub struct ParsedStyles {
     pub custom_formats: HashMap<u32, String>,
     pub theme_slots: Vec<String>,
     pub indexed_colors: Vec<String>,
-    pub table_styles: Option<XlsxTableStyleCatalogStub>,
+    pub dxfs: Vec<XlsxDxfStyle>,
+    pub table_styles: Option<XlsxTableStyleCatalog>,
 }
 
 #[derive(Debug, Default)]

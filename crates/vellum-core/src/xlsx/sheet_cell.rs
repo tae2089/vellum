@@ -23,6 +23,8 @@ pub struct ParsedSheetResult {
     pub sheet: XlsxSheetModel,
     pub hidden_row_count: usize,
     pub hidden_col_count: usize,
+    pub raw_links: Vec<crate::xlsx::links::RawHyperlink>,
+    pub table_part_rids: Vec<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
