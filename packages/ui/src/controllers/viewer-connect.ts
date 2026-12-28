@@ -26,6 +26,21 @@ export interface ViewerMountHost extends HTMLElement {
   loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void>;
 }
 
+/**
+ * Hands the viewer's language to the renderer, for text drawn into pages such as chart
+ * notices, and paints an open document again when the language changes (#3386).
+ */
+export function syncViewerLocale(
+  host: { locale: VellumLocale; viewerState?: ViewerState },
+  changed: ReadonlyMap<string, unknown>,
+  renderer: object,
+  rerender: () => void,
+): void {
+  if (!changed.has("locale")) return;
+  (renderer as { locale?: VellumLocale }).locale = host.locale;
+  if (changed.get("locale") !== undefined && host.viewerState?.document) rerender();
+}
+
 /** Refresh SDK and workspace transforms once, leaving anchored zoom and fit to their handlers. */
 export function subscribeViewerState(
   host: Pick<ViewerMountHost, "getEngine" | "viewerState" | "isConnected"> & {

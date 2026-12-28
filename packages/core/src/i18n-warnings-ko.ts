@@ -76,6 +76,22 @@ const warningTemplates = [
   ["Unsupported or empty chart: {path}", "지원하지 않거나 비어 있는 차트: {path}"],
   ["Drawing XML missing: {path}", "드로잉 XML을 찾을 수 없습니다: {path}"],
   ["Chart skipped ({path}): {reason}", "차트를 건너뛰었습니다({path}): {reason}"],
+  [
+    "Chart data point index {index} exceeds limit (0..{nMax}).",
+    "차트 데이터 점 인덱스 {index}이(가) 한도(0..{nMax})를 넘었습니다.",
+  ],
+  [
+    "Chart series point count {nCount} exceeds limit ({nLimit}).",
+    "차트 계열의 데이터 점 {nCount}개가 한도({nLimit})를 넘었습니다.",
+  ],
+  [
+    "Chart total point count exceeds limit ({nLimit}).",
+    "차트의 전체 데이터 점 수가 한도({nLimit})를 넘었습니다.",
+  ],
+  [
+    "Chart series count {nCount} exceeds limit ({nLimit}).",
+    "차트의 계열 {nCount}개가 한도({nLimit})를 넘었습니다.",
+  ],
   ["Skipped {nCount} hidden slide(s).", "숨긴 슬라이드 {nCount}장을 건너뛰었습니다."],
   [
     "Skipped {nCount} duplicate slide reference(s).",
@@ -173,6 +189,13 @@ const matchers = warningTemplates.map(([english]) => ({
   match: makeWarningTemplateMatcher(english),
 }));
 
+/** A reason quoted inside a warning is a sentence of its own; unknown ones stay (#3386). */
+function translated(values: ReadonlyMap<string, string>, messages: VellumUiMessages) {
+  const reason = values.get("reason");
+  const known = reason === undefined ? undefined : formatOfficeWarning(reason, messages);
+  return known === undefined ? values : new Map([...values, ["reason", known]]);
+}
+
 /** Translate supported Office and PDF operation warnings only when the message bundle opts in. */
 export function formatOfficeWarning(
   warning: string,
@@ -183,7 +206,7 @@ export function formatOfficeWarning(
   for (const { english, match } of matchers) {
     if (!Object.hasOwn(translations, english)) continue;
     const values = match(warning);
-    if (values) return fillWarningTemplate(translations[english], values);
+    if (values) return fillWarningTemplate(translations[english], translated(values, messages));
   }
   return undefined;
 }

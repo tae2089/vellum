@@ -248,6 +248,7 @@ function drawElement(
   fontStack: string,
   reasons?: Map<string, string>,
   onWarning?: (warning: string) => void,
+  locale?: RenderOptions["locale"],
 ): void {
   if (el.kind === "textBox") {
     drawTextBox(ctx, el.item, fontStack, bitmapByPath, onWarning);
@@ -263,12 +264,8 @@ function drawElement(
   } else if (el.kind === "table") {
     drawPptxTable(ctx, el.item, fontStack, bitmapByPath);
   } else if (el.kind === "chart") {
-    renderOoxmlChartToCanvas(ctx, el.item.chart, {
-      x: el.item.x,
-      y: el.item.y,
-      width: el.item.width,
-      height: el.item.height,
-    });
+    const { x, y, width, height, chart } = el.item;
+    renderOoxmlChartToCanvas(ctx, chart, { x, y, width, height }, locale);
   }
 }
 
@@ -279,17 +276,14 @@ function drawLegacySlideOrder(
   fontStack: string,
   reasons?: Map<string, string>,
   onWarning?: (warning: string) => void,
+  locale?: RenderOptions["locale"],
 ): void {
   for (const img of slide.images)
     drawElement(ctx, { kind: "image", item: img }, bitmapByPath, fontStack, reasons, onWarning);
   for (const tbl of slide.tables) drawPptxTable(ctx, tbl, fontStack, bitmapByPath);
   for (const ch of slide.charts ?? []) {
-    renderOoxmlChartToCanvas(ctx, ch.chart, {
-      x: ch.x,
-      y: ch.y,
-      width: ch.width,
-      height: ch.height,
-    });
+    const { x, y, width, height, chart } = ch;
+    renderOoxmlChartToCanvas(ctx, chart, { x, y, width, height }, locale);
   }
   for (const conn of slide.connectors ?? []) {
     withBoxTransform(ctx, conn, () => drawConnectorPath(ctx, conn));
@@ -346,10 +340,11 @@ export async function renderPptxSlideToCanvas(
 
   if (slide.elements?.length) {
     for (const el of slide.elements) {
-      drawElement(ctx, el, batch.bitmaps, fontStack, batch.reasons, onWarning);
+      drawElement(ctx, el, batch.bitmaps, fontStack, batch.reasons, onWarning, options.locale);
     }
   } else {
-    drawLegacySlideOrder(ctx, slide, batch.bitmaps, fontStack, batch.reasons, onWarning);
+    const { bitmaps, reasons } = batch;
+    drawLegacySlideOrder(ctx, slide, bitmaps, fontStack, reasons, onWarning, options.locale);
   }
   ctx.restore();
 }
