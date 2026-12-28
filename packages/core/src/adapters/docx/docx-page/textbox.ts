@@ -10,6 +10,7 @@ import {
   parseTabStops,
 } from "../docx-xml.js";
 import { resolveBodyFields } from "./body-fields.js";
+import { expandGroup } from "./shape-group.js";
 
 /** What a text box says and how it sits in its shape (`wps:bodyPr`). */
 export interface TextboxContent {
@@ -112,6 +113,7 @@ function textboxLines(shape: LayoutShape, { paragraphs, insets, anchor }: Textbo
 /** Wraps the text of every upright text box into lines inside its shape (#2594). */
 export function layoutTextboxes(pages: DocxLayoutPage[]): void {
   for (const page of pages) {
+    page.shapes = page.shapes.flatMap(expandGroup);
     for (const shape of page.shapes) {
       const textbox = (shape as LayoutShape & { textbox?: TextboxContent }).textbox;
       if (!textbox || shape.rot || shape.vertical) continue;

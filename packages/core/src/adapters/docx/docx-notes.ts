@@ -4,6 +4,7 @@ import { parseAnchor } from "./docx-anchor.js";
 import { shapeProperties } from "./docx-drawing-shape.js";
 import { notePieces } from "./docx-page/note-text.js";
 import { shapeColors } from "./docx-page/shape-colors.js";
+import { groupMembers } from "./docx-page/shape-group.js";
 import { parseTextbox } from "./docx-page/textbox.js";
 import { stripBalancedXmlTags } from "./docx-run-parser.js";
 import type {
@@ -204,7 +205,19 @@ function readExtentPt(spPr: string, runXml: string): { widthPt: number; heightPt
   };
 }
 
+/** A shape group is one block whose members are placed after layout (#2475). */
+function extractGroupFromRun(runXml: string): DocxShapeBlock | null {
+  const group = matchTagBlocks(runXml, "wpg:wgp")[0];
+  if (!group || isHidden(runXml)) return null;
+  const members = groupMembers(group.body, extractShapeFromRun);
+  if (!members.length) return null;
+  const anchor = parseAnchor(runXml);
+  const block: DocxShapeBlock = { kind: "shape", shapeType: "group", ...readExtentPt("", runXml) };
+  return Object.assign(block, { members }, anchor ? { anchor } : {});
+}
+
 export function extractShapeFromRun(runXml: string): DocxShapeBlock | null {
+  if (runXml.includes("<wpg:wgp")) return extractGroupFromRun(runXml);
   const wsp = matchTagBlocks(runXml, "wps:wsp")[0];
   if (!wsp || isHidden(runXml)) return null;
   const prst = matchTagBlocks(wsp.body, "a:prstGeom")[0];
