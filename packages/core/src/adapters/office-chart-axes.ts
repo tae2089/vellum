@@ -4,20 +4,18 @@ import {
   valueAxisCoordinate,
 } from "./office-chart/axis-crossing.js";
 import { drawAxisLines } from "./office-chart/axis-lines.js";
-import {
-  formatChartCategory,
-  formatChartNumber,
-  truncateWithEllipsis,
-} from "./office-chart-format.js";
+import { formatChartNumber } from "./office-chart-format.js";
 import {
   AXIS_LABEL_FONT_SIZE,
   type CategoryLabelLayout,
   drawAxisTitleText,
+  drawHorizontalCategoryLabels,
   drawVerticalCategoryLabels,
   planCategoryLabelLayout,
 } from "./office-chart-labels.js";
 import type { OoxmlChart, OoxmlChartAxis, OoxmlChartSeries } from "./office-chart-parser.js";
 
+export { horizontalCategorySlot } from "./office-chart/axis-crossing.js";
 export type { CategoryLabelLayout };
 export { planCategoryLabelLayout };
 
@@ -66,15 +64,6 @@ export function isHorizontalBar(chart: OoxmlChart): boolean {
 export function categoryCenterX(plot: PlotRect, idx: number, count: number): number {
   const safeCount = Math.max(1, count);
   return plot.x + (idx + 0.5) * (plot.w / safeCount);
-}
-
-/** Maps a category index onto the top-down slot order for a horizontal bar chart. */
-export function horizontalCategorySlot(
-  index: number,
-  count: number,
-  orientation?: OoxmlChartAxis["orientation"],
-): number {
-  return orientation === "maxMin" ? index : count - index - 1;
 }
 
 export function formatAxisTick(
@@ -301,10 +290,11 @@ export function drawVerticalAxes(
   }
 
   if (cats.length > 0 && !options?.hideCategoryLabels) {
+    const stride = options?.categoryAxis?.tickLblSkip;
     const layout =
       options?.catLayout ??
-      planCategoryLabelLayout(cats, w, options?.catFmt, options?.date1904 ?? false, ctx);
-    drawVerticalCategoryLabels(ctx, plot, layout, options?.midCategory);
+      planCategoryLabelLayout(cats, w, options?.catFmt, options?.date1904 ?? false, ctx, stride);
+    drawVerticalCategoryLabels(ctx, plot, layout, options?.midCategory, stride);
   }
   drawVerticalAxisTitles(ctx, plot, options);
   ctx.textAlign = "left";
@@ -354,25 +344,7 @@ export function drawHorizontalAxes(
     );
   }
 
-  if (cats.length > 0 && !options?.hideCategoryLabels) {
-    ctx.textAlign = "right";
-    const catStep = h / cats.length;
-    const maxW = Math.max(18, x - (options?.bounds?.x ?? 0) - 8);
-    for (let i = 0; i < cats.length; i++) {
-      const formatted = formatChartCategory(
-        cats[i] ?? "",
-        options?.catFmt,
-        options?.date1904 ?? false,
-      );
-      ctx.fillText(
-        truncateWithEllipsis(formatted, maxW, AXIS_LABEL_FONT_SIZE, ctx),
-        x - 4,
-        y +
-          (horizontalCategorySlot(i, cats.length, options?.categoryOrientation) + 0.5) * catStep +
-          3,
-      );
-    }
-  }
+  drawHorizontalCategoryLabels(ctx, cats, plot, options);
   if (options?.valTitle && options.bounds && !options.valueAxis?.deleted) {
     const titleY = options.hasLegend
       ? options.bounds.y + options.bounds.height - 23

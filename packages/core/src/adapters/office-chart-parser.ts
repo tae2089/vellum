@@ -35,6 +35,7 @@ export interface OoxmlChartAxis {
   crossesAt?: number;
   crossBetween?: "between" | "midCat";
   deleted?: true;
+  tickLblSkip?: number;
 }
 
 export interface OoxmlChartSeries {

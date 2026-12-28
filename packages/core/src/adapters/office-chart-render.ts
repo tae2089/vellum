@@ -60,7 +60,14 @@ function resolvePlotPadding(
   const plotW = Math.max(20, bounds.width - padLeft - padRight);
   const catLayout =
     isBoxedPlot && !horizontal && !hideTickLabels(chart.catAxis)
-      ? planCategoryLabelLayout(cats, plotW, catFmt, chart.date1904 ?? false, ctx)
+      ? planCategoryLabelLayout(
+          cats,
+          plotW,
+          catFmt,
+          chart.date1904 ?? false,
+          ctx,
+          chart.catAxis?.tickLblSkip,
+        )
       : undefined;
   return {
     plot: computeChartPlotRect(chart, bounds, hasLegend, hasSecondary, catLayout),

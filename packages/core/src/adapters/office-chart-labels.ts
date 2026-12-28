@@ -1,4 +1,5 @@
-import { categoryPointX } from "./office-chart/axis-crossing.js";
+import { categoryPointX, horizontalCategorySlot } from "./office-chart/axis-crossing.js";
+import type { AxisDrawOptions, PlotRect } from "./office-chart-axes.js";
 import {
   estimateTextWidth,
   formatChartCategory,
@@ -24,12 +25,15 @@ export function planCategoryLabelLayout(
   catFmt: string | undefined,
   date1904: boolean,
   ctx?: CanvasRenderingContext2D,
+  stride = 1,
 ): CategoryLabelLayout {
-  const labels = cats.map((raw) => formatChartCategory(raw, catFmt, date1904));
+  const labels = cats.map((raw, i) =>
+    i % stride === 0 ? formatChartCategory(raw, catFmt, date1904) : "",
+  );
   if (labels.length === 0) {
     return { labels, mode: "horizontal", maxRotatedHeight: 14, maxRotatedLen: 40 };
   }
-  const slotW = plotW / labels.length;
+  const slotW = (plotW * Math.min(stride, labels.length)) / labels.length;
   const maxAllowed = Math.max(12, slotW - 4);
   const widths = labels.map((l) => estimateTextWidth(l, AXIS_LABEL_FONT_SIZE, ctx));
   const maxW = Math.max(0, ...widths);
@@ -60,9 +64,10 @@ function drawWrappedCategoryLabels(
   labels: readonly string[],
   wrappedLines: readonly ([string, string] | null)[],
   midCategory: boolean,
+  stride: number,
 ): void {
   ctx.textAlign = "center";
-  for (let i = 0; i < labels.length; i++) {
+  for (let i = 0; i < labels.length; i += stride) {
     const cx = categoryPointX(plot, i, labels.length, midCategory);
     const pair = wrappedLines[i];
     if (pair) {
@@ -80,9 +85,10 @@ function drawRotatedCategoryLabels(
   labels: readonly string[],
   maxRotatedLen: number,
   midCategory: boolean,
+  specifiedStride?: number,
 ): void {
   const step = plot.w / labels.length;
-  const stride = step < 14 ? Math.ceil(14 / Math.max(1, step)) : 1;
+  const stride = specifiedStride ?? (step < 14 ? Math.ceil(14 / Math.max(1, step)) : 1);
   for (let i = 0; i < labels.length; i += stride) {
     const cx = categoryPointX(plot, i, labels.length, midCategory);
     const text = truncateWithEllipsis(labels[i] ?? "", maxRotatedLen, AXIS_LABEL_FONT_SIZE, ctx);
@@ -102,6 +108,7 @@ export function drawVerticalCategoryLabels(
   plot: { x: number; y: number; w: number; h: number },
   layout: CategoryLabelLayout,
   midCategory = false,
+  specifiedStride?: number,
 ): void {
   const { labels, mode, wrappedLines, maxRotatedLen } = layout;
   if (labels.length === 0) return;
@@ -109,22 +116,52 @@ export function drawVerticalCategoryLabels(
   ctx.fillStyle = "#475569";
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
 
+  const stride = specifiedStride ?? 1;
   if (mode === "wrapped" && wrappedLines) {
-    drawWrappedCategoryLabels(ctx, plot, labels, wrappedLines, midCategory);
+    drawWrappedCategoryLabels(ctx, plot, labels, wrappedLines, midCategory, stride);
     return;
   }
   if (mode === "rotated" && canRotate) {
-    drawRotatedCategoryLabels(ctx, plot, labels, maxRotatedLen, midCategory);
+    drawRotatedCategoryLabels(ctx, plot, labels, maxRotatedLen, midCategory, specifiedStride);
     return;
   }
 
   const step = plot.w / labels.length;
   ctx.textAlign = "center";
-  const maxWidth = Math.max(10, step - 3);
-  for (let i = 0; i < labels.length; i++) {
+  const maxWidth = Math.max(10, step * Math.min(stride, labels.length) - 3);
+  for (let i = 0; i < labels.length; i += stride) {
     const cx = categoryPointX(plot, i, labels.length, midCategory);
     const text = truncateWithEllipsis(labels[i] ?? "", maxWidth, AXIS_LABEL_FONT_SIZE, ctx);
     ctx.fillText(text, cx, plot.y + plot.h + 11);
+  }
+}
+
+export function drawHorizontalCategoryLabels(
+  ctx: CanvasRenderingContext2D,
+  cats: readonly string[],
+  plot: PlotRect,
+  options?: AxisDrawOptions,
+): void {
+  const { x, y, h } = plot;
+  if (cats.length > 0 && !options?.hideCategoryLabels) {
+    ctx.textAlign = "right";
+    const catStep = h / cats.length;
+    const maxW = Math.max(18, x - (options?.bounds?.x ?? 0) - 8);
+    const stride = options?.categoryAxis?.tickLblSkip ?? 1;
+    for (let i = 0; i < cats.length; i += stride) {
+      const formatted = formatChartCategory(
+        cats[i] ?? "",
+        options?.catFmt,
+        options?.date1904 ?? false,
+      );
+      ctx.fillText(
+        truncateWithEllipsis(formatted, maxW, AXIS_LABEL_FONT_SIZE, ctx),
+        x - 4,
+        y +
+          (horizontalCategorySlot(i, cats.length, options?.categoryOrientation) + 0.5) * catStep +
+          3,
+      );
+    }
   }
 }
 

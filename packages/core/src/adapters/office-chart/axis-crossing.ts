@@ -34,6 +34,15 @@ export function categoryPointX(
   return plot.x + ratio * plot.w;
 }
 
+/** Maps a category index onto the top-down slot order for a horizontal bar chart. */
+export function horizontalCategorySlot(
+  index: number,
+  count: number,
+  orientation?: OoxmlChartAxis["orientation"],
+): number {
+  return orientation === "maxMin" ? index : count - index - 1;
+}
+
 /** Fraction of the category scale on which the value axis sits. */
 export function resolveCategoryCrossing(count: number, axis?: OoxmlChartAxis): number | undefined {
   if (axis?.crossesAt !== undefined && count > 0) {
