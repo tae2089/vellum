@@ -200,7 +200,9 @@ function buildSlideObject(p: BuildSlideParams): { slide: PptxSlide; parserPath: 
       title,
       backgroundColor: bg,
       ...(bgStyle?.gradient ? { backgroundGradient: bgStyle.gradient } : {}),
-      ...(bgStyle?.imagePath ? { backgroundImagePath: bgStyle.imagePath } : {}),
+      ...(bgStyle?.imagePath
+        ? { backgroundImagePath: bgStyle.imagePath, backgroundImageTile: bgStyle.imageTile }
+        : {}),
       textBoxes,
       images,
       tables,
