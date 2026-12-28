@@ -5,6 +5,7 @@ import type {
   PageTextContent,
   Rotation,
   VellumEngine,
+  VellumLocale,
 } from "@vellum/core";
 import { DEFAULT_MAX_CACHED_PAGES, PageCacheController } from "./page-cache-controller.js";
 import {
@@ -26,12 +27,10 @@ import {
   thumbnailScale,
   touchMapKey,
 } from "./viewport-cache-helpers.js";
-
 import { type RenderHost, ViewportInterruption } from "./viewport-interruption.js";
 
 const EAGER_THUMBNAIL_FALLBACK_COUNT = 12;
 const THUMB_ESTIMATED_HEIGHT_PX = 160;
-
 export class ViewportRenderController {
   private observer: IntersectionObserver | null = null;
   private thumbObserver: IntersectionObserver | null = null;
@@ -50,6 +49,7 @@ export class ViewportRenderController {
   private textEpoch = 0;
   private ignoreThumbScrollUntil = 0;
   thumbCenterPage: number | null = null;
+  locale?: VellumLocale;
   readonly pageTexts = new Map<number, PageTextContent>();
   readonly pageFormFields = new Map<number, FormField[]>();
   readonly pageLinks = new Map<number, PageLink[]>();
@@ -249,7 +249,7 @@ export class ViewportRenderController {
     this.inflightPages.set(pageIndex, canvas);
     this.inflightTileBounds.set(pageIndex, boundsKey);
     try {
-      await renderSlotWithEngine(engine, pageIndex, slot, canvas, controller.signal);
+      await renderSlotWithEngine(engine, pageIndex, slot, canvas, controller.signal, this.locale);
       if (controller.signal.aborted || epoch !== this.renderEpoch) return;
       if (this.inflightPages.get(pageIndex) !== canvas) return;
       if (boundsKey !== null) this.renderedTileBounds.set(pageIndex, boundsKey);
@@ -353,6 +353,7 @@ export class ViewportRenderController {
         devicePixelRatio: 1,
         priority: "low",
         signal: controller.signal,
+        ...(this.locale ? { locale: this.locale } : {}),
       });
       if (!controller.signal.aborted && epoch === this.renderEpoch) {
         canvas.dataset.renderedPage = String(idx);

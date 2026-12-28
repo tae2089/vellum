@@ -283,6 +283,7 @@ export async function printDocumentHighDpi(
     includeAnnotations: options?.includeAnnotations ?? true,
     maxTotalPixels: budget.maxTotalPixels,
     printPages: doc.printPages,
+    locale: options?.locale,
     isActive: isSameDoc,
     signal: options?.signal,
     onProgress: options?.onProgress,
