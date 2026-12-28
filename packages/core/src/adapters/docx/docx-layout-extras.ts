@@ -9,6 +9,7 @@ import {
   recordRepeatedHeaderLinks,
 } from "./docx-para/link-tooltip.js";
 import { listLineIndents } from "./docx-para/list-indent-layout.js";
+import { splitSmallCapsRuns } from "./docx-para/small-caps.js";
 import { positionTabs } from "./docx-position-tabs.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
 import { layoutTabbedParagraphLines } from "./docx-tab-wrap.js";
@@ -227,7 +228,8 @@ export function layoutParagraphIntoLines(
   y: number,
   maxWidth: number,
 ): { lines: LayoutLine[]; totalHeight: number } {
-  const { bars, tabs, runs } = positionTabs(para, maxWidth);
+  const sourceRuns = splitSmallCapsRuns(para.runs);
+  const { bars, tabs, runs } = positionTabs({ ...para, runs: sourceRuns }, maxWidth);
   if (para.runs.length === 0 && !para.listMarker) {
     const emptyHeight = computeDocxLineHeight(para.defaultFontSize ?? 11, para.lineSpacing);
     return {
@@ -256,7 +258,7 @@ export function layoutParagraphIntoLines(
   );
   const wrapped =
     tabbed ??
-    wrapRuns(para.runs, restWidth, firstWidth, para.lineSpacing, para.kinsoku, para.wordWrap);
+    wrapRuns(sourceRuns, restWidth, firstWidth, para.lineSpacing, para.kinsoku, para.wordWrap);
   if (wrapped.length === 0 && para.listMarker) {
     const fontSize = para.defaultFontSize ?? DEFAULT_RUN_STYLE.fontSize;
     wrapped.push({

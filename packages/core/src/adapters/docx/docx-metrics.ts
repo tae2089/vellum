@@ -1,5 +1,6 @@
 import { distributeLine } from "./docx-distribute.js";
 import { eastAsianBoxWidth, isEastAsianBox } from "./docx-para/east-asian-layout.js";
+import { smallCapsSpans } from "./docx-para/small-caps.js";
 import { buildTabLeader } from "./docx-para/tab-leader.js";
 import type { DocxAlign, DocxParagraph, DocxRun, DocxRunStyle, DocxTabStop } from "./docx-types.js";
 import type { PositionedRun } from "./docx-wrap.js";
@@ -179,7 +180,15 @@ export function estimateTextWidth(text: string, style: DocxRunStyle): number {
   const clean = text.replaceAll("\n", "");
   if (!clean) return 0;
   if (isEastAsianBox(style)) return eastAsianBoxWidth(clean, style, estimateTextWidth);
-  const display = getRunDisplayText(clean, style);
+  if (!style.smallCaps) return measureOrdinaryText(clean, style);
+  return smallCapsSpans(clean, style).reduce(
+    (sum, span) => sum + measureOrdinaryText(span.text, span.style),
+    0,
+  );
+}
+
+function measureOrdinaryText(text: string, style: DocxRunStyle): number {
+  const display = getRunDisplayText(text, style);
   const effSize = getEffectiveFontSize(style);
   const scale = style.charScalePct && style.charScalePct > 0 ? style.charScalePct / 100 : 1;
   const spacingExtra = style.charSpacingPt ? display.length * style.charSpacingPt : 0;
