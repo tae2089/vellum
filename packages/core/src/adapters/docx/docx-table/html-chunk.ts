@@ -1,6 +1,6 @@
 import { decodeXmlEntities } from "../../../xml-entities.js";
 import { escapeXml } from "../docx-xml-utils.js";
-import { elementStyle, type HtmlTextStyle } from "./html-style.js";
+import { elementStyle, type HtmlRule, type HtmlTextStyle, sheetRules } from "./html-style.js";
 
 const TOGGLES: Record<string, "b" | "i" | "u"> = {
   b: "b",
@@ -15,6 +15,8 @@ const RUN_PROPS = { b: "<w:b/>", i: "<w:i/>", u: '<w:u w:val="single"/>' } as co
 interface Table {
   rows: string[][];
   cell?: string;
+  /** The background of the cell being written. */
+  fill?: string;
 }
 
 interface Builder {
@@ -23,6 +25,7 @@ interface Builder {
   open: Record<"b" | "i" | "u", number>;
   /** The tables being written, the innermost last. */
   tables: Table[];
+  rules: readonly HtmlRule[];
   /** Open elements that changed the colour or size, the innermost last. */
   styles: Array<{ name: string; style: HtmlTextStyle }>;
 }
@@ -46,7 +49,8 @@ function endCell(state: Builder): void {
   if (table?.cell === undefined) return;
   // A cell ends with a paragraph, also after a table inside it.
   const body = table.cell.endsWith("</w:p>") ? table.cell : `${table.cell}<w:p/>`;
-  table.rows.at(-1)?.push(`<w:tc>${body}</w:tc>`);
+  const fill = table.fill ? `<w:tcPr><w:shd w:val="clear" w:fill="${table.fill}"/></w:tcPr>` : "";
+  table.rows.at(-1)?.push(`<w:tc>${fill}${body}</w:tc>`);
   table.cell = undefined;
 }
 
@@ -101,7 +105,12 @@ function styleTag(state: Builder, name: string, closing: boolean, token: string)
     if (at >= 0) state.styles.length = at;
     return;
   }
-  state.styles.push({ name, style: elementStyle(token, state.styles.at(-1)?.style ?? {}) });
+  const style = elementStyle(name, token, state.styles.at(-1)?.style ?? {}, state.rules);
+  state.styles.push({ name, style });
+  // A background belongs to the cell that states it, not to the cells inside it.
+  const table = state.tables.at(-1);
+  if (table && (name === "td" || name === "th"))
+    table.fill = elementStyle(name, token, {}, state.rules).fill;
 }
 
 function tag(state: Builder, name: string, closing: boolean, token: string): void {
@@ -116,22 +125,33 @@ function tag(state: Builder, name: string, closing: boolean, token: string): voi
 function text(state: Builder, raw: string): void {
   const value = decodeXmlEntities(raw.replace(/&nbsp;/g, " ")).replace(/\s+/g, " ");
   if (!value.trim() && !state.runs) return;
-  const { color, halfPoints } = state.styles.at(-1)?.style ?? {};
+  const { color, halfPoints, fill, bold, italic, underline } = state.styles.at(-1)?.style ?? {};
+  const styled = { b: bold, i: italic, u: underline };
   const props = [
-    ...(["b", "i", "u"] as const).filter((key) => state.open[key] > 0).map((key) => RUN_PROPS[key]),
+    ...(["b", "i", "u"] as const)
+      .filter((key) => state.open[key] > 0 || styled[key])
+      .map((key) => RUN_PROPS[key]),
     color ? `<w:color w:val="${color}"/>` : "",
     halfPoints ? `<w:sz w:val="${halfPoints}"/>` : "",
+    fill ? `<w:shd w:val="clear" w:fill="${fill}"/>` : "",
   ].join("");
   state.runs += `<w:r>${props ? `<w:rPr>${props}</w:rPr>` : ""}<w:t xml:space="preserve">${escapeXml(value)}</w:t></w:r>`;
 }
 
 /**
  * WordprocessingML for an HTML `altChunk` (#2492): paragraphs, bold, italic,
- * underline, tables, and the colour and size of inline styles. Other markup only contributes
- * its text.
+ * underline, tables, and the colours, size and emphasis of inline styles and simple style
+ * sheet rules. Other markup only contributes its text.
  */
 export function htmlChunkToWordXml(raw: string): string {
-  const state: Builder = { out: "", runs: "", open: { b: 0, i: 0, u: 0 }, tables: [], styles: [] };
+  const state: Builder = {
+    out: "",
+    runs: "",
+    open: { b: 0, i: 0, u: 0 },
+    tables: [],
+    styles: [],
+    rules: sheetRules(raw),
+  };
   const html = raw
     .replace(/<(script|style|head)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
     .replace(/<!--[\s\S]*?-->/g, "");
