@@ -5,6 +5,8 @@ export const koreanWarnings = {
   [documentWarnings.pptxAutoNum]:
     "일부 PPTX 목록 번호 형식을 지원하지 않아 아라비아 숫자로 표시합니다.",
   [documentWarnings.pptxPreset]: "지원하지 않는 PPTX 도형 일부를 사각형으로 표시합니다.",
+  [documentWarnings.pptxUnsupportedMedia]:
+    "이 프레젠테이션에는 뷰어에서 재생할 수 없는 동영상 또는 오디오가 포함되어 있습니다.",
   [documentWarnings.officeNoVisiblePages]:
     "이 Office 문서에는 표시하거나 인쇄할 페이지가 없습니다.",
   [documentWarnings.xlsxConnector]: "시트의 연결선 도형을 지원하지 않아 표시하지 않습니다.",

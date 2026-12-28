@@ -1,5 +1,5 @@
 import type { Annotation } from "../../annotation-types.js";
-import { appendFontWarnings } from "../../document-warnings.js";
+import { appendFontWarnings, documentWarnings } from "../../document-warnings.js";
 import { VellumError } from "../../errors.js";
 import { defaultWebFontLoader, type WebFontLoader } from "../../fonts/font-loader.js";
 import type {
@@ -185,6 +185,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       );
       const paperPages = paginateXlsxForPrint(nextPages);
       const mergedWarnings = [...(wb.warnings ?? []), ...clamped.warnings];
+      if (nextPages.length === 0) mergedWarnings.push(documentWarnings.officeNoVisiblePages);
       const info: DocumentInfo = {
         title: wb.title,
         mimeType: XLSX_MIME,
