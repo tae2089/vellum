@@ -51,6 +51,7 @@ export interface AxisDrawOptions {
   secValTitle?: string;
   bounds?: { x: number; y: number; width: number; height: number };
   hasLegend?: boolean;
+  legendExtraBottom?: number | undefined;
   catLayout?: CategoryLabelLayout;
   hideCategoryLabels?: boolean;
   categoryOrientation?: OoxmlChartAxis["orientation"];
@@ -235,7 +236,7 @@ function drawVerticalAxisTitles(
     );
   }
   if (options.catTitle && !options.categoryAxis?.deleted) {
-    const titleY = options.hasLegend ? b.y + b.height - 23 : b.y + b.height - 8;
+    const titleY = b.y + b.height - (options.hasLegend ? 23 : 8) - (options.legendExtraBottom ?? 0);
     drawAxisTitleText(ctx, options.catTitle, plot.x + plot.w / 2, titleY, 0);
   }
 }
@@ -372,9 +373,11 @@ export function drawHorizontalAxes(
 
   drawHorizontalCategoryLabels(ctx, cats, plot, options);
   if (options?.valTitle && options.bounds && !options.valueAxis?.deleted) {
-    const titleY = options.hasLegend
-      ? options.bounds.y + options.bounds.height - 23
-      : options.bounds.y + options.bounds.height - 8;
+    const titleY =
+      options.bounds.y +
+      options.bounds.height -
+      (options.hasLegend ? 23 : 8) -
+      (options.legendExtraBottom ?? 0);
     drawAxisTitleText(ctx, options.valTitle, x + w / 2, titleY, 0);
   }
   ctx.textAlign = "left";
