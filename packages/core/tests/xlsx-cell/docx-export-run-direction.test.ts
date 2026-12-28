@@ -116,3 +116,12 @@ describe("#3470 run direction and East Asian layout in a PDF exported from DOCX"
     expect(fill).toBeLessThan(pdf.indexOf("(white) Tj"));
   });
 });
+
+describe("#3559 overridden text keeps its reading order for readers of the PDF", () => {
+  it("names the logical text around the reversed glyphs, and only there", async () => {
+    const pdf = await exported('<w:bdo w:val="rtl"><w:r><w:t>abc</w:t></w:r></w:bdo>');
+    expect(pdf).toContain("/Span << /ActualText <FEFF006100620063> >> BDC");
+    expect(pdf.indexOf("EMC")).toBeGreaterThan(pdf.indexOf("(cba) Tj"));
+    expect(await exported("<w:r><w:t>abc</w:t></w:r>")).not.toContain("ActualText");
+  });
+});
