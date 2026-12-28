@@ -16,8 +16,8 @@ PDF를 열어 쪽을 그리고, 확대·회전·쪽 이동을 하며 잘못된 �
 
 문서에서 글자를 찾아 강조하고, 글자를 선택해 복사한다
 
-- Files: ["packages/ui/src/controllers/search-controller.ts","packages/ui/src/components/text-layer.ts","packages/core/src/adapters/office-search.ts","packages/core/src/adapters/xlsx/xlsx-text-search.ts"]
-- Evidence: ["tests/hosts/split-search.spec.ts","tests/hosts/office-table-copy.spec.ts","packages/ui/tests/search-controller.test.ts","tests/hosts/xlsx-page/office-search.spec.ts","tests/hosts/docx-page/header-search-separators.spec.ts"]
+- Files: ["packages/ui/src/controllers/search-controller.ts","packages/ui/src/components/text-layer.ts","packages/core/src/adapters/office-search.ts","packages/core/src/adapters/xlsx/xlsx-text-search.ts","packages/core/src/worker/pdfium-text-skew.ts"]
+- Evidence: ["tests/hosts/split-search.spec.ts","tests/hosts/office-table-copy.spec.ts","packages/ui/tests/search-controller.test.ts","tests/hosts/xlsx-page/office-search.spec.ts","tests/hosts/docx-page/header-search-separators.spec.ts","tests/hosts/xlsx-cell/pdf-turned-selection.spec.ts","tests/hosts/xlsx-page/whole-span-search.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->
 
@@ -80,10 +80,10 @@ PDF 양식을 채우고 저장하며 새 양식 칸을 만든다
 <!-- omh:feature docx-viewing -->
 ## DOCX 보기
 
-Word 문서의 문단·표·목록·그림·각주·머리글을 쪽으로 나눠 그린다
+Word 문서의 문단·표·목록·그림·수식·각주·머리글을 쪽으로 나눠 그리고, 문서 안 링크를 따라간다
 
-- Files: ["packages/core/src/adapters/docx/docx-adapter.ts","packages/core/src/adapters/docx/docx-parser.ts","packages/core/src/adapters/docx/docx-layout.ts","packages/core/src/adapters/docx/docx-renderer.ts","packages/core/src/adapters/docx/docx-table-layout.ts","packages/core/src/adapters/docx/docx-page/header-footer-lines.ts","packages/core/src/adapters/docx/docx-anchor.ts","packages/core/src/adapters/docx/docx-page/textbox.ts","packages/core/src/adapters/docx/docx-table/split-row.ts","packages/core/src/adapters/office-xml-normalize.ts"]
-- Evidence: ["tests/hosts/docx-paragraph-borders.spec.ts","tests/hosts/docx-table-spacing.spec.ts","tests/hosts/docx-note-flow.spec.ts","packages/core/tests/docx-parser.test.ts","tests/hosts/docx-para/numbering.spec.ts","tests/hosts/docx-table/band-rows.spec.ts","tests/hosts/docx-page/page-number-format.spec.ts","tests/hosts/docx-page/header-anchor.spec.ts","tests/hosts/docx-page/header-table-wrap.spec.ts","tests/hosts/docx-page/textbox-table.spec.ts","tests/hosts/docx-table/nested-tall-split.spec.ts","tests/hosts/docx-table/exact-clip.spec.ts","tests/hosts/docx-para/auto-script-spacing.spec.ts"]
+- Files: ["packages/core/src/adapters/docx/docx-adapter.ts","packages/core/src/adapters/docx/docx-parser.ts","packages/core/src/adapters/docx/docx-layout.ts","packages/core/src/adapters/docx/docx-renderer.ts","packages/core/src/adapters/docx/docx-table-layout.ts","packages/core/src/adapters/docx/docx-page/header-footer-lines.ts","packages/core/src/adapters/docx/docx-anchor.ts","packages/core/src/adapters/docx/docx-page/textbox.ts","packages/core/src/adapters/docx/docx-table/split-row.ts","packages/core/src/adapters/office-xml-normalize.ts","packages/core/src/adapters/docx/docx-page/header/table-layout.ts","packages/core/src/adapters/office-math/box.ts"]
+- Evidence: ["tests/hosts/docx-paragraph-borders.spec.ts","tests/hosts/docx-table-spacing.spec.ts","tests/hosts/docx-note-flow.spec.ts","packages/core/tests/docx-parser.test.ts","tests/hosts/docx-para/numbering.spec.ts","tests/hosts/docx-table/band-rows.spec.ts","tests/hosts/docx-page/page-number-format.spec.ts","tests/hosts/docx-page/header-anchor.spec.ts","tests/hosts/docx-page/header-table-wrap.spec.ts","tests/hosts/docx-page/textbox-table.spec.ts","tests/hosts/docx-table/nested-tall-split.spec.ts","tests/hosts/docx-table/exact-clip.spec.ts","tests/hosts/docx-para/auto-script-spacing.spec.ts","tests/hosts/docx-header/header-table-format.spec.ts","tests/hosts/docx-notes/note-table.spec.ts","tests/hosts/office-math/stacked-fraction.spec.ts","tests/hosts/docx-page/column-balance.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->
 
@@ -91,10 +91,10 @@ Word 문서의 문단·표·목록·그림·각주·머리글을 쪽으로 나�
 <!-- omh:feature xlsx-viewing -->
 ## XLSX 보기
 
-Excel 시트의 셀 서식·표시 형식·도형·링크를 그린다
+Excel 시트의 셀 서식·표시 형식·도형·SmartArt·링크를 그리고, 스크롤해도 고정한 행과 열을 남긴다
 
-- Files: ["packages/core/src/adapters/xlsx/xlsx-adapter.ts","packages/core/src/adapters/xlsx/xlsx-parser.ts","packages/core/src/adapters/xlsx/xlsx-renderer.ts","packages/core/src/adapters/xlsx/xlsx-drawings.ts","packages/core/src/adapters/xlsx/xlsx-page/pivot-tables.ts"]
-- Evidence: ["tests/hosts/xlsx-cell-text.spec.ts","tests/hosts/xlsx-table-style.spec.ts","packages/core/tests/xlsx-parser.test.ts","tests/hosts/xlsx-cell/general-fit.spec.ts","tests/hosts/xlsx-page/pivot-style.spec.ts","tests/hosts/xlsx-page/smart-art.spec.ts"]
+- Files: ["packages/core/src/adapters/xlsx/xlsx-adapter.ts","packages/core/src/adapters/xlsx/xlsx-parser.ts","packages/core/src/adapters/xlsx/xlsx-renderer.ts","packages/core/src/adapters/xlsx/xlsx-drawings.ts","packages/core/src/adapters/xlsx/xlsx-page/pivot-tables.ts","packages/core/src/adapters/xlsx/xlsx-page/frozen-pane.ts","packages/ui/src/components/xlsx-frozen-pane.ts"]
+- Evidence: ["tests/hosts/xlsx-cell-text.spec.ts","tests/hosts/xlsx-table-style.spec.ts","packages/core/tests/xlsx-parser.test.ts","tests/hosts/xlsx-cell/general-fit.spec.ts","tests/hosts/xlsx-page/pivot-style.spec.ts","tests/hosts/xlsx-page/smart-art.spec.ts","tests/hosts/xlsx-page/frozen-panes.spec.ts","tests/hosts/xlsx-page/saved-smart-art.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->
 
@@ -102,10 +102,10 @@ Excel 시트의 셀 서식·표시 형식·도형·링크를 그린다
 <!-- omh:feature pptx-viewing -->
 ## PPTX 보기
 
-PowerPoint 슬라이드의 글·도형·표·그림을 그린다
+PowerPoint 슬라이드의 글·도형·표·그림을 그리고, 파일에 든 소리와 동영상을 누르면 재생한다
 
-- Files: ["packages/core/src/adapters/pptx/pptx-adapter.ts","packages/core/src/adapters/pptx/pptx-parser.ts","packages/core/src/adapters/pptx/pptx-renderer.ts","packages/core/src/adapters/pptx/pptx-shape/custom-table-style.ts","packages/core/src/adapters/pptx/pptx-text/paragraph-lines.ts","packages/core/src/adapters/pptx/pptx-shape/placeholder-paint.ts","packages/core/src/adapters/pptx/pptx-text/shadowed-shape.ts"]
-- Evidence: ["tests/hosts/slide-text-layout.spec.ts","tests/hosts/pptx-table-paint.spec.ts","packages/core/tests/pptx-adapter.test.ts","tests/hosts/pptx-text/run-booleans.spec.ts","tests/hosts/pptx-shape/linear-rgb.spec.ts","tests/hosts/pptx-text/upright-clip.spec.ts","tests/hosts/pptx-text/shared-jump-links.spec.ts"]
+- Files: ["packages/core/src/adapters/pptx/pptx-adapter.ts","packages/core/src/adapters/pptx/pptx-parser.ts","packages/core/src/adapters/pptx/pptx-renderer.ts","packages/core/src/adapters/pptx/pptx-shape/custom-table-style.ts","packages/core/src/adapters/pptx/pptx-text/paragraph-lines.ts","packages/core/src/adapters/pptx/pptx-shape/placeholder-paint.ts","packages/core/src/adapters/pptx/pptx-text/shadowed-shape.ts","packages/ui/src/components/media-layer.ts","packages/core/src/adapters/pptx/pptx-shape/embedded-media.ts"]
+- Evidence: ["tests/hosts/slide-text-layout.spec.ts","tests/hosts/pptx-table-paint.spec.ts","packages/core/tests/pptx-adapter.test.ts","tests/hosts/pptx-text/run-booleans.spec.ts","tests/hosts/pptx-shape/linear-rgb.spec.ts","tests/hosts/pptx-text/upright-clip.spec.ts","tests/hosts/pptx-text/shared-jump-links.spec.ts","tests/hosts/pptx-media/playback.spec.ts","tests/hosts/pptx-shape/edge-effects.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->
 
@@ -113,10 +113,10 @@ PowerPoint 슬라이드의 글·도형·표·그림을 그린다
 <!-- omh:feature office-charts -->
 ## Office 차트
 
-PPTX·XLSX·DOCX의 막대·꺾은선·원형 차트를 축과 범례와 함께 그린다
+PPTX·XLSX·DOCX의 막대·꺾은선·영역·분산·원형 차트를 축·범례·추세선·오차 막대·데이터 표와 함께 그린다
 
-- Files: ["packages/core/src/adapters/office-chart-parser.ts","packages/core/src/adapters/office-chart-render.ts","packages/core/src/adapters/office-chart-axes.ts","packages/core/src/adapters/office-chart/axis-crossing.ts","packages/core/src/adapters/office-chart/plot-support.ts"]
-- Evidence: ["packages/core/tests/phase101-3-office-charts.test.ts","packages/core/tests/phase101-4-office-charts-polish.test.ts","tests/hosts/chart/axis-crossing.spec.ts","tests/hosts/chart/value-axis-ticks.spec.ts","tests/hosts/chart/line-clipping.spec.ts","tests/hosts/chart/horizontal-line-combo.spec.ts"]
+- Files: ["packages/core/src/adapters/office-chart-parser.ts","packages/core/src/adapters/office-chart-render.ts","packages/core/src/adapters/office-chart-axes.ts","packages/core/src/adapters/office-chart/axis-crossing.ts","packages/core/src/adapters/office-chart/plot-support.ts","packages/core/src/adapters/office-chart/extras/index.ts","packages/core/src/adapters/office-chart/plots/area.ts"]
+- Evidence: ["packages/core/tests/phase101-3-office-charts.test.ts","packages/core/tests/phase101-4-office-charts-polish.test.ts","tests/hosts/chart/axis-crossing.spec.ts","tests/hosts/chart/value-axis-ticks.spec.ts","tests/hosts/chart/line-clipping.spec.ts","tests/hosts/chart/horizontal-line-combo.spec.ts","tests/hosts/chart-extras/trendline.spec.ts","tests/hosts/chart-extras/error-bars.spec.ts","tests/hosts/chart-locale/notice.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->
 
@@ -135,10 +135,10 @@ HWP·HWPX·HML 문서를 열고 고쳐 PDF로 내보낸다
 <!-- omh:feature media-formats -->
 ## 이미지·메일·CAD·DICOM 보기
 
-TIFF 등 이미지, EML·MSG 메일, DXF, DICOM, glTF·IFC 파일을 연다
+TIFF 등 이미지, EML·MSG 메일, DXF, DICOM, glTF·IFC 파일을 열고, 메일에 첨부된 파일을 내려받는다
 
-- Files: ["packages/core/src/adapters/image-adapter.ts","packages/core/src/adapters/email-adapter.ts","packages/core/src/adapters/dxf-adapter.ts","packages/core/src/adapters/dicom-adapter.ts"]
-- Evidence: ["packages/core/tests/batch2-format-adapters.test.ts","packages/core/tests/email-body-fidelity.test.ts"]
+- Files: ["packages/core/src/adapters/image-adapter.ts","packages/core/src/adapters/email-adapter.ts","packages/core/src/adapters/dxf-adapter.ts","packages/core/src/adapters/dicom-adapter.ts","packages/core/src/adapters/msg-embedded.ts","packages/ui/src/components/attachment-panel.ts"]
+- Evidence: ["packages/core/tests/batch2-format-adapters.test.ts","packages/core/tests/email-body-fidelity.test.ts","tests/hosts/xlsx-cell/mail-attachments.spec.ts","tests/hosts/xlsx-cell/msg-attached-download.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->
 
@@ -146,10 +146,10 @@ TIFF 등 이미지, EML·MSG 메일, DXF, DICOM, glTF·IFC 파일을 연다
 <!-- omh:feature printing -->
 ## 인쇄
 
-문서의 고른 쪽을 주석과 함께 인쇄하고 너무 크면 미리 안내한다
+문서의 고른 쪽을 주석, 시트 머리글·바닥글과 함께 인쇄하고 저장된 맞춤 설정을 따르며, 너무 크면 미리 안내한다
 
-- Files: ["packages/ui/src/controllers/print-controller.ts","packages/ui/src/controllers/print-renderer.ts","packages/core/src/adapters/xlsx/xlsx-page/print-pagination.ts","packages/ui/src/controllers/print-plan.ts"]
-- Evidence: ["packages/ui/tests/print-controller.test.ts","tests/e2e/annotation-print-size.spec.ts","packages/core/tests/xlsx-page/print-pagination.test.ts","packages/core/tests/xlsx-page/print-budget.test.ts"]
+- Files: ["packages/ui/src/controllers/print-controller.ts","packages/ui/src/controllers/print-renderer.ts","packages/core/src/adapters/xlsx/xlsx-page/print-pagination.ts","packages/ui/src/controllers/print-plan.ts","packages/core/src/adapters/xlsx/xlsx-page/header-footer-draw.ts"]
+- Evidence: ["packages/ui/tests/print-controller.test.ts","tests/e2e/annotation-print-size.spec.ts","packages/core/tests/xlsx-page/print-pagination.test.ts","packages/core/tests/xlsx-page/print-budget.test.ts","tests/hosts/xlsx-page/fit-print.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->
 
