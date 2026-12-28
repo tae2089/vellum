@@ -13,28 +13,40 @@ test("#3744 paints both ends of a point outline without recoloring either bar in
     if (!ctx) throw new Error("Missing canvas context");
     const s = c.width / 720;
     const stats = (x: number, w: number) => {
-      const rgba = ctx.getImageData(
+      const frame = ctx.getImageData(
         Math.round(x * s),
         Math.round(58 * s),
         Math.round(w * s),
         Math.round(284 * s),
-      ).data;
-      let warm = 0;
+      );
+      let red = 0;
       let yellow = 0;
+      let redX = 0;
+      let yellowX = 0;
       let blue = 0;
-      for (let i = 0; i < rgba.length; i += 4) {
-        const rgb = (rgba[i] ?? 0) * 65536 + (rgba[i + 1] ?? 0) * 256 + (rgba[i + 2] ?? 0);
-        warm += Number(rgb >= 0xfa0000 && (rgba[i + 1] ?? 255) < 60);
-        yellow += Number(rgb >= 0xfabe00 && (rgba[i + 2] ?? 255) < 45);
-        blue += Number(rgb === 0x0a56a0);
+      for (let i = 0; i < frame.data.length; i += 4) {
+        const r = frame.data[i] ?? 0;
+        const g = frame.data[i + 1] ?? 0;
+        const b = frame.data[i + 2] ?? 0;
+        const col = (i / 4) % frame.width;
+        blue += Number(r === 10 && g === 86 && b === 160);
+        const outline = r >= 240 && b <= 65;
+        // Disjoint green-channel bands: the fallback solid red cannot qualify as yellow.
+        const isRed = Number(outline && g < 60);
+        const isYellow = Number(outline && g > 185);
+        red += isRed;
+        redX += col * isRed;
+        yellow += isYellow;
+        yellowX += col * isYellow;
       }
-      return { warm, yellow, blue };
+      return { red, yellow, blue, separation: (yellowX / yellow - redX / red) / s };
     };
     return [stats(60, 243), stats(306, 230)];
   });
-  expect(counts[0]?.warm).toBeGreaterThan(100);
+  expect(counts[0]?.red).toBeGreaterThan(100);
   expect(counts[0]?.yellow).toBeGreaterThan(100);
-  expect(counts[1]).toMatchObject({ warm: 0, yellow: 0 });
+  expect(counts[0]?.separation).toBeGreaterThan(60);
+  expect(counts[1]).toMatchObject({ red: 0, yellow: 0 });
   expect(counts[0]?.blue).toBeGreaterThan(2000);
   expect(counts[1]?.blue).toBeGreaterThan(2000);
 });
