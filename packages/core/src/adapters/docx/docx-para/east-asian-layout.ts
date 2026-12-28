@@ -12,7 +12,9 @@ export function isEastAsianBox(style: DocxRunStyle): boolean {
   return Boolean(style.eastAsianLayout?.vert || style.eastAsianLayout?.combine);
 }
 
-function splitCombined(text: string): [string, string] {
+export const combinedRowOffsets = [-0.4, 0.1] as const;
+
+export function combinedRows(text: string): [string, string] {
   const units = [...graphemes(text)];
   const mid = Math.ceil(units.length / 2);
   return [units.slice(0, mid).join(""), units.slice(mid).join("")];
@@ -27,7 +29,7 @@ export function eastAsianBoxWidth(
   const base = { ...style, eastAsianLayout: undefined };
   if (layout?.vert)
     return [...graphemes(text)].reduce((width, unit) => Math.max(width, measure(unit, base)), 0);
-  const [top, bottom] = splitCombined(text);
+  const [top, bottom] = combinedRows(text);
   const half = { ...base, fontSize: style.fontSize * 0.5 };
   const marks = BRACKETS.get(layout?.brackets ?? "")?.join("") ?? "";
   return Math.max(measure(top, half), measure(bottom, half)) + measure(marks, base);
@@ -60,10 +62,10 @@ export function paintEastAsianBox(
     const [left, right] = BRACKETS.get(layout?.brackets ?? "") ?? [];
     if (left) draw(left, x + ctx.measureText(left).width / 2, y);
     if (right) draw(right, x + width - ctx.measureText(right).width / 2, y);
-    const [top, bottom] = splitCombined(display);
+    const [top, bottom] = combinedRows(display);
     ctx.font = ctx.font.replace(/\d+(?:\.\d+)?px/, `${font * 0.5}px`);
-    draw(top, middle, y - font * 0.4);
-    if (bottom) draw(bottom, middle, y + font * 0.1);
+    draw(top, middle, y + font * combinedRowOffsets[0]);
+    if (bottom) draw(bottom, middle, y + font * combinedRowOffsets[1]);
   }
   ctx.restore();
 }

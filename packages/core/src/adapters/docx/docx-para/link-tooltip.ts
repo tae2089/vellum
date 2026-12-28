@@ -4,6 +4,8 @@ import { isSafeExternalUrl } from "../docx-link-target.js";
 import { getEffectiveFontSize } from "../docx-metrics.js";
 import type { ParagraphSegment } from "../docx-run-parser.js";
 import type { PositionedRun } from "../docx-wrap.js";
+import { isEastAsianBox } from "./east-asian-layout.js";
+import { eastAsianRunRect } from "./east-asian-search.js";
 import { runBaselineShift } from "./line-vertical.js";
 
 /** Marks only the new runs created by this hyperlink slice, including page-split text. */
@@ -37,6 +39,7 @@ export function positionedRunRect(
   run: PositionedRun,
   textOffset: number,
 ): NormalizedRect {
+  if (isEastAsianBox(run.style)) return eastAsianRunRect(page, line, run, textOffset);
   const font = getEffectiveFontSize(run.style);
   const top =
     line.baseline === undefined
