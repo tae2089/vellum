@@ -27,7 +27,7 @@ import { emitLaidLines, type Fragment } from "./docx-page/line-flow.js";
 import { layoutTextboxes } from "./docx-page/textbox.js";
 import { indexPageFields } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
-import { resolveParaFloatBand } from "./docx-table-float.js";
+import { collectFloatRectsFromCells, resolveParaFloatBand } from "./docx-table-float.js";
 import { layoutDocxTable } from "./docx-table-layout.js";
 import type {
   DocxPageSetup,
@@ -271,6 +271,7 @@ function dispatchDocxBlock(
         }
       },
       layoutParagraph: layoutParagraphIntoLines,
+      floatRects: () => collectFloatRectsFromCells(st.current),
     });
   }
   recordMaxY(st);
