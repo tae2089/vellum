@@ -37,6 +37,7 @@ export function resolvePointColor(series: OoxmlChartSeries | undefined, index: n
  */
 export function resolveLegendItems(chart: OoxmlChart): ChartLegendItem[] {
   if (chart.type === "unsupported" || chart.showLegend === false) return [];
+  const hidden = new Set(chart.deletedLegendEntries);
   if (chart.type === "pie") {
     const first = chart.series[0];
     if (!first) return [];
@@ -44,17 +45,24 @@ export function resolveLegendItems(chart: OoxmlChart): ChartLegendItem[] {
     const catFmt = chart.catAxis?.numFmt ?? first.categoryFormatCode;
     const items: ChartLegendItem[] = [];
     for (let i = 0; i < count; i++) {
+      if (hidden.has(i)) continue;
       const raw = first.categories[i];
       const label = raw ? formatChartCategory(raw, catFmt, chart.date1904) : `Item ${i + 1}`;
       items.push({ label, color: resolvePointColor(first, i) });
     }
     return items;
   }
-  return chart.series.map((s, i) => ({
-    label: s.name || `Series ${i + 1}`,
-    color: resolveSeriesColor(s, i),
-    ...(s.noFill ? { noFill: true as const } : {}),
-  }));
+  return chart.series.flatMap((s, i) =>
+    hidden.has(s.index ?? i)
+      ? []
+      : [
+          {
+            label: s.name || `Series ${i + 1}`,
+            color: resolveSeriesColor(s, i),
+            ...(s.noFill ? { noFill: true as const } : {}),
+          },
+        ],
+  );
 }
 
 /** Returns true when a chart should render a legend block. */
