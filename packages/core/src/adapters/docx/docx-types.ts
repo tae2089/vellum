@@ -149,21 +149,7 @@ import type { PlacedCellMedia } from "./docx-table/cell-media.js";
 
 export type DocxCellMediaBlock = DocxImageBlock | DocxShapeBlock | DocxChartBlock;
 
-export type DocxBorderStyle =
-  | "single"
-  | "dashed"
-  | "dotted"
-  | "dashDot"
-  | "dashDotDot"
-  | "double"
-  | "triple"
-  | "thinThick"
-  | "thickThin"
-  | "thinThickThin"
-  | "wave"
-  | "doubleWave"
-  | "none"
-  | "nil";
+export type { DocxBorderStyle } from "./docx-table/border-style.js";
 
 export interface DocxTableBorderSide {
   style: DocxBorderStyle;
@@ -352,6 +338,7 @@ export interface DocxRelationship {
   type: string;
 }
 
+import type { DocxBorderStyle } from "./docx-table/border-style.js";
 import type { AutoSpaceFlags } from "./docx-table/flow-flags.js";
 import type { DocxRunEffects } from "./docx-table/run-effects.js";
 import type { Patterned } from "./docx-table/shading-pattern-props.js";

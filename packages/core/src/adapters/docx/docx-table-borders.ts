@@ -33,6 +33,10 @@ const STYLE_NAMES: Record<string, DocxBorderStyle> = {
   triple: "triple",
   wave: "wave",
   doublewave: "doubleWave",
+  threedemboss: "emboss",
+  threedengrave: "engrave",
+  outset: "outset",
+  inset: "inset",
   dotdash: "dashDot",
   dotdotdash: "dashDotDot",
 };
@@ -170,9 +174,9 @@ function strokeCanvasSide(
   inward: 1 | -1,
 ): void {
   ctx.save();
-  ctx.strokeStyle = side.color;
   ctx.setLineDash(borderDash(side));
   for (const stroke of borderStrokes(side, [ax, ay], [bx, by], inward)) {
+    ctx.strokeStyle = stroke.color ?? side.color;
     ctx.lineWidth = stroke.width;
     ctx.beginPath();
     for (const [i, [x, y]] of stroke.points.entries())
@@ -215,14 +219,14 @@ function pushPdfSideCmd(
   inward: 1 | -1,
   hexToRgb: (hex: string) => [number, number, number],
 ): void {
-  const [r, g, b] = hexToRgb(side.color);
-  const rgb = `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} RG`;
   const dash = `[${borderDash(side)
     .map((n) => n.toFixed(1))
     .join(" ")}] 0 d`;
   // PDF's y axis points up, which mirrors which side of the line is inside the cell.
-  const strokes = borderStrokes(side, [ax, ay], [bx, by], inward === 1 ? -1 : 1);
+  const strokes = borderStrokes(side, [ax, ay], [bx, by], inward === 1 ? -1 : 1, true);
   for (const stroke of strokes) {
+    const [r, g, b] = hexToRgb(stroke.color ?? side.color);
+    const rgb = `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} RG`;
     const path = stroke.points
       .map(([x, y], i) => `${x.toFixed(2)} ${y.toFixed(2)} ${i === 0 ? "m" : "l"}`)
       .join(" ");
