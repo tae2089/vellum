@@ -27,9 +27,10 @@ export function extractImageFromRun(
   const blip = matchTagBlocks(runXml, "a:blip")[0];
   if (!blip) return null;
   const embedId = getXmlAttr(blip.header, "r:embed");
-  if (!embedId) return null;
-  const rel = rels.get(embedId);
-  if (!rel) return null;
+  const rel = embedId ? rels.get(embedId) : undefined;
+  if (!embedId && !getXmlAttr(blip.header, "r:link")) return null;
+  // A linked or broken picture keeps its size as a placeholder; nothing is fetched (#2830).
+  const missing = embedId ? "missing-image" : "linked-image";
   const extent = matchTagBlocks(runXml, "wp:extent")[0];
   const cx = Number.parseInt(extent ? (getXmlAttr(extent.header, "cx") ?? "0") : "0", 10);
   const cy = Number.parseInt(extent ? (getXmlAttr(extent.header, "cy") ?? "0") : "0", 10);
@@ -40,7 +41,7 @@ export function extractImageFromRun(
   return {
     kind: "image",
     pictureStyle: parsePictureStyle(runXml, undefined, EMU_PER_PT),
-    mediaPath: resolveWordPath(rel.target),
+    mediaPath: rel ? resolveWordPath(rel.target) : missing,
     widthPt,
     heightPt,
     alt: docPr ? (getXmlAttr(docPr.header, "descr") ?? undefined) : undefined,
