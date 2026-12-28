@@ -1,8 +1,11 @@
-import type { NormalizedRect } from "../../types.js";
 import { lineTextOffset, placeInline } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { justifyPositionedRuns } from "./docx-metrics.js";
-import { addRunLink } from "./docx-para/link-tooltip.js";
+import {
+  addRunLink,
+  positionedRunRect,
+  recordRepeatedHeaderLinks,
+} from "./docx-para/link-tooltip.js";
 import { listLineIndents } from "./docx-para/list-indent-layout.js";
 import { positionTabs } from "./docx-position-tabs.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
@@ -22,10 +25,14 @@ export function pushLineArtifacts(
   textCursor: { value: number },
   linkCounter: { value: number },
 ): string {
+  const extra = lineTextOffset(line);
+  if (line.isRepeatedHeader) {
+    recordRepeatedHeaderLinks(page, line, extra, linkCounter);
+    return "";
+  }
   const sep = textCursor.value === 0 ? "" : (line.joinBefore ?? "\n");
   textCursor.value += sep.length;
   const parts: string[] = [];
-  const extra = lineTextOffset(line);
   for (const run of line.runs) {
     if (run.style.inline) {
       placeInline(page, line, run);
@@ -34,12 +41,7 @@ export function pushLineArtifacts(
       continue;
     }
     if (!run.text) continue;
-    const rect: NormalizedRect = {
-      left: (line.x + run.x) / page.width,
-      top: (line.y + extra) / page.height,
-      width: Math.max(0.002, run.width / page.width),
-      height: Math.max(1, line.height - extra) / page.height,
-    };
+    const rect = positionedRunRect(page, line, run, extra);
     for (const name of run.bookmarks ?? []) {
       page.bookmarks ??= new Map();
       if (!page.bookmarks.has(name)) page.bookmarks.set(name, rect);
