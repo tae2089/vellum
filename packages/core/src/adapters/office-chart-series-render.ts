@@ -3,6 +3,7 @@ import {
   type DataLabelPosition,
   resolveChartPointLabel,
 } from "./office-chart/data-labels.js";
+import { type ChartLineAppearance, traceSmoothChartLine } from "./office-chart/line-appearance.js";
 import type { PlotRect, ValueRange } from "./office-chart-axes.js";
 import type { BarGeometryOptions } from "./office-chart-bar-geometry.js";
 import { estimateTextWidth } from "./office-chart-format.js";
@@ -189,23 +190,36 @@ function drawLineDataLabels(
   ctx.restore();
 }
 
+function traceChartLineSegment(
+  ctx: CanvasRenderingContext2D,
+  points: readonly ChartLinePoint[],
+  smooth: boolean,
+): void {
+  for (const [i, point] of points.entries()) {
+    if (i === 0) ctx.moveTo(point.x, point.y);
+    else if (smooth) traceSmoothChartLine(ctx, points, i, point);
+    else ctx.lineTo(point.x, point.y);
+  }
+}
+
 function drawSeriesLinePaths(
   ctx: CanvasRenderingContext2D,
   segments: readonly ChartLinePoint[][],
   color: string,
+  appearance?: ChartLineAppearance,
 ): void {
+  if (appearance?.width === 0) return;
+  const width = appearance?.width ?? 2;
+  const dash = appearance?.dash;
+  if (dash) ctx.save();
   ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = width;
+  if (dash) ctx.setLineDash(dash.map((length) => length * width));
   ctx.beginPath();
-  for (const seg of segments) {
-    for (let i = 0; i < seg.length; i++) {
-      const pt = seg[i];
-      if (!pt) continue;
-      if (i === 0) ctx.moveTo(pt.x, pt.y);
-      else ctx.lineTo(pt.x, pt.y);
-    }
-  }
+  const smooth = appearance?.smooth && typeof ctx.bezierCurveTo === "function";
+  for (const seg of segments) traceChartLineSegment(ctx, seg, smooth === true);
   ctx.stroke();
+  if (dash) ctx.restore();
 }
 
 /** Strokes a line series with points aligned to category slot centers (#1602), markers, and optional data labels. */
@@ -237,9 +251,11 @@ export function strokeSeriesLine(
     ctx.rect(plot.x, plot.y, plot.w, plot.h);
     ctx.clip();
   }
-  drawSeriesLinePaths(ctx, segments, color);
+  const appearance = item.series.lineAppearance;
+  drawSeriesLinePaths(ctx, segments, color, appearance);
   if (clipLine) ctx.restore();
-  if (drawMarkers && typeof ctx.arc === "function") drawLineMarkers(ctx, visiblePoints, color);
+  if (drawMarkers && !appearance?.hideMarkers && typeof ctx.arc === "function")
+    drawLineMarkers(ctx, visiblePoints, color);
   if (item.series.showVal || item.series.dataLabels)
     drawLineDataLabels(ctx, visiblePoints, plot, item, valFmt);
 }
