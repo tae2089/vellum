@@ -47,12 +47,20 @@ function unwrapTextboxLinks(xml: string): string {
   return xml.replace(/<w:txbxContent>[\s\S]*?<\/w:txbxContent>/g, (box) =>
     box
       .replace(
-        /<w:hyperlink\b[^>]*\br:id="([^"]*)"[^>]*>([\s\S]*?)<\/w:hyperlink>/g,
-        (_, id: string, runs: string) =>
-          runs.replace(/<w:r(?:\s[^>]*)?>/g, (open) => `${open}<w:boxLink r:id="${id}"/>`),
+        /<w:hyperlink\b([^>]*[^>/])>([\s\S]*?)<\/w:hyperlink>/g,
+        (whole, attrs: string, runs: string) => markRuns(attrs, runs) ?? whole,
       )
       .replace(/<\/?w:hyperlink\b[^>]*>/g, ""),
   );
+}
+
+/** Writes where a link goes into each of its runs: a relationship or a bookmark (#3718). */
+function markRuns(attrs: string, runs: string): string | undefined {
+  const id = /\br:id="([^"]*)"/.exec(attrs)?.[1];
+  const anchor = /\bw:anchor="([^"]*)"/.exec(attrs)?.[1];
+  const mark = id ? `r:id="${id}"` : anchor ? `w:anchor="${anchor}"` : undefined;
+  if (!mark) return undefined;
+  return runs.replace(/<w:r(?:\s[^>]*)?>/g, (open) => `${open}<w:boxLink ${mark}/>`);
 }
 
 export function prepareParagraphXml(xml: string): string {

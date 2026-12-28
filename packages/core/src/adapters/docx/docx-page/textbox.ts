@@ -46,6 +46,13 @@ export interface TextboxContent {
 /** Reads the picture of a run inside the box. */
 type ReadPicture = (runXml: string) => DocxImageBlock | null;
 
+/** Where the link around a run of a box goes, if it had one. */
+function boxLink(run: string, rels?: Rels): string | undefined {
+  const [, kind, value = ""] = /<w:boxLink (r:id|w:anchor)="([^"]*)"\/>/.exec(run) ?? [];
+  if (kind === "w:anchor") return `#${value}`;
+  return rels?.get(value)?.target;
+}
+
 function paragraph(
   xml: string,
   color?: string,
@@ -60,8 +67,7 @@ function paragraph(
   for (const run of matchTagBlocks(xml, "w:r")) {
     const rPr = matchTagBlocks(run.body, "w:rPr")[0]?.body ?? "";
     const style = parseRunStyle(rPr, color ? { headingLevel: null, color } : undefined);
-    const id = /<w:boxLink r:id="([^"]*)"\/>/.exec(run.body)?.[1];
-    parseSingleRunBody(run.body, style, rels?.get(id ?? "")?.target, () => runs, [], fields);
+    parseSingleRunBody(run.body, style, boxLink(run.body, rels), () => runs, [], fields);
     const picture = run.body.includes("<a:blip") ? readPicture?.(run.full) : null;
     if (picture) runs.push({ text: "", style: { ...style, inline: picture } });
   }
