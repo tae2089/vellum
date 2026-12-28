@@ -1,6 +1,7 @@
 import type { NormalizedRect, TextSpan } from "../../../types.js";
 import type { DocxLayoutPage, LayoutLine, LayoutShape } from "../docx-layout-types.js";
 import { estimateTextWidth } from "../docx-metrics.js";
+import { isVerticalTextDirection } from "../docx-table-borders.js";
 import { type LineSpans, turnVerticalCells } from "./vertical-cell.js";
 
 type AngledSpan = TextSpan & { angle?: 90 | 180 | 270 };
@@ -58,15 +59,27 @@ function characterSpans(page: DocxLayoutPage, shape: LayoutShape, span: TextSpan
   return out;
 }
 
+/** Turns the spans a rotated shape added, from `from` to the end of the page's. */
+function rotateSpans(page: DocxLayoutPage, shape: LayoutShape, from: number) {
+  // Vertical cells are already one span per character: only their boxes move.
+  const vertical = shape.cells?.some((cell) => isVerticalTextDirection(cell.textDirection));
+  const spans = page.spans.slice(from).flatMap((span) => {
+    if (!vertical) return characterSpans(page, shape, span);
+    Object.assign(span.rect, rotatedRect(page, shape, span.rect));
+    return [span];
+  });
+  page.spans.splice(from, page.spans.length - from, ...spans);
+}
+
 /**
  * Adds the text of the shapes of a page with `add`, and moves the search and selection boxes of
  * turned and vertical text boxes onto what is painted (#3414).
  */
 export function addShapeText(page: DocxLayoutPage, add: (line: LayoutLine) => void): void {
-  const vertical = new Map<LayoutLine, LineSpans>();
-  const rotated: Array<{ shape: LayoutShape; from: number; to: number }> = [];
   for (const shape of page.shapes) {
+    // Only the spans of this shape are split below, and they are the last ones of the page.
     const from = page.spans.length;
+    const vertical = new Map<LayoutLine, LineSpans>();
     for (const cell of shape.cells ?? []) {
       for (const line of cell.lines) {
         const start = page.spans.length;
@@ -75,14 +88,7 @@ export function addShapeText(page: DocxLayoutPage, add: (line: LayoutLine) => vo
       }
     }
     for (const line of shape.lines ?? []) add(line);
-    if (shape.rot) rotated.push({ shape, from, to: page.spans.length });
+    turnVerticalCells([page], vertical, () => shape.cells ?? []);
+    if (shape.rot) rotateSpans(page, shape, from);
   }
-  // From the last shape back, so that splitting one does not move the spans of those before it.
-  for (const { shape, from, to } of rotated.reverse()) {
-    const spans = page.spans.slice(from, to).flatMap((span) => characterSpans(page, shape, span));
-    page.spans.splice(from, to - from, ...spans);
-  }
-  // A box that is both rotated and vertical keeps the rotated boxes.
-  const upright = page.shapes.filter((shape) => !shape.rot);
-  turnVerticalCells([page], vertical, () => upright.flatMap((shape) => shape.cells ?? []));
 }

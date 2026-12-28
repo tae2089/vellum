@@ -52,6 +52,19 @@ describe("#3414 rotated and vertical text boxes", () => {
     expect(run?.x).toBeGreaterThan(10);
   });
 
+  it("keeps the search boxes of a rotated vertical box inside what it paints", () => {
+    const { laid, spans, page } = boxed(90, "eaVert");
+    if (!laid || !page) throw new Error("no shape");
+    for (const { rect } of spans) {
+      // Turned by 90°, the box covers height × width around its middle.
+      const x = (rect.left + rect.width / 2) * page.width - (laid.x + laid.width / 2);
+      const y = (rect.top + rect.height / 2) * page.height - (laid.y + laid.height / 2);
+      expect(Math.abs(x)).toBeLessThanOrEqual(laid.height / 2);
+      expect(Math.abs(y)).toBeLessThanOrEqual(laid.width / 2);
+    }
+    expect(spans.length).toBeGreaterThan(5);
+  });
+
   // The common box is laid out as before.
   it("keeps an upright box as whole runs", () => {
     const { laid, spans } = boxed(0);
