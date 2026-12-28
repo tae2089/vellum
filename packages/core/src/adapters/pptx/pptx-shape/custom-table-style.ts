@@ -3,6 +3,8 @@ import { findDirectXmlChildren } from "../pptx-font-utils.js";
 import { cellPaint, parseTableBorder } from "../pptx-table-paint.js";
 import { type PptxThemeColors, parseGradientFill, resolveDrawingColor } from "../pptx-theme.js";
 import type { PptxTable, PptxTableBorders, PptxTableCell } from "../pptx-types.js";
+import { parseThemeFormatRef } from "./style-matrix-ref.js";
+import { readThemeStyleRelationships } from "./theme-style-matrix.js";
 
 export type PptxTableStyleCatalog = ReadonlyMap<string, string>;
 
@@ -60,15 +62,28 @@ function hasFill(fill: Fill): boolean {
   return Boolean(fill.noFill || fill.fillColor || fill.fillGradient || fill.fillImagePath);
 }
 
+function parseRegionBorder(xml: string, theme: PptxThemeColors): Border {
+  if (matchTagBlocks(xml, "a:ln").length) return parseTableBorder(xml, "a:ln", theme);
+  const ref = parseThemeFormatRef(xml, "a:lnRef", "line", theme).format;
+  return ref ? parseTableBorder(ref.xml, "a:ln", ref.theme) : undefined;
+}
+
+function parseRegionFill(xml: string, theme: PptxThemeColors): Fill {
+  const inline = matchTagBlocks(xml, "a:fill")[0];
+  if (inline) return cellPaint(inline.body, theme);
+  const ref = parseThemeFormatRef(xml, "a:fillRef", "fill", theme).format;
+  return ref ? cellPaint(ref.xml, ref.theme, readThemeStyleRelationships(theme)) : {};
+}
+
 function parseRegion(xml: string, theme: PptxThemeColors): RegionFormat {
   const cell = matchTagBlocks(xml, "a:tcStyle")[0]?.body ?? "";
   const bdr = matchTagBlocks(cell, "a:tcBdr")[0]?.body ?? "";
   const edges: RegionFormat["edges"] = {};
   for (const edge of ["left", "right", "top", "bottom", "insideH", "insideV"] as const) {
     const side = matchTagBlocks(bdr, `a:${edge}`)[0];
-    if (side) edges[edge] = parseTableBorder(side.body, "a:ln", theme);
+    if (side) edges[edge] = parseRegionBorder(side.body, theme);
   }
-  const fill = cellPaint(matchTagBlocks(cell, "a:fill")[0]?.body ?? "", theme);
+  const fill = parseRegionFill(cell, theme);
   return { edges, text: parseStyleText(xml, theme), ...(hasFill(fill) ? { fill } : {}) };
 }
 
