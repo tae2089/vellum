@@ -230,7 +230,7 @@ function buildPageStream(
     for (const line of lines) drawLineCmds(cmds, line, page.height, ctx);
   };
   const paint = (layer: PdfImageLayer) =>
-    pushImagesPdf(cmds, page.images, page.height, imageNames, layer, pdfEscapeAscii);
+    pushImagesPdf(cmds, page.images, page.height, imageNames, layer, pdfEscapeAscii, ctx);
   const shapes = (behind: boolean) =>
     pushEachClipped(
       cmds,
@@ -238,7 +238,7 @@ function buildPageStream(
       page.height,
       (shape) => {
         if (shape.picture)
-          pushImagePdf(cmds, shape.picture, page.height, imageNames, pdfEscapeAscii);
+          pushImagePdf(cmds, shape.picture, page.height, imageNames, pdfEscapeAscii, ctx);
         else drawShapeCmds(cmds, shape, page.height, ctx);
       },
     );
@@ -278,7 +278,6 @@ function buildPageObjectForExport(
   ctx: PdfExportCtx,
   addTextObj: (content: string) => number,
 ): number {
-  ctx.pageXObjects = [];
   const pageImgNames = new Map<string, string>();
   const xRefs: string[] = [];
   for (const img of page.images) {
@@ -288,6 +287,7 @@ function buildPageObjectForExport(
       xRefs.push(`/${entry.name} ${entry.objId} 0 R`);
     }
   }
+  ctx.pageXObjects = [...xRefs];
   const streamBytes = encoder.encode(buildPageStream(page, doc, totalPages, pageImgNames, ctx));
   const contentId = ctx.addStreamObj(`<< /Length ${streamBytes.byteLength} >>`, streamBytes);
   const annotIds = ctx.flattenExternalLinks
@@ -299,7 +299,7 @@ function buildPageObjectForExport(
             `<< /Type /Annot /Subtype /Link /Rect [${(l.rect.left * page.width).toFixed(2)} ${(page.height - (l.rect.top + l.rect.height) * page.height).toFixed(2)} ${((l.rect.left + l.rect.width) * page.width).toFixed(2)} ${(page.height - l.rect.top * page.height).toFixed(2)}] /Border [0 0 0] /A << /S /URI /URI (${pdfEscapeAscii(l.uri ?? "")}) >> >>`,
           ),
         );
-  const allX = [...xRefs, ...ctx.pageXObjects];
+  const allX = ctx.pageXObjects;
   const xObj = allX.length > 0 ? ` /XObject << ${allX.join(" ")} >>` : "";
   const annots =
     annotIds.length > 0 ? ` /Annots [${annotIds.map((id) => `${id} 0 R`).join(" ")}]` : "";
