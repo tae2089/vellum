@@ -24,11 +24,18 @@ export async function readTextPaint(p: Page): Promise<{ text: string; x: number;
     .map((sample) => JSON.parse(sample));
 }
 
-export async function openNumbering(p: Page, numbering: string, body: string) {
-  const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-  const files = {
-    "word/document.xml": `<w:document xmlns:w="${ns}"><w:body>${body}</w:body></w:document>`,
+const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+export function openNumbering(p: Page, numbering: string, body: string) {
+  return openDocxParts(p, body, {
     "word/numbering.xml": `<w:numbering xmlns:w="${ns}">${numbering}</w:numbering>`,
+  });
+}
+
+export async function openDocxParts(p: Page, body: string, parts: Record<string, string>) {
+  const files = {
+    "word/document.xml": `<w:document xmlns:w="${ns}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>${body}</w:body></w:document>`,
+    ...parts,
   };
   const buffer = Buffer.from(
     buildStoredZip(
