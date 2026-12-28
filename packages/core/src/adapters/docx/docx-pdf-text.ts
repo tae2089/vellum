@@ -281,6 +281,8 @@ export function emitMixedPdfText(
   });
   const rtl = run.style.directionOverride?.direction === "rtl";
   if (rtl) chunks.reverse();
+  // The glyphs are written in the order they are seen; readers take the text as written (#3559).
+  if (rtl) cmds.push(`/Span << /ActualText <${pdfHexUtf16Be(raw, true).slice(1, -1)}> >> BDC`);
   let cursorX = startX;
   for (const chunk of chunks) {
     if (chunk.ascii) {
@@ -293,6 +295,7 @@ export function emitMixedPdfText(
       cursorX += emitNonAsciiPdfChunk(cmds, chunk.text, run, cursorX, y, effSize, colorHex, ctx);
     }
   }
+  if (rtl) cmds.push("EMC");
   return cursorX - startX;
 }
 

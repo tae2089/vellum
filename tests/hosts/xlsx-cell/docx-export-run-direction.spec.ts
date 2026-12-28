@@ -56,7 +56,8 @@ test("#3470 an exported PDF keeps an override's order and two lines in one", asy
     .setInputFiles({ name: "a.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf) });
   await expect(button(p, "Page 1")).toBeVisible();
   const layer = p.locator(".text-layer").first();
-  await expect(layer).toContainText("fedcba");
+  // The overridden word reads in its logical order (#3559), though its glyphs are reversed.
+  await expect(layer).toContainText("abcdef");
   await captureSheet(p, info, 3470);
   // The brackets of the two lines in one, which the plain export did not have.
   await expect(layer).toContainText("(");
