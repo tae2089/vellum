@@ -1,8 +1,10 @@
 import { extendedShape } from "./pptx-extra-presets.js";
-import { gradientPattern } from "./pptx-gradient-path.js";
+import { resolveLinearGradientFill } from "./pptx-gradient-path.js";
+
+export { resolveLinearGradientFill };
+
 import type {
   PptxDashStyle,
-  PptxGradientFill,
   PptxImage,
   PptxParsedPresentation,
   PptxSlide,
@@ -290,36 +292,6 @@ export function applyLineDash(
   if (!pattern) return;
   const scale = preset ? Math.max(1, strokeWidth) : strokeWidth;
   ctx.setLineDash(pattern.map((v) => v * scale));
-}
-
-/** Creates a Canvas linear gradient fill (falling back to the first stop color in mocks) (#1456). */
-export function resolveLinearGradientFill(
-  ctx: CanvasRenderingContext2D,
-  grad: PptxGradientFill,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-): string | CanvasGradient | CanvasPattern {
-  const first = grad.stops[0]?.color ?? "#cbd5e1";
-  if (typeof ctx.createLinearGradient !== "function" || grad.stops.length < 2) return first;
-  if (grad.path || grad.tileRect) return gradientPattern(ctx, grad, x, y, w, h) ?? first;
-  const rad = (grad.angleDeg * Math.PI) / 180;
-  const dx = Math.cos(rad);
-  const dy = Math.sin(rad);
-  const half = (Math.abs(w * dx) + Math.abs(h * dy)) / 2;
-  const cx = x + w / 2;
-  const cy = y + h / 2;
-  const canvasGrad = ctx.createLinearGradient(
-    cx - dx * half,
-    cy - dy * half,
-    cx + dx * half,
-    cy + dy * half,
-  );
-  for (const s of grad.stops) {
-    canvasGrad.addColorStop(Math.max(0, Math.min(1, s.pos)), s.color);
-  }
-  return canvasGrad;
 }
 
 /** Draws an image honoring large (`>50%`) and negative `<a:srcRect>` crop/inset values (#1475). */
