@@ -52,6 +52,7 @@ function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
   const vertAlign = vaVal === "superscript" || vaVal === "subscript" ? vaVal : undefined;
   const caps = readToggle(rPr, "w:caps");
   const smallCaps = readToggle(rPr, "w:smallCaps");
+  const vanish = readToggle(rPr, "w:vanish");
   return {
     ...(Number.isFinite(szNum) && szNum > 0 ? { fontSize: Math.max(6, szNum / 2) } : {}),
     ...(bold !== undefined ? { bold } : {}),
@@ -61,6 +62,7 @@ function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
     ...(vertAlign ? { vertAlign } : {}),
     ...(caps !== undefined ? { caps } : {}),
     ...(smallCaps !== undefined ? { smallCaps } : {}),
+    ...(vanish !== undefined ? { vanish } : {}),
     ...parseExtraRunProps(rPr),
     ...parseComplexScriptProps(rPr),
   };

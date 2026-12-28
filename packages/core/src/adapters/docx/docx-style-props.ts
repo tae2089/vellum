@@ -167,6 +167,7 @@ export function applyExtraRunProps(rPrXml: string, styleDef?: DocxStyleDef): Par
 }
 
 const TOGGLE_PROPERTIES = [
+  "vanish",
   "boldCs",
   "italicCs",
   "bold",
