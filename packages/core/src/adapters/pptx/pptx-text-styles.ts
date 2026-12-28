@@ -32,11 +32,30 @@ function mergeLevelStyle(base: PptxLevelStyle, override: PptxLevelStyle): PptxLe
   return mergeBulletStyleProps(base, override);
 }
 
+const DEFAULT_INSETS: PptxBoxInsets = { left: 7.2, top: 3.6, right: 7.2, bottom: 3.6 };
+
+function writtenInsets(header: string): Partial<PptxBoxInsets> | undefined {
+  const sides = [
+    ["left", "lIns"],
+    ["top", "tIns"],
+    ["right", "rIns"],
+    ["bottom", "bIns"],
+  ] as const;
+  const out: Partial<PptxBoxInsets> = {};
+  for (const [side, attr] of sides) {
+    const value = Number.parseInt(getXmlAttr(header, attr) ?? "", 10);
+    if (Number.isFinite(value) && value >= 0) out[side] = value / 12700;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** Parses `<a:bodyPr>` anchor, `wrap="none"`, `vert`, `numCol`, `normAutofit/@fontScale`, and insets. (#669, #972, #1474, #1574, #1588) */
 export function parseBodyPr(txBodyXml: string): {
   bodyText?: BodyTextOptions;
   anchor?: "t" | "ctr" | "b";
   insets?: PptxBoxInsets;
+  /** The sides that are written, which alone replace inherited ones (#3456). */
+  writtenInsets?: Partial<PptxBoxInsets>;
   noWrap?: boolean;
   vert?: string;
   numCol?: number;
@@ -58,15 +77,7 @@ export function parseBodyPr(txBodyXml: string): {
     : Number.NaN;
   const fontScale =
     Number.isFinite(scaleRaw) && scaleRaw > 0 && scaleRaw < 100000 ? scaleRaw / 100000 : undefined;
-  const readIns = (attr: string, fallback: number) => {
-    const raw = getXmlAttr(bodyPr.header, attr);
-    if (raw === null) return fallback;
-    const n = Number.parseInt(raw, 10);
-    return Number.isFinite(n) && n >= 0 ? n / 12700 : fallback;
-  };
-  const hasAny = ["lIns", "tIns", "rIns", "bIns"].some(
-    (a) => getXmlAttr(bodyPr.header, a) !== null,
-  );
+  const written = writtenInsets(bodyPr.header);
   return {
     ...(anchor ? { anchor } : {}),
     bodyText: bodyTextOptions(bodyPr.header, bodyPr.body),
@@ -74,16 +85,7 @@ export function parseBodyPr(txBodyXml: string): {
     ...(vert ? { vert } : {}),
     ...(numCol ? { numCol } : {}),
     ...(fontScale !== undefined ? { fontScale } : {}),
-    ...(hasAny
-      ? {
-          insets: {
-            left: readIns("lIns", 7.2),
-            top: readIns("tIns", 3.6),
-            right: readIns("rIns", 7.2),
-            bottom: readIns("bIns", 3.6),
-          },
-        }
-      : {}),
+    ...(written ? { insets: { ...DEFAULT_INSETS, ...written }, writtenInsets: written } : {}),
   };
 }
 
