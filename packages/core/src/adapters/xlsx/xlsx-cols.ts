@@ -265,6 +265,18 @@ export function toBandStyle(xf: XlsxBandStyle | undefined): XlsxBandStyle | unde
   };
 }
 
+/**
+ * The workbook's default cell style (`cellXfs` 0) dresses every cell that neither the file, its
+ * row nor its column dresses. It is the last column range, so all of those still win (#3477).
+ */
+export function addDefaultBandStyle(
+  ranges: Array<{ minCol: number; maxCol: number; style: XlsxBandStyle }>,
+  xf: XlsxBandStyle | undefined,
+): void {
+  const style = toBandStyle(xf);
+  if (style) ranges.push({ minCol: 0, maxCol: Number.MAX_SAFE_INTEGER, style });
+}
+
 /** An empty cell the file does not store, looking the way its row or column makes it look (#2782). */
 export function createUnstoredCell(sheet: XlsxSheet, row: number, col: number): XlsxCell {
   const ref = `${colIndexToLetters(col)}${row + 1}`;
