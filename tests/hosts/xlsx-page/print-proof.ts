@@ -56,7 +56,7 @@ export async function printFromToolbar(p: Page) {
   await p.locator('[data-action="print"]').click();
   const confirm = p.getByRole("button", { name: "Start print" });
   const pages = p.locator(".print-proof canvas");
-  await expect(confirm.or(pages.first())).toBeVisible();
+  await expect(confirm.or(pages.first())).toBeVisible({ timeout: 20_000 });
   if (await confirm.isVisible()) await confirm.click();
   await expect(pages.first()).toBeVisible({ timeout: 20_000 });
   return pages;

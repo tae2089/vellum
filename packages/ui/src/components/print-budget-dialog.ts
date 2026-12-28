@@ -3,6 +3,7 @@ import { html, nothing, render } from "lit";
 import type { PrintBudgetDecision, PrintProgressEvent } from "../controllers/print-controller.js";
 import {
   formatMegapixels,
+  formatPrintBudgetViolations,
   formatPrintScale,
   formatPrintTemplate,
   getPrintMessages,
@@ -84,8 +85,7 @@ export function requestPrintBudgetDecision(
             ${formatPrintTemplate(ui.budgetDialogSummary, {
               pages: estimate.selectedPages,
               scale: formatPrintScale(estimate.requestedScale),
-              estimated: formatMegapixels(estimate.estimatedTotalPixels),
-              limit: formatMegapixels(estimate.maxTotalPixels),
+              violations: formatPrintBudgetViolations(estimate, ui),
             })}
           </p>
           <div class="print-budget-options">
@@ -115,10 +115,11 @@ export function requestPrintBudgetDecision(
                       ? formatPrintTemplate(ui.budgetOptionDownscaleHint, {
                           estimated: formatMegapixels(downscaleEstimate.estimatedTotalPixels),
                           limit: formatMegapixels(estimate.maxTotalPixels),
+                          page: formatMegapixels(downscaleEstimate.estimatedMaxPagePixels),
+                          pageLimit: formatMegapixels(estimate.maxPagePixels),
                         })
                       : formatPrintTemplate(ui.budgetOptionDownscaleUnavailable, {
                           minScale: formatPrintScale(estimate.minScale),
-                          limit: formatMegapixels(estimate.maxTotalPixels),
                         })
                   }
                 </span>
@@ -148,9 +149,7 @@ export function requestPrintBudgetDecision(
                     data-testid="print-range-input"
                     type="text"
                     .value=${rangeValue}
-                    placeholder=${formatPrintTemplate(ui.budgetRangePlaceholder, {
-                      suggested: estimate.suggestedRangeAtRequestedScale,
-                    })}
+                    placeholder=${ui.budgetRangePlaceholder}
                     @focus=${() => {
                       if (mode !== "range") {
                         mode = "range";
@@ -164,10 +163,15 @@ export function requestPrintBudgetDecision(
                     }}
                   />
                   <span class="print-range-preview">
-                    ${formatPrintTemplate(ui.budgetRangeSuggested, {
-                      scale: formatPrintScale(estimate.requestedScale),
-                      suggested: estimate.suggestedRangeAtRequestedScale,
-                    })}
+                    ${formatPrintTemplate(
+                      estimate.suggestedRangeAtRequestedScale
+                        ? ui.budgetRangeSuggested
+                        : ui.budgetRangeNoSuggestion,
+                      {
+                        scale: formatPrintScale(estimate.requestedScale),
+                        suggested: estimate.suggestedRangeAtRequestedScale,
+                      },
+                    )}
                   </span>
                   ${rangeCheck.preview ? html`<span class="print-range-preview" data-testid="print-range-preview">${rangeCheck.preview}</span>` : nothing}
                   ${mode === "range" && rangeCheck.error ? html`<span class="print-range-error" data-testid="print-range-error" role="alert">${rangeCheck.error}</span>` : nothing}
