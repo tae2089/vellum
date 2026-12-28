@@ -32,6 +32,7 @@ import {
 import { chartTheme } from "./xlsx-cell/chart-theme.js";
 import { parseXlsxSheetCharts } from "./xlsx-charts.js";
 import {
+  addDefaultBandStyle,
   colIndexToLetters,
   collectCfWarnings,
   expandSheetBoundsForAnchors,
@@ -140,6 +141,7 @@ function parseWorksheet(
   charBudget: XlsxCharBudget,
 ): { sheet: XlsxSheet; usedCells: number; omittedCells: number; warnings: string[] } {
   const colMeta = parseColMeta(xml, styles.xfs);
+  addDefaultBandStyle(colMeta.colStyleRanges, styles.xfs[0]);
   const viewFlags = parseSheetViewFlags(xml, styles.indexedColors);
   hiddenSummary.hiddenColCount += colMeta.hiddenColCount;
   const wasmSheet = tryParseXlsxSheetWithWasm(
@@ -224,8 +226,7 @@ function parseWorksheet(
 }
 
 function findEntry(entries: ZipEntryMeta[], target: string): ZipEntryMeta | undefined {
-  const lower = target.toLowerCase();
-  return entries.find((e) => e.name.toLowerCase() === lower);
+  return entries.find((e) => e.name.toLowerCase() === target.toLowerCase());
 }
 
 async function loadWorkbookSheets(
