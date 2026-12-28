@@ -51,3 +51,23 @@ test("DOCX uses document default tab spacing for column alignment #2613", async 
   expect(Math.abs(x("Third A") - x("Third B"))).toBeLessThan(2);
   await captureTable(page, info, 2613);
 });
+
+test("DOCX right-aligned tabs at the page margin do not wrap #2507", async ({ page }, info) => {
+  const row = (text: string, number: string) =>
+    `<w:p><w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9026"/></w:tabs></w:pPr><w:r><w:t>${text}</w:t><w:tab/><w:t>${number}</w:t></w:r></w:p>`;
+  const section =
+    '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:left="1440" w:right="1440"/></w:sectPr>';
+  await recordTextPaint(page);
+  await openTable(page, row("First chapter", "3") + row("Second chapter", "128") + section);
+  const paint = await readTextPaint(page);
+  const point = (text: string) => {
+    const found = paint.find((sample) => sample.text === text);
+    expect(found, text).toBeDefined();
+    return found ?? { x: 0, y: 0, width: 0 };
+  };
+  expect(Math.abs(point("First chapter").y - point("3").y)).toBeLessThan(2);
+  expect(Math.abs(point("Second chapter").y - point("128").y)).toBeLessThan(2);
+  const end = (text: string) => point(text).x + point(text).width;
+  expect(Math.abs(end("3") - end("128"))).toBeLessThan(3);
+  await captureTable(page, info, 2507);
+});
