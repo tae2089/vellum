@@ -306,7 +306,10 @@ function renderAnnotationItem(
       `;
     }
     default:
-      return renderExtendedShape(annot, selectedClass, rotation, selectClick, zoom);
+      return renderExtendedShape(annot, selectedClass, rotation, selectClick, zoom, {
+        width: pageWidth,
+        height: pageHeight,
+      });
   }
 }
 

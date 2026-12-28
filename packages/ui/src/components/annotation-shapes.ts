@@ -13,12 +13,34 @@ function toRgba(color: AnnotationColor, alphaOverride?: number): string {
   return `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha.toFixed(2)})`;
 }
 
+/**
+ * The stamp keeps the box it has on the unturned page and turns about its centre. Turning the
+ * already turned box would lay the border across its own label (#2568).
+ */
+function stampBox(
+  rect: Annotation["rect"],
+  display: Annotation["rect"],
+  rotation: Rotation,
+  zoom: number,
+  page: { width: number; height: number } | undefined,
+): Record<string, string> {
+  if (!page) return { ...rectStyle(display), transform: `rotate(${rotation - 6}deg)` };
+  return {
+    left: `${(display.x + display.width / 2) * 100}%`,
+    top: `${(display.y + display.height / 2) * 100}%`,
+    width: `${rect.width * page.width * zoom}px`,
+    height: `${rect.height * page.height * zoom}px`,
+    transform: `translate(-50%, -50%) rotate(${rotation - 6}deg)`,
+  };
+}
+
 export function renderExtendedShape(
   annot: Annotation,
   selectedClass: string,
   rotation: Rotation,
   selectClick: (event: Event) => void,
   zoom = 1,
+  page?: { width: number; height: number },
 ): TemplateResult | typeof nothing {
   switch (annot.kind.type) {
     case "stamp": {
@@ -31,10 +53,9 @@ export function renderExtendedShape(
           data-annot-type="stamp"
           data-stamp-label=${annot.kind.label}
           ${elementStyle({
-            ...rectStyle(display),
+            ...stampBox(annot.rect, display, rotation, zoom, page),
             "border-color": color,
             color,
-            transform: `rotate(${rotation - 6}deg)`,
           })}
           @click=${selectClick}
         >
