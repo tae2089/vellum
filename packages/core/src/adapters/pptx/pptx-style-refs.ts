@@ -2,6 +2,7 @@ import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { resolveOfficeAlternates } from "../office-alternates.js";
 import { parseCustomGeom } from "./pptx-custom-geom.js";
 import { emuToPt } from "./pptx-helpers.js";
+import { parseDashStyle } from "./pptx-shape/line-dash.js";
 import {
   type PptxThemeColors,
   parseBlipFillImagePath,
@@ -12,6 +13,7 @@ import {
 import type {
   PptxConnector,
   PptxCustomGeom,
+  PptxDashStyle,
   PptxGradientFill,
   PptxPatternFill,
 } from "./pptx-types.js";
@@ -44,13 +46,6 @@ export function stripPptxAlternateContent(xml: string): string {
     }
     return choice;
   });
-}
-
-function parseDashStyle(lnBody: string | undefined): string | undefined {
-  if (!lnBody) return undefined;
-  const dash = matchTagBlocks(lnBody, "a:prstDash")[0];
-  const val = dash ? getXmlAttr(dash.header, "val") : null;
-  return val && val !== "solid" ? val : undefined;
 }
 
 export function extractSolidFillColor(xml: string, theme: PptxThemeColors): string | undefined {
@@ -277,7 +272,7 @@ export function parseShapeFillStroke(
   strokeGradient?: PptxGradientFill;
   doubleStroke?: boolean;
   strokeWidth?: number;
-  dashStyle?: string;
+  dashStyle?: PptxDashStyle;
   shapeType?: string;
   adjustments?: Partial<Record<"adj" | "adj1" | "adj2", number>>;
   customGeom?: PptxCustomGeom;
