@@ -204,12 +204,8 @@ export function computeAxisRange(
     }
   }
   const bounded = applyAxisBounds(base, axisMeta);
-  const automaticBar =
-    chartType === "bar" &&
-    !lineOnly &&
-    !stacked &&
-    (axisMeta?.min === undefined || axisMeta.max === undefined);
-  return fitLinearAxis(bounded, axisMeta, !percentStacked && automaticBar);
+  const automatic = axisMeta?.min === undefined || axisMeta.max === undefined;
+  return fitLinearAxis(bounded, axisMeta, automatic, percentStacked);
 }
 
 function drawVerticalAxisTitles(
