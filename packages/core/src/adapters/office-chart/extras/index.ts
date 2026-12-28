@@ -11,6 +11,7 @@ import {
 } from "./data-table.js";
 import { type ChartErrorBar, drawErrorBars, parseErrorBars } from "./error-bars.js";
 import { type ChartTrendline, drawTrendlines, parseTrendlines } from "./trendline.js";
+import { type ChartUserShape, drawChartUserShapes, parseChartUserShapes } from "./user-shapes.js";
 
 /** Accessories drawn over or under a chart's series: trendlines, error bars, a data table, shapes. */
 export interface ChartExtras {
@@ -20,6 +21,7 @@ export interface ChartExtras {
   trendlines?: Record<number, ChartTrendline[]>;
   errorBars?: Record<number, ChartErrorBar[]>;
   dataTable?: ChartDataTable;
+  userShapes?: ChartUserShape[];
 }
 
 /** The `c:ser` blocks of the plot area with the `c:idx` they are known by. */
@@ -48,6 +50,8 @@ function perSeries<T>(
 }
 
 /** Spread into the parsed chart. */
+export { parseChartUserShapes };
+
 export function parseChartExtras(_xml: string, plotArea: string): { extras?: ChartExtras } {
   const trendlines = perSeries(plotArea, "<c:trendline", parseTrendlines);
   const errorBars = perSeries(plotArea, "<c:errBars", parseErrorBars);
@@ -84,8 +88,39 @@ export function drawChartExtras(
   bounds: ChartBounds,
 ): void {
   const extras = extrasOf(chart);
-  if (!plan || !extras) return;
+  if (!extras) return;
+  // Shapes lie on the chart itself, so they are drawn for pie charts too, over everything else.
+  if (plan) drawPlotExtras(ctx, chart, extras, plan, plot, bounds);
+  if (extras.userShapes) drawChartUserShapes(ctx, extras.userShapes, bounds);
+}
+
+function drawPlotExtras(
+  ctx: CanvasRenderingContext2D,
+  chart: OoxmlChart,
+  extras: ChartExtras,
+  plan: ChartCartesianPlan,
+  plot: PlotRect,
+  bounds: ChartBounds,
+): void {
   if (extras.dataTable) drawDataTable(ctx, chart, extras.dataTable, plot, bounds);
   if (extras.errorBars) drawErrorBars(ctx, chart, plan, plot, extras.errorBars);
   if (extras.trendlines) drawTrendlines(ctx, chart, plan, plot, extras.trendlines);
+}
+
+/**
+ * Adds the shapes of the chart's `chartDrawing` part (the one `c:userShapes` points to) to a
+ * parsed chart, and drops "user shapes" from the features it reports as missing (#3393).
+ */
+export function attachChartUserShapes(chart: OoxmlChart, drawingXml: string): OoxmlChart {
+  const userShapes = parseChartUserShapes(drawingXml);
+  if (!userShapes.length) return chart;
+  const extras = extrasOf(chart);
+  const omittedFeatures = chart.omittedFeatures?.filter((name) => name !== "user shapes");
+  const next = {
+    ...chart,
+    extras: { ...extras, handled: [...(extras?.handled ?? []), "user shapes"], userShapes },
+  };
+  if (omittedFeatures?.length) next.omittedFeatures = omittedFeatures;
+  else delete next.omittedFeatures;
+  return next;
 }
