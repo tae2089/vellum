@@ -1,5 +1,6 @@
-import { applyLineDash, resolveLinearGradientFill } from "./pptx-geometry.js";
+import { resolveLinearGradientFill } from "./pptx-geometry.js";
 import { clampPptxTableSpan } from "./pptx-helpers.js";
+import { type CellEdgeRole, drawCellBorders, getEdgeRole } from "./pptx-shape/table-borders.js";
 import {
   DEFAULT_TABLE_PALETTE,
   NO_STYLE,
@@ -16,7 +17,7 @@ import {
 } from "./pptx-table-cell.js";
 import { cellLeft, cellRole, resolvePptxTableGeometry, sumSpan } from "./pptx-table-geometry.js";
 import { createPptxTextMeasurer, getPptxSpanMeasurer } from "./pptx-text-render.js";
-import type { PptxTable, PptxTableBorderSide, PptxTableCell } from "./pptx-types.js";
+import type { PptxTable, PptxTableCell } from "./pptx-types.js";
 import {
   layoutPptxTextBoxLines,
   type PptxLaidOutLine,
@@ -26,59 +27,6 @@ import {
 export { resolvePptxTableGeometry } from "./pptx-table-geometry.js";
 
 export { resolvePptxTablePalette };
-
-function drawCellBorderSide(
-  ctx: CanvasRenderingContext2D,
-  side: PptxTableBorderSide | null | undefined,
-  defaultColor: string,
-  defaultWidth: number,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-): void {
-  if (side === null) return;
-  const color = side?.color ?? defaultColor;
-  if (!color) return;
-  ctx.strokeStyle = color;
-  ctx.lineWidth = side?.width ?? defaultWidth;
-  if (side?.dashStyle) applyLineDash(ctx, side.dashStyle, ctx.lineWidth);
-  ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2, y2);
-  ctx.stroke();
-  if (side?.dashStyle) ctx.setLineDash?.([]);
-}
-
-function drawCellBorders(
-  ctx: CanvasRenderingContext2D,
-  cell: PptxTableCell,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  { borderColor: fallbackColor, horizontalBordersOnly }: PptxTablePalette,
-): void {
-  if ((!cell.borders && !horizontalBordersOnly) || typeof ctx.beginPath !== "function") {
-    const color = cell.borderColor ?? fallbackColor;
-    if (!color) return;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = cell.borderWidth ?? 0.75;
-    ctx.strokeRect(x, y, w, h);
-    return;
-  }
-  const borders = cell.borders ?? {};
-  if (borders.diagonalDown)
-    drawCellBorderSide(ctx, borders.diagonalDown, fallbackColor, 0.75, x, y, x + w, y + h);
-  if (borders.diagonalUp)
-    drawCellBorderSide(ctx, borders.diagonalUp, fallbackColor, 0.75, x, y + h, x + w, y);
-  // Use palette fallback (not cell.borderColor) for unspecified sides so single-side borders don't bleed (#1587).
-  const verticalColor = horizontalBordersOnly ? "" : fallbackColor;
-  drawCellBorderSide(ctx, borders.top, fallbackColor, 0.75, x, y, x + w, y);
-  drawCellBorderSide(ctx, borders.right, verticalColor, 0.75, x + w, y, x + w, y + h);
-  drawCellBorderSide(ctx, borders.bottom, fallbackColor, 0.75, x, y + h, x + w, y + h);
-  drawCellBorderSide(ctx, borders.left, verticalColor, 0.75, x, y, x, y + h);
-}
 
 function drawCellFill(
   ctx: CanvasRenderingContext2D,
@@ -105,6 +53,12 @@ function drawCellFill(
   }
 }
 
+function emphasizedFill(palette: PptxTablePalette, role: CellEdgeRole): string | undefined {
+  if (role.firstRow) return palette.headerFill;
+  if (role.lastRow) return palette.footerFill;
+  if (role.firstCol || role.lastCol) return palette.columnFill;
+}
+
 function drawOneTableCell(
   ctx: CanvasRenderingContext2D,
   cell: PptxTableCell,
@@ -117,6 +71,7 @@ function drawOneTableCell(
   palette: PptxTablePalette,
   fontStack: string,
   useFallbackFill: boolean,
+  role: CellEdgeRole,
   bitmapByPath?: ReadonlyMap<string, ImageBitmap | null>,
 ): void {
   const richCell = cell as PptxRichTableCell;
@@ -131,9 +86,10 @@ function drawOneTableCell(
     : isBanded
       ? palette.bandFill
       : palette.defaultFill;
-  drawCellFill(ctx, cell, x, y, w, h, useFallbackFill ? defaultFill : undefined, bitmapByPath);
-  drawCellBorders(ctx, cell, x, y, w, h, palette);
-  const fallbackText = isHeader ? palette.headerText : "#0f172a";
+  const roleFill = emphasizedFill(palette, role) ?? defaultFill;
+  drawCellFill(ctx, cell, x, y, w, h, useFallbackFill ? roleFill : undefined, bitmapByPath);
+  drawCellBorders(ctx, cell, x, y, w, h, palette, role);
+  const fallbackText = isHeader ? palette.headerText : (palette.bodyText ?? "#0f172a");
   const textColor = hasParas ? fallbackText : (cell.color ?? fallbackText);
   drawPptxTableCellText(ctx, richCell, x, y, w, h, fontSize, bold, textColor, fontStack);
 }
@@ -154,9 +110,11 @@ export function drawPptxTable(
   );
   const palette = table.customStyle
     ? NO_STYLE
-    : resolvePptxTablePalette(table.tableStyleId, table.tableStyleAccent);
-  if (table.backgroundColor) {
-    ctx.fillStyle = table.backgroundColor;
+    : (table.tableStylePalette ??
+      resolvePptxTablePalette(table.tableStyleId, table.tableStyleAccent));
+  const background = table.backgroundColor ?? palette.tableFill;
+  if (background) {
+    ctx.fillStyle = background;
     ctx.fillRect(
       table.x,
       table.y,
@@ -189,6 +147,7 @@ export function drawPptxTable(
         palette,
         fontStack,
         useFallbackFill,
+        getEdgeRole(table, r, c, rowSpan, colSpan, colWs.length),
         bitmapByPath,
       );
     }

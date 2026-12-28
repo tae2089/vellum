@@ -6,7 +6,7 @@ import {
   applyPptxTableStyle,
   type PptxTableStyleCatalog,
 } from "./pptx-shape/custom-table-style.js";
-import { resolveTableStyleAccent } from "./pptx-shape/table-styles.js";
+import { resolvePptxTablePalette, resolveTableStyleAccent } from "./pptx-shape/table-styles.js";
 import {
   type PptxRichTableCell,
   parsePptxTableCellMargins,
@@ -318,6 +318,9 @@ function parseTableProperties(tableXml: string, theme?: PptxThemeColors) {
       ...(backgroundColor ? { backgroundColor } : {}),
       ...(tableStyleId ? { tableStyleId } : {}),
       ...(tableStyleAccent ? { tableStyleAccent } : {}),
+      ...(tableStyleId
+        ? { tableStylePalette: resolvePptxTablePalette(tableStyleId, tableStyleAccent, theme) }
+        : {}),
     },
   };
 }

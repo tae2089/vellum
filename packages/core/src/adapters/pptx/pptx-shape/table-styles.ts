@@ -1,5 +1,6 @@
 import { blendColors } from "../pptx-color-utils.js";
 import { getDefinedThemeColor, type PptxThemeColors, parseThemeColors } from "../pptx-theme.js";
+import { builtinTableStyles, type TableStyleFamily } from "./table-style-ids.js";
 
 export interface PptxTablePalette {
   headerFill: string;
@@ -7,8 +8,15 @@ export interface PptxTablePalette {
   bandFill: string;
   defaultFill: string;
   borderColor: string;
-  horizontalBordersOnly?: boolean;
+  borderMode?: "grid" | "outline" | "row-grid" | "horizontal-outline" | "none";
+  headerRule?: string;
+  footerRule?: string;
+  columnRule?: string;
   headerBold?: boolean;
+  bodyText?: string;
+  tableFill?: string;
+  footerFill?: string;
+  columnFill?: string;
 }
 
 const BUILTIN_TABLE_PALETTES = new Map<string, PptxTablePalette & { accent: string }>([
@@ -79,88 +87,192 @@ export const NO_STYLE: PptxTablePalette = {
   borderColor: "",
   headerBold: false,
 };
-const SPECIAL_PALETTES = new Map<string, PptxTablePalette>([
-  ["{2D5ABB26-0587-4C30-8999-92F81FD0307C}", NO_STYLE],
-  ["{5940675A-B579-460E-94D1-54222C63F5DA}", { ...NO_STYLE, borderColor: "#000000" }],
-  [
-    "{9D7B26C5-4107-4FEC-AEDC-1716B250A1EF}",
-    {
-      ...NO_STYLE,
-      headerBold: true,
-      bandFill: "rgba(0, 0, 0, 0.2)",
-      borderColor: "#000000",
-      horizontalBordersOnly: true,
-    },
-  ],
-  [
-    "{E8034E78-7F5D-4C2E-B375-FC64B27BC917}",
-    {
-      ...DEFAULT_TABLE_PALETTE,
-      headerFill: "#000000",
-      headerText: "#ffffff",
-      bandFill: "#cccccc",
-      defaultFill: "#e7e7e7",
-      borderColor: "#ffffff",
-      horizontalBordersOnly: true,
-    },
-  ],
-]);
-
-const THEMED_STYLE_1_IDS = [
-  "{3C2FFA5D-87B4-456A-9821-1D502468CF0F}",
-  "{284E427A-3D55-4303-BF80-6455036E1DE7}",
-  "{69C7853C-536D-4A76-A0AE-DD22124D55A5}",
-  "{775DCB02-9BB8-47FD-8907-85C794F793BA}",
-  "{35758FB7-9AC5-4552-8A53-C91805E547FA}",
-  "{08FB837D-C827-4EFA-A057-4D05807E0F7C}",
-];
 const fallbackTheme = parseThemeColors("");
+type Preset = { family: TableStyleFamily; accent: number };
+type StyleColors = { accent: string; dark: string; light: string; paired: string };
 
-function themedStyleAccent(id: string | undefined): string | undefined {
-  const index = id ? THEMED_STYLE_1_IDS.indexOf(id.trim().toUpperCase()) : -1;
-  return index < 0 ? undefined : `accent${index + 1}`;
-}
-
-function builtinStyle(id: string | undefined) {
-  return id ? BUILTIN_TABLE_PALETTES.get(id.trim().toUpperCase()) : undefined;
+function builtinStyle(id: string | undefined): Preset | undefined {
+  const token = id
+    ?.trim()
+    .toUpperCase()
+    .replace(/^\{|\}$/g, "");
+  return token ? builtinTableStyles.get(`{${token}}`) : undefined;
 }
 
 export function resolveTableStyleAccent(
   id: string | undefined,
   theme: PptxThemeColors | undefined,
 ) {
-  const themed = themedStyleAccent(id);
-  if (themed) return (theme ?? fallbackTheme).get(themed);
-  const accent = builtinStyle(id)?.accent;
-  return theme && accent ? getDefinedThemeColor(theme, accent) : undefined;
+  const preset = builtinStyle(id);
+  if (!preset?.accent) return undefined;
+  const slot = `accent${preset.accent}`;
+  if (preset.family === "medium2" && theme) return getDefinedThemeColor(theme, slot);
+  return (theme ?? fallbackTheme).get(slot);
 }
+
+function colorsFor(
+  preset: Preset,
+  accentColor: string | undefined,
+  theme?: PptxThemeColors,
+): StyleColors {
+  const dark = theme
+    ? getDefinedThemeColor(theme, "dk1")
+      ? theme.get("tx1")
+      : undefined
+    : undefined;
+  const light = theme
+    ? getDefinedThemeColor(theme, "lt1")
+      ? theme.get("bg1")
+      : undefined
+    : undefined;
+  const accent = preset.accent
+    ? (accentColor ?? fallbackTheme.get(`accent${preset.accent}`))
+    : dark;
+  return {
+    accent: accent ?? "#000000",
+    dark: dark ?? "#000000",
+    light: light ?? "#ffffff",
+    paired:
+      theme?.get(`accent${preset.accent + 1}`) ??
+      fallbackTheme.get(`accent${preset.accent + 1}`) ??
+      "#000000",
+  };
+}
+
+function translucent(color: string, opacity: number): string {
+  if (!/^#[\da-f]{6}$/i.test(color)) return color;
+  const rgb = [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16));
+  return `rgba(${rgb.join(", ")}, ${opacity})`;
+}
+
+type StyleRule = (c: StyleColors, colored: boolean) => Partial<PptxTablePalette>;
+
+// Rules separate a preset's palette from its outline and emphasized edges.
+// An empty fill is transparent; the themed-2 backdrop is painted only once behind the cells.
+const familyRules: Record<TableStyleFamily, StyleRule> = {
+  themed1: ({ accent, light }, colored) =>
+    colored
+      ? {
+          headerFill: accent,
+          bandFill: translucent(accent, 0.4),
+          headerText: light,
+          borderColor: accent,
+          borderMode: "grid",
+          headerRule: light,
+        }
+      : { headerBold: false },
+  themed2: ({ accent, dark, light }, colored) =>
+    colored
+      ? {
+          tableFill: accent,
+          bandFill: translucent(light, 0.2),
+          headerText: light,
+          bodyText: light,
+          borderColor: blendColors(accent, light, 0.5),
+          borderMode: "outline",
+          headerRule: light,
+          footerRule: light,
+          columnRule: light,
+        }
+      : { headerBold: false, borderColor: dark, borderMode: "grid" },
+  light1: ({ accent }) => ({
+    borderColor: accent,
+    borderMode: "horizontal-outline",
+    headerRule: accent,
+    footerRule: accent,
+    bandFill: translucent(accent, 0.2),
+  }),
+  light2: ({ accent, light }) => ({
+    headerFill: accent,
+    headerText: light,
+    borderColor: accent,
+    borderMode: "outline",
+    footerRule: accent,
+  }),
+  light3: ({ accent }) => ({
+    bandFill: translucent(accent, 0.2),
+    headerText: accent,
+    borderColor: accent,
+    borderMode: "grid",
+    headerRule: accent,
+    footerRule: accent,
+  }),
+  medium1: ({ accent, light }) => ({
+    headerFill: accent,
+    headerText: light,
+    defaultFill: light,
+    footerFill: light,
+    bandFill: blendColors(accent, light, 0.2),
+    borderColor: accent,
+    borderMode: "row-grid",
+    footerRule: accent,
+  }),
+  medium2: ({ accent, light }) => ({
+    headerFill: accent,
+    headerText: light,
+    defaultFill: blendColors(accent, light, 0.2),
+    bandFill: blendColors(accent, light, 0.4),
+    borderColor: light,
+    borderMode: "grid",
+  }),
+  medium3: ({ accent, dark, light }) => ({
+    headerFill: accent,
+    headerText: light,
+    defaultFill: light,
+    footerFill: light,
+    bandFill: blendColors(dark, light, 0.2),
+    borderColor: dark,
+    borderMode: "horizontal-outline",
+    headerRule: dark,
+    footerRule: dark,
+  }),
+  medium4: ({ accent, dark, light }) => ({
+    headerFill: blendColors(accent, light, 0.2),
+    headerText: accent,
+    defaultFill: blendColors(accent, light, 0.2),
+    bandFill: blendColors(accent, light, 0.4),
+    footerFill: blendColors(dark, light, 0.2),
+    borderColor: accent,
+    borderMode: "grid",
+    footerRule: dark,
+  }),
+  dark1: ({ accent, dark, light }, colored) => {
+    const base = colored ? dark : light;
+    return {
+      headerFill: dark,
+      headerText: light,
+      defaultFill: blendColors(accent, base, 0.2),
+      bandFill: blendColors(accent, base, 0.4),
+      footerFill: accent,
+      columnFill: blendColors(accent, base, 0.6),
+      borderMode: "none",
+      headerRule: light,
+      footerRule: light,
+      columnRule: light,
+    };
+  },
+  dark2: ({ accent, dark, light, paired }, colored) => ({
+    headerFill: colored ? paired : dark,
+    headerText: light,
+    defaultFill: blendColors(accent, light, 0.2),
+    bandFill: blendColors(accent, light, 0.4),
+    footerFill: blendColors(accent, light, 0.2),
+    borderMode: "none",
+    footerRule: dark,
+  }),
+};
 
 export function resolvePptxTablePalette(
   id: string | undefined,
   accentColor?: string,
+  theme?: PptxThemeColors,
 ): PptxTablePalette {
-  const special = id ? SPECIAL_PALETTES.get(id.trim().toUpperCase()) : undefined;
-  if (special) return special;
-  const themed = themedStyleAccent(id);
-  if (themed) {
-    const accent = accentColor ?? fallbackTheme.get(themed) ?? "#2563eb";
-    return {
-      ...DEFAULT_TABLE_PALETTE,
-      headerFill: accent,
-      headerText: "#ffffff",
-      defaultFill: "",
-      bandFill: "",
-      borderColor: accent,
-    };
-  }
-  const style = builtinStyle(id);
-  if (!style) return DEFAULT_TABLE_PALETTE;
-  const { accent: _accent, ...palette } = style;
-  if (!accentColor) return palette;
-  return {
-    ...palette,
-    headerFill: accentColor,
-    defaultFill: blendColors(accentColor, "#ffffff", 0.2),
-    bandFill: blendColors(accentColor, "#ffffff", 0.4),
-  };
+  const preset = builtinStyle(id);
+  if (!preset) return DEFAULT_TABLE_PALETTE;
+  // Keep the established fallback colors for the four previously supported Medium 2 variants.
+  const legacy = id && BUILTIN_TABLE_PALETTES.get(id.trim().toUpperCase());
+  if (!accentColor && legacy) return legacy;
+  const colors = colorsFor(preset, accentColor, theme);
+  const base = { ...NO_STYLE, headerText: colors.dark, bodyText: colors.dark, headerBold: true };
+  return { ...base, ...familyRules[preset.family](colors, preset.accent > 0) };
 }
