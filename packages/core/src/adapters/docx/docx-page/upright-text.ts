@@ -1,6 +1,10 @@
+import { VERTICAL_PUNCTUATION_RE, verticalPunctuation } from "../docx-para/vertical-punctuation.js";
+
 /** Han, kana and Hangul; brackets and the long vowel mark keep lying along the line. */
 const UPRIGHT =
-  /(?![\u3008-\u301f\u30fc\uff08\uff09\uff3b\uff3d\uff5b\uff5d])([\u1100-\u11ff\u3000-\u9fff\uac00-\ud7af\uff00-\uff60])/u;
+  /(?![\u3008-\u301f\u30fc\uff08\uff09\uff3b\uff3d\uff5b\uff5d])[\u1100-\u11ff\u3000-\u9fff\uac00-\ud7af\uff00-\uff60]/u;
+/** One upright character, or one mark that has a form for vertical lines. */
+const PIECES = new RegExp(`(${VERTICAL_PUNCTUATION_RE.source}|${UPRIGHT.source})`, "u");
 
 /**
  * Paints a run of a line turned a quarter clockwise: East Asian characters are turned back
@@ -15,9 +19,10 @@ export function drawUpright(
   paint: (piece: string, x: number) => number,
 ): void {
   let at = x;
-  for (const piece of text.split(UPRIGHT)) {
+  for (const piece of text.split(PIECES)) {
     if (!piece) continue;
-    if (!UPRIGHT.test(piece)) {
+    const mark = VERTICAL_PUNCTUATION_RE.test(piece);
+    if (!mark && !UPRIGHT.test(piece)) {
       at += paint(piece, at);
       continue;
     }
@@ -28,7 +33,8 @@ export function drawUpright(
     ctx.translate(cx, cy);
     ctx.rotate(-Math.PI / 2);
     ctx.translate(-cx, -cy);
-    at += paint(piece, at);
+    // The vertical form is painted upright; the text of the run keeps the original mark (#3429).
+    at += paint(mark ? verticalPunctuation(piece) : piece, at);
     ctx.restore();
   }
 }
