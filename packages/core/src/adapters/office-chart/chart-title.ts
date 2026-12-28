@@ -7,12 +7,25 @@ interface TitleSource {
   automatic?: true;
 }
 
+function readRichTitle(body: string): string {
+  const paragraphs = matchBalancedTags(body, ["a:p"]);
+  if (!paragraphs.length) return extractAllTagBodies(body, "a:t").join("").trim();
+  return paragraphs
+    .map((p) =>
+      matchBalancedTags(p.body, ["a:t", "a:br"])
+        .map((n) => (n.tag === "a:br" ? "\n" : n.body))
+        .join(""),
+    )
+    .join("\n")
+    .trim();
+}
+
 export function readChartTitle(xml: string): TitleSource {
   const scope = matchBalancedTags(xml, ["c:chart"])[0]?.body ?? xml;
   const candidates = matchBalancedTags(scope, ["c:title", "c:plotArea", "c:autoTitleDeleted"]);
   const title = candidates.find((node) => node.tag === "c:title");
   if (!title) return {};
-  const rich = extractAllTagBodies(title.body, "a:t").join("").trim();
+  const rich = readRichTitle(title.body);
   if (rich) return { text: decodeXmlEntities(rich) };
   const reference = matchBalancedTags(title.body, ["c:strRef"])[0];
   if (reference) {

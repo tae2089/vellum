@@ -5,6 +5,7 @@ import {
   planLegendPlacement,
   reserveLegendColumn,
 } from "./office-chart/legend-placement.js";
+import { drawChartTitle, planChartTitle } from "./office-chart/title-layout.js";
 import {
   type AxisDrawOptions,
   type CategoryLabelLayout,
@@ -64,6 +65,7 @@ function resolvePlotPadding(
   catFmt?: string,
   plan?: ChartCartesianPlan,
   legendItems: readonly ChartLegendItem[] = [],
+  titleExtra = 0,
 ): { plot: PlotRect; catLayout?: CategoryLabelLayout; legendPlacement?: LegendPlacement } {
   const isBoxedPlot = chart.type !== "pie" && chart.type !== "unsupported";
   const horizontal = isHorizontalBar(chart);
@@ -86,7 +88,7 @@ function resolvePlotPadding(
       : undefined;
   const finalSide = reserveRotatedCategoryPadding(catLayout, side, bounds.width);
   const legendPlacement = hasLegend
-    ? planLegendPlacement(ctx, chart, bounds, legendItems, finalSide, column)
+    ? planLegendPlacement(ctx, chart, bounds, legendItems, finalSide, column, titleExtra)
     : undefined;
   return {
     ...(legendPlacement ? { legendPlacement } : {}),
@@ -99,7 +101,7 @@ function resolvePlotPadding(
       {
         ...finalSide,
         legendExtraBottom: legendPlacement?.extraBottom ?? 0,
-        legendExtraTop: legendPlacement?.extraTop ?? 0,
+        legendExtraTop: titleExtra + (legendPlacement?.extraTop ?? 0),
       },
     ),
     ...(catLayout ? { catLayout } : {}),
@@ -279,6 +281,7 @@ export function renderOoxmlChartToCanvas(
     chart.type === "pie" || chart.type === "unsupported"
       ? undefined
       : resolveChartCartesianPlan(chart);
+  const titleLayout = planChartTitle(ctx, chart.title, bounds);
   const { plot, catLayout, legendPlacement } = resolvePlotPadding(
     ctx,
     chart,
@@ -289,6 +292,7 @@ export function renderOoxmlChartToCanvas(
     catFmt,
     plan,
     legendItems,
+    titleLayout.extraTop,
   );
 
   ctx.save();
@@ -297,13 +301,7 @@ export function renderOoxmlChartToCanvas(
   ctx.strokeStyle = "#cbd5e1";
   ctx.lineWidth = 1;
   ctx.strokeRect(bounds.x, bounds.y, bounds.width, bounds.height);
-  if (chart.title) {
-    ctx.fillStyle = "#0f172a";
-    ctx.font = "600 12px system-ui, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(chart.title, bounds.x + bounds.width / 2, bounds.y + 15);
-    ctx.textAlign = "left";
-  }
+  drawChartTitle(ctx, bounds, titleLayout);
 
   if (chart.type === "unsupported") drawUnsupportedChart(ctx, chart, plot);
   else if (chart.type === "pie") renderPieSeries(ctx, chart, plot);
