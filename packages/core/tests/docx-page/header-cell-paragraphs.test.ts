@@ -24,7 +24,8 @@ function lay(xml: string) {
 describe("#2511 paragraphs inside a header table cell", () => {
   it("puts each paragraph on its own line, empty ones included", () => {
     const { lines, page, entry } = lay(table(cell("first", "", "third", "fourth"), cell("only")));
-    expect(lines).toEqual(["first@0 only@100", "", "third@0", "fourth@0"]);
+    // A table cell keeps Word's default 5.4pt beside its text (#3430).
+    expect(lines).toEqual(["first@5.4 only@105.4", "", "third@5.4", "fourth@5.4"]);
     expect(page?.fullText).not.toContain("firstthird");
     expect(page?.fullText).not.toContain("thirdfourth");
     expect(resolveHeaderFooterForPage({ defaultText: entry.text }, "", 1, 1)).not.toMatch(
@@ -35,6 +36,6 @@ describe("#2511 paragraphs inside a header table cell", () => {
   it("wraps a long paragraph and still starts the next one on a new line", () => {
     const { lines } = lay(table(cell("a long first paragraph that wraps in the cell", "next")));
     expect(lines.length).toBeGreaterThan(2);
-    expect(lines.at(-1)).toBe("next@0");
+    expect(lines.at(-1)).toBe("next@5.4");
   });
 });
