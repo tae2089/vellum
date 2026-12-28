@@ -1,14 +1,12 @@
 import type { OutlineItem } from "../../types.js";
-import { anchoredImage } from "./docx-anchor.js";
 import { resolveBookmarks } from "./docx-bookmarks.js";
-import { ColumnBalance, columnGeometry } from "./docx-columns.js";
+import { ColumnBalance, columnGeometry, columnLeft, enterColumn } from "./docx-columns.js";
 import { FootnoteSpace } from "./docx-footnote-space.js";
 import { addPictureLinks } from "./docx-inline.js";
 import {
   applyPageVerticalAlign,
   createEmptyDocxPage,
   layoutParagraphIntoLines,
-  pushDocxChartBlock,
   pushLineArtifacts,
   pushParagraphBox,
   resolveParaFlowMetrics,
@@ -16,21 +14,20 @@ import {
 import type { DocxLayoutPage, DocxLayoutResult, LayoutLine } from "./docx-layout-types.js";
 import { assignLineNumbers } from "./docx-line-numbers.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
+import { layoutChartBlock, layoutImageBlock, layoutShapeBlock } from "./docx-page/block-layout.js";
+import { remainingParagraph } from "./docx-page/column-reflow.js";
 import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
 import { indexPageFields, rememberStyle } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
 import { positionLineAroundFloats, resolveParaFloatBand } from "./docx-table-float.js";
 import { layoutDocxTable } from "./docx-table-layout.js";
 import type {
-  DocxChartBlock,
-  DocxImageBlock,
   DocxPageSetup,
   DocxParagraph,
   DocxParsedDocument,
   DocxSectionBreak,
-  DocxShapeBlock,
 } from "./docx-types.js";
-import { estimateTextWidth, type PositionedRun, toAlignedOffset } from "./docx-wrap.js";
+import { estimateTextWidth, type PositionedRun } from "./docx-wrap.js";
 
 export type * from "./docx-layout-types.js";
 export { estimateTextWidth, type PositionedRun };
@@ -53,6 +50,7 @@ export interface LayoutState {
   marginTop: number;
   marginLeft: number;
   contentWidth: number;
+  columns?: ReturnType<typeof columnGeometry>["columns"];
   columnCount: number;
   columnIndex: number;
   columnGap: number;
@@ -67,10 +65,6 @@ export interface LayoutState {
   dropCapIndentX: number;
 }
 
-function columnLeft(st: LayoutState): number {
-  return st.marginLeft + st.columnIndex * (st.columnWidth + st.columnGap);
-}
-
 function recordMaxY(st: LayoutState): void {
   if (st.y > st.sectionMaxY) st.sectionMaxY = st.y;
 }
@@ -78,7 +72,7 @@ function recordMaxY(st: LayoutState): void {
 function advanceFlow(st: LayoutState): void {
   recordMaxY(st);
   if (st.columnIndex + 1 < st.columnCount) {
-    st.columnIndex += 1;
+    enterColumn(st, st.columnIndex + 1);
     st.y = st.sectionTopY;
     st.dropCapBottomY = 0;
     st.dropCapIndentX = 0;
@@ -99,7 +93,7 @@ function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStar
   st.textCursor.value = 0;
   st.pages.push(st.current);
   st.textBuffers.push(st.curTexts);
-  st.columnIndex = 0;
+  enterColumn(st, 0);
   reserveHeaderFooter(st.doc, st);
   st.y = st.marginTop;
   st.sectionTopY = st.marginTop;
@@ -108,61 +102,30 @@ function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStar
   st.dropCapIndentX = 0;
 }
 
-function layoutImageBlock(st: LayoutState, img: DocxImageBlock): void {
-  const scale = Math.min(1, st.columnWidth / img.widthPt);
-  const width = img.widthPt * scale;
-  const height = img.heightPt * scale;
-  if (img.anchor?.wrap !== "none" && st.y + height > st.bottomLimit && st.y > st.marginTop)
-    advanceFlow(st);
-  if (img.floating) {
-    st.current.images.push(anchoredImage(img, st, columnLeft(st), width, height));
-    return;
-  }
-  const x = columnLeft(st) + toAlignedOffset(img.align ?? "left", st.columnWidth, width);
-  st.current.images.push({ ...img, x, y: st.y, width, height });
-  st.y += height + 8;
-}
-
-function layoutChartBlock(st: LayoutState, blk: DocxChartBlock): void {
-  const scale = blk.widthPt > st.columnWidth ? st.columnWidth / blk.widthPt : 1;
-  if (st.y + blk.heightPt * scale > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
-  st.y += pushDocxChartBlock(
-    st.current,
-    st.curTexts,
-    blk,
-    columnLeft(st),
-    st.y,
-    st.widthPt,
-    st.heightPt,
-    st.columnWidth,
-    st.textCursor,
-  );
-}
-
-function layoutShapeBlock(st: LayoutState, shape: DocxShapeBlock): void {
-  const scale = shape.widthPt > st.columnWidth ? st.columnWidth / shape.widthPt : 1;
-  const drawW = shape.widthPt * scale;
-  const drawH = shape.heightPt * scale;
-  if (st.y + drawH > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
-  st.current.shapes.push({
-    ...shape,
-    x: columnLeft(st),
-    y: st.y,
-    width: drawW,
-    height: drawH,
-  });
-  st.y += drawH + 8;
-}
-
 function emitLaidLines(
   st: LayoutState,
   block: DocxParagraph,
   lines: LayoutLine[],
   origX: number,
+  laidWidth: number,
 ): void {
   let outlineRecorded = false;
-  for (const line of lines) {
+  let queue = lines;
+  let x = origX;
+  let width = laidWidth;
+  for (let i = 0; i < queue.length; i++) {
+    const line = queue[i];
     st.noteSpace.fitLine(st, line, () => advanceFlow(st));
+    if (st.columnWidth !== width) {
+      // The next column is narrower or wider: wrap what is left for it (#2900).
+      const rest = remainingParagraph(block, queue.slice(i));
+      width = st.columnWidth;
+      x = columnLeft(st);
+      queue = layoutParagraphIntoLines(rest, x, st.y, width).lines;
+      if (queue[0]) queue[0].joinBefore = line.joinBefore;
+      i = -1;
+      continue;
+    }
     rememberStyle(st.current, block);
     if (block.headingLevel !== null && !outlineRecorded) {
       st.outline.push({
@@ -174,7 +137,7 @@ function emitLaidLines(
     }
     const drop = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
     const base = columnLeft(st) + drop;
-    const p = positionLineAroundFloats(st.current, line, st.y, base, st.columnWidth - drop, origX);
+    const p = positionLineAroundFloats(st.current, line, st.y, base, st.columnWidth - drop, x);
     st.y = p.nextY;
     st.balance.record(st, p.positioned, block);
     st.current.lines.push(p.positioned);
@@ -199,6 +162,7 @@ function layoutParagraphBlock(
     st.dropCapIndentX = 0;
   }
   const drop = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
+  const laidWidth = st.columnWidth;
   const maxW = Math.max(80, st.columnWidth - drop);
   const { effBefore, effAfter, needKeepHeight } = resolveParaFlowMetrics(
     block,
@@ -229,7 +193,7 @@ function layoutParagraphBlock(
   const laid = layoutParagraphIntoLines(block, origX, st.y, effWidth);
   const boxStartY = st.y;
   const boxPage = st.current;
-  emitLaidLines(st, block, laid.lines, origX);
+  emitLaidLines(st, block, laid.lines, origX, laidWidth);
   if ((block.shading || block.borders) && boxPage === st.current && st.y > boxStartY) {
     pushParagraphBox(boxPage, block, columnLeft(st), effWidth, boxStartY, st.y, prevBlock);
   }
@@ -277,9 +241,9 @@ function dispatchDocxBlock(
 ): void {
   if (block.kind === "pageBreak") startNewPage(st);
   else if (block.kind === "sectionBreak") applySectionBreak(st, block);
-  else if (block.kind === "image") layoutImageBlock(st, block);
-  else if (block.kind === "shape") layoutShapeBlock(st, block);
-  else if (block.kind === "chart") layoutChartBlock(st, block);
+  else if (block.kind === "image") layoutImageBlock(st, block, advanceFlow);
+  else if (block.kind === "shape") layoutShapeBlock(st, block, advanceFlow);
+  else if (block.kind === "chart") layoutChartBlock(st, block, advanceFlow);
   else if (block.kind === "paragraph") layoutParagraphBlock(st, block, prevBlock, nextBlock);
   else {
     layoutDocxTable(block, {

@@ -1,20 +1,65 @@
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout-types.js";
 import type { DocxPageSetup, DocxParagraph } from "./docx-types.js";
 
+// Parsed by `docx-xml`; only set for `w:equalWidth="0"` sections.
+type ColumnSetup = DocxPageSetup & { columns?: Array<{ width: number; space: number }> };
+
+interface Column {
+  left: number;
+  width: number;
+}
+
+/** Unequal columns, shrunk to fit when they are wider than the text area (#2900). */
+function unequalColumns(setup: ColumnSetup, contentWidth: number): Column[] | undefined {
+  const list = setup.columns;
+  if (!list || list.length < 2) return undefined;
+  const total = list.reduce((sum, c, i) => sum + c.width + (i < list.length - 1 ? c.space : 0), 0);
+  const scale = Math.min(1, contentWidth / total);
+  let left = 0;
+  return list.map(({ width, space }) => {
+    const column = { left, width: width * scale };
+    left += (width + space) * scale;
+    return column;
+  });
+}
+
 export function columnGeometry(setup: DocxPageSetup, contentWidth: number) {
-  const columnCount = Math.max(1, Math.min(setup.columnCount ?? 1, Math.floor(contentWidth / 80)));
+  const columns = unequalColumns(setup, contentWidth);
+  const columnCount =
+    columns?.length ?? Math.max(1, Math.min(setup.columnCount ?? 1, Math.floor(contentWidth / 80)));
   const columnGap =
     columnCount === 1
       ? 0
       : Math.min(setup.columnGap ?? 18, (contentWidth - 80 * columnCount) / (columnCount - 1));
-  const columnWidth = (contentWidth - (columnCount - 1) * columnGap) / columnCount;
-  return { columnCount, columnGap, columnWidth };
+  const columnWidth =
+    columns?.[0]?.width ?? (contentWidth - (columnCount - 1) * columnGap) / columnCount;
+  return { columns, columnCount, columnGap, columnWidth };
+}
+
+interface ColumnPosition {
+  columns?: Column[];
+  columnIndex: number;
+  columnWidth: number;
+  columnGap: number;
+  marginLeft: number;
+}
+
+export function columnLeft(st: ColumnPosition): number {
+  const column = st.columns?.[st.columnIndex];
+  return st.marginLeft + (column?.left ?? st.columnIndex * (st.columnWidth + st.columnGap));
+}
+
+/** Moves to a column and takes over its width. */
+export function enterColumn(st: ColumnPosition, index: number): void {
+  st.columnIndex = index;
+  st.columnWidth = st.columns?.[index]?.width ?? st.columnWidth;
 }
 
 interface ColumnState {
   current: DocxLayoutPage;
   columnIndex: number;
   columnWidth: number;
+  columns?: Column[];
   columnCount: number;
   columnGap: number;
   sectionTopY: number;
@@ -38,7 +83,7 @@ export class ColumnBalance {
   private constrained = false;
 
   record(st: ColumnState, line: LayoutLine, block: DocxParagraph) {
-    if (st.columnCount < 2) return;
+    if (st.columnCount < 2 || st.columns) return;
     if (st.current !== this.page) {
       this.page = st.current;
       this.entries = [];

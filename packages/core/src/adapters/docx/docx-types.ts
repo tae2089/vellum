@@ -265,6 +265,10 @@ export interface DocxPageSetup {
   marginLeft: number;
   columnCount?: number;
   columnGap?: number;
+  /** Unequal columns (`w:equalWidth="0"`), in points. */
+  columns?: Array<{ width: number; space: number }>;
+  /** `w:cols w:sep`: a line between columns. */
+  columnSeparator?: boolean;
   pageBorders?: DocxParagraphBorders;
   pageNumberStart?: number;
   pageNumberFormat?: string;
