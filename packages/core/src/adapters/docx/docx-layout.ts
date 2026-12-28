@@ -305,7 +305,7 @@ function addDetachedText(
 }
 
 export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
-  const lay = (total: number) => balanceSections((sections) => layoutPass(doc, total, sections));
+  const lay = (total: number) => balanceSections(doc, (part, s) => layoutPass(part, total, s));
   const first = lay(1);
   // `NUMPAGES` in the body needs the page count: lay out once more when it is used (#2743).
   const all = first.pages.length === 1 || !usesPageCount(doc) ? first : lay(first.pages.length);

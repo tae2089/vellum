@@ -1,5 +1,6 @@
 import { columnLeft } from "../docx-columns.js";
 import type { LayoutState } from "../docx-layout.js";
+import type { DocxBlock, DocxPageSetup, DocxParsedDocument } from "../docx-types.js";
 
 /** How one multi-column section came out of a layout pass. */
 interface SectionOutcome {
@@ -13,6 +14,8 @@ interface SectionOutcome {
 const PROBES = 7;
 /** Less than this is a line or two, which Word leaves in one column as often as not. */
 const MIN_HEIGHT = 30;
+/** A section with more blocks than this cannot fit one page, so it is not probed. */
+const MAX_BLOCKS = 200;
 
 /**
  * Columns the line-by-line balancer leaves alone (unequal widths, shading, long tables) are
@@ -50,24 +53,62 @@ export class SectionFit {
   }
 }
 
-/** Lays out again, lowering the foot of each uneven section as far as it still fits its page. */
-export function balanceSections<T extends { sections: SectionFit }>(
-  pass: (sections: SectionFit) => T,
-): T {
-  let result = pass(new SectionFit());
-  const heights = new Map<number, number>();
-  for (const [key, first] of [...result.sections.outcomes]) {
-    if (!first.fit || !first.uneven || first.used < MIN_HEIGHT) continue;
-    let low = 0;
-    let high = first.used;
-    for (let i = 0; i < PROBES; i++) {
-      const middle = (low + high) / 2;
-      const probe = pass(new SectionFit(new Map(heights).set(key, middle)));
-      if (probe.sections.outcomes.get(key)?.fit) high = middle;
-      else low = middle;
-    }
-    heights.set(key, high);
-    result = pass(new SectionFit(heights));
+type Pass<T> = (doc: DocxParsedDocument, sections: SectionFit) => T;
+
+/** The blocks of each section with columns, under the key of the break that ends it. */
+function columnSections(doc: DocxParsedDocument) {
+  const sections: Array<{ key: number; blocks: DocxBlock[]; setup: DocxPageSetup }> = [];
+  let setup = doc.pageSetup;
+  let start = 0;
+  for (let key = 0; key <= doc.blocks.length; key++) {
+    const block = doc.blocks[key];
+    if (block && block.kind !== "sectionBreak") continue;
+    const columns = (setup.columnCount ?? 1) > 1 || "columns" in setup;
+    if (columns && key - start <= MAX_BLOCKS)
+      sections.push({ key, blocks: doc.blocks.slice(start, key), setup });
+    if (block?.kind === "sectionBreak") setup = block.pageSetup;
+    start = key + 1;
   }
-  return result;
+  return sections;
+}
+
+/**
+ * The lowest column foot under which an uneven section still fits one page, probed on its
+ * blocks alone; nothing if it is shared already or longer than a page.
+ */
+function lowestHeight<T extends { sections: SectionFit }>(
+  alone: DocxParsedDocument,
+  pass: Pass<T>,
+): number | undefined {
+  const key = alone.blocks.length;
+  const probe = (height?: number) => {
+    const heights = new Map(height === undefined ? [] : [[key, height]]);
+    return pass(alone, new SectionFit(heights)).sections.outcomes.get(key);
+  };
+  const first = probe();
+  if (!first?.fit || !first.uneven || first.used < MIN_HEIGHT) return undefined;
+  let low = 0;
+  let high = first.used;
+  for (let i = 0; i < PROBES; i++) {
+    const middle = (low + high) / 2;
+    if (probe(middle)?.fit) high = middle;
+    else low = middle;
+  }
+  return high;
+}
+
+/**
+ * Finds how low the columns of each uneven section can go from the section alone, then lays the
+ * document out once. The work added grows with those sections, not with the document.
+ */
+export function balanceSections<T extends { sections: SectionFit }>(
+  doc: DocxParsedDocument,
+  pass: Pass<T>,
+): T {
+  const heights = new Map<number, number>();
+  for (const { key, blocks, setup } of columnSections(doc)) {
+    const height = lowestHeight({ ...doc, blocks, pageSetup: setup }, pass);
+    if (height !== undefined) heights.set(key, height);
+  }
+  return pass(doc, new SectionFit(heights));
 }
