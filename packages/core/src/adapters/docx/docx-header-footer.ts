@@ -204,13 +204,14 @@ export function expandHeaderFooterTemplate(
   totalPages: number,
   pageNumberFormat?: string,
 ): string {
-  return template
-    .replaceAll("\uE000UPPERROMAN\uE001", formatPageNumber(pageNumber, "upperRoman"))
-    .replaceAll("\uE000LOWERROMAN\uE001", formatPageNumber(pageNumber, "lowerRoman"))
-    .replaceAll("\uE000TOTALUPPERROMAN\uE001", formatPageNumber(totalPages, "upperRoman"))
-    .replaceAll("\uE000TOTALLOWERROMAN\uE001", formatPageNumber(totalPages, "lowerRoman"))
-    .replaceAll(DOCX_FIELD_NUMPAGES_TOKEN, formatPageNumber(totalPages))
-    .replaceAll(DOCX_FIELD_PAGE_TOKEN, formatPageNumber(pageNumber, pageNumberFormat));
+  // A field's own `\*` switch wins; NUMPAGES ignores the section format (#2823).
+  return template.replace(
+    /\uE000(PAGE|NUMPAGES)(?::(\w+))?\uE001/g,
+    (_, name: string, format?: string) =>
+      name === "PAGE"
+        ? formatPageNumber(pageNumber, format ?? pageNumberFormat)
+        : formatPageNumber(totalPages, format),
+  );
 }
 
 export function resolveHeaderFooterEntryForPage(
