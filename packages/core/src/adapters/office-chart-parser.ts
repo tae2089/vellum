@@ -35,7 +35,7 @@ import {
   parseChartAppearance,
   parseChartAxesMeta,
   parseLegendMeta,
-  parseSeriesPointColors,
+  parseSeriesPointPaint,
   parseVaryColors,
 } from "./office-chart-meta.js";
 import { extractAllTagBodies, matchBalancedTags } from "./office-xml-balance.js";
@@ -190,7 +190,7 @@ function parseSingleSeries(
   const xValues = extractNumericPoints(data.find(({ tag }) => tag === "c:xVal")?.body, budget);
   const paint = parseChartSeriesPaint(serXml, seriesType === "line");
   const lineAppearance = seriesType === "line" ? parseChartLineAppearance(serXml) : undefined;
-  const pointColors = parseSeriesPointColors(serXml, parsePointIndex);
+  const pointPaint = parseSeriesPointPaint(serXml, parsePointIndex, seriesType === "bar");
   const dataLabels = mergeChartDataLabels(plotLabels, parseChartDataLabels(serXml));
   const valueFormatCode = extractFormatCode(yBlock);
   const categoryFormatCode = extractFormatCode(catBlock);
@@ -207,7 +207,7 @@ function parseSingleSeries(
     ...parseChartSeriesAppearance(serXml, seriesType),
     ...(lineAppearance ? { lineAppearance } : {}),
     ...(seriesType === "bar" ? parseChartNegativeFill(serXml) : {}),
-    ...(pointColors ? { pointColors } : {}),
+    ...pointPaint,
     ...(dataLabels ? { dataLabels } : {}),
     ...(dataLabels?.defaults.showVal && !dataLabels.defaults.deleted ? { showVal: true } : {}),
     ...(valueFormatCode ? { valueFormatCode } : {}),

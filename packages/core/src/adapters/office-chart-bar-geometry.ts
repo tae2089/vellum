@@ -49,7 +49,7 @@ function resolveBarPaint(
   const color = pointColor ?? paletteColor;
   const negative =
     !pointColor && !item.series.noFill && rawValue < 0 ? item.series.negativeFillColor : undefined;
-  const outline = item.series.barOutline;
+  const outline = item.series.pointOutlines?.[catIdx] ?? item.series.barOutline;
   const strokeColor =
     !outline?.noStroke && outline?.strokeWidth !== 0
       ? (outline?.strokeColor ?? (negative ? color : undefined))

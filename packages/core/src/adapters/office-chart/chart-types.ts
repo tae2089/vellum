@@ -53,6 +53,7 @@ export interface OoxmlChartSeries {
   areaGrouping?: "standard" | "stacked" | "percentStacked";
   gapWidth?: number;
   barOutline?: ChartOutline;
+  pointOutlines?: Readonly<Record<number, ChartOutline>>;
   explosion?: number;
   pointExplosions?: Readonly<Record<number, number>>;
   /** Value axis binding (`"primary"` or `"secondary"`) for combo charts (#1599). */

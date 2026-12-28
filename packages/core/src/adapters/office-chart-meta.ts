@@ -1,11 +1,11 @@
 import { decodeXmlEntities } from "../xml-entities.js";
-import { readChartFrame } from "./office-chart/chart-frame.js";
+import { type ChartOutline, readChartFrame, readChartOutline } from "./office-chart/chart-frame.js";
 import { parseChartTextAppearance } from "./office-chart/chart-text-appearance.js";
 import { parseMajorTickMark } from "./office-chart/major-tick-marks.js";
 import { parseManualChartLayout } from "./office-chart/manual-layout.js";
 import { parseUnsignedChartVal } from "./office-chart/series-order.js";
 import { extractSolidFillHex } from "./office-chart-format.js";
-import type { OoxmlChart, OoxmlChartAxis } from "./office-chart-parser.js";
+import type { OoxmlChart, OoxmlChartAxis, OoxmlChartSeries } from "./office-chart-parser.js";
 import {
   type BalancedTagMatch,
   extractAllTagBodies,
@@ -23,43 +23,42 @@ function parseBoolTagVal(body: string, tag: string): boolean | undefined {
   return undefined;
 }
 
-/** Extracts direct `<c:spPr>` fill/line color hex from a series or data point XML block. */
-export function extractDirectSpPrColor(xml: string, preferLine: boolean): string | undefined {
-  const direct = matchBalancedTags(xml, ["c:spPr", "c:dPt", "c:marker", "c:dLbls"]).find(
-    (n) => n.tag === "c:spPr",
+type PointPaint = Pick<OoxmlChartSeries, "pointColors" | "pointOutlines">;
+
+function readPointFill(shape: string, bar: boolean): string | undefined {
+  const fill = matchBalancedTags(shape, ["a:solidFill", "a:ln"]).find(
+    ({ tag }) => tag === "a:solidFill",
   );
-  if (!direct) return undefined;
-  const lineFill = matchBalancedTags(direct.body, ["a:ln"])[0]?.body;
-  const solidBlocks = matchBalancedTags(direct.body, ["a:solidFill", "a:ln"]).filter(
-    (n) => n.tag === "a:solidFill",
+  return (
+    extractSolidFillHex(fill?.body) ??
+    (bar ? undefined : extractSolidFillHex(matchBalancedTags(shape, ["a:ln"])[0]?.body))
   );
-  const fillHex = solidBlocks[0] ? extractSolidFillHex(solidBlocks[0].body) : undefined;
-  const lineHex = lineFill ? extractSolidFillHex(lineFill) : undefined;
-  return preferLine ? (lineHex ?? fillHex) : (fillHex ?? lineHex);
 }
 
-/** Extracts `<c:dPt>` per-point fill colors keyed by validated point index (#1600). */
-export function parseSeriesPointColors(
+/** A bar point outline is not a fill override; the two are independent. */
+export function parseSeriesPointPaint(
   serXml: string,
   validateIndex: (attrs: string, fallbackIdx: number) => number,
-): Record<number, string> | undefined {
-  const dPts = matchBalancedTags(serXml, ["c:dPt"]);
-  if (dPts.length === 0) return undefined;
-  const colors: Record<number, string> = {};
-  let found = false;
-  for (let i = 0; i < dPts.length; i++) {
-    const pt = dPts[i];
-    if (!pt) continue;
-    const idxNodeAttrs = /<c:idx\b([^>]*)\/?>/.exec(pt.body)?.[1] ?? "";
-    const idxVal = /\bval\s*=\s*["']([^"']+)["']/.exec(idxNodeAttrs)?.[1];
+  bar: boolean,
+): PointPaint {
+  const pointColors: Record<number, string> = {};
+  const pointOutlines: Record<number, ChartOutline> = {};
+  for (const [i, { body }] of matchBalancedTags(serXml, ["c:dPt"]).entries()) {
+    const idxNode = matchBalancedTags(body, ["c:idx", "c:spPr"]).find(({ tag }) => tag === "c:idx");
+    const idxVal = /\bval\s*=\s*["']([^"']+)["']/.exec(idxNode?.attrs ?? "")?.[1];
     const idx = validateIndex(idxVal !== undefined ? `idx="${idxVal}"` : "", i);
-    const color = extractDirectSpPrColor(pt.body, false);
-    if (color) {
-      colors[idx] = color;
-      found = true;
-    }
+    const shape =
+      matchBalancedTags(body, ["c:spPr", "c:marker", "c:dLbls"]).find(({ tag }) => tag === "c:spPr")
+        ?.body ?? "";
+    const color = readPointFill(shape, bar);
+    const outline = bar ? readChartOutline(shape) : undefined;
+    if (color) pointColors[idx] = color;
+    if (outline) pointOutlines[idx] = outline;
   }
-  return found ? colors : undefined;
+  return {
+    ...(Object.keys(pointColors).length ? { pointColors } : {}),
+    ...(Object.keys(pointOutlines).length ? { pointOutlines } : {}),
+  };
 }
 
 /** Extracts `<c:formatCode>` from a series `c:val` or `c:cat` block. */
