@@ -270,7 +270,7 @@ export async function parseDocxArchive(
     tableStyles: ps.tableStyles,
     docDefaults: ps.docDefaults,
     defaultParagraphStyleId: ps.defaultParagraphStyleId,
-    numbering: numberingXml ? parseNumbering(numberingXml) : new Map(),
+    numbering: numberingXml ? parseNumbering(numberingXml, ps.styles) : new Map(),
     listCounters: createDocxNumberingState(),
     runBudget: createDocxRunBudget({ warnings: sharedWarnings }),
     charts,

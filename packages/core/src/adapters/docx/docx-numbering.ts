@@ -5,6 +5,7 @@ import {
   formatNumValue,
 } from "./docx-numbering-fmt.js";
 import { readFirstLineIndent } from "./docx-para/indent.js";
+import { numberingStyleTargets } from "./docx-para/numbering-links.js";
 import type { DocxStyleDef } from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks, parseMeasure } from "./docx-xml.js";
 
@@ -133,19 +134,26 @@ function applyLevelOverrides(
 }
 
 /** Parses `word/numbering.xml` retaining `numFmt`, `lvlText`, `start`, and `lvlOverride` entries. */
-export function parseNumbering(xml: string): DocxNumberingMap {
+export function parseNumbering(
+  xml: string,
+  styles?: ReadonlyMap<string, Pick<DocxStyleDef, "numId">>,
+): DocxNumberingMap {
+  const abstractBlocks = matchTagBlocks(xml, "w:abstractNum");
+  const instances = matchTagBlocks(xml, "w:num");
+  const styleTargets = numberingStyleTargets(abstractBlocks, instances, styles);
   const abstracts = new Map<string, Map<number, DocxNumLevel>>();
-  for (const abs of matchTagBlocks(xml, "w:abstractNum")) {
+  for (const abs of abstractBlocks) {
     const id = getXmlAttr(abs.header, "w:abstractNumId");
     if (id) abstracts.set(id, parseAbstractLevels(abs.body));
   }
   const numMap: DocxNumberingMap = new Map();
-  for (const num of matchTagBlocks(xml, "w:num")) {
+  for (const num of instances) {
     const numId = getXmlAttr(num.header, "w:numId");
     const absRef = matchTagBlocks(num.body, "w:abstractNumId")[0];
     const absId = absRef ? getXmlAttr(absRef.header, "w:val") : null;
-    const baseLevels = numId && absId ? abstracts.get(absId) : undefined;
-    if (!numId || !absId || !baseLevels) continue;
+    if (!numId || !absId) continue;
+    const baseLevels = abstracts.get(styleTargets.get(absId) ?? absId) ?? abstracts.get(absId);
+    if (!baseLevels) continue;
     const resolved = applyLevelOverrides(num.body, baseLevels);
     for (const [ilvl, def] of resolved) {
       numMap.set(`${numId}:${ilvl}`, { ...def, abstractNumId: absId });
