@@ -1,12 +1,13 @@
 import type { PlotRect, ValueRange } from "./office-chart-axes.js";
 import type { BarGeometryOptions } from "./office-chart-bar-geometry.js";
-import { formatChartNumber } from "./office-chart-format.js";
+import { estimateTextWidth, formatChartNumber } from "./office-chart-format.js";
 import {
   type ChartBarRect,
   computeBarGroupGeometry,
   computeLineSegments,
   computePieGeometry,
   type IndexedChartSeries,
+  isLightHex,
 } from "./office-chart-geometry.js";
 import { resolveSeriesColor } from "./office-chart-legend.js";
 import type { OoxmlChart } from "./office-chart-parser.js";
@@ -23,8 +24,16 @@ function drawHorizontalBarLabel(
   const edge = bar.isPos ? bar.barEnd : bar.barStart;
   const nearEdge = bar.isPos && edge > bar.axisStart + bar.axisLen - 22;
   if (!bar.isPos) {
-    ctx.textAlign = "right";
-    ctx.fillText(label, edge - 3, cy);
+    const labelWidth = estimateTextWidth(label, 8, ctx);
+    if (edge - 3 - labelWidth >= bar.axisStart) {
+      ctx.textAlign = "right";
+      ctx.fillText(label, edge - 3, cy);
+      return;
+    }
+    ctx.textAlign = "left";
+    const fitsInside = labelWidth + 6 <= bar.barEnd - bar.barStart;
+    if (fitsInside && !isLightHex(bar.color)) ctx.fillStyle = "#ffffff";
+    ctx.fillText(label, (fitsInside ? bar.barStart : bar.barEnd) + 3, cy);
     return;
   }
   ctx.textAlign = nearEdge ? "right" : "left";
