@@ -45,3 +45,14 @@ test("#2837 only fully hidden list items stop consuming numbers", async () => {
     parsed.blocks.flatMap((block) => (block.kind === "paragraph" ? (block.listMarker ?? []) : [])),
   ).toEqual(["1.", "2.", "3.", "4.", "5."]);
 });
+
+test("#2828 final-body parsing accepts tracked paragraph-mark deletions", async () => {
+  const pr = (id: number) => `<w:pPr><w:rPr><w:del w:id="${id}"/></w:rPr></w:pPr>`;
+  const parsed = await parseBody(
+    `<w:p><w:r><w:t>Before</w:t></w:r></w:p><w:p>${pr(1)}<w:del w:id="2"><w:r><w:delText>Gone</w:delText></w:r></w:del></w:p><w:p>${pr(3)}<w:r><w:t>Left </w:t></w:r></w:p><w:p><w:r><w:t>right</w:t></w:r></w:p>`,
+  );
+  const text = parsed.blocks.flatMap((block) =>
+    block.kind === "paragraph" ? [block.runs.map((run) => run.text).join("")] : [],
+  );
+  expect(text).toEqual(["Before", "Left right"]);
+});
