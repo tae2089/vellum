@@ -4,7 +4,7 @@ import { parseDocxTable } from "../../src/adapters/docx/docx-table-parser.js";
 import { DEFAULT_RUN_STYLE, type DocxParagraph } from "../../src/adapters/docx/docx-types.js";
 
 /** Widths offered to the paragraph layout and the run scale of a 100pt cell holding 250pt text. */
-function laid(tcPr: string) {
+function laid(tcPr: string, tblPr = "", grid = [2240]) {
   const paragraph: DocxParagraph = {
     kind: "paragraph",
     runs: [{ text: "a", style: { ...DEFAULT_RUN_STYLE } }],
@@ -15,10 +15,11 @@ function laid(tcPr: string) {
     spaceAfter: 0,
   };
   const table = parseDocxTable(
-    `<w:tbl><w:tblGrid><w:gridCol w:w="2240"/></w:tblGrid><w:tr><w:tc><w:tcPr>${tcPr}</w:tcPr><w:p/></w:tc></w:tr></w:tbl>`,
+    `<w:tbl><w:tblPr>${tblPr}</w:tblPr><w:tblGrid>${grid.map((w) => `<w:gridCol w:w="${w}"/>`).join("")}</w:tblGrid><w:tr><w:tc><w:tcPr>${tcPr}</w:tcPr><w:p/></w:tc>${grid.length > 1 ? "<w:tc><w:p/></w:tc>" : ""}</w:tr></w:tbl>`,
     () => [paragraph],
   );
   const widths: number[] = [];
+  const cells: number[] = [];
   let scale: number | undefined;
   layoutDocxTable(table, {
     startX: 0,
@@ -28,7 +29,7 @@ function laid(tcPr: string) {
     getY: () => 0,
     setY: () => {},
     newPage: () => {},
-    pushCell: () => {},
+    pushCell: (cell) => cells.push(cell.width),
     recordLines: () => {},
     layoutParagraph: (para, x, y, width) => {
       widths.push(width);
@@ -49,17 +50,28 @@ function laid(tcPr: string) {
       };
     },
   });
-  return { last: widths.at(-1), scale };
+  return { last: widths.at(-1), scale, cells };
 }
 
 describe("DOCX cell noWrap and tcFitText (#2479)", () => {
   it("wraps at the cell width by default", () => {
-    expect(laid("")).toEqual({ last: 100, scale: undefined });
+    expect(laid("")).toMatchObject({ last: 100, scale: undefined, cells: [112] });
   });
 
-  it("does not wrap a noWrap cell", () => {
-    expect(laid("<w:noWrap/>").last).toBe(251);
+  it("widens the column of a noWrap cell so that it does not wrap (#3445)", () => {
+    expect(laid("<w:noWrap/>")).toMatchObject({ last: 251, cells: [263] });
     expect(laid('<w:noWrap w:val="0"/>').last).toBe(100);
+  });
+
+  it("lets the other columns give room once the table fills the text width (#3445)", () => {
+    // 112 + 200pt in 400pt: the first needs 263, so the second gives 63.
+    expect(laid("<w:noWrap/>", "", [2240, 4000]).cells).toEqual([263, 137]);
+  });
+
+  it("wraps instead of overlapping when the column cannot widen (#3445)", () => {
+    const fixed = laid("<w:noWrap/>", '<w:tblLayout w:type="fixed"/>');
+    expect(fixed).toMatchObject({ last: 100, cells: [112] });
+    expect(laid("<w:noWrap/>", "", [2240, 6000]).cells[1]).toBeGreaterThanOrEqual(36);
   });
 
   it("squeezes the characters of a tcFitText cell into one line", () => {

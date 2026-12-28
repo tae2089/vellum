@@ -225,6 +225,8 @@ export interface DocxTableCell {
 export interface DocxTable {
   cellSpacing?: number;
   bidiVisual?: boolean;
+  /** `w:tblLayout w:type="fixed"`: columns keep their widths. */
+  fixedLayout?: boolean;
   kind: "table";
   colWidths: number[];
   widthRatio?: number;
