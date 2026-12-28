@@ -11,6 +11,7 @@ import {
 } from "../office-zip.js";
 import { parseFootnotesXml, resolveWordPath } from "./docx-notes.js";
 import { prepareParagraphXml } from "./docx-page/paragraph-xml.js";
+import { fitGroup, type GroupBlock } from "./docx-page/shape-group.js";
 import { autoFitHeight, type TextboxContent } from "./docx-page/textbox.js";
 import { htmlChunkToWordXml } from "./docx-table/html-chunk.js";
 import type { DocxBlock, DocxPageSetup, DocxRelationship, DocxTable } from "./docx-types.js";
@@ -78,6 +79,8 @@ function attachBoxTables(blocks: unknown, parse: (tblXml: string) => DocxTable):
     }
   }
   for (const child of Object.values(blocks)) attachBoxTables(child, parse);
+  // The tables of its members may make a group taller too.
+  if ("members" in blocks) fitGroup(blocks as GroupBlock);
 }
 
 function isPaintedBox(drawing: string): boolean {

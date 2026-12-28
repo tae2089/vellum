@@ -2,6 +2,7 @@ import { matchBalancedTags } from "../../office-xml-balance.js";
 import type { LayoutShape } from "../docx-layout-types.js";
 import type { DocxShapeBlock } from "../docx-types.js";
 import { getXmlAttr, matchTagBlocks } from "../docx-xml.js";
+import { autoFitHeight, type TextboxContent } from "./textbox.js";
 
 /** A member's box as fractions of its group. */
 interface Member {
@@ -12,7 +13,11 @@ interface Member {
   height: number;
 }
 
-type Grouped = { members?: Member[] };
+type Grouped = {
+  members?: Member[];
+  /** The part of a grown group's height that its members were placed against. */
+  contentShare?: number;
+};
 
 function point(xfrm: string, tag: string, x: string, y: string): [number, number] {
   const header = matchTagBlocks(xfrm, tag)[0]?.header ?? "";
@@ -76,16 +81,39 @@ export function groupMembers(
   });
 }
 
+/** A group block whose height may grow below its members. */
+export type GroupBlock = Grouped & { widthPt: number; heightPt: number; ownHeightPt?: number };
+
+/**
+ * An auto-fit box that grows past its group makes the group take that much more room. The
+ * other members keep their size (#2594).
+ */
+export function fitGroup(group: GroupBlock): void {
+  const height = group.ownHeightPt ?? group.heightPt;
+  let needed = height;
+  for (const member of group.members ?? []) {
+    const { textbox } = member.shape as DocxShapeBlock & { textbox?: TextboxContent };
+    if (!textbox?.autoFit) continue;
+    const fitted = autoFitHeight(textbox, member.width * group.widthPt);
+    needed = Math.max(needed, member.top * height + fitted);
+  }
+  if (needed <= height) return;
+  group.ownHeightPt = height;
+  group.heightPt = needed;
+  group.contentShare = height / needed;
+}
+
 /** A laid-out group becomes its members, each with its own box. */
 export function expandGroup(shape: LayoutShape): LayoutShape[] {
-  const { members, ...box } = shape as LayoutShape & Grouped;
+  const { members, contentShare = 1, ...box } = shape as LayoutShape & Grouped;
   if (!members) return [shape];
+  const height = box.height * contentShare;
   return members.map((member) => ({
     ...member.shape,
     ...(box.behind ? { behind: true } : {}),
     x: box.x + member.left * box.width,
-    y: box.y + member.top * box.height,
+    y: box.y + member.top * height,
     width: member.width * box.width,
-    height: member.height * box.height,
+    height: member.height * height,
   }));
 }
