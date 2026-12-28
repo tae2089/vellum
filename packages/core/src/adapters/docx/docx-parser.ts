@@ -183,7 +183,7 @@ function buildParagraphMeta(
     styleDef.headingLevel ?? (hMatch ? Number.parseInt(hMatch[1] ?? "1", 10) : null);
   const bidi = resolveToggle(pPr, "w:bidi");
   const jc = matchTagBlocks(pPr, "w:jc")[0];
-  const tabs = parseTabStops(pPr);
+  const tabs = parseTabStops(pPr, styleDef.tabs);
   const boxProps = parseParagraphBoxProps(pPr, styleDef);
   const indHeader = matchTagBlocks(pPr, "w:ind")[0]?.header ?? "";
   const hasExplicitLeft = /w:(?:left|start)\s*=/i.test(indHeader);
