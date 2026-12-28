@@ -15,6 +15,7 @@ import { splitSmallCapsRuns } from "./docx-para/small-caps.js";
 import { positionTabs } from "./docx-position-tabs.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
 import { layoutTabbedParagraphLines } from "./docx-tab-wrap.js";
+import { clipInline } from "./docx-table/exact-clip.js";
 import {
   DEFAULT_RUN_STYLE,
   type DocxBlock,
@@ -24,6 +25,7 @@ import {
   type DocxParagraph,
 } from "./docx-types.js";
 import { toAlignedOffset, wrapRuns } from "./docx-wrap.js";
+
 export function pushLineArtifacts(
   page: DocxLayoutPage,
   line: LayoutLine,
@@ -41,6 +43,7 @@ export function pushLineArtifacts(
   for (const run of line.runs) {
     if (run.style.inline) {
       placeInline(page, line, run);
+      clipInline(page, line, run.style.inline.kind);
       parts.push(" ");
       textCursor.value++;
       continue;

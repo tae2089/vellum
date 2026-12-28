@@ -1,14 +1,40 @@
+import type { DocxLayoutPage, LayoutClip, LayoutLine } from "../docx-layout-types.js";
 import { isVerticalTextDirection } from "../docx-table-borders.js";
-import type { PendingCell, PendingRow } from "../docx-table-emit.js";
+import type { PendingCell, PendingRow, PositionedCellMedia } from "../docx-table-emit.js";
+import { isFloatingMedia } from "./cell-float.js";
+
+/** A line of a cut-off cell; drawings inside it are cut off the same way (#3486). */
+export type ClippedLine = LayoutLine & { clip?: LayoutClip };
 
 /** Below this share of a line box only empty leading would show. */
 const VISIBLE_SHARE = 0.25;
 
+/** The part both areas cover. */
+function overlap(box: LayoutClip, other: LayoutClip | undefined): LayoutClip {
+  if (!other) return box;
+  const x = Math.max(box.x, other.x);
+  const y = Math.max(box.y, other.y);
+  const width = Math.max(0, Math.min(box.x + box.width, other.x + other.width) - x);
+  const height = Math.max(0, Math.min(box.y + box.height, other.y + other.height) - y);
+  return { x, y, width, height };
+}
+
+/** A picture, shape or chart in the text flow that runs past the row is cut at it (#3486). */
+function clipMedia(item: PositionedCellMedia, box: LayoutClip): PositionedCellMedia {
+  if (isFloatingMedia(item.block) || item.relY + item.height <= box.height + 0.01) return item;
+  return { ...item, clip: overlap(box, item.clip) };
+}
+
 function clipCell(cell: PendingCell, height: number): void {
   if (isVerticalTextDirection(cell.textDirection)) return;
   const overflows = cell.lines.some((line) => line.y + line.height > height + 0.01);
-  cell.lines = cell.lines.filter((line) => line.y + line.height * VISIBLE_SHARE < height);
-  cell.media = cell.media.filter((item) => item.relY < height);
+  // A line holding a drawing shows something as soon as it starts inside the row.
+  cell.lines = cell.lines.filter((line) => {
+    const drawn = line.runs.some((run) => run.style.inline);
+    return line.y + (drawn ? 0 : line.height * VISIBLE_SHARE) < height;
+  });
+  const box = { x: cell.startX, y: 0, width: cell.spanW, height };
+  cell.media = cell.media.filter((item) => item.relY < height).map((item) => clipMedia(item, box));
   if (cell.nested) {
     cell.nested = cell.nested
       .filter((nested) => nested.y < height)
@@ -19,7 +45,10 @@ function clipCell(cell: PendingCell, height: number): void {
       }));
   }
   // A line that crosses the edge stays, searchable, and is cut off when drawn.
-  if (overflows) cell.clipContent = true;
+  if (overflows) {
+    cell.clipContent = true;
+    cell.clipHeight = height;
+  }
 }
 
 /** The height a cell may draw in: its row, or every row it is merged over. */
@@ -40,4 +69,11 @@ export function clipExactRows(rows: PendingRow[], exact: (r: number) => boolean)
     if (!exact(r)) return;
     for (const cell of row.cells) clipCell(cell, cellHeight(rows, r, cell) - (row.gap ?? 0));
   });
+}
+
+/** The inline drawing just placed stays inside an exactly tall row (#3486). */
+export function clipInline(page: DocxLayoutPage, line: ClippedLine, kind: string): void {
+  const { clip } = line;
+  const placed = kind === "image" ? page.images.at(-1) : page.shapes.at(-1);
+  if (clip && placed && placed.y + placed.height > clip.y + clip.height) placed.clip = clip;
 }
