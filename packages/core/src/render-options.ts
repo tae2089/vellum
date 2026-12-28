@@ -37,3 +37,15 @@ export interface RenderOptions {
   /** The viewer's language, for text a renderer draws into the page, such as chart notices. */
   locale?: VellumLocale;
 }
+
+/** A sound or video stored in a page (#3381). */
+export interface PageMedia {
+  id: string;
+  kind: "audio" | "video";
+  mimeType: string;
+  title: string;
+  /** Where its poster stands, in page points; without one it is listed with the page. */
+  rect?: { x: number; y: number; width: number; height: number };
+  /** Reads the stored bytes when a person asks to play; `null` when they are unusable. */
+  load: () => Promise<Uint8Array | null>;
+}
