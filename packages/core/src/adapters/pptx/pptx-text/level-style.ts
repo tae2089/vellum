@@ -84,7 +84,7 @@ function applyDefRPr(out: PptxLevelStyle, body: string, theme: PptxThemeColors):
   const children = findDirectXmlChildren(defRPr.body);
   // The key is set even when empty so this level replaces an inherited gradient or outline.
   const paints = children.some((c) => PAINT_FILLS.has(c.tag));
-  if (paints || getXmlAttr(defRPr.header, "u") || getXmlAttr(defRPr.header, "cap")) {
+  if (paints || ["u", "cap", "strike"].some((name) => getXmlAttr(defRPr.header, name))) {
     out.paint = readRunPaint(defRPr.header, defRPr.body, theme).paint;
   }
   const fill = children.find((c) => c.tag === "a:solidFill");
