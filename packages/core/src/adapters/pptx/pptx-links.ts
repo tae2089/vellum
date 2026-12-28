@@ -37,6 +37,8 @@ export interface PptxResolvedLink {
   destSlideIndex?: number;
 }
 
+const SHOW_JUMP = /hlinkshowjump\?jump=(nextslide|previousslide|firstslide|lastslide)$/;
+
 /** Parses `<a:hlinkClick>` from an `<a:rPr>` body and resolves external URI or slide-jump target (#1597). */
 export function parsePptxRunLink(
   rPrBody: string,
@@ -46,10 +48,13 @@ export function parsePptxRunLink(
   if (!hl) return {};
   const rId = getXmlAttr(hl.header, "r:id");
   const action = getXmlAttr(hl.header, "action")?.toLowerCase() ?? "";
-  const rawTarget = rId ? rels?.get(rId) : undefined;
-  if (!rawTarget) return {};
   const tip = getXmlAttr(hl.header, "tooltip");
   const extra = tip ? { tooltip: decodeXmlEntities(tip) } : {};
+  // Slide show moves name no relationship; they are resolved against the slide later (#2826).
+  const jump = SHOW_JUMP.exec(action)?.[1];
+  if (jump) return { destSlidePath: `jump:${jump}`, ...extra };
+  const rawTarget = rId ? rels?.get(rId) : undefined;
+  if (!rawTarget) return {};
   if (action.includes("hlinksldjump") || /\/slides\/slide\d+\.xml$/i.test(`/${rawTarget}`)) {
     return { destSlidePath: rawTarget.replace(/^\/+/, "").toLowerCase(), ...extra };
   }
@@ -64,21 +69,30 @@ export function parseObjectLink(xml: string, rels: ReadonlyMap<string, string>):
   return props ? parsePptxRunLink(props.body, rels) : {};
 }
 
-function resolveJumpTarget(
-  target: PptxResolvedLink,
-  visibleIndexByPath: ReadonlyMap<string, number>,
-): void {
-  if (!target.destSlidePath) return;
-  const idx = visibleIndexByPath.get(target.destSlidePath.toLowerCase());
+type SlideTargets = { byPath: ReadonlyMap<string, number>; at: number; count: number };
+
+function showJumpIndex(jump: string, at: number, count: number): number | undefined {
+  if (jump === "jump:firstslide") return 0;
+  if (jump === "jump:lastslide") return count - 1;
+  const next = jump === "jump:nextslide" ? at + 1 : at - 1;
+  return next >= 0 && next < count ? next : undefined;
+}
+
+function resolveJumpTarget(target: PptxResolvedLink, slides: SlideTargets): void {
+  const path = target.destSlidePath;
+  if (!path) return;
+  const idx = path.startsWith("jump:")
+    ? showJumpIndex(path, slides.at, slides.count)
+    : slides.byPath.get(path.toLowerCase());
   if (idx !== undefined) target.destSlideIndex = idx;
 }
 
 function resolveRunsJumpTargets(
   runs: PptxTextBox["paragraphs"][number]["runs"],
-  visibleIndexByPath: ReadonlyMap<string, number>,
+  targets: SlideTargets,
 ): void {
   for (const run of runs ?? []) {
-    resolveJumpTarget(run, visibleIndexByPath);
+    resolveJumpTarget(run, targets);
   }
 }
 
@@ -87,19 +101,20 @@ export function resolvePptxSlideJumpTargets(
   slides: readonly PptxSlide[],
   visibleIndexByPath: ReadonlyMap<string, number>,
 ): void {
-  for (const slide of slides) {
-    for (const img of slide.images) resolveJumpTarget(img, visibleIndexByPath);
-    for (const table of slide.tables) resolveTableTargets(table, visibleIndexByPath);
+  for (const [at, slide] of slides.entries()) {
+    const targets = { byPath: visibleIndexByPath, at, count: slides.length };
+    for (const img of slide.images) resolveJumpTarget(img, targets);
+    for (const table of slide.tables) resolveTableTargets(table, targets);
     for (const box of slide.textBoxes) {
-      resolveJumpTarget(box, visibleIndexByPath);
+      resolveJumpTarget(box, targets);
       for (const para of box.paragraphs) {
-        resolveRunsJumpTargets(para.runs, visibleIndexByPath);
+        resolveRunsJumpTargets(para.runs, targets);
       }
     }
   }
 }
 
-function resolveTableTargets(table: PptxTable, targets: ReadonlyMap<string, number>): void {
+function resolveTableTargets(table: PptxTable, targets: SlideTargets): void {
   for (const row of table.cells ?? []) {
     for (const cell of row) {
       for (const p of (cell as PptxRichTableCell).paragraphs ?? [])
