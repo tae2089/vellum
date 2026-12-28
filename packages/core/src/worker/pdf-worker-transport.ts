@@ -1,6 +1,7 @@
 import { VellumError } from "../errors.js";
 import { scriptWorker } from "../script-worker.js";
 import type { TrustedTypesPolicyLike } from "../trusted-scripts.js";
+import { withDisplaySizes } from "./display-page-sizes.js";
 import type { WorkerRequest, WorkerResponse, WorkerSuccessResponse } from "./protocol.js";
 
 interface PendingRequest {
@@ -83,7 +84,7 @@ export class PdfWorkerTransport {
       this.pending.delete(response.id);
       if (response.ok) {
         if (response.type === "init") this.initialized = true;
-        entry.resolve(response);
+        entry.resolve(withDisplaySizes(response));
       } else
         entry.reject(
           new VellumError(response.code, response.message, { details: response.details }),
