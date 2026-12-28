@@ -23,7 +23,7 @@ import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
 import { layoutChartBlock, layoutImageBlock, layoutShapeBlock } from "./docx-page/block-layout.js";
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
 import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
-import { emitLaidLines } from "./docx-page/line-flow.js";
+import { emitLaidLines, type Fragment } from "./docx-page/line-flow.js";
 import { indexPageFields } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
 import { resolveParaFloatBand } from "./docx-table-float.js";
@@ -110,6 +110,23 @@ function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStar
   st.dropCapIndentX = 0;
 }
 
+/** One shading and border box for each part of a paragraph (#2954). */
+function boxFragments(
+  block: DocxParagraph,
+  fragments: Fragment[],
+  start: Pick<Fragment, "page" | "left" | "width">,
+  prevBlock?: DocxParsedDocument["blocks"][number],
+): void {
+  if (!block.shading && !block.borders) return;
+  for (const [i, part] of fragments.entries()) {
+    // A float beside the first part narrows its box; later parts take their column.
+    const first = part.page === start.page && part.left === start.left;
+    const width = first ? start.width : part.width;
+    const prev = i ? undefined : prevBlock;
+    pushParagraphBox(part.page, block, part.left, width, part.top, part.bottom, prev);
+  }
+}
+
 function layoutParagraphBlock(
   st: LayoutState,
   block: DocxParagraph,
@@ -154,12 +171,15 @@ function layoutParagraphBlock(
   st.y = fBand.y;
   const x = columnLeft(st) + drop;
   const laid = layoutParagraphIntoLines(block, x, st.y, maxW);
-  const boxStartY = st.y;
-  const boxPage = st.current;
-  emitLaidLines(st, block, laid.lines, x, maxW, advanceFlow);
-  if ((block.shading || block.borders) && boxPage === st.current && st.y > boxStartY) {
-    pushParagraphBox(boxPage, block, columnLeft(st), fBand.width, boxStartY, st.y, prevBlock);
-  }
+  const startPage = st.current;
+  const startLeft = columnLeft(st);
+  const fragments = emitLaidLines(st, block, laid.lines, x, maxW, advanceFlow);
+  boxFragments(
+    block,
+    fragments,
+    { page: startPage, left: startLeft, width: fBand.width },
+    prevBlock,
+  );
   st.y += effAfter;
 }
 
