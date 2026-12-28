@@ -7,7 +7,7 @@ import { resolvePageFields } from "../docx-page-fields.js";
 import type { DocxPageSetup, DocxParsedDocument, DocxRunStyle } from "../docx-types.js";
 import { wrapCell } from "./header-cell-wrap.js";
 import { footerTop, HEADER_FOOTER_LINE_HEIGHT, headerTop } from "./header-footer-space.js";
-import { HEADER_MARK } from "./header-rich.js";
+import { CELL_BREAK, HEADER_MARK } from "./header-rich.js";
 import type { HeaderTab } from "./header-tabs.js";
 
 const DEFAULT_TAB_PT = 36;
@@ -29,6 +29,8 @@ interface Piece {
   image?: { mediaPath: string; width: number; height: number };
   /** The anchor of a floating picture, which takes no room in its line. */
   anchor?: DocxAnchor;
+  /** The next piece of the cell starts a new line. */
+  newLine?: boolean;
 }
 
 interface Line {
@@ -69,9 +71,12 @@ function picturePiece(mark: string, style: DocxRunStyle): Piece {
 function parseGroup(group: string, reader: Reader): Piece[] {
   const pieces: Piece[] = [];
   let at = 0;
-  const push = (text: string) => {
+  const push = (value: string) => {
     const { style, href } = reader;
-    if (text) pieces.push({ text, style, ...(href ? { href } : {}) });
+    for (const [i, text] of value.split(CELL_BREAK).entries()) {
+      if (i) pieces.push({ text: "", style, newLine: true });
+      if (text) pieces.push({ text, style, ...(href ? { href } : {}) });
+    }
   };
   for (const mark of group.matchAll(HEADER_MARK)) {
     push(group.slice(at, mark.index));
@@ -93,6 +98,16 @@ function parseLine(line: string): Line {
   return { groups, borders: reader.borders };
 }
 
+/** The pieces of each paragraph of a cell. */
+function paragraphs(group: Piece[]): Piece[][] {
+  const out: Piece[][] = [[]];
+  for (const piece of group) {
+    if (piece.newLine) out.push([]);
+    else out.at(-1)?.push(piece);
+  }
+  return out;
+}
+
 /** A table row becomes as many lines as its longest cell needs at the column widths. */
 function wrapRow(content: Line): Line[] {
   const widths = content.borders
@@ -100,7 +115,9 @@ function wrapRow(content: Line): Line[] {
     .find(Boolean)
     ?.split(",");
   if (!widths) return [content];
-  const cells = content.groups.map((group, i) => wrapCell(group, Number(widths[i]) || 1));
+  const cells = content.groups.map((group, i) =>
+    paragraphs(group).flatMap((paragraph) => wrapCell(paragraph, Number(widths[i]) || 1)),
+  );
   const count = Math.max(1, ...cells.map((cell) => cell.length));
   return Array.from({ length: count }, (_, row) => ({
     ...content,

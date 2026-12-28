@@ -8,6 +8,9 @@ import { getXmlAttr, matchTagBlocks } from "../docx-xml.js";
 export const HEADER_MARK =
   /\uE002([^\uE003]*)\uE003|\uE005([^\uE006]*)\uE006|\uE008([^\uE009]*)\uE009|\uE00A([^\uE00B]*)\uE00B/g;
 
+/** Starts a new line inside a table cell. */
+export const CELL_BREAK = "\uE00C";
+
 const text = (value: string) => `<w:r><w:t>${value}</w:t></w:r>`;
 
 const off = (rPr: string, tag: string) =>
@@ -74,9 +77,13 @@ function tableRows(table: string): string {
   return matchTagBlocks(table, "w:tr")
     .map((row) => {
       const cells = matchTagBlocks(row.body, "w:tc").map((cell) =>
-        matchTagBlocks(cell.body, "w:r")
-          .map((run) => run.full)
-          .join(""),
+        matchTagBlocks(cell.body, "w:p")
+          .map((paragraph) =>
+            matchTagBlocks(paragraph.body, "w:r")
+              .map((run) => run.full)
+              .join(""),
+          )
+          .join(text(CELL_BREAK)),
       );
       const mark = grid ? text(`\uE00A${grid}\uE00B`) : "";
       return `<w:p><w:pPr><w:tabs>${stops}</w:tabs></w:pPr>${mark}${cells.join("<w:r><w:tab/></w:r>")}</w:p>`;

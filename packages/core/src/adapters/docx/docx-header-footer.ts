@@ -1,7 +1,7 @@
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { resolveWordPath } from "./docx-notes.js";
 import { markDocGrid } from "./docx-page/doc-grid.js";
-import { HEADER_MARK, markHeaderContent } from "./docx-page/header-rich.js";
+import { CELL_BREAK, HEADER_MARK, markHeaderContent } from "./docx-page/header-rich.js";
 import { type HeaderTab, headerTabStops } from "./docx-page/header-tabs.js";
 import { extractHeaderFragmentText } from "./docx-page/header-text.js";
 import { type DocxWatermark, extractHeaderWatermark } from "./docx-page/header-watermark.js";
@@ -175,6 +175,7 @@ export function resolveHeaderFooterForPage(
   )
     .text.replaceAll("\t", "    ")
     .replace(HEADER_MARK, "")
+    .replaceAll(CELL_BREAK, " ")
     .split("\n")
     .filter(Boolean)
     .join("\n");
