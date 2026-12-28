@@ -10,6 +10,7 @@ import {
   parseAnchorGeometry,
 } from "./xlsx-drawings.js";
 import { parseSheetRels } from "./xlsx-links.js";
+import { readSavedXlsxSmartArt } from "./xlsx-page/saved-smart-art.js";
 import type { XlsxSheetChart, XlsxSheetImage, XlsxSheetShape } from "./xlsx-types.js";
 
 function normalizeZipPath(base: string, target: string): string {
@@ -103,6 +104,7 @@ async function collectDrawingAnchors(
   drawingPath: string,
   drawingEntry: ZipEntryMeta,
   budget: ZipReadBudget,
+  theme?: ReadonlyMap<string, string>,
 ): Promise<{
   charts: XlsxSheetChart[];
   images: XlsxSheetImage[];
@@ -134,9 +136,21 @@ async function collectDrawingAnchors(
       );
       continue;
     }
-    const res = await parseSingleChartAnchor(bytes, entries, anchor.body, geom, drawRels, budget);
-    if (res.chart) charts.push(res.chart);
-    if (res.warning) warnings.push(res.warning);
+    const saved = await readSavedXlsxSmartArt(
+      bytes,
+      entries,
+      anchor.body,
+      geom,
+      drawRels,
+      budget,
+      theme,
+    );
+    if (saved.length) shapes.push(...saved);
+    else {
+      const res = await parseSingleChartAnchor(bytes, entries, anchor.body, geom, drawRels, budget);
+      if (res.chart) charts.push(res.chart);
+      if (res.warning) warnings.push(res.warning);
+    }
     extractAnchorPicsAndShapes(
       anchor.body,
       geom,
@@ -190,7 +204,14 @@ export async function parseXlsxSheetCharts(
       warnings: [`Drawing XML missing: ${drawingPath ?? drawingRId}`],
     };
   }
-  const objects = await collectDrawingAnchors(bytes, entries, drawingPath, drawingEntry, budget);
+  const objects = await collectDrawingAnchors(
+    bytes,
+    entries,
+    drawingPath,
+    drawingEntry,
+    budget,
+    theme,
+  );
   if (!theme) return objects;
   return {
     ...objects,
