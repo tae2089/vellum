@@ -7,6 +7,8 @@ export interface DocxAnchor {
   relative: string;
   align: string;
   offset: number;
+  /** `wp:positionV`; without it the object stays level with its paragraph. */
+  vertical?: { relative: string; align?: string; offset: number };
   wrap: "square" | "none" | "topBottom";
   wrapText?: WrapSide;
   behind: boolean;
@@ -26,7 +28,9 @@ export function parseAnchor(xml: string): DocxAnchor | undefined {
   const position = matchTagBlocks(anchor.body, "wp:positionH")[0];
   const body = position?.body ?? "";
   const offset = matchTagBlocks(body, "wp:posOffset")[0];
+  const vertical = verticalPosition(anchor.body);
   return {
+    ...(vertical ? { vertical } : {}),
     relative: getXmlAttr(position?.header ?? "", "relativeFrom") ?? "column",
     align: matchTagBlocks(body, "wp:align")[0]?.body.trim() ?? (offset ? "offset" : "right"),
     offset: points(offset?.body),
@@ -41,6 +45,17 @@ export function parseAnchor(xml: string): DocxAnchor | undefined {
     right: points(getXmlAttr(anchor.header, "distR"), 10),
     top: points(getXmlAttr(anchor.header, "distT")),
     bottom: points(getXmlAttr(anchor.header, "distB"), 6),
+  };
+}
+
+function verticalPosition(anchor: string): DocxAnchor["vertical"] {
+  const position = matchTagBlocks(anchor, "wp:positionV")[0];
+  if (!position) return undefined;
+  const align = matchTagBlocks(position.body, "wp:align")[0]?.body.trim();
+  return {
+    relative: getXmlAttr(position.header, "relativeFrom") ?? "paragraph",
+    ...(align ? { align } : {}),
+    offset: points(matchTagBlocks(position.body, "wp:posOffset")[0]?.body),
   };
 }
 
@@ -64,11 +79,37 @@ export function orderAnchors(blocks: DocxBlock[], extras: DocxBlock[]) {
 interface Frame {
   current: DocxLayoutPage;
   widthPt: number;
+  heightPt: number;
   marginLeft: number;
+  marginTop: number;
+  pageSetup: { marginBottom: number };
   contentWidth: number;
   columnWidth: number;
   y: number;
 }
+
+type Span = [start: number, length: number];
+
+function verticalSpan(frame: Frame, relative: string): Span {
+  const { marginTop, heightPt, y } = frame;
+  const bottom = frame.pageSetup.marginBottom;
+  if (relative === "page") return [0, heightPt];
+  if (relative === "margin") return [marginTop, heightPt - marginTop - bottom];
+  if (relative === "topMargin" || relative === "insideMargin") return [0, marginTop];
+  if (relative === "bottomMargin" || relative === "outsideMargin")
+    return [heightPt - bottom, bottom];
+  return [y, 0];
+}
+
+function verticalPlace(a: DocxAnchor | undefined, frame: Frame, height: number): number {
+  const position = a?.vertical;
+  if (!position) return frame.y;
+  const [start, length] = verticalSpan(frame, position.relative);
+  if (position.align === "center") return start + (length - height) / 2;
+  if (position.align === "bottom" || position.align === "outside") return start + length - height;
+  return start + (position.align ? 0 : position.offset);
+}
+
 export function anchoredImage(
   img: DocxImageBlock,
   frame: Frame,
@@ -77,13 +118,12 @@ export function anchoredImage(
   height: number,
 ): LayoutImage {
   const a = img.anchor;
-  const { y } = frame;
   const page = a?.relative === "page",
     margin = a?.relative === "margin";
   const start = page ? 0 : margin ? frame.marginLeft : columnLeft;
   const span = page ? frame.widthPt : margin ? frame.contentWidth : frame.columnWidth;
-  const free = span - width;
-  const x = start + horizontalOffset(a, free);
+  const x = start + horizontalOffset(a, span - width);
+  const y = verticalPlace(a, frame, height);
   const image: LayoutImage = { ...img, x, y, width, height, behindDoc: a?.behind };
   if (a?.wrap === "none") return image;
   const top = a?.top ?? 0,
