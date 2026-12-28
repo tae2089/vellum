@@ -2,6 +2,7 @@ import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { parsePictureStyle } from "../office-picture.js";
 import { parseAnchor } from "./docx-anchor.js";
 import { shapeProperties } from "./docx-drawing-shape.js";
+import { notePieces } from "./docx-page/note-text.js";
 import { shapeColors } from "./docx-page/shape-colors.js";
 import { parseTextbox } from "./docx-page/textbox.js";
 import { stripBalancedXmlTags } from "./docx-run-parser.js";
@@ -12,7 +13,7 @@ import type {
   DocxRelationship,
   DocxShapeBlock,
 } from "./docx-types.js";
-import { extractPlainText, getXmlAttr, matchTagBlocks, parseRunStyle } from "./docx-xml.js";
+import { getXmlAttr, matchTagBlocks, parseRunStyle } from "./docx-xml.js";
 import { decodeXmlTextWithCdata } from "./docx-xml-utils.js";
 
 const EMU_PER_PT = 12700;
@@ -151,23 +152,19 @@ export function parseFootnotesXml(xml: string, tag: "w:footnote" | "w:endnote"):
     const id = getXmlAttr(block.header, "w:id") ?? "";
     const numericId = Number.parseInt(id, 10);
     if (!id || (Number.isFinite(numericId) && numericId <= 0)) continue;
-    const text = extractPlainText(block.body).trim();
+    const pieces = notePieces(block.body);
+    const text = pieces
+      .map((piece) => piece.text)
+      .join("")
+      .trim();
     if (!text) continue;
     const note: DocxFootnote = { id, text };
     if (block.body.includes("<w:rPr")) {
-      const runs = matchTagBlocks(block.body, "w:r")
-        .map((r) => ({
-          text: matchTagBlocks(r.body, "w:t")
-            .map((t) => decodeXmlTextWithCdata(t.body))
-            .join(""),
-          style: parseRunStyle(matchTagBlocks(r.body, "w:rPr")[0]?.body ?? "", {
-            headingLevel: null,
-            fontSize: 9,
-            color: "#475569",
-          }),
-        }))
-        .filter((r) => r.text);
-      if (runs.length) note.runs = runs;
+      const base = { headingLevel: null, fontSize: 9, color: "#475569" };
+      note.runs = pieces.map((piece) => ({
+        text: piece.text,
+        style: parseRunStyle(piece.rPr, base),
+      }));
     }
     notes.push(note);
   }
