@@ -62,3 +62,27 @@ test("print-ready pages follow the workbook orientation rather than sheet shape 
   }
   await captureSheet(p, info, 2947);
 });
+
+test("print dialog explains the per-page ceiling without suggesting oversized pages #2948", async ({
+  page: p,
+}, info) => {
+  await openStyledSheet(p, styles, numericRows(90, 6));
+  // Isolate the per-page condition without changing allocation or simulating a browser failure.
+  await p
+    .locator("vellum-viewer")
+    .first()
+    .evaluate((host) => {
+      Object.assign(host, {
+        printPixelBudget: { maxTotalPixels: 64_000_000, maxPagePixels: 2_000_000 },
+      });
+    });
+  await p.locator('[data-action="print"]').click();
+  const dialog = p.getByTestId("print-budget-dialog");
+  await expect(dialog.getByTestId("print-budget-summary")).toContainText(/2\.0+MP per-page limit/);
+  await expect(dialog.getByTestId("print-range-input")).toHaveValue("");
+  await expect(dialog.getByText("No page fits at 2x.")).toBeVisible();
+  await dialog.getByTestId("print-range-input").fill("1");
+  await expect(dialog.getByTestId("print-range-error")).toContainText(/2\.0+MP per-page limit/);
+  await expect(dialog.getByRole("button", { name: "Start print" })).toBeDisabled();
+  await captureSheet(p, info, 2948);
+});

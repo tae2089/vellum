@@ -5,7 +5,12 @@ import {
   VellumError,
   type VellumLocale,
 } from "@vellum/core";
-import { formatMegapixels, formatPrintTemplate, getPrintMessages } from "./print-messages.js";
+import {
+  formatMegapixels,
+  formatPrintBudgetViolations,
+  formatPrintTemplate,
+  getPrintMessages,
+} from "./print-messages.js";
 import {
   estimatePrintPixelUsage,
   formatPageRangeSummary,
@@ -101,8 +106,7 @@ export function validateRangeInput(
     return {
       preview,
       error: formatPrintTemplate(ui.budgetRangeExceedsBudget, {
-        estimated: formatMegapixels(rangeEstimate.estimatedTotalPixels),
-        limit: formatMegapixels(estimate.maxTotalPixels),
+        violations: formatPrintBudgetViolations(rangeEstimate, ui),
       }),
     };
   }
@@ -202,13 +206,14 @@ export function resolveBudgetPlan(
     throw new VellumError(
       "RENDER_FAILED",
       formatPrintTemplate(msg.budgetExceededError, {
-        estimated: formatMegapixels(estimate.estimatedTotalPixels),
-        limit: formatMegapixels(estimate.maxTotalPixels),
+        violations: formatPrintBudgetViolations(estimate, msg),
       }),
       {
         details: {
           estimatedPixels: estimate.estimatedTotalPixels,
           maxTotalPixels: estimate.maxTotalPixels,
+          maxPagePixels: estimate.maxPagePixels,
+          estimatedMaxPagePixels: estimate.estimatedMaxPagePixels,
         },
       },
     );

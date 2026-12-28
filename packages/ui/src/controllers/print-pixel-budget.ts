@@ -119,6 +119,27 @@ function countFittingPrefix(
   return count;
 }
 
+function suggestFittingPages(
+  pages: readonly PageInfo[] | undefined,
+  pageIndices: readonly number[],
+  scale: number,
+  rotation: Rotation,
+  budget: ResolvedPrintPixelBudget,
+): number[] {
+  const fitting: number[] = [];
+  let total = 0;
+  let ranges = 0;
+  for (const index of pageIndices) {
+    const pixels = estimatePagePixels(pages?.[index], scale, rotation);
+    if (pixels > budget.maxPagePixels || total + pixels > budget.maxTotalPixels) continue;
+    if (fitting.at(-1) !== index - 1) ranges++;
+    if (ranges > MAX_RANGE_TOKENS) break;
+    fitting.push(index);
+    total += pixels;
+  }
+  return fitting;
+}
+
 function computeRecommendedScale(
   pages: readonly PageInfo[] | undefined,
   pageIndices: readonly number[],
@@ -202,9 +223,7 @@ export function estimatePrintPixelUsage(
     rotation,
     budget,
   );
-  const fitAtRequested = countFittingPrefix(pages, pageIndices, safeScale, rotation, budget);
-  const suggestedSlice =
-    fitAtRequested > 0 ? pageIndices.slice(0, fitAtRequested) : pageIndices.slice(0, 1);
+  const suggested = suggestFittingPages(pages, pageIndices, safeScale, rotation, budget);
 
   return {
     totalPages: pageCount,
@@ -219,7 +238,7 @@ export function estimatePrintPixelUsage(
     recommendedScale,
     canFitByDownscale,
     maxPagesAtMinScale,
-    suggestedRangeAtRequestedScale: formatPageRangeSummary(suggestedSlice),
+    suggestedRangeAtRequestedScale: formatPageRangeSummary(suggested),
   };
 }
 
