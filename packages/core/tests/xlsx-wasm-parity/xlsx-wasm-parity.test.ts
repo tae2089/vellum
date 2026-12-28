@@ -9,6 +9,7 @@ import {
   type OoxmlWasmExports,
   parseXlsxSharedStringsWithWasm,
   parseXlsxSheetWithWasm,
+  parseXlsxWorkbookWithWasm,
   setOfficeWasmModule,
 } from "../../src/worker/office-wasm-bridge.js";
 import { buildXlsxErrorCorpus, buildXlsxParityCorpus } from "./corpus.js";
@@ -141,5 +142,44 @@ describe("#3869 XLSX TS vs Rust WASM parity harness", () => {
     }
     expect(gapSummary).toHaveLength(corpus.length);
     console.info("[#3869 Rust vs TS XLSX parity gaps]", JSON.stringify(gapSummary, null, 2));
+  });
+
+  it("#3872 full Rust WASM workbook parser matches golden baselines for cells-styles-numfmt and merges-hidden", () => {
+    expect(typeof wasm._vellum_rs_parse_xlsx_workbook).toBe("function");
+    const targetIds = new Set(["cells-styles-numfmt", "merges-hidden"]);
+    for (const sample of corpus.filter((s) => targetIds.has(s.id))) {
+      const res = parseXlsxWorkbookWithWasm(sample.bytes, sample.fileName, undefined, wasm);
+      expect(res, `[${sample.id}] null WASM result`).not.toBeNull();
+      expect(res?.ok, `[${sample.id}] parse failed: ${res && !res.ok ? res.message : ""}`).toBe(
+        true,
+      );
+      if (!res?.ok) continue;
+      const actual = normalizeWorkbookForBaseline(
+        res.workbook as unknown as Parameters<typeof normalizeWorkbookForBaseline>[0],
+      );
+      const baselinePath = resolve(BASELINE_DIR, `${sample.id}.json`);
+      const expected = JSON.parse(readFileSync(baselinePath, "utf8")) as Record<string, unknown>;
+      const diffs = diffJsonValues(expected, actual);
+      expect(
+        diffs,
+        `[${sample.id}] Rust WASM vs TS baseline mismatch:\n${formatParityDiffs(diffs)}`,
+      ).toEqual([]);
+    }
+  });
+
+  it("#3872 full Rust WASM workbook parser rejects corrupt and limit-exceeding XLSX files with expected codes", () => {
+    for (const sample of errorCorpus) {
+      const res = parseXlsxWorkbookWithWasm(
+        sample.bytes,
+        sample.fileName,
+        sample.limitOptions,
+        wasm,
+      );
+      expect(res, `[${sample.id}] null WASM result`).not.toBeNull();
+      expect(res?.ok, `[${sample.id}] expected error envelope`).toBe(false);
+      if (res && !res.ok) {
+        expect(res.code, `[${sample.id}] error code`).toBe(sample.expectedCode);
+      }
+    }
   });
 });

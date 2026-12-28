@@ -1,0 +1,242 @@
+//! Integration tests for full Rust XLSX workbook parser (#3872).
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+use vellum_core::xlsx::colors::default_indexed_colors;
+use vellum_core::xlsx::numfmt::{format_xlsx_number, format_xlsx_text, round_decimal_half_up};
+use vellum_core::xlsx::parse_xlsx_workbook;
+use vellum_core::xlsx::types::XlsxParseOptions;
+
+fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in entries {
+        let offset = u32::try_from(out.len()).expect("zip offset");
+        let name_bytes = name.as_bytes();
+        let name_len = u16::try_from(name_bytes.len()).expect("name len");
+        let data_len = u32::try_from(data.len()).expect("data len");
+
+        // Local file header
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // stored
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes()); // crc
+        out.extend_from_slice(&data_len.to_le_bytes());
+        out.extend_from_slice(&data_len.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(data);
+
+        // Central directory header
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&data_len.to_le_bytes());
+        central.extend_from_slice(&data_len.to_le_bytes());
+        central.extend_from_slice(&name_len.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&0u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+    }
+    let cd_offset = u32::try_from(out.len()).expect("cd offset");
+    let cd_size = u32::try_from(central.len()).expect("cd size");
+    let count = u16::try_from(entries.len()).expect("entry count");
+    out.extend_from_slice(&central);
+
+    // End of central directory
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn parses_cells_styles_rich_text_and_merges() {
+    let workbook = br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+      <sheets>
+        <sheet name="Main" sheetId="1" r:id="rId1"/>
+        <sheet name="Secret" sheetId="2" state="hidden" r:id="rId2"/>
+      </sheets>
+    </workbook>"#;
+    let rels =
+        br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+      <Relationship Id="rId1" Target="worksheets/sheet1.xml"/>
+      <Relationship Id="rId2" Target="worksheets/sheet2.xml"/>
+    </Relationships>"#;
+    let styles = br##"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+      <numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00;[Red](#,##0.00)"/></numFmts>
+      <fonts count="2">
+        <font><sz val="11"/><name val="Calibri"/></font>
+        <font><b/><i/><sz val="14"/><color rgb="FF112233"/><name val="Arial"/></font>
+      </fonts>
+      <fills count="3">
+        <fill><patternFill patternType="none"/></fill>
+        <fill><patternFill patternType="gray125"/></fill>
+        <fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/></patternFill></fill>
+      </fills>
+      <borders count="2">
+        <border/>
+        <border><bottom style="thin"><color rgb="FF000000"/></bottom></border>
+      </borders>
+      <cellXfs count="3">
+        <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+        <xf numFmtId="164" fontId="1" fillId="2" borderId="1"><alignment horizontal="center" wrapText="1"/></xf>
+        <xf numFmtId="14" fontId="0" fillId="0" borderId="0"/>
+      </cellXfs>
+    </styleSheet>"##;
+    let shared = br#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+      <si><t>Hello_x000A_World</t></si>
+      <si><r><rPr><b/></rPr><t>Bold</t></r><r><t> Plain</t></r></si>
+    </sst>"#;
+    let sheet1 = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+      <sheetViews><sheetView showGridLines="0"/></sheetViews>
+      <cols>
+        <col min="1" max="1" width="20"/>
+        <col min="3" max="3" hidden="1"/>
+      </cols>
+      <sheetData>
+        <row r="1" ht="30" customHeight="1">
+          <c r="A1" t="s" s="1"><v>1</v></c>
+          <c r="B1" s="1"><v>-1234.565</v></c>
+          <c r="C1"><v>99</v></c>
+        </row>
+        <row r="2" hidden="1"><c r="A2"><v>42</v></c></row>
+        <row r="3">
+          <c r="A3" s="2"><f>DATE(2024,1,15)</f><v>45306</v></c>
+          <c r="B3" t="s"><v>0</v></c>
+        </row>
+      </sheetData>
+      <mergeCells count="1"><mergeCell ref="A1:A1"/></mergeCells>
+    </worksheet>"#;
+
+    let zip = build_stored_zip(&[
+        ("xl/workbook.xml", workbook),
+        ("xl/_rels/workbook.xml.rels", rels),
+        ("xl/styles.xml", styles),
+        ("xl/sharedStrings.xml", shared),
+        ("xl/worksheets/sheet1.xml", sheet1),
+    ]);
+
+    let parsed = parse_xlsx_workbook(&zip, "report.xlsx", &XlsxParseOptions::default())
+        .expect("workbook should parse");
+    assert_eq!(parsed.title, "report");
+    assert_eq!(parsed.sheets.len(), 1);
+    assert_eq!(parsed.hidden_summary.hidden_sheets, vec!["Secret"]);
+    assert_eq!(parsed.hidden_summary.hidden_row_count, 1);
+    assert_eq!(parsed.hidden_summary.hidden_col_count, 1);
+
+    let sh = &parsed.sheets[0];
+    assert_eq!(sh.show_grid_lines, Some(false));
+    let a1 = sh.cells.get("0:0").expect("A1");
+    assert_eq!(a1.value, "Bold Plain");
+    assert_eq!(a1.bold, Some(true));
+    assert_eq!(a1.fill.as_deref(), Some("#ffff00"));
+    assert_eq!(a1.no_row_fit, Some(true));
+    assert_eq!(a1.runs.as_ref().map(Vec::len), Some(2));
+
+    let b1 = sh.cells.get("0:1").expect("B1");
+    assert_eq!(b1.value, "(1,234.57)");
+    assert_eq!(b1.color.as_deref(), Some("#ff0000"));
+
+    let a3 = sh.cells.get("2:0").expect("A3");
+    assert_eq!(a3.value, "2024-01-15");
+    assert_eq!(a3.formula.as_deref(), Some("DATE(2024,1,15)"));
+
+    let b3 = sh.cells.get("2:1").expect("B3");
+    assert_eq!(b3.value, "Hello\nWorld");
+
+    assert!(
+        sh.hidden_cells
+            .as_ref()
+            .is_some_and(|m| m.contains_key("0:2"))
+    );
+}
+
+#[test]
+fn handles_numfmt_half_up_and_1904_dates() {
+    assert_eq!(
+        round_decimal_half_up(2.345, 2),
+        ("2".to_string(), "35".to_string())
+    );
+    let idx = default_indexed_colors();
+    let custom = HashMap::from([(165u32, r#"@"님""#.to_string())]);
+    assert_eq!(
+        format_xlsx_text("홍길동", Some(165), &custom, &idx).text,
+        "홍길동님"
+    );
+
+    let d1900 = format_xlsx_number("45306", Some(14), &custom, false, &idx);
+    assert_eq!(d1900.text, "2024-01-15");
+    let d1904 = format_xlsx_number("43844", Some(14), &custom, true, &idx);
+    assert_eq!(d1904.text, "2024-01-15");
+}
+
+#[test]
+fn rejects_invalid_zip_and_limits() {
+    let err = parse_xlsx_workbook(b"not-a-zip", "bad.xlsx", &XlsxParseOptions::default())
+        .expect_err("invalid zip must fail");
+    assert_eq!(err.code, "DOCUMENT_OPEN_FAILED");
+
+    let mut sheets_xml = String::from(
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>"#,
+    );
+    for i in 1..=101 {
+        let _ = write!(
+            sheets_xml,
+            r#"<sheet name="S{i}" sheetId="{i}" r:id="rId{i}"/>"#
+        );
+    }
+    sheets_xml.push_str("</sheets></workbook>");
+    let zip = build_stored_zip(&[("xl/workbook.xml", sheets_xml.as_bytes())]);
+    let err = parse_xlsx_workbook(&zip, "many.xlsx", &XlsxParseOptions::default())
+        .expect_err("too many sheets must fail");
+    assert_eq!(err.code, "DOCUMENT_OPEN_FAILED");
+
+    let oob_sheet = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="XFE1"><v>1</v></c></row></sheetData></worksheet>"#;
+    let wb = br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
+    let rels = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#;
+    let oob_zip = build_stored_zip(&[
+        ("xl/workbook.xml", wb),
+        ("xl/_rels/workbook.xml.rels", rels),
+        ("xl/worksheets/sheet1.xml", oob_sheet),
+    ]);
+    let err = parse_xlsx_workbook(&oob_zip, "oob.xlsx", &XlsxParseOptions::default())
+        .expect_err("oob cell must fail");
+    assert_eq!(err.code, "DOCUMENT_OPEN_FAILED");
+
+    let budget_sheet = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>1234567890</t></is></c></row></sheetData></worksheet>"#;
+    let budget_zip = build_stored_zip(&[
+        ("xl/workbook.xml", wb),
+        ("xl/_rels/workbook.xml.rels", rels),
+        ("xl/worksheets/sheet1.xml", budget_sheet),
+    ]);
+    let err = parse_xlsx_workbook(
+        &budget_zip,
+        "budget.xlsx",
+        &XlsxParseOptions {
+            max_total_cell_chars: Some(5),
+            max_shared_strings_chars: None,
+        },
+    )
+    .expect_err("char budget exceeded must fail");
+    assert_eq!(err.code, "DOCUMENT_OPEN_FAILED");
+}
