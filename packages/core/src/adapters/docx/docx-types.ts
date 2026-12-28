@@ -224,6 +224,8 @@ export interface DocxTableCell {
   fitText?: boolean;
   /** Preferred width of the cell (`w:tcW` in twips, #2732). */
   widthPt?: number;
+  /** `w:tcW` as a share of the table width (#3444). */
+  widthShare?: number;
 }
 
 export interface DocxTable {
