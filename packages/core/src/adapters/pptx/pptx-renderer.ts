@@ -210,11 +210,12 @@ function drawPptxImage(
   img: PptxImage,
   bmp: ImageBitmap | null | undefined,
   reason: string | undefined,
+  bitmapByPath?: ReadonlyMap<string, ImageBitmap | null>,
 ): void {
   const hasClip = Boolean(img.shapeType && img.shapeType !== "rect");
   const shapeBox: PptxTextBox = { ...img, paragraphs: [] };
   withBoxTransform(ctx, img, () => {
-    paintPictureBackground(ctx, img);
+    paintPictureBackground(ctx, img, bitmapByPath);
     if (bmp) {
       ctx.save();
       const source = correctedPicture(bmp, img.corrections);
@@ -260,6 +261,7 @@ function drawElement(
       el.item,
       bitmapByPath.get(el.item.mediaPath),
       reasons?.get(el.item.mediaPath),
+      bitmapByPath,
     );
   } else if (el.kind === "table") {
     drawPptxTable(ctx, el.item, fontStack, bitmapByPath);
