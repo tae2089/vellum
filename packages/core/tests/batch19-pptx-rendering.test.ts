@@ -188,8 +188,9 @@ describe("Batch 19: PPTX wrap, groups, fill/stroke, tables, per-run styles, them
     const pageText = await adapter.getPageText(0);
     const col2 = pageText.spans.find((s) => s.text === "엔진");
     const row2 = pageText.spans.find((s) => s.text === "행2");
-    expect((col2?.rect.left ?? 0) * 720).toBeCloseTo(148, 0);
-    expect((row2?.rect.top ?? 0) * 405).toBeCloseTo(150, 0);
+    // Text starts inside the default 5pt cell margin (#2879).
+    expect((col2?.rect.left ?? 0) * 720).toBeCloseTo(153, 0);
+    expect((row2?.rect.top ?? 0) * 405).toBeCloseTo(155, 0);
   });
 
   it("#570: preserves per-run font size, bold, and color within a single paragraph and supports cross-run search", async () => {

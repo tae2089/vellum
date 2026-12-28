@@ -21,5 +21,6 @@ test("PPTX cell wraps into multiple searchable lines and offsets the next row #2
   expect(spans.length).toBeGreaterThan(2);
   expect(spans.at(-1)?.text).toBe("Next");
   expect(spans.at(-2)?.y).toBeGreaterThan(64);
-  expect(spans.at(-1)?.y).toBe(rowYs[1]);
+  // Text starts inside the default 5pt cell margin (#2879).
+  expect(spans.at(-1)?.y).toBeCloseTo((rowYs[1] ?? 0) + 5);
 });
