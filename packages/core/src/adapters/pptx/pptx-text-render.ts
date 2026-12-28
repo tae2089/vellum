@@ -147,7 +147,8 @@ export function drawSingleRun(
   return w;
 }
 
-function computeJustifyExtraGap(line: {
+/** How much each space of a justified line is widened when it is painted. */
+export function computeJustifyExtraGap(line: {
   justifyTargetWidth?: number;
   text: string;
   width: number;
@@ -155,6 +156,15 @@ function computeJustifyExtraGap(line: {
   if (!line.justifyTargetWidth) return 0;
   const gaps = line.text.trim().match(/ /g)?.length ?? 0;
   return gaps > 0 ? Math.max(0, (line.justifyTargetWidth - line.width) / gaps) : 0;
+}
+
+/** The width a line is painted at: justification widens it to its target. */
+export function paintedLineWidth(line: {
+  justifyTargetWidth?: number;
+  text: string;
+  width: number;
+}): number {
+  return computeJustifyExtraGap(line) > 0 ? (line.justifyTargetWidth ?? line.width) : line.width;
 }
 
 /** Forwards paragraph-level warnings (e.g. math fallback) to the render warning callback (#1679). */
