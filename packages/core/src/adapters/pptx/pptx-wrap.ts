@@ -48,11 +48,14 @@ export function layoutPptxTextBoxLines(
       measure,
     );
   }
+  let contentH: number;
   if (f.cols > 1 && out.length > 1) {
     distributeLinesIntoColumns(out, f.startY, f.innerH, f.colW, f.colGap, f.cols);
-    return out;
+    // The anchor places the tallest column; the others stay level with it.
+    contentH = Math.max(...out.map((line) => line.y + line.height)) - f.startY;
+  } else {
+    contentH = placeBodyText(box, out, f, measure) ?? cursorY - f.startY;
   }
-  const contentH = placeBodyText(box, out, f, measure) ?? cursorY - f.startY;
   if (out.length > 0 && contentH < f.innerH) {
     const shift =
       box.anchor === "ctr"
