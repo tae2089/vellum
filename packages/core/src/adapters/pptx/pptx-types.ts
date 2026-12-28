@@ -141,6 +141,7 @@ export interface PptxTextBox extends PptxResolvedLink {
   fillGradient?: PptxGradientFill;
   fillPattern?: PptxPatternFill;
   fillImagePath?: string;
+  fillImageTone?: number;
   fillImageTile?: PictureTile;
   strokeColor?: string;
   strokeGradient?: PptxGradientFill;
