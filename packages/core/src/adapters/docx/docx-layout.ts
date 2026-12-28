@@ -16,7 +16,7 @@ import {
   pushLineArtifacts,
   resolveParaFlowMetrics,
 } from "./docx-layout-extras.js";
-import type { DocxLayoutPage, DocxLayoutResult } from "./docx-layout-types.js";
+import type { DocxLayoutPage, DocxLayoutResult, LayoutLine } from "./docx-layout-types.js";
 import { assignLineNumbers } from "./docx-line-numbers.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
 import { layoutChartBlock, layoutImageBlock, layoutShapeBlock } from "./docx-page/block-layout.js";
@@ -27,6 +27,7 @@ import { emitLaidLines, fieldContext } from "./docx-page/line-flow.js";
 import { pageSetupFor } from "./docx-page/mirror-margins.js";
 import { borderSpace, boxFragments } from "./docx-page/paragraph-decor.js";
 import { layoutTextboxes } from "./docx-page/textbox.js";
+import { type LineSpans, turnVerticalCells } from "./docx-page/vertical-cell.js";
 import { indexPageFields } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
 import { collectFloatRectsFromCells, resolveParaFloatBand } from "./docx-table-float.js";
@@ -46,6 +47,8 @@ export interface LayoutState {
   doc: DocxParsedDocument;
   /** The page count of the previous pass, shown by `NUMPAGES` fields in the body. */
   totalPages: number;
+  /** Which spans each table line added, to turn those of vertical cells (#2583). */
+  cellSpans: Map<LayoutLine, LineSpans>;
   balance: ColumnBalance;
   pages: DocxLayoutPage[];
   outline: OutlineItem[];
@@ -259,7 +262,9 @@ function dispatchDocxBlock(st: LayoutState, index: number): void {
       recordLines: (lines) => {
         for (const line of lines) {
           Object.assign(line, resolveBodyFields(line, fieldContext(st)));
+          const from = st.current.spans.length;
           st.curTexts.push(pushLineArtifacts(st.current, line, st.textCursor, st.linkCounter));
+          st.cellSpans.set(line, { page: st.current, from, to: st.current.spans.length });
         }
       },
       layoutParagraph: layoutParagraphIntoLines,
@@ -301,6 +306,7 @@ function layoutPass(doc: DocxParsedDocument, totalPages: number): DocxLayoutResu
   const st: LayoutState = {
     doc,
     totalPages,
+    cellSpans: new Map(),
     pages: [firstPage],
     outline: [],
     textBuffers: [firstTexts],
@@ -356,6 +362,7 @@ function layoutPass(doc: DocxParsedDocument, totalPages: number): DocxLayoutResu
     addPictureLinks(st.pages[i]);
     st.pages[i].fullText = st.textBuffers[i].join("");
   }
+  turnVerticalCells(st.pages, st.cellSpans);
   layoutTextboxes(st.pages);
   indexPageFields(st.pages, doc);
   addDetachedText(st.pages, doc, st.linkCounter);
