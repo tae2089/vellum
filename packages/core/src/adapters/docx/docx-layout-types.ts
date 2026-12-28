@@ -106,6 +106,8 @@ export interface DocxLayoutPage {
   shapes: LayoutShape[];
   charts?: LayoutChart[];
   footnoteDividerY?: number;
+  /** Header and footer lines; their text is also in `spans`, `links` and `fullText`. */
+  headerFooter?: LayoutLine[];
   spans: TextSpan[];
   /** Serializable run styles for partial search matches across the layout worker boundary. */
   searchStyles?: Map<TextSpan["rect"], DocxRunStyle>;

@@ -5,14 +5,11 @@ import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { paintPicture } from "../office-picture.js";
 import { drawShape } from "./docx-drawing-shape.js";
-import { resolveHeaderFooterEntryForPage } from "./docx-header-footer.js";
 import { lineTextOffset } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { drawLineNumbers } from "./docx-line-numbers.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
-import { drawTabbedLine } from "./docx-page/header-footer-draw.js";
-import { footerTop, headerTop } from "./docx-page/header-footer-space.js";
-import { resolvePageFields } from "./docx-page-fields.js";
+import { headerFooterLines } from "./docx-page/header-footer-lines.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
 import type { DocxParsedDocument } from "./docx-types.js";
@@ -92,38 +89,6 @@ function drawStyledLine(
   ctx.restore();
 }
 
-function drawHeaderFooterLines(
-  ctx: CanvasRenderingContext2D,
-  { text, align, tabs }: ReturnType<typeof resolveHeaderFooterEntryForPage>,
-  ps: DocxParsedDocument["pageSetup"],
-  pageWidth: number,
-  startY: number,
-): void {
-  const lines = text.split("\n").filter((l) => l.length > 0);
-  if (lines.length === 0) return;
-  const prevAlign = ctx.textAlign;
-  const lineAlign = align === "center" ? "center" : align === "right" ? "right" : "left";
-  const x =
-    align === "center"
-      ? pageWidth / 2
-      : align === "right"
-        ? pageWidth - ps.marginRight
-        : ps.marginLeft;
-  const width = pageWidth - ps.marginLeft - ps.marginRight;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? "";
-    const y = startY + i * 12;
-    if (line.includes("\t")) {
-      ctx.textAlign = "left";
-      drawTabbedLine(ctx, line, tabs?.[i] ?? [], ps.marginLeft, width, y);
-    } else {
-      ctx.textAlign = lineAlign;
-      ctx.fillText(line, x, y);
-    }
-  }
-  ctx.textAlign = prevAlign;
-}
-
 function drawPageBorders(
   ctx: CanvasRenderingContext2D,
   page: DocxLayoutPage,
@@ -182,35 +147,14 @@ function drawHeaderFooter(
   doc: DocxParsedDocument,
   totalPages: number,
 ): void {
-  const ps = page.pageSetup ?? doc.pageSetup;
-  const pageNo = page.displayPageNumber ?? page.pageIndex + 1;
-  const secPageNo = page.sectionPageNumber ?? pageNo;
-  const header = resolveHeaderFooterEntryForPage(
-    ps.headers ?? doc.headers,
-    doc.headerText,
-    pageNo,
-    totalPages,
-    secPageNo,
-    ps.pageNumberFormat,
-  );
-  const footer = resolveHeaderFooterEntryForPage(
-    ps.footers ?? doc.footers,
-    doc.footerText,
-    pageNo,
-    totalPages,
-    secPageNo,
-    ps.pageNumberFormat,
-  );
-  header.text = resolvePageFields(header.text, page);
-  footer.text = resolvePageFields(footer.text, page);
   ctx.font = "400 9px sans-serif";
-  ctx.fillStyle = "#6b7280";
-  if (header.text) {
-    drawHeaderFooterLines(ctx, header, ps, page.width, headerTop(ps));
-  }
-  if (footer.text) {
-    const fLines = footer.text.split("\n").filter((l) => l.length > 0).length;
-    drawHeaderFooterLines(ctx, footer, ps, page.width, footerTop(page.height, ps, fLines));
+  ctx.textAlign = "left";
+  for (const line of page.headerFooter ?? headerFooterLines(page, doc, totalPages)) {
+    for (const run of line.runs) {
+      ctx.fillStyle = run.hyperlink ? "#2563eb" : run.style.color;
+      ctx.fillText(run.text, line.x + run.x, line.y);
+      if (run.hyperlink) ctx.fillRect(line.x + run.x, line.y + 9.5, run.width, 0.6);
+    }
   }
 }
 function drawVerticalCellLines(

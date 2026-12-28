@@ -1,29 +1,24 @@
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
-import { classifyFieldInstr } from "./docx-field-instruction.js";
 import { resolveWordPath } from "./docx-notes.js";
 import { type HeaderTab, headerTabStops } from "./docx-page/header-tabs.js";
+import { extractHeaderFragmentText, LINK_MARK } from "./docx-page/header-text.js";
+import { type DocxWatermark, extractHeaderWatermark } from "./docx-page/header-watermark.js";
 import { formatPageNumber } from "./docx-page/page-number-format.js";
 import { stripAlternateContentFallbacks } from "./docx-run-parser.js";
 import type { DocxAlign, DocxPageSetup, DocxRelationship } from "./docx-types.js";
 import {
-  decodeXmlEntities,
   getXmlAttr,
   matchTagBlocks,
   parseAlign,
+  parseRelationships,
   resolveToggle,
 } from "./docx-xml.js";
 
 export { formatPageNumber, pageNumberFormatWarnings } from "./docx-page/page-number-format.js";
+export { type DocxWatermark, extractHeaderWatermark };
 
 export const DOCX_FIELD_PAGE_TOKEN = "\uE000PAGE\uE001";
 export const DOCX_FIELD_NUMPAGES_TOKEN = "\uE000NUMPAGES\uE001";
-
-export interface DocxWatermark {
-  text: string;
-  angleDeg: number;
-  color: string;
-  opacity: number;
-}
 
 export interface DocxHeaderFooterSet {
   defaultText: string;
@@ -39,143 +34,25 @@ export interface DocxHeaderFooterSet {
   watermark?: DocxWatermark;
 }
 
-function parseVmlOpacity(xml: string): number {
-  const raw = getXmlAttr(/<v:fill\b[^>]*>/i.exec(xml)?.[0] ?? "", "opacity");
-  if (!raw) return 0.22;
-  if (raw.endsWith("%")) {
-    const pct = Number.parseFloat(raw.slice(0, -1));
-    return Number.isFinite(pct) ? Math.max(0, Math.min(1, pct / 100)) : 0.22;
-  }
-  if (raw.endsWith("f")) {
-    const fixed = Number.parseFloat(raw.slice(0, -1));
-    return Number.isFinite(fixed) ? Math.max(0, Math.min(1, fixed / 65536)) : 0.22;
-  }
-  const num = Number.parseFloat(raw);
-  return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : 0.22;
-}
-
-function parseWatermarkShape(header: string, body: string): DocxWatermark | undefined {
-  const tp = /<v:textpath\b[^>]*>/i.exec(body)?.[0];
-  if (!tp) return undefined;
-  const text = (getXmlAttr(tp, "string") ?? "").trim();
-  if (!text) return undefined;
-  const style = getXmlAttr(header, "style") ?? "";
-  const rotRaw = /rotation\s*:\s*(-?\d+(?:\.\d+)?)/i.exec(style)?.[1];
-  const parsedRot = rotRaw ? Number.parseFloat(rotRaw) : -45;
-  const angleDeg = !Number.isFinite(parsedRot)
-    ? -45
-    : parsedRot > 180
-      ? parsedRot - 360
-      : parsedRot;
-  const rawColor = (getXmlAttr(header, "fillcolor") ?? "#94a3b8").trim();
-  const color = /^#?[0-9a-f]{3,6}$/i.test(rawColor)
-    ? rawColor.startsWith("#")
-      ? rawColor
-      : `#${rawColor}`
-    : "#94a3b8";
-  return { text, angleDeg, color, opacity: parseVmlOpacity(body) };
-}
-
-/** Extracts a VML `<v:textpath>` text watermark from a header XML part (#1703). */
-export function extractHeaderWatermark(xml: string): DocxWatermark | undefined {
-  for (const shape of matchTagBlocks(xml, "v:shape")) {
-    const wm = parseWatermarkShape(shape.header, shape.body);
-    if (wm) return wm;
-  }
-  return undefined;
-}
-
 interface HeaderFooterEntry {
   text: string;
   align: DocxAlign;
   tabs?: HeaderTab[][];
 }
 
-interface FieldFrame {
-  instr: string;
-  inResult: boolean;
-  token: string | null;
-}
-
-function handleFldChar(type: string | null, stack: FieldFrame[], out: string[]): void {
-  const kind = type?.toLowerCase();
-  if (kind === "begin") {
-    stack.push({ instr: "", inResult: false, token: null });
-    return;
-  }
-  const top = stack.at(-1);
-  if (!top) return;
-  if (kind === "separate") {
-    top.inResult = true;
-    top.token = classifyFieldInstr(top.instr);
-    if (top.token) out.push(top.token);
-  } else if (kind === "end") {
-    stack.pop();
-  }
-}
-
-function processHeaderToken(
-  tag: string,
-  attrs: string,
-  body: string | undefined,
-  stack: FieldFrame[],
-  out: string[],
-): void {
-  if (tag === "w:fldChar") {
-    handleFldChar(getXmlAttr(attrs, "w:fldCharType"), stack, out);
-    return;
-  }
-  if (tag === "w:instrText") {
-    const top = stack.at(-1);
-    if (top && !top.inResult) top.instr += decodeXmlEntities(body ?? "");
-    return;
-  }
-  if (tag === "w:fldSimple") {
-    const token = classifyFieldInstr(getXmlAttr(attrs, "w:instr") ?? "");
-    if (token) {
-      out.push(token);
-      return;
-    }
-    const inner = body ?? "";
-    const tPattern = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g;
-    let m = tPattern.exec(inner);
-    while (m !== null) {
-      out.push(decodeXmlEntities(m[1] ?? ""));
-      m = tPattern.exec(inner);
-    }
-    return;
-  }
-  const suppressed = stack.some((f) => !f.inResult || f.token !== null);
-  if (suppressed) return;
-  if (tag === "w:t") out.push(decodeXmlEntities(body ?? ""));
-  else out.push("\t");
-}
-
-function extractHeaderFragmentText(xml: string): string {
-  const out: string[] = [];
-  const stack: FieldFrame[] = [];
-  const tokenPattern =
-    /<(w:fldSimple|w:fldChar|w:instrText|w:t|w:tab|w:ptab)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/g;
-  // Tab stop definitions in `w:pPr` are not tabs in the text.
-  const content = xml.replace(/<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr>/g, "");
-  let match = tokenPattern.exec(content);
-  while (match !== null) {
-    processHeaderToken(match[1] ?? "", match[2] ?? "", match[3], stack, out);
-    match = tokenPattern.exec(content);
-  }
-  const text = out.join("");
-  return text.trim() ? text.replace(/^[ \r\n]+|[ \r\n]+$/g, "") : "";
-}
-
 /**
  * Extracts a header/footer template stripping duplicate `mc:AlternateContent` fallbacks,
  * keeping each paragraph on its own line (`\n`), and preserving PAGE/NUMPAGES sentinels (#1464).
  */
-export function extractHeaderFooterEntry(xml: string, stylesXml = ""): HeaderFooterEntry {
+export function extractHeaderFooterEntry(
+  xml: string,
+  stylesXml = "",
+  rels?: ReadonlyMap<string, DocxRelationship>,
+): HeaderFooterEntry {
   const clean = stripAlternateContentFallbacks(xml);
   const paras = matchTagBlocks(clean, "w:p");
   if (paras.length === 0) {
-    return { text: extractHeaderFragmentText(clean), align: "left" };
+    return { text: extractHeaderFragmentText(clean, rels), align: "left" };
   }
   const lines: string[] = [];
   const tabs: HeaderTab[][] = [];
@@ -184,7 +61,7 @@ export function extractHeaderFooterEntry(xml: string, stylesXml = ""): HeaderFoo
     const jc = getXmlAttr(matchTagBlocks(p.body, "w:jc")[0]?.header ?? "", "w:val");
     const parsedAlign = parseAlign(jc);
     if (parsedAlign && lines.length === 0) align = parsedAlign;
-    const t = extractHeaderFragmentText(p.body);
+    const t = extractHeaderFragmentText(p.body, rels);
     if (!t) continue;
     lines.push(t);
     tabs.push(t.includes("\t") ? headerTabStops(p.body, stylesXml) : []);
@@ -263,7 +140,9 @@ export function resolveHeaderFooterForPage(
     totalPages,
     sectionPageNumber,
     pageNumberFormat,
-  ).text.replaceAll("\t", "    ");
+  )
+    .text.replaceAll("\t", "    ")
+    .replace(LINK_MARK, "");
 }
 
 /** A referenced header brings its own tabs; a linked one keeps the previous section's. */
@@ -307,6 +186,11 @@ function mergeHeaderFooterSet(
   };
 }
 
+/** `word/header1.xml` -> `word/_rels/header1.xml.rels`, lower-cased like the archive index. */
+function partRelsName(part: string): string {
+  return part.toLowerCase().replace(/([^/]*)$/, "_rels/$1.rels");
+}
+
 /** Parses `w:headerReference` / `w:footerReference` for a single `w:sectPr`, inheriting from `previous`. */
 export async function readSectionHeaderFooterSet(
   bytes: Uint8Array,
@@ -331,7 +215,9 @@ export async function readSectionHeaderFooterSet(
     const xml = entry ? await readZipEntryText(bytes, entry, { budget }) : "";
     if (styles && /<w:tab\b(?![^>]*w:pos)/.test(xml))
       stylesXml ??= await readZipEntryText(bytes, styles, { budget });
-    if (!(rawType in byType)) byType[rawType] = extractHeaderFooterEntry(xml, stylesXml);
+    const links = entry && byName.get(partRelsName(entry.name));
+    const partRels = links && parseRelationships(await readZipEntryText(bytes, links, { budget }));
+    if (!(rawType in byType)) byType[rawType] = extractHeaderFooterEntry(xml, stylesXml, partRels);
     if (!watermark && refTag === "w:headerReference") watermark = extractHeaderWatermark(xml);
   }
   return mergeHeaderFooterSet(
