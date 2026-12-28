@@ -1,5 +1,218 @@
-import { documentWarnings } from "./document-warnings.js";
+import {
+  documentWarnings,
+  fillWarningTemplate,
+  makeWarningTemplateMatcher,
+} from "./document-warnings.js";
+import type { VellumUiMessages } from "./i18n.js";
+
+// Keep the public English strings emitted by adapters untouched. These templates are presentation only.
+const warningTemplates = [
+  [
+    'Sheet "{sheet}" contains threaded comments which are not yet supported.',
+    "시트 “{sheet}”의 스레드 댓글은 아직 지원하지 않습니다.",
+  ],
+  [
+    'Sheet "{sheet}": unsupported form control "{kind}".',
+    "시트 “{sheet}”: 양식 컨트롤 “{kind}”은 지원하지 않습니다.",
+  ],
+  [
+    'Sheet "{sheet}" truncated: omitted {nCount} cell(s) beyond display limit.',
+    "시트 “{sheet}”의 표시 한도를 넘은 셀 {nCount}개를 생략했습니다.",
+  ],
+  [
+    'Sheet "{sheet}" skipped {nCount} duplicate or overlapping merge range(s).',
+    "시트 “{sheet}”에서 중복 또는 겹치는 병합 범위 {nCount}개를 건너뛰었습니다.",
+  ],
+  [
+    'Sheet "{sheet}" truncated: omitted {nCount} merge range(s) beyond sheet merge cap.',
+    "시트 “{sheet}”에서 병합 한도를 넘은 범위 {nCount}개를 생략했습니다.",
+  ],
+  [
+    'Sheet "{sheet}": {nCount} formula cell(s) have no saved result and are shown blank. Recalculate and save the file in a spreadsheet app to see them.',
+    "시트 “{sheet}”의 수식 셀 {nCount}개는 저장된 결과가 없어 빈칸으로 표시합니다. 스프레드시트 앱에서 다시 계산한 후 저장하세요.",
+  ],
+  [
+    'Sheet "{sheet}": {nCount} sparkline(s) not drawn because the data range cannot be read (e.g. "{range}").',
+    "시트 “{sheet}”에서 데이터 범위(예: “{range}”)를 읽을 수 없어 스파크라인 {nCount}개를 표시하지 않습니다.",
+  ],
+  [
+    "Skipped {nCount} number format(s) exceeding Excel limits (max length {nLength}, max int/frac digits {nInt}/{nFrac}).",
+    "Excel 한도(최대 길이 {nLength}, 정수/소수 자릿수 {nInt}/{nFrac})를 초과한 숫자 서식 {nCount}개를 건너뛰었습니다.",
+  ],
+  [
+    'Sheet "{sheet}": unsupported conditional formatting rule "{rule}".',
+    "시트 “{sheet}”: 조건부 서식 규칙 “{rule}”을 지원하지 않습니다.",
+  ],
+  [
+    'Sheet "{sheet}": unsupported conditional formatting operator "{operator}".',
+    "시트 “{sheet}”: 조건부 서식 연산자 “{operator}”를 지원하지 않습니다.",
+  ],
+  [
+    'Sheet "{sheet}": unsupported conditional formatting expression "{formula}".',
+    "시트 “{sheet}”: 조건부 서식 식 “{formula}”를 지원하지 않습니다.",
+  ],
+  [
+    'Sheet "{sheet}": unsupported conditional formatting formula "{formula}".',
+    "시트 “{sheet}”: 조건부 서식 수식 “{formula}”를 지원하지 않습니다.",
+  ],
+  [
+    'Unsupported cellIs conditional formula: "{formula}"',
+    "지원하지 않는 셀 값 조건부 수식: “{formula}”",
+  ],
+  [
+    'Sheet "{sheet}": skipped {object} outside Excel limits ({nCols} cols, {nRows} rows).',
+    "시트 “{sheet}”에서 Excel 한도({nCols}열, {nRows}행) 밖의 개체를 건너뛰었습니다: {object}",
+  ],
+  [
+    'Sheet "{sheet}": skipped {object} at row {nRow} (exceeds empty-page expansion cap at row {nCap}).',
+    "시트 “{sheet}”에서 빈 쪽 확장 한도({nCap}행)를 넘은 {nRow}행의 개체를 건너뛰었습니다: {object}",
+  ],
+  [
+    "Drawing object skipped: anchor position (col {nStartCol}..{nEndCol}, row {nStartRow}..{nEndRow}) exceeds Excel limits ({nCols} cols, {nRows} rows).",
+    "드로잉 위치(열 {nStartCol}~{nEndCol}, 행 {nStartRow}~{nEndRow})가 Excel 한도({nCols}열, {nRows}행)를 초과해 건너뛰었습니다.",
+  ],
+  ["Embedded worksheet image missing: {path}", "워크시트에 포함된 그림을 찾을 수 없습니다: {path}"],
+  ["Embedded chart missing: {path}", "포함된 차트를 찾을 수 없습니다: {path}"],
+  ["Unsupported or empty chart: {path}", "지원하지 않거나 비어 있는 차트: {path}"],
+  ["Drawing XML missing: {path}", "드로잉 XML을 찾을 수 없습니다: {path}"],
+  ["Chart skipped ({path}): {reason}", "차트를 건너뛰었습니다({path}): {reason}"],
+  ["Skipped {nCount} hidden slide(s).", "숨긴 슬라이드 {nCount}장을 건너뛰었습니다."],
+  [
+    "Skipped {nCount} duplicate slide reference(s).",
+    "중복 슬라이드 참조 {nCount}개를 건너뛰었습니다.",
+  ],
+  [
+    'Skipped oversized unreferenced media "{path}".',
+    "크기 한도를 넘고 참조되지 않는 미디어 “{path}”을 건너뛰었습니다.",
+  ],
+  ['Skipped media "{path}": {reason}', "미디어 “{path}”을 건너뛰었습니다: {reason}"],
+  ["Missing embedded image: {path}", "포함된 그림을 찾을 수 없습니다: {path}"],
+  ["Unsupported EMF image format: {path}", "EMF 그림 형식을 지원하지 않습니다: {path}"],
+  ["Unsupported WMF image format: {path}", "WMF 그림 형식을 지원하지 않습니다: {path}"],
+  ["Corrupt or unsupported image: {path}", "손상되었거나 지원하지 않는 그림: {path}"],
+  [
+    "Image {path} ({nWidth}x{nHeight}, {nPixels} pixels) exceeds per-document Office image memory cap ({nLimit} pixels).",
+    "그림 {path}({nWidth}×{nHeight}, {nPixels}픽셀)이 문서의 그림 메모리 한도({nLimit}픽셀)를 초과합니다.",
+  ],
+  [
+    "Canvas render dimensions for {format} were clamped from {dOldWidth}x{dOldHeight} to {dWidth}x{dHeight} (max {nSide}px side, {nPixels} pixels).",
+    "{format} 캔버스 크기를 {dOldWidth}×{dOldHeight}에서 {dWidth}×{dHeight}로 줄였습니다(한 변 최대 {nSide}px, 최대 {nPixels}픽셀).",
+  ],
+  [
+    "Declared {format} page size ({dOldWidth}x{dOldHeight}pt) is invalid and was adjusted to {dWidth}x{dHeight}pt.",
+    "{format} 문서의 쪽 크기({dOldWidth}×{dOldHeight}pt)가 유효하지 않아 {dWidth}×{dHeight}pt로 조정했습니다.",
+  ],
+  [
+    "Declared {format} page size ({dOldWidth}x{dOldHeight}pt) was adjusted to minimum {dWidth}x{dHeight}pt.",
+    "{format} 문서의 쪽 크기({dOldWidth}×{dOldHeight}pt)를 최소 {dWidth}×{dHeight}pt로 조정했습니다.",
+  ],
+  [
+    "Declared {format} page size ({dOldWidth}x{dOldHeight}pt) exceeds max {dLimit}pt and was scaled to {dWidth}x{dHeight}pt.",
+    "{format} 문서의 쪽 크기({dOldWidth}×{dOldHeight}pt)가 최대 {dLimit}pt를 넘어 {dWidth}×{dHeight}pt로 줄였습니다.",
+  ],
+  [
+    "DOCX hyperlink exceeded maximum length ({nLimit}) and was omitted.",
+    "DOCX 링크 길이 한도({nLimit}자)를 초과한 링크를 생략했습니다.",
+  ],
+  [
+    "DOCX unique hyperlink limit ({nLimit}) reached — additional links were omitted.",
+    "DOCX 고유 링크 한도({nLimit}개)에 도달해 추가 링크를 생략했습니다.",
+  ],
+  [
+    "DOCX text run limit ({nLimit}) reached — remaining runs were truncated.",
+    "DOCX 텍스트 런 한도({nLimit}개)에 도달해 나머지 런을 잘랐습니다.",
+  ],
+  [
+    'Unsupported DOCX page number format "{style}" — falling back to decimal.',
+    "지원하지 않는 DOCX 쪽 번호 형식 “{style}”을 십진수로 표시합니다.",
+  ],
+  [
+    'Unsupported DOCX list number format "{style}" — falling back to decimal.',
+    "지원하지 않는 DOCX 목록 번호 형식 “{style}”을 십진수로 표시합니다.",
+  ],
+  [
+    "DOCX list marker truncated to {nLimit} characters.",
+    "DOCX 목록 표식을 {nLimit}자로 잘랐습니다.",
+  ],
+  [
+    'DOCX style inheritance depth exceeded limit ({nLimit}) at "{style}" — applied default style.',
+    "DOCX 스타일 “{style}”의 상속 깊이가 한도({nLimit})를 넘어 기본 스타일을 적용했습니다.",
+  ],
+  [
+    'DOCX style inheritance cycle detected at "{style}" — applied default style.',
+    "DOCX 스타일 “{style}”에 순환 상속이 있어 기본 스타일을 적용했습니다.",
+  ],
+  [
+    'DOCX table style inheritance {reason} at "{style}".',
+    "DOCX 표 스타일 “{style}”의 상속 문제: {reason}.",
+  ],
+  [
+    "Unsupported DOCX altChunk ({target}) omitted.",
+    "지원하지 않는 DOCX 외부 문서 조각({target})을 생략했습니다.",
+  ],
+  [
+    "PDF export skipped image exceeding decoded byte limit: {path} ({reason})",
+    "PDF 내보내기: 디코딩 한도를 초과한 그림을 건너뛰었습니다: {path} ({reason})",
+  ],
+  [
+    "PDF export skipped unembeddable image: {path}",
+    "PDF 내보내기: 포함할 수 없는 그림을 건너뛰었습니다: {path}",
+  ],
+  [
+    "Page {nPage} uses Type 3 fonts and was turned into an image: none of its text can be searched, selected or copied any more.",
+    "{nPage}쪽은 Type 3 글꼴 때문에 이미지로 바뀌어 글자를 검색·선택·복사할 수 없습니다.",
+  ],
+  [
+    "Page {nPage} removed {nCount} object(s) wholly because partial redaction was unavailable.",
+    "{nPage}쪽은 일부만 가릴 수 없어 개체 {nCount}개를 통째로 지웠습니다.",
+  ],
+] as const;
+
+const matchers = warningTemplates.map(([english]) => ({
+  english,
+  match: makeWarningTemplateMatcher(english),
+}));
+
+/** Translate supported Office and PDF operation warnings only when the message bundle opts in. */
+export function formatOfficeWarning(
+  warning: string,
+  messages: VellumUiMessages,
+): string | undefined {
+  const translations = messages.documentWarningMessages;
+  if (!translations) return undefined;
+  for (const { english, match } of matchers) {
+    if (!Object.hasOwn(translations, english)) continue;
+    const values = match(warning);
+    if (values) return fillWarningTemplate(translations[english], values);
+  }
+  return undefined;
+}
+
 export const koreanWarnings = {
+  ...Object.fromEntries(warningTemplates),
+  "Embedded worksheet image is missing relationship ID.":
+    "워크시트에 포함된 그림의 관계 ID가 없습니다.",
+  "Some conditional formatting formulas were truncated because they exceeded the length limit.":
+    "길이 한도를 초과한 일부 조건부 서식 수식을 잘랐습니다.",
+  "PPTX picture bullet (a:buBlip) could not be resolved; using fallback bullet.":
+    "PPTX 그림 글머리 기호(a:buBlip)를 찾을 수 없어 대체 기호를 표시합니다.",
+  "DOCX header or footer pictures, tables, borders and text formatting are not shown.":
+    "DOCX 머리글과 바닥글의 그림, 표, 테두리, 글자 서식은 표시하지 않습니다.",
+  "Unsupported legacy VML picture omitted.": "지원하지 않는 이전 형식의 VML 그림을 생략했습니다.",
+  "Custom geometry (a:custGeom) is missing a:pathLst; skipped fallback fill.":
+    "사용자 지정 도형(a:custGeom)에 a:pathLst가 없어 대체 채우기를 생략했습니다.",
+  "Custom geometry (a:custGeom) contains unsupported or unparseable path commands; skipped fallback fill.":
+    "사용자 지정 도형(a:custGeom)에 지원하지 않거나 읽을 수 없는 경로 명령이 있어 대체 채우기를 생략했습니다.",
+  "Invalid custom geometry path (a:custGeom); skipped fill.":
+    "잘못된 사용자 지정 도형 경로(a:custGeom)로 채우기를 생략했습니다.",
+  "PPTX math equation (a14:m) could not be rendered; displaying fallback text.":
+    "PPTX 수식(a14:m)을 그릴 수 없어 대체 텍스트를 표시합니다.",
+  "PPTX math equation (a14:m) contains partially unsupported syntax.":
+    "PPTX 수식(a14:m)에 지원하지 않는 구문이 일부 있습니다.",
+  "PPTX math equation (a14:m) could not be rendered and has no fallback text.":
+    "PPTX 수식(a14:m)을 그릴 수 없고 대체 텍스트도 없습니다.",
+  "PDF export: no embedded CJK font available for non-ASCII text.":
+    "PDF 내보내기: ASCII 이외의 문자를 표시할 수 있는 내장 CJK 글꼴이 없습니다.",
   [documentWarnings.pptxEffects]:
     "PPTX 도형의 그림자, 네온, 반사, 부드러운 가장자리 효과 일부가 표시되지 않습니다.",
   [documentWarnings.pptxAutoNum]:
