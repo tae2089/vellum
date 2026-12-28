@@ -1,0 +1,151 @@
+{
+  "hiddenSummary": {
+    "hiddenColCount": 0,
+    "hiddenRowCount": 0,
+    "hiddenSheets": []
+  },
+  "sharedStrings": ["매출 합계", "Bold Text"],
+  "sheets": [
+    {
+      "cells": {
+        "0:0": {
+          "align": "right",
+          "bold": true,
+          "borders": {
+            "bottom": {
+              "color": "#0f172a",
+              "style": "medium"
+            },
+            "left": {
+              "color": "#334155",
+              "style": "thin"
+            }
+          },
+          "col": 0,
+          "color": "#1e3a8a",
+          "fill": "#fef08a",
+          "fontName": "Calibri",
+          "fontSize": 12,
+          "hasCachedValue": true,
+          "rawType": "s",
+          "ref": "A1",
+          "row": 0,
+          "sharedStringIndex": 0,
+          "value": "매출 합계",
+          "wrapText": true
+        },
+        "0:1": {
+          "col": 1,
+          "fontName": "Calibri",
+          "fontSize": 11,
+          "hasCachedValue": true,
+          "rawType": "s",
+          "ref": "B1",
+          "row": 0,
+          "runs": [
+            {
+              "bold": true,
+              "text": "Bold"
+            },
+            {
+              "text": " Text"
+            }
+          ],
+          "sharedStringIndex": 1,
+          "value": "Bold Text"
+        },
+        "0:2": {
+          "col": 2,
+          "fontName": "Calibri",
+          "fontSize": 11,
+          "hasCachedValue": true,
+          "rawType": "inlineStr",
+          "ref": "C1",
+          "row": 0,
+          "value": "Inline"
+        },
+        "1:0": {
+          "align": "right",
+          "bold": true,
+          "borders": {
+            "bottom": {
+              "color": "#0f172a",
+              "style": "medium"
+            },
+            "left": {
+              "color": "#334155",
+              "style": "thin"
+            }
+          },
+          "col": 0,
+          "color": "#1e3a8a",
+          "fill": "#fef08a",
+          "fontName": "Calibri",
+          "fontSize": 12,
+          "hasCachedValue": true,
+          "rawNumericValue": 12345.678,
+          "rawType": "n",
+          "ref": "A2",
+          "row": 1,
+          "value": "12,345.68",
+          "wrapText": true
+        },
+        "1:1": {
+          "col": 1,
+          "fontName": "Calibri",
+          "fontSize": 11,
+          "hasCachedValue": true,
+          "rawNumericValue": 0.425,
+          "rawType": "n",
+          "ref": "B2",
+          "row": 1,
+          "value": "42.50%"
+        },
+        "1:2": {
+          "col": 2,
+          "fontName": "Calibri",
+          "fontSize": 11,
+          "hasCachedValue": true,
+          "rawNumericValue": 45658,
+          "rawType": "n",
+          "ref": "C2",
+          "row": 1,
+          "value": "2025-01-01"
+        },
+        "1:3": {
+          "col": 3,
+          "fontName": "Calibri",
+          "fontSize": 11,
+          "hasCachedValue": true,
+          "rawType": "b",
+          "ref": "D2",
+          "row": 1,
+          "value": "TRUE"
+        },
+        "1:4": {
+          "col": 4,
+          "fontName": "Calibri",
+          "fontSize": 11,
+          "formula": "SUM(A2:A2)",
+          "generalFormat": true,
+          "hasCachedValue": true,
+          "rawNumericValue": 12345.678,
+          "rawType": "n",
+          "ref": "E2",
+          "row": 1,
+          "value": "12345.678"
+        }
+      },
+      "colWidths": {},
+      "cols": 5,
+      "merges": [],
+      "name": "Summary",
+      "printSettings": {},
+      "rows": 2,
+      "tableStyles": {
+        "custom": {}
+      }
+    }
+  ],
+  "title": "cells-styles-numfmt"
+}

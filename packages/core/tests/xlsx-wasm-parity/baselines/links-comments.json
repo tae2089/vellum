@@ -1,0 +1,82 @@
+{
+  "hiddenSummary": {
+    "hiddenColCount": 0,
+    "hiddenRowCount": 0,
+    "hiddenSheets": []
+  },
+  "sheets": [
+    {
+      "cells": {
+        "0:0": {
+          "col": 0,
+          "color": "#2563eb",
+          "comment": {
+            "author": "Reviewer",
+            "text": "Check link target"
+          },
+          "hasCachedValue": true,
+          "hyperlink": "https://example.org/docs",
+          "hyperlinkTooltip": "Open docs",
+          "rawType": "inlineStr",
+          "ref": "A1",
+          "row": 0,
+          "underline": true,
+          "value": "Docs"
+        },
+        "0:1": {
+          "col": 1,
+          "color": "#2563eb",
+          "hasCachedValue": true,
+          "hyperlinkCell": {
+            "col": 0,
+            "row": 0
+          },
+          "hyperlinkLocation": "Target!A1",
+          "hyperlinkSheetIndex": 1,
+          "rawType": "inlineStr",
+          "ref": "B1",
+          "row": 0,
+          "underline": true,
+          "value": "Jump"
+        },
+        "0:2": {
+          "col": 2,
+          "color": "#2563eb",
+          "formula": "HYPERLINK(\"https://example.org/spec\",\"Spec\")",
+          "hasCachedValue": true,
+          "hyperlink": "https://example.org/spec",
+          "rawType": "str",
+          "ref": "C1",
+          "row": 0,
+          "underline": true,
+          "value": "Spec"
+        }
+      },
+      "colWidths": {},
+      "cols": 3,
+      "merges": [],
+      "name": "Main",
+      "printSettings": {},
+      "rows": 1
+    },
+    {
+      "cells": {
+        "0:0": {
+          "col": 0,
+          "hasCachedValue": true,
+          "rawType": "inlineStr",
+          "ref": "A1",
+          "row": 0,
+          "value": "Dest"
+        }
+      },
+      "colWidths": {},
+      "cols": 1,
+      "merges": [],
+      "name": "Target",
+      "printSettings": {},
+      "rows": 1
+    }
+  ],
+  "title": "links-comments"
+}

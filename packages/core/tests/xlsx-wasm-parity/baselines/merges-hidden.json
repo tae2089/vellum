@@ -1,0 +1,75 @@
+{
+  "hiddenSummary": {
+    "hiddenColCount": 1,
+    "hiddenRowCount": 1,
+    "hiddenSheets": ["Secret"]
+  },
+  "sheets": [
+    {
+      "cells": {
+        "0:0": {
+          "col": 0,
+          "hasCachedValue": true,
+          "noRowFit": true,
+          "rawType": "inlineStr",
+          "ref": "A1",
+          "row": 0,
+          "value": "Merged Header"
+        },
+        "2:0": {
+          "col": 0,
+          "generalFormat": true,
+          "hasCachedValue": true,
+          "rawNumericValue": 99,
+          "rawType": "n",
+          "ref": "A3",
+          "row": 2,
+          "value": "99"
+        },
+        "2:2": {
+          "col": 2,
+          "generalFormat": true,
+          "hasCachedValue": true,
+          "rawNumericValue": 0,
+          "rawType": "n",
+          "ref": "C3",
+          "row": 2,
+          "value": "0"
+        }
+      },
+      "colWidths": {
+        "0": 135
+      },
+      "cols": 3,
+      "hiddenCells": {
+        "0:1": {
+          "col": 1,
+          "hasCachedValue": true,
+          "rawType": "inlineStr",
+          "ref": "B1",
+          "row": 0,
+          "value": "HiddenCol"
+        }
+      },
+      "hiddenCols": [1],
+      "hiddenRows": [1],
+      "merges": [
+        {
+          "endCol": 2,
+          "endRow": 0,
+          "startCol": 0,
+          "startRow": 0
+        }
+      ],
+      "name": "Visible",
+      "printSettings": {},
+      "rowHeights": {
+        "0": 37
+      },
+      "rows": 3,
+      "showGridLines": false,
+      "showZeros": false
+    }
+  ],
+  "title": "merges-hidden"
+}
