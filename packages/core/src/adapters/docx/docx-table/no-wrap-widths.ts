@@ -11,7 +11,9 @@ type Measure = (paragraph: DocxParagraph, width: number) => { lines: Array<{ wid
 
 /** The width a paragraph needs to stay on the lines its author broke. */
 function unwrappedWidth(paragraph: DocxParagraph, measure: Measure): number {
-  const text = Math.max(0, ...measure(paragraph, UNWRAPPED_PT).lines.map((line) => line.width));
+  // Distributed or justified lines would stretch over the whole measuring width.
+  const natural: DocxParagraph = { ...paragraph, align: "left" };
+  const text = Math.max(0, ...measure(natural, UNWRAPPED_PT).lines.map((line) => line.width));
   const first = Math.max(0, paragraph.firstLineIndent ?? 0);
   return text + paragraph.indentLeft + (paragraph.indentRight ?? 0) + first;
 }

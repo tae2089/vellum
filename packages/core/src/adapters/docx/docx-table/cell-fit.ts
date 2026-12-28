@@ -37,7 +37,8 @@ export function fitCellParagraph(
   // Set where wrapping would cut text off: a vertical cell (wrapped columns leave its side)
   // and an exactly tall row.
   if (!cell.fitText && !(cell.noWrap && keepLine)) return laid;
-  const unwrapped = layout(paragraph, UNWRAPPED_PT);
+  // Measured left-aligned: distributed lines would take the whole measuring width.
+  const unwrapped = layout({ ...paragraph, align: "left" }, UNWRAPPED_PT);
   const needed = Math.max(0, ...unwrapped.lines.map((line) => line.width));
   if (needed <= width) return laid;
   // Text that does not fit is squeezed to the cell, or laid as wide as it needs.
