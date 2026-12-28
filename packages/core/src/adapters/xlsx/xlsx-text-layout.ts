@@ -26,9 +26,10 @@ export function isXlsxTextCell(cell: XlsxCell): boolean {
   return !["n", "d", "b", "e"].includes(cell.rawType);
 }
 
-/** Justified text always wraps, whatever `wrapText` says (#2562). */
+/** Justified and distributed text always wraps, whatever `wrapText` says (#2562, #2940). */
 export function wrapsXlsxText(cell: XlsxCell): boolean {
-  return Boolean(cell.wrapText) || (cell.specialAlign === "justify" && isXlsxTextCell(cell));
+  const spreads = cell.specialAlign === "justify" || cell.specialAlign === "distributed";
+  return Boolean(cell.wrapText) || (spreads && isXlsxTextCell(cell));
 }
 
 export function resolveCellTextAlign(cell: XlsxCell): XlsxTextAlign {
