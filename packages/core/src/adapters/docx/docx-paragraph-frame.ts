@@ -25,14 +25,59 @@ interface OpenFrame {
 }
 const openFrames = new WeakMap<DocxLayoutPage, OpenFrame>();
 
+/** `xAlign`/`yAlign` within the anchor's span; inside and outside follow the page side. */
+function aligned(align: string, start: number, free: number, leftPage: boolean): number {
+  if (align === "center") return start + free / 2;
+  const far =
+    align === "right" || align === "bottom" || align === (leftPage ? "inside" : "outside");
+  return start + (far ? free : 0);
+}
+
+/** A frame without `w:w` is as wide as its longest line (#2927). */
+function frameSize(st: LayoutState, block: DocxParagraph, frame: DocxParagraphFrame) {
+  const width = Math.min(frame.width || st.contentWidth, st.current.width);
+  const laid = layoutParagraphIntoLines(block, 0, 0, width);
+  const ends = laid.lines.flatMap((line) => line.runs.map((run) => line.x + run.x + run.width));
+  return {
+    width: frame.width ? width : Math.min(width, Math.max(1, ...ends) + 1),
+    height: Math.max(frame.height, laid.totalHeight),
+  };
+}
+
+function framePosition(
+  st: LayoutState,
+  frame: DocxParagraphFrame,
+  size: { width: number; height: number },
+  left: number,
+) {
+  const page = st.current;
+  const leftPage = (page.displayPageNumber ?? page.pageIndex + 1) % 2 === 0;
+  const onPage = frame.horizontal === "page";
+  const inMargin = frame.horizontal === "margin";
+  const startX = onPage ? 0 : inMargin ? st.marginLeft : left;
+  const spanX = onPage ? page.width : inMargin ? st.contentWidth : st.columnWidth;
+  const x = frame.xAlign
+    ? aligned(frame.xAlign, startX, spanX - size.width, leftPage)
+    : startX + frame.x;
+  const fromPage = frame.vertical === "page";
+  const startY = fromPage ? 0 : frame.vertical === "margin" ? st.marginTop : st.y;
+  const spanY = fromPage ? page.height : page.height - st.marginTop - st.pageSetup.marginBottom;
+  // Word ignores `yAlign` for a frame anchored to the text.
+  const y =
+    frame.yAlign && frame.vertical !== "text"
+      ? aligned(frame.yAlign, startY, spanY - size.height, leftPage)
+      : startY + frame.y;
+  return {
+    x: Math.max(0, Math.min(x, page.width - size.width)),
+    y: Math.max(0, Math.min(y, page.height)),
+  };
+}
+
 function place(st: LayoutState, block: DocxParagraph, frame: DocxParagraphFrame, left: number) {
   const page = st.current;
-  const anchorX =
-    frame.horizontal === "page" ? 0 : frame.horizontal === "margin" ? st.marginLeft : left;
-  const anchorY = frame.vertical === "page" ? 0 : frame.vertical === "margin" ? st.marginTop : st.y;
-  const width = Math.min(frame.width, page.width);
-  const x = Math.max(0, Math.min(anchorX + frame.x, page.width - width));
-  const y = Math.max(0, Math.min(anchorY + frame.y, page.height));
+  const size = frameSize(st, block, frame);
+  const { width } = size;
+  const { x, y } = framePosition(st, frame, size, left);
   const box = { x, y, width, height: frame.height, shading: block.shading, borders: block.borders };
   page.paraBoxes ??= [];
   page.paraBoxes.push(box);
