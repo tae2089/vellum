@@ -9,13 +9,16 @@ export async function recordTextPaint(p: Page) {
       if (maxWidth === undefined) paint.call(this, text, x, y);
       else paint.call(this, text, x, y, maxWidth);
       const point = this.getTransform().transformPoint({ x, y });
-      const sample = JSON.stringify({ text, x: point.x, y: point.y });
+      const color = typeof this.fillStyle === "string" ? this.fillStyle : "";
+      const sample = JSON.stringify({ text, x: point.x, y: point.y, color, font: this.font });
       this.canvas.dataset.textPaint = `${this.canvas.dataset.textPaint ?? ""}${sample}\n`;
     };
   });
 }
 
-export async function readTextPaint(p: Page): Promise<{ text: string; x: number; y: number }[]> {
+export async function readTextPaint(
+  p: Page,
+): Promise<{ text: string; x: number; y: number; color: string; font: string }[]> {
   const canvas = p.locator(".viewport canvas[data-text-paint]").first();
   await expect(canvas).toBeVisible();
   return ((await canvas.getAttribute("data-text-paint")) ?? "")
