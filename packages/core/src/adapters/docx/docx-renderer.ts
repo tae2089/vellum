@@ -237,6 +237,27 @@ function drawPageLayers(
   }
 }
 
+type ImageLayer = "under" | "behind" | "front";
+
+function drawImageLayer(
+  ctx: CanvasRenderingContext2D,
+  page: DocxLayoutPage,
+  batch: Awaited<ReturnType<typeof decodeOfficeImagesBatch>>,
+  layer: ImageLayer,
+) {
+  for (const img of page.images) {
+    if ((img.underText ? "under" : img.behindDoc ? "behind" : "front") !== layer) continue;
+    const bitmap = batch.bitmaps.get(img.mediaPath) ?? null;
+    if (bitmap) {
+      paintPicture(ctx, bitmap, img, img.pictureStyle);
+    } else {
+      const reason = batch.reasons.get(img.mediaPath);
+      const { x, y, width, height, mediaPath } = img;
+      drawMissingImagePlaceholder(ctx, x, y, width, height, mediaPath, reason);
+    }
+  }
+}
+
 export async function renderDocxPageToCanvas(
   page: DocxLayoutPage,
   doc: DocxParsedDocument,
@@ -278,27 +299,10 @@ export async function renderDocxPageToCanvas(
 
   drawPageBorders(ctx, page, page.pageSetup ?? doc.pageSetup);
   drawPageWatermark(ctx, page, doc);
+  const drawImages = (layer: ImageLayer) => drawImageLayer(ctx, page, batch, layer);
+  drawImages("under");
   drawHeaderFooter(ctx, page, doc, totalPages, fontOptions);
-  const drawImages = (behind: boolean) => {
-    for (const img of page.images) {
-      if (Boolean(img.behindDoc) !== behind) continue;
-      const bitmap = batch.bitmaps.get(img.mediaPath) ?? null;
-      if (bitmap) {
-        paintPicture(ctx, bitmap, img, img.pictureStyle);
-      } else {
-        drawMissingImagePlaceholder(
-          ctx,
-          img.x,
-          img.y,
-          img.width,
-          img.height,
-          img.mediaPath,
-          batch.reasons.get(img.mediaPath),
-        );
-      }
-    }
-  };
-  drawImages(true);
+  drawImages("behind");
   drawPageLayers(ctx, page, fontOptions);
   drawLineNumbers(ctx, page, doc.pageSetup);
 
@@ -312,6 +316,6 @@ export async function renderDocxPageToCanvas(
     ctx.stroke();
   }
 
-  drawImages(false);
+  drawImages("front");
   ctx.restore();
 }
