@@ -38,7 +38,7 @@ export interface CellFloats {
     y: number,
   ) => { x: number; y: number; width: number; height: number; textTop: number };
   bottom: () => number;
-  /** Where text narrowed at `y` gets the whole cell back, if it is narrowed there. */
+  /** Where text narrowed at `y` first gets more room, if it is narrowed there. */
   clearOf: (y: number) => number | undefined;
 }
 
@@ -50,7 +50,7 @@ export function cellFloats(left: number, width: number): CellFloats {
     bottom: () => bottom,
     clearOf(y) {
       const ends = taken.filter((item) => y < item.bottom).map((item) => item.bottom);
-      return ends.length ? Math.max(...ends) : undefined;
+      return ends.length ? Math.min(...ends) : undefined;
     },
     area(y) {
       let from = left;

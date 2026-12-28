@@ -57,25 +57,32 @@ function addBox(boxes: LayoutCell[], box: LayoutCell): void {
 type Laid = { lines: LayoutLine[]; totalHeight: number };
 
 /**
- * The lines of a paragraph laid beside a picture, with those past its end at `clear` laid
- * again at the width of the whole cell (#3447).
+ * The lines of a paragraph laid beside pictures: each time one ends, what is left is laid
+ * again in the room that gives (#3447, #3726).
  */
 export function rewrapBelow(
   paragraph: DocxParagraph,
   narrow: Laid,
   top: number,
-  clear: number | undefined,
-  full: (rest: DocxParagraph, y: number) => Laid,
+  clearOf: (y: number) => number | undefined,
+  relay: (rest: DocxParagraph, y: number) => Laid,
 ): Laid {
-  const at = clear === undefined ? -1 : narrow.lines.findIndex((line) => line.y >= clear);
-  const first = narrow.lines[at];
-  if (at <= 0 || !first) return narrow;
-  const rest = full(remainingParagraph(paragraph, narrow.lines.slice(at)), first.y);
-  if (rest.lines[0]) rest.lines[0].joinBefore = first.joinBefore;
-  return {
-    lines: [...narrow.lines.slice(0, at), ...rest.lines],
-    totalHeight: first.y - top + rest.totalHeight,
-  };
+  const lines: LayoutLine[] = [];
+  let current = narrow;
+  let left = paragraph;
+  let y = top;
+  for (let clear = clearOf(y); clear !== undefined; clear = clearOf(y)) {
+    const end = clear;
+    const at = current.lines.findIndex((line) => line.y >= end);
+    const first = current.lines[at];
+    if (at <= 0 || !first) break;
+    lines.push(...current.lines.slice(0, at));
+    left = remainingParagraph(left, current.lines.slice(at));
+    current = relay(left, first.y);
+    if (current.lines[0]) current.lines[0].joinBefore = first.joinBefore;
+    y = first.y;
+  }
+  return { lines: [...lines, ...current.lines], totalHeight: y - top + current.totalHeight };
 }
 
 type Sides = { top: number; bottom: number; left: number; right: number };
