@@ -292,7 +292,19 @@ export type PptxLayerElement =
   | { kind: "chart"; item: PptxChart }
   | { kind: "connector"; item: PptxConnector };
 
+/** A locally referenced OOXML clip; the original archive bytes are loaded only on request. */
+export interface PptxEmbeddedMedia {
+  id: string;
+  archivePath: string;
+  mimeType: string;
+  kind: "audio" | "video";
+  title: string;
+  /** Poster frame in slide points. */
+  rect?: { x: number; y: number; width: number; height: number };
+}
+
 export interface PptxSlide {
+  embeddedMedia?: PptxEmbeddedMedia[];
   hasUnsupportedEffects?: boolean;
   hasUnsupportedMedia?: boolean;
   comments?: Annotation[];

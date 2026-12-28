@@ -1,5 +1,7 @@
 import { documentWarnings } from "../../document-warnings.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
+import type { ZipEntryMeta } from "../office-zip.js";
+import { collectPptxEmbeddedMedia } from "./pptx-shape/embedded-media.js";
 import type { PptxSlide } from "./pptx-types.js";
 
 const effects = ["a:outerShdw", "a:innerShdw", "a:glow", "a:reflection", "a:softEdge"];
@@ -10,11 +12,24 @@ export function hasUnsupportedEffects(xml: string) {
   );
 }
 
-/** Posters remain ordinary pictures; only report that their playback is not available. */
-export function markUnsupportedMedia(slide: PptxSlide, xml: string): void {
-  if (/<(?:a:(?:videoFile|audioFile|wavAudioFile|audioCd)|p14:media)\b/.test(xml)) {
-    slide.hasUnsupportedMedia = true;
-  }
+/** Posters remain ordinary pictures; expose only eligible internal media for opt-in playback. */
+export function markUnsupportedMedia(
+  slide: PptxSlide,
+  xml: string,
+  relsXml: string,
+  rels: ReadonlyMap<string, string>,
+  entries: ZipEntryMeta[],
+): void {
+  if (!/<(?:a:(?:videoFile|audioFile|wavAudioFile|audioCd)|p14:media)\b/.test(xml)) return;
+  const { clips, unsupported } = collectPptxEmbeddedMedia(
+    xml,
+    relsXml,
+    rels,
+    entries,
+    slide.images,
+  );
+  if (clips.length) slide.embeddedMedia = clips;
+  if (unsupported || !clips.length) slide.hasUnsupportedMedia = true;
 }
 
 export function appendUnsupportedPptxWarnings(
