@@ -1,12 +1,12 @@
 import { resolveHeaderFooterEntryForPage } from "../docx-header-footer.js";
-import type { DocxLayoutPage, LayoutLine } from "../docx-layout-types.js";
+import type { DocxLayoutPage, LayoutLine, LayoutParagraphBox } from "../docx-layout-types.js";
 import { isSafeExternalUrl } from "../docx-link-target.js";
 import { estimateTextWidth } from "../docx-metrics.js";
 import { resolvePageFields } from "../docx-page-fields.js";
 import type { DocxPageSetup, DocxParsedDocument, DocxRunStyle } from "../docx-types.js";
 import { footerTop, HEADER_FOOTER_LINE_HEIGHT, headerTop } from "./header-footer-space.js";
+import { HEADER_MARK } from "./header-rich.js";
 import type { HeaderTab } from "./header-tabs.js";
-import { LINK_MARK } from "./header-text.js";
 
 const DEFAULT_TAB_PT = 36;
 const STYLE: DocxRunStyle = {
@@ -22,39 +22,102 @@ const STYLE: DocxRunStyle = {
 
 interface Piece {
   text: string;
+  style: DocxRunStyle;
   href?: string;
+  image?: { mediaPath: string; width: number; height: number };
 }
 
-/** Splits a line into its tab-separated groups of plain and linked text. */
-function tabGroups(line: string): Piece[][] {
-  let href: string | undefined;
-  return line.split("\t").map((group) => {
-    // Odd entries of the split are the link targets between the marks.
-    const pieces: Piece[] = [];
-    for (const [i, part] of group.split(LINK_MARK).entries()) {
-      if (i % 2) href = part && isSafeExternalUrl(part) ? part : undefined;
-      else if (part) pieces.push({ text: part, ...(href ? { href } : {}) });
+interface Line {
+  groups: Piece[][];
+  /** Column widths and `side:color:size` edges of the borders around the line. */
+  borders: string[];
+}
+
+function formatted(format: string): DocxRunStyle {
+  const [bold, italic, underline, color, size] = format.split(";");
+  return {
+    ...STYLE,
+    bold: Boolean(bold),
+    italic: Boolean(italic),
+    underline: Boolean(underline),
+    ...(color ? { color: `#${color}` } : {}),
+    ...(size ? { fontSize: Number(size) } : {}),
+  };
+}
+
+interface Reader {
+  href?: string;
+  style: DocxRunStyle;
+  borders: string[];
+}
+
+function parseGroup(group: string, reader: Reader): Piece[] {
+  const pieces: Piece[] = [];
+  let at = 0;
+  const push = (text: string) => {
+    const { style, href } = reader;
+    if (text) pieces.push({ text, style, ...(href ? { href } : {}) });
+  };
+  for (const mark of group.matchAll(HEADER_MARK)) {
+    push(group.slice(at, mark.index));
+    at = mark.index + mark[0].length;
+    const [, url, format, image, border] = mark;
+    if (url !== undefined) reader.href = url && isSafeExternalUrl(url) ? url : undefined;
+    if (format !== undefined) reader.style = format ? formatted(format) : STYLE;
+    if (border !== undefined) reader.borders.push(border);
+    if (image !== undefined) {
+      const [mediaPath = "", width, height] = image.split("|");
+      const size = { mediaPath, width: Number(width), height: Number(height) };
+      pieces.push({ text: "", style: reader.style, image: size });
     }
-    return pieces;
-  });
+  }
+  push(group.slice(at));
+  return pieces;
+}
+
+/** Splits a line into its tab-separated groups of formatted text and pictures. */
+function parseLine(line: string): Line {
+  const reader: Reader = { style: STYLE, borders: [] };
+  const groups = line.split("\t").map((group) => parseGroup(group, reader));
+  return { groups, borders: reader.borders };
+}
+
+/** A line is as tall as its largest text or picture, and never less than the default. */
+function lineHeight({ groups }: Line): number {
+  return Math.max(
+    HEADER_FOOTER_LINE_HEIGHT,
+    ...groups.flat().map((p) => p.image?.height ?? Math.ceil(p.style.fontSize * 1.3)),
+  );
+}
+
+/** Heights of the lines of a header or footer template, for the space it takes. */
+export function headerFooterHeight(text: string): number {
+  return text
+    .split("\n")
+    .filter(Boolean)
+    .reduce((sum, line) => sum + lineHeight(parseLine(line)), 0);
 }
 
 /** Horizontal position of every piece, measured from the left margin. */
-function placePieces(line: string, stops: HeaderTab[], width: number, align: string) {
-  const groups = tabGroups(line).map((pieces) =>
-    pieces.map((piece) => ({ ...piece, width: estimateTextWidth(piece.text, STYLE) })),
+function placePieces(groups: Piece[][], stops: HeaderTab[], width: number, align: string) {
+  const sized = groups.map((pieces) =>
+    pieces.map((piece) => ({
+      ...piece,
+      width: piece.image?.width ?? estimateTextWidth(piece.text, piece.style),
+    })),
   );
   const resolved = stops
     .map((stop) => ({ ...stop, posPt: stop.relative ? stop.posPt * width : stop.posPt }))
     .sort((a, b) => a.posPt - b.posPt);
-  const total = groups.flat().reduce((sum, piece) => sum + piece.width, 0);
+  const total = sized.flat().reduce((sum, piece) => sum + piece.width, 0);
   const free = width - total;
   // Alignment applies to lines without tabs; tab stops are measured from the margin.
-  let end = groups.length > 1 ? 0 : align === "center" ? free / 2 : align === "right" ? free : 0;
-  return groups.flatMap((pieces, i) => {
+  let end = sized.length > 1 ? 0 : align === "center" ? free / 2 : align === "right" ? free : 0;
+  return sized.flatMap((pieces, i) => {
     const size = pieces.reduce((sum, piece) => sum + piece.width, 0);
     let x = end;
     if (i > 0) {
+      // A table cell starts exactly at its stop, also when the text before it is short.
       const stop = resolved.find((s) => s.posPt > end + 0.5);
       const pos = stop?.posPt ?? (Math.floor(end / DEFAULT_TAB_PT) + 1) * DEFAULT_TAB_PT;
       const shift = stop?.align === "right" ? size : stop?.align === "center" ? size / 2 : 0;
@@ -70,28 +133,77 @@ function placePieces(line: string, stops: HeaderTab[], width: number, align: str
   });
 }
 
+const edge = (spec: string) => {
+  const [side = "", color = "000000", size = "0.5"] = spec.split(":");
+  return { side, border: { style: "single" as const, color: `#${color}`, sizePt: Number(size) } };
+};
+
+/** Borders of a paragraph, or of the cells of a table row. */
+function borderBoxes(spec: string, line: LayoutLine): LayoutParagraphBox[] {
+  const [columns = "", list = ""] = spec.split("|");
+  const borders = Object.fromEntries(list.split(",").map((e) => [edge(e).side, edge(e).border]));
+  const box = { x: line.x, y: line.y, height: line.height };
+  if (!columns) return [{ ...box, width: line.width, borders }];
+  let x = line.x;
+  return columns.split(",").map((value) => {
+    const width = Number(value);
+    const inside = borders.insideV;
+    const cell = {
+      ...box,
+      x,
+      width,
+      borders: {
+        ...borders,
+        left: borders.left ?? inside,
+        right: borders.right ?? inside,
+      },
+    };
+    x += width;
+    return cell;
+  });
+}
+
 function entryLines(
   entry: ReturnType<typeof resolveHeaderFooterEntryForPage>,
   page: DocxLayoutPage,
   setup: DocxPageSetup,
-  top: (lines: number) => number,
+  top: (height: number) => number,
 ): LayoutLine[] {
-  const lines = resolvePageFields(entry.text, page).split("\n").filter(Boolean);
+  const texts = resolvePageFields(entry.text, page).split("\n").filter(Boolean);
+  const parsed = texts.map(parseLine);
   const width = page.width - setup.marginLeft - setup.marginRight;
-  return lines.map((line, i) => ({
-    x: setup.marginLeft,
-    y: top(lines.length) + i * HEADER_FOOTER_LINE_HEIGHT,
-    width,
-    height: HEADER_FOOTER_LINE_HEIGHT,
-    align: "left",
-    runs: placePieces(line, entry.tabs?.[i] ?? [], width, entry.align).map((piece) => ({
-      text: piece.text,
-      x: piece.x,
-      width: piece.width,
-      style: STYLE,
-      ...(piece.href ? { hyperlink: piece.href } : {}),
-    })),
-  }));
+  let y = top(parsed.reduce((sum, line) => sum + lineHeight(line), 0));
+  return parsed.map((content, i) => {
+    const height = lineHeight(content);
+    const line: LayoutLine = {
+      x: setup.marginLeft,
+      y,
+      width,
+      height,
+      align: "left",
+      runs: [],
+    };
+    y += height;
+    for (const piece of placePieces(content.groups, entry.tabs?.[i] ?? [], width, entry.align)) {
+      if (piece.image) {
+        const x = line.x + piece.x;
+        page.images.push({ ...piece.image, x, y: line.y });
+        continue;
+      }
+      line.runs.push({
+        text: piece.text,
+        x: piece.x,
+        width: piece.width,
+        style: piece.style,
+        ...(piece.href ? { hyperlink: piece.href } : {}),
+      });
+    }
+    for (const spec of content.borders) {
+      page.paraBoxes ??= [];
+      page.paraBoxes.push(...borderBoxes(spec, line));
+    }
+    return line;
+  });
 }
 
 /** The header and footer of one page as positioned lines, for drawing, search and links. */
@@ -113,6 +225,6 @@ export function headerFooterLines(
     );
   return [
     ...entryLines(resolve("headers"), page, setup, () => headerTop(setup)),
-    ...entryLines(resolve("footers"), page, setup, (n) => footerTop(page.height, setup, n)),
+    ...entryLines(resolve("footers"), page, setup, (h) => footerTop(page.height, setup, h)),
   ];
 }

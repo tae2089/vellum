@@ -9,14 +9,12 @@ const run = (props: string) => `<w:p><w:r><w:rPr>${props}</w:rPr><w:t>x</w:t></w
 describe("#2511 header content that is not shown", () => {
   it("is reported", () => {
     for (const xml of [
-      `${run("")}<w:tbl/>`,
-      "<w:p><w:r><w:drawing/></w:r></w:p>",
-      "<w:p><w:pPr><w:pBdr><w:bottom/></w:pBdr></w:pPr></w:p>",
-      run("<w:b/>"),
-      run('<w:color w:val="FF0000"/>'),
+      "<w:p><w:r><w:drawing><wps:wsp/></w:drawing></w:r></w:p>",
+      "<w:p><w:r><w:object/></w:r></w:p>",
     ])
       expect(extractHeaderFooterEntry(xml).omitted).toBe(true);
-    expect(extractHeaderFooterEntry(run('<w:lang w:val="ko"/>')).omitted).toBeUndefined();
+    for (const xml of [run("<w:b/>"), `${run("")}<w:tbl/>`])
+      expect(extractHeaderFooterEntry(xml).omitted).toBeUndefined();
     const watermark =
       '<w:p><w:r><w:pict><v:shape><v:textpath string="DRAFT"/></v:shape></w:pict></w:r></w:p>';
     expect(extractHeaderFooterEntry(watermark).omitted).toBeUndefined();

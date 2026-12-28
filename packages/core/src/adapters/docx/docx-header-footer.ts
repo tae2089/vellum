@@ -1,8 +1,9 @@
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { resolveWordPath } from "./docx-notes.js";
 import { markDocGrid } from "./docx-page/doc-grid.js";
+import { HEADER_MARK, markHeaderContent } from "./docx-page/header-rich.js";
 import { type HeaderTab, headerTabStops } from "./docx-page/header-tabs.js";
-import { extractHeaderFragmentText, LINK_MARK } from "./docx-page/header-text.js";
+import { extractHeaderFragmentText } from "./docx-page/header-text.js";
 import { type DocxWatermark, extractHeaderWatermark } from "./docx-page/header-watermark.js";
 import { markMirrorMargins } from "./docx-page/mirror-margins.js";
 import { markNoteSettings, readNoteLinks } from "./docx-page/note-settings.js";
@@ -48,14 +49,15 @@ interface HeaderFooterEntry {
   omitted?: boolean;
 }
 
-/** Pictures, tables, borders and run formatting that the plain header text cannot carry. */
+/** Shapes, text boxes and embedded objects still have no place in a header. */
 function dropsContent(xml: string): boolean {
   // A text watermark is a `w:pict` too, but it is drawn.
   const content = xml.replace(
     /<w:pict\b(?:(?!<\/w:pict>)[\s\S])*?<v:textpath[\s\S]*?<\/w:pict>/g,
     "",
   );
-  return /<w:(?:drawing|pict|object|tbl|pBdr|b|i|color|sz|u)\b/.test(content);
+  const drawings = content.match(/<w:drawing>[\s\S]*?<\/w:drawing>/g) ?? [];
+  return /<w:(?:pict|object)\b/.test(content) || drawings.some((d) => !d.includes("<a:blip"));
 }
 
 export function headerFooterWarnings(
@@ -63,7 +65,7 @@ export function headerFooterWarnings(
 ): string[] {
   for (const setup of setups) {
     if (setup?.headers?.omitted || setup?.footers?.omitted)
-      return ["DOCX header or footer pictures, tables, borders and text formatting are not shown."];
+      return ["Some DOCX header or footer shapes and embedded objects are not shown."];
   }
   return [];
 }
@@ -77,8 +79,9 @@ export function extractHeaderFooterEntry(
   stylesXml = "",
   rels?: ReadonlyMap<string, DocxRelationship>,
 ): HeaderFooterEntry {
-  const clean = stripAlternateContentFallbacks(xml);
-  const lost = dropsContent(clean) ? { omitted: true } : {};
+  const source = stripAlternateContentFallbacks(xml);
+  const lost = dropsContent(source) ? { omitted: true } : {};
+  const clean = markHeaderContent(source, rels);
   const paras = matchTagBlocks(clean, "w:p");
   if (paras.length === 0) {
     return { text: extractHeaderFragmentText(clean, rels), align: "left", ...lost };
@@ -171,7 +174,10 @@ export function resolveHeaderFooterForPage(
     pageNumberFormat,
   )
     .text.replaceAll("\t", "    ")
-    .replace(LINK_MARK, "");
+    .replace(HEADER_MARK, "")
+    .split("\n")
+    .filter(Boolean)
+    .join("\n");
 }
 
 /** A referenced header brings its own tabs; a linked one keeps the previous section's. */
