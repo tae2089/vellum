@@ -44,6 +44,20 @@ describe.skipIf(!HAS_WASM)("#2465 a square without an interior colour", () => {
     expect(saved).not.toContain("/IC");
     expect(xfdf).not.toContain("interior-color");
   });
+  it("#3474 reads an empty interior colour array as no fill", async () => {
+    for (const written of ["/IC []", "/IC [ ] /BS << /W 3 >>", "/IC 6 0 R"]) {
+      const { annotations, saved } = await roundTrip([square(written)], ["[]"]);
+      expect(annotations[0]?.kind).toMatchObject({ type: "rectangle", fill: null });
+      expect(saved).not.toMatch(/\/IC \[\s*0/);
+    }
+  });
+  it("#3474 keeps a black fill written beside an empty one of the same rect", async () => {
+    const { annotations } = await roundTrip([square("/IC []"), square("/IC [0 0 0]")]);
+    expect(annotations.map((a) => (a.kind as { fill?: unknown }).fill)).toEqual([
+      expect.objectContaining({ r: 0 }),
+      expect.objectContaining({ r: 0 }),
+    ]);
+  });
   it("keeps an interior colour that is written, black included", async () => {
     const { annotations } = await roundTrip([square("/IC [0 0 0]")]);
     expect(annotations[0]?.kind).toMatchObject({ fill: { r: 0, g: 0, b: 0, a: 255 } });
