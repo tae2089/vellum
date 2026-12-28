@@ -25,6 +25,7 @@ import { isZipBuffer } from "../office-zip.js";
 import { headerFooterWarnings, pageNumberFormatWarnings } from "./docx-header-footer.js";
 import type { DocxLayoutPage } from "./docx-layout.js";
 import { estimateTextWidth } from "./docx-metrics.js";
+import { readCommentThreads } from "./docx-page/comment-threads.js";
 import { exportDocxLayoutToPdf } from "./docx-pdf-export.js";
 import { renderDocxPageToCanvas } from "./docx-renderer.js";
 import type { DocxParsedDocument } from "./docx-types.js";
@@ -129,6 +130,9 @@ export class DocxDocumentAdapter implements DocumentAdapter {
         createdAt: null,
         kind: { type: "note", contents: comment.text },
       }));
+
+      await readCommentThreads(source.bytes, comments);
+      check();
 
       const clampedPages = clampDocumentPages(
         pages.map((p) => ({
