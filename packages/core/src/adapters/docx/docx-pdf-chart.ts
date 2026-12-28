@@ -8,6 +8,8 @@ import { renderOoxmlChartToCanvas } from "../office-chart-render.js";
 import { drawShape } from "./docx-drawing-shape.js";
 import type { LayoutChart } from "./docx-layout.js";
 import type { LayoutShape } from "./docx-layout-types.js";
+import { strokeDocxBorderEdge } from "./docx-para/edge-stroke.js";
+import type { DocxBorderEdge } from "./docx-types.js";
 
 export type { PdfChartText, PdfTextEncoder } from "../office-chart/pdf-canvas.js";
 
@@ -45,6 +47,23 @@ export function drawChartCmdsPdf(
 export function drawShapePathPdf(cmds: string[], shape: LayoutShape, pageH: number): void {
   const canvas = new PdfShapeCanvas(cmds, pageH);
   drawShape(canvas as unknown as CanvasRenderingContext2D, { ...shape, text: undefined });
+}
+
+/**
+ * One border edge between two points of the PDF page, dashed, double or wavy as the screen
+ * strokes it (#3489). The page's own y axis is passed through by drawing it upside down.
+ */
+export function borderEdgePdf(
+  edge: DocxBorderEdge,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): string {
+  const cmds: string[] = [];
+  const canvas = new PdfShapeCanvas(cmds, 0) as unknown as CanvasRenderingContext2D;
+  strokeDocxBorderEdge(canvas, edge, x1, -y1, x2, -y2);
+  return cmds.join("\n");
 }
 
 type Matrix = [number, number, number, number, number, number];

@@ -2,6 +2,7 @@ import { graphemes } from "../../graphemes.js";
 import type { LayoutLine } from "./docx-layout.js";
 import type { LayoutImage, LayoutParagraphBox } from "./docx-layout-types.js";
 import { getRunDisplayText } from "./docx-metrics.js";
+import { borderEdgePdf } from "./docx-pdf-chart.js";
 import type { DocxBorderEdge } from "./docx-types.js";
 
 export { drawChartCmdsPdf, drawShapePathPdf } from "./docx-pdf-chart.js";
@@ -40,14 +41,6 @@ export function drawMissingImagePdfPlaceholder(
   );
 }
 
-const DASHES: Record<string, string> = { dashed: "[3 2] 0 d ", dotted: "[1 1.5] 0 d " };
-
-function edgeCommand(edge: DocxBorderEdge, x1: number, y1: number, x2: number, y2: number): string {
-  const [r, g, b] = hexToRgb01(edge.color);
-  const dash = DASHES[edge.style ?? ""] ?? "";
-  return `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} RG ${edge.sizePt.toFixed(2)} w ${dash}${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S${dash ? " [] 0 d" : ""}`;
-}
-
 function pushShading(cmds: string[], box: LayoutParagraphBox, top: number, bottom: number): void {
   if (!box.shading) return;
   const [r, g, b] = hexToRgb01(box.shading);
@@ -74,7 +67,7 @@ function pushBox(
     [borders.left, box.x, top, box.x, bottom],
     [borders.right, right, top, right, bottom],
   ];
-  for (const [edge, ...at] of edges) if (edge) cmds.push(edgeCommand(edge, ...at));
+  for (const [edge, ...at] of edges) if (edge) cmds.push(borderEdgePdf(edge, ...at));
 }
 
 /** A border of one style on all four sides of a box, given from its bottom-left corner. */
@@ -85,10 +78,10 @@ export function pushBoxBordersPdf(
 ): void {
   const [right, top] = [x + width, y + height];
   cmds.push(
-    edgeCommand(edge, x, top, right, top),
-    edgeCommand(edge, right, top, right, y),
-    edgeCommand(edge, right, y, x, y),
-    edgeCommand(edge, x, y, x, top),
+    borderEdgePdf(edge, x, top, right, top),
+    borderEdgePdf(edge, right, top, right, y),
+    borderEdgePdf(edge, right, y, x, y),
+    borderEdgePdf(edge, x, y, x, top),
   );
 }
 
