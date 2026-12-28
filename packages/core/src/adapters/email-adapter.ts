@@ -10,6 +10,7 @@ import type {
   SearchResult,
 } from "../types.js";
 import { AdapterLoad } from "./adapter-load.js";
+import { attachmentBytes } from "./email-body-parts.js";
 import {
   EMAIL_WARNINGS,
   type EmailDisplayOptions,
@@ -64,17 +65,18 @@ export interface EmailAdapterOptions {
 export type EmailDocumentInfo = DocumentInfo & {
   mailAttachments?: {
     count: number;
-    files: { fileName: string; mimeType: string; size: number }[];
+    files: { fileName: string; mimeType: string; size: number; data?: Uint8Array }[];
   };
 };
 
 function listedAttachments(attachments: readonly ParsedEmailAttachment[], countOnly: boolean) {
   const files = countOnly
     ? []
-    : attachments.map(({ filename, contentType, size }) => ({
-        fileName: filename,
-        mimeType: contentType,
-        size,
+    : attachments.map((attachment) => ({
+        fileName: attachment.filename,
+        mimeType: attachment.contentType,
+        size: attachment.size,
+        ...(attachmentBytes.has(attachment) ? { data: attachmentBytes.get(attachment) } : {}),
       }));
   return { count: attachments.length, files };
 }
