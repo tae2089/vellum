@@ -10,6 +10,7 @@ import {
 import { decodeBytesWithCharset } from "./email-mime-decode.js";
 import type { ParsedEmail, ParsedEmailAttachment } from "./email-parser.js";
 import { type MsgCfbfOptions, parseMsgCfbf } from "./msg-cfbf-guard.js";
+import { embeddedMsgBytes } from "./msg-embedded.js";
 import {
   decodeMapiString,
   isReadLimitError,
@@ -163,13 +164,17 @@ function parseAttachmentGroup(
     embeddedSize: 0,
   };
   for (const entry of entries) applyAttachmentProp(state, doc, entry, ansiCharset, warnings);
+  // The attached message itself, written out as a `.msg` of its own (#3755).
+  const folder = entries[0]?.path.split("/")[0] ?? "";
+  const message = state.hasEmbeddedMsg ? embeddedMsgBytes(doc, folder, entries) : undefined;
   if (state.hasEmbeddedMsg && !state.filename) {
     const subj = state.embeddedSubject || state.displayName || "attached-message";
-    return {
+    const found = {
       filename: subj.toLowerCase().endsWith(".msg") ? subj : `${subj}.msg`,
       contentType: "message/rfc822",
       size: state.embeddedSize,
     };
+    return message ? withBytes(found, message) : found;
   }
   const filename = state.filename || state.displayName;
   if (!filename && !(state.size > 0)) return null;
@@ -178,7 +183,8 @@ function parseAttachmentGroup(
     contentType: state.hasEmbeddedMsg ? "message/rfc822" : state.contentType,
     size: state.size || state.embeddedSize,
   };
-  return state.data ? withBytes(found, state.data) : found;
+  const data = state.data ?? message;
+  return data ? withBytes(found, data) : found;
 }
 
 function readAttachments(
