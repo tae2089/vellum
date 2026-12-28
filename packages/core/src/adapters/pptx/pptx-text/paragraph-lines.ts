@@ -116,14 +116,14 @@ export function pushParagraphLines(
   }
   const edges = paragraphEdges(para, innerX, measure);
   const marginRight = para.marginRight ?? 0;
-  const widthFrom = (left: number) =>
-    noWrap ? Number.POSITIVE_INFINITY : Math.max(24, innerW - (left - innerX) - marginRight);
+  const widthFrom = (left: number) => Math.max(24, innerW - (left - innerX) - marginRight);
   const widths = { first: widthFrom(edges.first), rest: widthFrom(edges.rest) };
   const runs: PptxRun[] = para.runs?.length
     ? para.runs
     : [{ text: para.text, fontSize: para.fontSize, bold: para.bold, color: para.color }];
   let y = startY;
-  const wrapped = wrapPptxRuns(runs, widths, para.fontSize, measure);
+  const unbounded = { first: Number.POSITIVE_INFINITY, rest: Number.POSITIVE_INFINITY };
+  const wrapped = wrapPptxRuns(runs, noWrap ? unbounded : widths, para.fontSize, measure);
   for (let idx = 0; idx < wrapped.length; idx++) {
     const entry = wrapped[idx];
     if (!entry) continue;
