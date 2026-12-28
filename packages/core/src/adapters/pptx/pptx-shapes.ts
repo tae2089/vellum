@@ -265,6 +265,7 @@ function walkPicture(
     ...meta,
     ...(srcRect ? { srcRect } : {}),
     ...(fillRect ? { fillRect } : {}),
+    ...(st.fillColor ? { fillColor: st.fillColor } : {}),
     ...(st.shapeType ? { shapeType: st.shapeType } : {}),
     ...(st.adjustments ? { adjustments: st.adjustments } : {}),
     ...(st.strokeColor ? { strokeColor: st.strokeColor, strokeWidth: st.strokeWidth ?? 1 } : {}),

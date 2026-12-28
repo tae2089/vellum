@@ -5,6 +5,7 @@ export { resolveLinearGradientFill };
 
 import type {
   PptxDashStyle,
+  PptxImage,
   PptxParsedPresentation,
   PptxSlide,
   PptxTextBox,
@@ -294,6 +295,16 @@ export function applyLineDash(
 }
 
 export { drawImageWithSrcRect } from "./pptx-shape/picture-paint.js";
+
+/** Paint the picture shape's own fill independently of the image alpha or crop. */
+export function paintPictureBackground(ctx: CanvasRenderingContext2D, image: PptxImage): void {
+  if (!image.fillColor) return;
+  ctx.save();
+  drawPresetShapePath(ctx, { ...image, paragraphs: [] });
+  ctx.fillStyle = image.fillColor;
+  ctx.fill();
+  ctx.restore();
+}
 
 export function collectSlideMediaPaths(slide: PptxSlide): string[] {
   const paths = new Set<string>(slide.images.map((img) => img.mediaPath));
