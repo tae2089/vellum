@@ -1,4 +1,4 @@
-import type { PageInfo, Rotation } from "@vellum/core";
+import type { PageInfo, RenderOptions, Rotation, VellumLocale } from "@vellum/core";
 import { paintXlsxFrozenPane } from "../components/xlsx-frozen-pane.js";
 
 export const MAX_CACHED_METADATA_PAGES = 64;
@@ -86,6 +86,8 @@ export function isTiledRenderActive(engine: {
     : typeof engine.renderPageTiles === "function";
 }
 
+type SlotRenderOptions = Pick<RenderOptions, "priority" | "signal" | "hideOverlayText" | "locale">;
+
 /** Dispatches either high-zoom tiled rendering or standard full-page rendering. */
 export async function renderSlotWithEngine(
   engine: {
@@ -93,34 +95,32 @@ export async function renderSlotWithEngine(
     renderPage: (
       pageIndex: number,
       canvas: HTMLCanvasElement,
-      opts?: {
-        priority?: "high" | "normal" | "low";
-        signal?: AbortSignal;
-        hideOverlayText?: boolean;
-      },
+      opts?: SlotRenderOptions,
     ) => Promise<void>;
     renderPageTiles?: (
       pageIndex: number,
       canvas: HTMLCanvasElement,
       viewport: { scrollLeft: number; scrollTop: number; width: number; height: number },
-      opts?: {
-        priority?: "high" | "normal" | "low";
-        signal?: AbortSignal;
-        hideOverlayText?: boolean;
-      },
+      opts?: SlotRenderOptions,
     ) => Promise<number>;
   },
   pageIndex: number,
   slot: HTMLElement,
   canvas: HTMLCanvasElement,
   signal: AbortSignal,
+  locale?: VellumLocale,
 ): Promise<void> {
   const bounds =
     isTiledRenderActive(engine) && typeof engine.renderPageTiles === "function"
       ? computeSlotViewportBounds(slot)
       : null;
   // The viewer lays its annotation layer over these bitmaps.
-  const options = { priority: "high", signal, hideOverlayText: true } as const;
+  const options = {
+    priority: "high",
+    signal,
+    hideOverlayText: true,
+    ...(locale ? { locale } : {}),
+  } as const;
   if (bounds && typeof engine.renderPageTiles === "function") {
     await engine.renderPageTiles(pageIndex, canvas, bounds, options);
   } else {

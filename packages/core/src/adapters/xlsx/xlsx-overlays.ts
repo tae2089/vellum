@@ -1,4 +1,5 @@
 import { documentWarnings } from "../../document-warnings.js";
+import type { VellumLocale } from "../../i18n.js";
 import type { PageLink, TextSpan } from "../../types.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
@@ -179,13 +180,14 @@ export function drawSheetCharts(
   sheet: XlsxSheet,
   layout: XlsxGridLayout,
   chartSheetFrame?: PictureBounds,
+  locale?: VellumLocale,
 ): void {
   const charts = sheet.charts ?? [];
   for (const item of chartSheetFrame ? charts.slice(0, 1) : charts) {
     const bounds = chartSheetFrame ?? resolveAnchorBounds(item, layout, 120, 80);
     if (!bounds) continue;
     if (item.chart) {
-      renderOoxmlChartToCanvas(ctx, item.chart, bounds);
+      renderOoxmlChartToCanvas(ctx, item.chart, bounds, locale);
       continue;
     }
     ctx.save();

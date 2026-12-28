@@ -285,7 +285,7 @@ export async function renderXlsxSheetToCanvas(
     if (!drawings) return;
     drawSheetImages(ctx, images, true);
     drawSheetSparklines(ctx, part, grid);
-    drawSheetCharts(ctx, part, grid);
+    drawSheetCharts(ctx, part, grid, undefined, options.locale);
     drawSheetImages(ctx, images);
     drawSheetShapes(ctx, part, grid, fontStack, bullets);
     drawSheetControls(ctx, part, grid, fontStack);
@@ -293,7 +293,13 @@ export async function renderXlsxSheetToCanvas(
   if (sheet.chartSheet) {
     const { w, h } = printPage?.contentArea ?? { w: width, h: height };
     const k = printPage?.contentScale ?? 1;
-    drawSheetCharts(ctx, sheet, layout, { x: 0, y: 0, width: w / k, height: h / k });
+    drawSheetCharts(
+      ctx,
+      sheet,
+      layout,
+      { x: 0, y: 0, width: w / k, height: h / k },
+      options.locale,
+    );
   } else if (printPage) drawPrintPage(ctx, sheet, printPage, fontStack, drawPart);
   else drawScreenPage(ctx, sheet, layout, fontStack, renderSize.clamped, drawPart);
   ctx.restore();
