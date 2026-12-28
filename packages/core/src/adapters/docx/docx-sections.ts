@@ -10,6 +10,7 @@ import {
   type ZipReadBudget,
 } from "../office-zip.js";
 import { parseFootnotesXml, resolveWordPath } from "./docx-notes.js";
+import { prepareParagraphXml } from "./docx-page/paragraph-xml.js";
 import { htmlChunkToWordXml } from "./docx-table/html-chunk.js";
 import type { DocxBlock, DocxPageSetup, DocxRelationship, DocxTable } from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks, resolveToggle } from "./docx-xml.js";
@@ -86,18 +87,8 @@ function splitParagraphWithTableTextboxes(pXml: string): {
 }
 
 function hasVisibleParagraphContent(pXml: string): boolean {
-  return /<(?:w:t|w:drawing|w:pict|w:sym|w:br|w:tab|w:hyperlink|m:oMath|w:footnoteReference|w:endnoteReference)\b/.test(
+  return /<(?:w:t|w:subDoc|w:object|w:drawing|w:pict|w:sym|w:br|w:tab|w:hyperlink|m:oMath|w:footnoteReference|w:endnoteReference)\b/.test(
     pXml,
-  );
-}
-
-/** `w:fldSimple` page fields become the complex form, which the run parser computes (#2743). */
-function expandSimplePageFields(xml: string): string {
-  const char = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
-  return xml.replace(
-    /<w:fldSimple\b[^>]*\bw:instr=(["'])(\s*(?:PAGE|NUMPAGES)\b[\s\S]*?)\1[^>]*?(?:\/>|>([\s\S]*?)<\/w:fldSimple>)/g,
-    (_, _quote: string, instr: string, inner = "") =>
-      `${char("begin")}<w:r><w:instrText>${instr}</w:instrText></w:r>${char("separate")}${inner}${char("end")}`,
   );
 }
 
@@ -128,7 +119,7 @@ export function parseBodySections(
   const pushParagraph = (
     pFull: string,
   ): { sectPr?: DocxPageSetup & { sectionType?: string }; sectPrXml?: string } => {
-    const { blocks, sectPr, sectPrXml } = parseParagraph(expandSimplePageFields(pFull));
+    const { blocks, sectPr, sectPrXml } = parseParagraph(prepareParagraphXml(pFull));
     currentBlocks.push(...blocks);
     totalBlocks += blocks.length;
     if (totalBlocks > DOCX_MAX_BLOCKS) {
