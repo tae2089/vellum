@@ -40,6 +40,7 @@ import {
   summarizeXlsxSheetsFormulaReview,
   type XlsxFormulaReviewSummary,
 } from "./xlsx-share-summary.js";
+import { xlsxSelectionSpans } from "./xlsx-text-search.js";
 import type { XlsxHiddenSummary, XlsxSheet } from "./xlsx-types.js";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -262,12 +263,14 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       });
     }
     const { layout, spans, fullText } = this.ensurePageBuilt(page, pageIndex);
+    page.selectionSpans ??= xlsxSelectionSpans(spans);
     return {
       pageIndex,
       pageWidth: layout.width,
       pageHeight: layout.height,
       fullText,
       spans,
+      selectionSpans: page.selectionSpans,
     };
   }
 

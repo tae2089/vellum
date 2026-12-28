@@ -30,6 +30,7 @@ export interface SheetPageState {
   colLayout: XlsxColumnLayout;
   layout: XlsxGridLayout | null;
   spans: TextSpan[] | null;
+  selectionSpans?: TextSpan[];
   links: PageLink[] | null;
   fullText: string | null;
 }
