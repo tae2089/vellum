@@ -133,14 +133,16 @@ function placeTable(
   return y;
 }
 
-/** The height an auto-fit box needs for its paragraphs, so the flow can make room for it. */
-export function autoFitHeight({ paragraphs, insets }: TextboxContent, width: number): number {
-  const inner = Math.max(1, width - insets.left - insets.right);
-  return paragraphs.reduce((sum, block) => {
-    if (block.runs[0]?.text.startsWith(TABLE_MARK)) return sum;
-    const laid = layoutParagraphIntoLines(block, 0, 0, inner);
-    return sum + block.spaceBefore + laid.totalHeight + block.spaceAfter;
-  }, insets.top + insets.bottom);
+/**
+ * The height an auto-fit box needs, so the flow can make room for it. Its tables count once the
+ * body parser has attached them.
+ */
+export function autoFitHeight(textbox: TextboxContent, width: number): number {
+  // The content is laid out on a scratch page: only where it ends matters.
+  const page = { images: [] } as unknown as DocxLayoutPage;
+  const shape = { x: 0, y: 0, width, height: 0 } as LayoutShape;
+  textboxContent(page, shape, { ...textbox, anchor: "t", autoFit: true });
+  return shape.height;
 }
 
 function textboxContent(page: DocxLayoutPage, shape: LayoutShape, textbox: TextboxContent) {
