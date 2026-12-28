@@ -196,8 +196,8 @@ export function parseXlsxCellBlock(
     tAttr === "e"
       ? tAttr
       : "n";
-  const sAttr = Number.parseInt(getXmlAttr(header, "s") ?? "-1", 10);
-  const style = sAttr >= 0 ? styles.xfs[sAttr] : undefined;
+  // `s` defaults to 0, the workbook's Normal format (#2896).
+  const style = styles.xfs[Number.parseInt(getXmlAttr(header, "s") ?? "0", 10)];
   const formulaBlock = matchTagBlocks(body, "f")[0];
   const { rawValue, sharedStringIndex } = readRawCellValue(rawType, body, sharedStrings);
   const safeRawValue = rawType === "n" && !rawValue.trim() ? "" : rawValue;
