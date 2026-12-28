@@ -117,7 +117,6 @@ function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStar
   st.noteSpace.reset();
   st.curTexts = [];
   st.textCursor.value = 0;
-  st.sections.early.apply(st.current);
   st.pages.push(st.current);
   st.textBuffers.push(st.curTexts);
   enterColumn(st, 0);
@@ -125,6 +124,7 @@ function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStar
   st.y = st.marginTop;
   st.sectionTopY = st.marginTop;
   st.sectionMaxY = st.marginTop;
+  st.sections.newPage(st);
   st.dropCapBottomY = 0;
   st.dropCapIndentX = 0;
 }

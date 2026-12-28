@@ -44,3 +44,17 @@ describe("#3410 columns of unequal width", () => {
     expect(single[0]?.lines.map((line) => line.x)).toEqual(Array(8).fill(single[0]?.lines[0]?.x));
   });
 });
+
+describe("#3716 last page of a section longer than a page", () => {
+  it("shares its columns", () => {
+    const doc = parsedDocx(texts(100));
+    doc.pageSetup = { ...doc.pageSetup, columnCount: 2, columnGap: 20, ...unequal };
+    const pages = layoutDocxDocument(doc).pages;
+    expect(pages.length).toBeGreaterThan(1);
+    const { left, right } = split(pages.slice(-1));
+    expect(left).toBeGreaterThan(0);
+    expect(Math.abs(left - right)).toBeLessThanOrEqual(2);
+    // Nothing is lost or pushed further.
+    expect(pages.flatMap((page) => page.lines)).toHaveLength(100);
+  });
+});
