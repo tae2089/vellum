@@ -1,5 +1,6 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
+import { buildPptxFontStack, getThemeFontScheme } from "./pptx-font-utils.js";
 import { parsePptxParagraph } from "./pptx-text-parse.js";
 import { createPptxTextMeasurer, drawSingleRun } from "./pptx-text-render.js";
 import { isVerticalTextBox, parseXmlBool } from "./pptx-text-styles.js";
@@ -125,7 +126,11 @@ export function parsePptxTableCellParagraphs(
   const autoTypes = new Map<string, string>();
   const paragraphs: PptxParagraph[] = [];
   const runOverrides: PptxTableCellRunOverride[][] = [];
+  const font = getThemeFontScheme(theme)?.minor;
   const baseStyle = () => ({
+    fontFamily: font?.latin || undefined,
+    eastAsiaFont: font?.ea || undefined,
+    csFont: font?.cs || undefined,
     fontSize: DEFAULT_PPTX_CELL_FONT_SIZE,
     bold: false,
     color: "#0f172a",
@@ -258,7 +263,11 @@ function drawCellRun(
     : isSub
       ? lineBaselineY + run.fontSize * 0.2
       : lineBaselineY;
-  ctx.font = runFont(sz, run.bold, run.italic, fontStack);
+  const resolvedStack =
+    run.fontFamily || run.eastAsiaFont
+      ? buildPptxFontStack(run.fontFamily, run.eastAsiaFont, run.text, fontStack)
+      : fontStack;
+  ctx.font = runFont(sz, run.bold, run.italic, resolvedStack);
   const measure = (s: string) =>
     typeof ctx.measureText === "function" ? ctx.measureText(s).width : run.width;
   const w = measure(run.text) + extraGap * (run.text.match(/ /g)?.length ?? 0);
