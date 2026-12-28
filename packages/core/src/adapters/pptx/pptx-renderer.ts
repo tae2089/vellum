@@ -13,6 +13,7 @@ import {
   drawPresetShapePath,
   drawSlideBackground,
   paintPictureBackground,
+  paintTiledPicture,
   resolveLinearGradientFill,
 } from "./pptx-geometry.js";
 import { correctedPicture } from "./pptx-picture-effects.js";
@@ -36,7 +37,9 @@ function paintShapeFill(
   if (fillBmp) {
     ctx.save();
     if (typeof ctx.clip === "function") ctx.clip();
-    ctx.drawImage(fillBmp, box.x, box.y, box.width, box.height);
+    if (!paintTiledPicture(ctx, fillBmp, box)) {
+      ctx.drawImage(fillBmp, box.x, box.y, box.width, box.height);
+    }
     ctx.restore();
   } else if (box.fillGradient) {
     ctx.fillStyle = resolveLinearGradientFill(
