@@ -198,7 +198,11 @@ function buildDocxLayoutLine(
       : alignedWidth;
   const marker =
     idx === 0 && para.listMarker
-      ? { listMarker: para.listMarker, listMarkerOffset: markerOffset }
+      ? {
+          listMarker: para.listMarker,
+          listMarkerOffset: markerOffset,
+          listMarkerStyle: para.listMarkerStyle,
+        }
       : undefined;
   return {
     x: x + lineIndent + offset,
@@ -257,6 +261,13 @@ export function layoutParagraphIntoLines(
       width: 0,
       height: computeDocxLineHeight(fontSize, para.lineSpacing),
     });
+  }
+  const first = wrapped[0];
+  if (first && para.listMarker && para.listMarkerStyle) {
+    first.height = Math.max(
+      first.height,
+      computeDocxLineHeight(para.listMarkerStyle.fontSize, para.lineSpacing),
+    );
   }
   const lines: LayoutLine[] = [];
   let curY = y;

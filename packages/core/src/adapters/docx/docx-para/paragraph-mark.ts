@@ -1,7 +1,7 @@
 import { matchBalancedTags } from "../../office-xml-balance.js";
 import { getXmlAttr, parseMeasure, resolveToggle } from "../docx-xml.js";
 
-function paragraphMarkProperties(pPr: string): string {
+export function paragraphMarkProperties(pPr: string): string {
   if (!pPr.includes("<w:rPr")) return "";
   return (
     matchBalancedTags(pPr, ["w:rPr", "w:pPrChange"]).find(({ tag }) => tag === "w:rPr")?.body ?? ""

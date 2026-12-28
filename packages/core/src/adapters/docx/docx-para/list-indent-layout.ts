@@ -4,12 +4,13 @@ import { DEFAULT_RUN_STYLE, type DocxParagraph } from "../docx-types.js";
 function markerInkShift(para: DocxParagraph): number {
   const align = para.listMarkerAlign;
   if (!para.listMarker || (align !== "center" && align !== "right")) return 0;
-  // The renderer paints the label in regular sans-serif at the first line's run size.
-  const width = estimateTextWidth(para.listMarker, {
+  // Without an explicit marker style, the renderer uses regular sans-serif.
+  const style = para.listMarkerStyle ?? {
     ...DEFAULT_RUN_STYLE,
     fontFamily: "sans-serif",
     fontSize: para.runs[0]?.style.fontSize ?? para.defaultFontSize ?? 11,
-  });
+  };
+  const width = estimateTextWidth(para.listMarker, style);
   return align === "center" ? width / 2 : width;
 }
 

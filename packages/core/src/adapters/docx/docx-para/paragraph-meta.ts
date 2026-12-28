@@ -18,6 +18,7 @@ import {
   resolveToggle,
 } from "../docx-xml.js";
 import { resolveParagraphIndent } from "./indent.js";
+import { resolveListMarkerStyle } from "./list-marker-style.js";
 import { paragraphMarkFontSize } from "./paragraph-mark.js";
 import { resolveParagraphSpacing } from "./relative-spacing.js";
 
@@ -43,7 +44,7 @@ function resolveParagraphStyle(pPr: string, ctx: ParagraphMetaContext) {
 export function buildParagraphMeta(
   pPr: string,
   ctx: ParagraphMetaContext,
-): { meta: ParagraphMeta; styleDef: DocxStyleDef } {
+): { meta: ParagraphMeta; styleDef: DocxStyleDef; hideListMarker: boolean } {
   const { styleId, styleDef } = resolveParagraphStyle(pPr, ctx);
   const hMatch = styleId ? /heading(\d+)/i.exec(styleId) : null;
   const headingLevel =
@@ -54,6 +55,9 @@ export function buildParagraphMeta(
   const boxProps = parseParagraphBoxProps(pPr, styleDef);
   const indHeader = matchTagBlocks(pPr, "w:ind")[0]?.header ?? "";
   const listIndent = resolveDocxListIndent(pPr, styleDef, ctx.numbering);
+  const marker = listIndent
+    ? resolveListMarkerStyle(pPr, listIndent.markerRunProps, ctx.styles, styleDef)
+    : undefined;
   const defaultFontSize = paragraphMarkFontSize(
     pPr,
     styleDef.fontSize ?? ctx.docDefaults.fontSize ?? 11,
@@ -61,6 +65,7 @@ export function buildParagraphMeta(
   const flow = parseParaFlowFlags(pPr, styleDef);
   return {
     styleDef,
+    hideListMarker: marker?.hidden ?? false,
     meta: {
       ...(styleId ? { styleId } : {}),
       headingLevel: directHeadingLevel(pPr, headingLevel),
@@ -93,6 +98,7 @@ export function buildParagraphMeta(
       defaultFontSize,
       listSuffix: resolveDocxListSuffix(pPr, styleDef, ctx.numbering),
       listMarkerAlign: listIndent?.markerAlign,
+      listMarkerStyle: marker?.style,
     },
   };
 }

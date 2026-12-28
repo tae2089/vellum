@@ -355,16 +355,17 @@ export function justifyPositionedRuns(
 
 export function listMarkerWidth(para: DocxParagraph, minimumTabWidth = 16): number {
   if (!para.listMarker) return 0;
-  const markerStyle = para.runs[0]?.style ?? {
-    bold: false,
-    italic: false,
-    underline: false,
-    strike: false,
-    fontSize: para.defaultFontSize ?? 11,
-    color: "#111827",
-    highlight: null,
-    fontFamily: "sans-serif",
-  };
+  const markerStyle = para.listMarkerStyle ??
+    para.runs[0]?.style ?? {
+      bold: false,
+      italic: false,
+      underline: false,
+      strike: false,
+      fontSize: para.defaultFontSize ?? 11,
+      color: "#111827",
+      highlight: null,
+      fontFamily: "sans-serif",
+    };
 
   const text = para.listMarker + (para.listSuffix === "nothing" ? "" : " ");
   const width = estimateTextWidth(text, markerStyle);

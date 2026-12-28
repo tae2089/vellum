@@ -169,7 +169,7 @@ function parseParagraphBlocks(
   const pPr = matchTagBlocks(pXml.split(/<w:(?:drawing|pict)\b/, 1)[0], "w:pPr")[0]?.body ?? "";
   const sectBlock = matchTagBlocks(pPr, "w:sectPr")[0];
   const sectPr = sectBlock ? parseSectPrElement(sectBlock.body) : undefined;
-  const { meta, styleDef } = buildParagraphMeta(pPr, ctx);
+  const { meta, styleDef, hideListMarker } = buildParagraphMeta(pPr, ctx);
   const mergedStyle = cellStyleOverride ? { ...styleDef, ...cellStyleOverride } : styleDef;
   const { segments, preBreakExtras, postBreakExtras } = collectParagraphRuns(
     pXml,
@@ -178,13 +178,15 @@ function parseParagraphBlocks(
   );
   const hasExtras = preBreakExtras.length > 0 || postBreakExtras.length > 0;
   if (segments.length > 0 || hasExtras || !isSuppressedParagraphMark(pPr)) {
-    meta.listMarker = resolveDocxListMarker(
+    const marker = resolveDocxListMarker(
       pPr,
       styleDef,
       ctx.numbering,
       ctx.listCounters,
       ctx.warnings,
     );
+    if (marker && hideListMarker) meta.firstLineIndent = Math.max(0, meta.firstLineIndent);
+    else meta.listMarker = marker;
   }
   const blocks = buildParagraphBlocksFromSegments(segments, meta, hasExtras);
   const stampAlign = (arr: DocxBlock[]) =>

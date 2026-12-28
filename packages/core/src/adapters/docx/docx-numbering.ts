@@ -1,4 +1,5 @@
 import { documentWarnings } from "../../document-warnings.js";
+import { matchBalancedTags } from "../office-xml-balance.js";
 import {
   clampNumberingText,
   DOCX_MAX_LIST_MARKER_LENGTH,
@@ -21,6 +22,7 @@ export interface DocxNumLevel {
   indentLeft?: number;
   firstLineIndent?: number;
   markerAlign?: "left" | "center" | "right";
+  markerRunProps?: string;
   pictureBullet?: boolean;
   legal?: boolean;
   restart?: number;
@@ -41,7 +43,11 @@ function parseLevelOptions(body: string, ilvl: number): Partial<DocxNumLevel> {
   const restart = Number(val("w:lvlRestart") ?? Number.NaN);
   const suffix = val("w:suff");
   const markerAlign = val("w:lvlJc");
+  const markerRunProps = body.includes("<w:rPr")
+    ? matchBalancedTags(body, ["w:rPr", "w:pPr"]).find(({ tag }) => tag === "w:rPr")?.body
+    : undefined;
   return {
+    ...(markerRunProps ? { markerRunProps } : {}),
     ...(val("w:lvlPicBulletId") ? { pictureBullet: true } : {}),
     ...(markerAlign === "left" || markerAlign === "center" || markerAlign === "right"
       ? { markerAlign }
@@ -330,7 +336,14 @@ export function resolveDocxListIndent(
   pPr: string,
   styleDef: DocxStyleDef | undefined,
   numbering: DocxNumberingMap,
-): { left?: number; firstLine?: number; markerAlign?: DocxNumLevel["markerAlign"] } | undefined {
+):
+  | {
+      left?: number;
+      firstLine?: number;
+      markerAlign?: DocxNumLevel["markerAlign"];
+      markerRunProps?: string;
+    }
+  | undefined {
   const ref = extractNumPr(pPr, styleDef);
   if (!ref) return undefined;
   const lvl = numbering.get(`${ref.numId}:${ref.ilvl}`) ?? numbering.get(ref.numId);
@@ -338,6 +351,7 @@ export function resolveDocxListIndent(
     left: lvl?.indentLeft ?? (ref.ilvl > 0 ? ref.ilvl * 18 : undefined),
     firstLine: lvl?.firstLineIndent,
     markerAlign: lvl?.markerAlign,
+    markerRunProps: lvl?.markerRunProps,
   };
 }
 
