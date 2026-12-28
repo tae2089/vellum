@@ -1,5 +1,5 @@
 import type { Annotation } from "../../annotation-types.js";
-import { appendFontWarnings } from "../../document-warnings.js";
+import { appendFontWarnings, documentWarnings } from "../../document-warnings.js";
 import { VellumError } from "../../errors.js";
 import { defaultWebFontLoader, type WebFontLoader } from "../../fonts/font-loader.js";
 import type {
@@ -88,6 +88,7 @@ export class PptxDocumentAdapter implements DocumentAdapter {
         "PPTX",
       );
       const mergedWarnings = [...(pres.warnings ?? []), ...clampedPages.warnings];
+      if (pres.slides.length === 0) mergedWarnings.push(documentWarnings.officeNoVisiblePages);
       const info: DocumentInfo = {
         title: pres.title,
         mimeType: PPTX_MIME,

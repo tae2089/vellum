@@ -5,6 +5,13 @@ export const koreanWarnings = {
   [documentWarnings.pptxAutoNum]:
     "일부 PPTX 목록 번호 형식을 지원하지 않아 아라비아 숫자로 표시합니다.",
   [documentWarnings.pptxPreset]: "지원하지 않는 PPTX 도형 일부를 사각형으로 표시합니다.",
+  [documentWarnings.officeNoVisiblePages]:
+    "이 Office 문서에는 표시하거나 인쇄할 페이지가 없습니다.",
+  [documentWarnings.xlsxConnector]: "시트의 연결선 도형을 지원하지 않아 표시하지 않습니다.",
+  [documentWarnings.xlsxSheetBackground]: "시트 배경 그림을 표시하지 못했습니다.",
+  [documentWarnings.xlsxInCellImage]: "셀에 배치한 그림 일부를 지원하지 않아 표시하지 않습니다.",
+  [documentWarnings.xlsxFrozenPanes]:
+    "틀 고정을 지원하지 않아, 스크롤하면 고정한 행과 열도 함께 움직입니다.",
   [documentWarnings.xlsxCanvasClamped]:
     "캔버스 크기 제한에 맞추기 위해 XLSX 렌더링 해상도를 낮췄습니다.",
   [documentWarnings.xlsxHeaderFooter]:
