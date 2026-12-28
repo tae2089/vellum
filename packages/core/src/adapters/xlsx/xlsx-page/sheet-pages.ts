@@ -1,5 +1,10 @@
 import type { PageLink, TextSpan } from "../../../types.js";
-import { computeSheetPageRanges, consumeXlsxPages, type XlsxLayoutBudget } from "../xlsx-caps.js";
+import {
+  computeSheetPageRanges,
+  consumeXlsxLayoutWork,
+  consumeXlsxPages,
+  type XlsxLayoutBudget,
+} from "../xlsx-caps.js";
 import {
   bucketCellsByPageRanges,
   bucketMergesByPageRanges,
@@ -37,7 +42,10 @@ export function buildSheetPages(
   const pageRanges = computeSheetPageRanges(sheet, layoutBudget, XLSX_MAX_ROWS_PER_PAGE);
   consumeXlsxPages(layoutBudget, pageRanges.length, sheet.name);
   const colLayout = computeXlsxColumnLayout(sheet, undefined, layoutBudget);
-  const cellBuckets = bucketCellsByPageRanges(sheet.cells, pageRanges);
+  const cellBuckets = bucketCellsByPageRanges(sheet.cells.values(), pageRanges);
+  const linkOnly = sheet.linkOnlyCells;
+  if (linkOnly) consumeXlsxLayoutWork(layoutBudget, linkOnly.length, sheet.name);
+  const linkBuckets = linkOnly ? bucketCellsByPageRanges(linkOnly, pageRanges) : [];
   const mergeBuckets = bucketMergesByPageRanges(sheet.merges, pageRanges, sheet.name, layoutBudget);
   const pages: SheetPageState[] = [];
   for (let i = 0; i < pageRanges.length; i++) {
@@ -59,7 +67,7 @@ export function buildSheetPages(
       sheetIndex,
       rowStart,
       rowEnd,
-      bucketCells,
+      bucketCells: linkBuckets[i]?.length ? bucketCells.concat(linkBuckets[i]) : bucketCells,
       width: layout.width,
       height: layout.height,
       colLayout,
