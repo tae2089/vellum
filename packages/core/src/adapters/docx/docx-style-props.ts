@@ -152,6 +152,7 @@ const INHERITED_VALUES = [
   "textBorder",
   "shadingPattern",
   "textFillColor",
+  "textGradient",
   "glow",
   "eastAsianLayout",
   "math",
