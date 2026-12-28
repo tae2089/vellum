@@ -24,6 +24,7 @@ import { usesPageCount } from "./docx-page/body-fields.js";
 import { contrastNotes } from "./docx-page/dark-page.js";
 import { addDetachedText } from "./docx-page/detached-text.js";
 import { withEarlyFloats } from "./docx-page/early-floats.js";
+import { boxObstacles } from "./docx-page/float-segments.js";
 import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
 import { emitLaidLines, resolveLine } from "./docx-page/line-flow.js";
 import { pageSetupFor } from "./docx-page/mirror-margins.js";
@@ -169,7 +170,7 @@ function layoutParagraphBlock(st: LayoutState, block: DocxParagraph, index: numb
   ) {
     advanceFlow(st);
   }
-  const fBand = resolveParaFloatBand(st.current, st.y, columnLeft(st) + drop, maxW);
+  const fBand = resolveParaFloatBand(boxObstacles(st.current), st.y, columnLeft(st) + drop, maxW);
   st.y = fBand.y;
   const x = columnLeft(st) + drop;
   const laid = layoutParagraphIntoLines(block, x, st.y, maxW);

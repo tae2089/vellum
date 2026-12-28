@@ -14,6 +14,8 @@ export interface DocxAnchor {
   wrap: "square" | "none" | "topBottom";
   /** `wp:wrapPolygon` of a tight or through wrap, as fractions of the object (#3413). */
   outline?: Array<[number, number]>;
+  /** `wp:wrapThrough`: text also runs into the hollows of the outline (#3725). */
+  through?: boolean;
   wrapText?: WrapSide;
   behind: boolean;
   left: number;
@@ -67,7 +69,7 @@ function verticalPosition(anchor: string): DocxAnchor["vertical"] {
 /** Polygon coordinates run from 0 to this across the object. */
 const OUTLINE_SPAN = 21600;
 
-function wrapOutline(anchor: string): { outline?: Array<[number, number]> } {
+function wrapOutline(anchor: string): { outline?: Array<[number, number]>; through?: boolean } {
   const polygon =
     /<wp:wrap(?:Tight|Through)\b[\s\S]*?<wp:wrapPolygon\b[\s\S]*?<\/wp:wrapPolygon>/.exec(
       anchor,
@@ -78,7 +80,8 @@ function wrapOutline(anchor: string): { outline?: Array<[number, number]> } {
       Number(getXmlAttr(tag, "y")) / OUTLINE_SPAN || 0,
     ],
   );
-  return points.length > 2 ? { outline: points } : {};
+  if (points.length < 3) return {};
+  return { outline: points, ...(anchor.includes("<wp:wrapThrough") ? { through: true } : {}) };
 }
 
 function wrapSide(anchor: string): { wrapText?: WrapSide } {
@@ -200,7 +203,7 @@ function wrapRect(
     width: across ? column.width : width + left + right,
     height: height + top + bottom,
     ...(a?.wrap === "square" && a.wrapText ? { side: a.wrapText } : {}),
-    ...(points ? { outline: { points, left, right } } : {}),
+    ...(points ? { outline: { points, left, right, through: a?.through } } : {}),
   };
 }
 
