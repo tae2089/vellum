@@ -308,6 +308,25 @@ export function drawVerticalCategoryLabels(
   }
 }
 
+function drawHorizontalLabelLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  baseline: number,
+  width: number,
+  slotHeight: number,
+): void {
+  const maxLines = Math.min(6, Math.max(1, Math.floor(slotHeight / 10)));
+  const lines = text.split(/\r\n?|\n/, maxLines + 1);
+  const drawn = Math.min(maxLines, lines.length);
+  for (let i = 0; i < drawn; i++) {
+    const raw = lines[i] ?? "";
+    const label = i === drawn - 1 && lines.length > drawn ? `${raw}…` : raw;
+    const y = baseline + (i - (drawn - 1) / 2) * 10;
+    ctx.fillText(truncateWithEllipsis(label, width, AXIS_LABEL_FONT_SIZE, ctx), x, y);
+  }
+}
+
 export function drawHorizontalCategoryLabels(
   ctx: CanvasRenderingContext2D,
   cats: readonly string[],
@@ -325,16 +344,10 @@ export function drawHorizontalCategoryLabels(
         options?.catFmt,
         options?.date1904 ?? false,
       );
-      ctx.fillText(
-        truncateWithEllipsis(formatted, maxW, AXIS_LABEL_FONT_SIZE, ctx),
-        x - 4,
-        y +
-          (dateCategoryFraction(plot.dateScale, i, options?.categoryOrientation !== "maxMin") ??
-            (horizontalCategorySlot(i, cats.length, options?.categoryOrientation) + 0.5) /
-              cats.length) *
-            h +
-          3,
-      );
+      const position =
+        dateCategoryFraction(plot.dateScale, i, options?.categoryOrientation !== "maxMin") ??
+        (horizontalCategorySlot(i, cats.length, options?.categoryOrientation) + 0.5) / cats.length;
+      drawHorizontalLabelLines(ctx, formatted, x - 4, y + position * h + 3, maxW, h / cats.length);
     }
   }
 }
