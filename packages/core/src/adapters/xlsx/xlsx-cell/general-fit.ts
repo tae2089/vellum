@@ -1,8 +1,13 @@
 import { roundDecimalHalfUp } from "../xlsx-numfmt-round.js";
 import type { XlsxCell } from "../xlsx-types.js";
+import type { XlsxFill } from "./fill-char.js";
 
 /** A number shown with the General format may be shortened to fit its column (#2923). */
-export type XlsxDisplayCell = XlsxCell & { generalFormat?: true };
+export type XlsxDisplayCell = XlsxCell & {
+  generalFormat?: true;
+  /** The fill character of the cell's number format. */
+  fillText?: XlsxFill;
+};
 
 const MAX_WIDTH = 11;
 

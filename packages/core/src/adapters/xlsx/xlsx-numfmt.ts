@@ -1,3 +1,4 @@
+import { markFill, takeFill, type XlsxFill } from "./xlsx-cell/fill-char.js";
 import { extractNumFmtColor } from "./xlsx-colors.js";
 import { formatScientific, generalNumber } from "./xlsx-exponent.js";
 import { dbNumber, normalizeLocaleMask } from "./xlsx-locale.js";
@@ -11,6 +12,13 @@ import {
   tryFormatDigitMask,
   tryFormatFraction,
 } from "./xlsx-numfmt-special.js";
+
+/** A displayed value with its section colour and the place of its fill character. */
+export interface XlsxFormatted {
+  text: string;
+  color?: string;
+  fill?: XlsxFill;
+}
 
 function stripFormatDirectives(code: string): string {
   return code
@@ -268,7 +276,7 @@ export function formatXlsxNumberWithColor(
   builtinFormats: ReadonlyMap<number, string>,
   date1904 = false,
   indexedColors?: readonly string[],
-): { text: string; color?: string } {
+): XlsxFormatted {
   if (!rawValue) return { text: "" };
   const num = Number(rawValue);
   if (!Number.isFinite(num)) return { text: rawValue };
@@ -279,16 +287,14 @@ export function formatXlsxNumberWithColor(
     splitFormatSections(code),
     num,
   );
-  const section = normalizeLocaleMask(mask);
+  const section = markFill(normalizeLocaleMask(mask));
   if (section === "") return { text: "" };
   const color = extractNumFmtColor(section, indexedColors);
   const stripped = stripFormatDirectives(section);
   if (isDateOrTimeFormat(numFmtId, stripped, section)) {
     const serial = date1904 && negativeHandledBySection ? Math.abs(num) : num;
-    return {
-      text: dbNumber(section, formatExcelDate(serial, section, date1904)),
-      ...(color ? { color } : {}),
-    };
+    const date = formatExcelDate(serial, section, date1904);
+    return { ...takeFill(dbNumber(section, date)), ...(color ? { color } : {}) };
   }
   const leadingSign = num < 0 && !negativeHandledBySection ? "-" : "";
   const text = !/[0#?]/.test(stripped)
@@ -296,7 +302,7 @@ export function formatXlsxNumberWithColor(
       ? formatNumberAsGeneral(section, Math.abs(num), leadingSign)
       : extractSectionAffixText(section)
     : formatNumericBody(Math.abs(num), section, stripped, leadingSign);
-  return { text: dbNumber(section, text), ...(color ? { color } : {}) };
+  return { ...takeFill(dbNumber(section, text)), ...(color ? { color } : {}) };
 }
 
 /**
@@ -309,7 +315,7 @@ export function formatXlsxText(
   customFormats: ReadonlyMap<number, string>,
   builtinFormats: ReadonlyMap<number, string>,
   indexedColors?: readonly string[],
-): { text: string; color?: string } {
+): XlsxFormatted {
   const code = resolveValidatedNumFmt(numFmtId, customFormats, builtinFormats);
   if (!code) return { text: rawText };
   const sections = splitFormatSections(code);
@@ -322,7 +328,8 @@ export function formatXlsxText(
   if (section === null) return { text: rawText };
   if (section === "") return { text: "" };
   const color = extractNumFmtColor(section, indexedColors);
-  return { text: formatGeneralOrAtSection(section, rawText, ""), ...(color ? { color } : {}) };
+  const text = formatGeneralOrAtSection(markFill(section), rawText, "");
+  return { ...takeFill(text), ...(color ? { color } : {}) };
 }
 
 /**
