@@ -1,4 +1,5 @@
 import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
+import { officeBitmapPointsPerPixel } from "../../office-image-cache.js";
 import { parseDrawingPercent } from "./drawing-percent.js";
 
 const anchors = {
@@ -92,9 +93,9 @@ export function paintImageTile(
   if (!source) return false;
   const pattern = ctx.createPattern(source.source, "repeat");
   if (!pattern || typeof pattern.setTransform !== "function") return false;
-  // Drawing coordinates use points; an undecorated bitmap uses 96 CSS pixels per inch.
-  const width = bmp.width * 0.75 * tile.scaleX;
-  const height = bmp.height * 0.75 * tile.scaleY;
+  const resolution = officeBitmapPointsPerPixel(bmp);
+  const width = bmp.width * resolution.x * tile.scaleX;
+  const height = bmp.height * resolution.y * tile.scaleY;
   const [ax, ay] = anchors[tile.alignment];
   pattern.setTransform({
     a: width / source.width,
