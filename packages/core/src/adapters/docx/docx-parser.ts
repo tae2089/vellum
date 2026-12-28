@@ -45,7 +45,7 @@ import {
   resolveDocxMainPartPath,
   resolvePageBackground,
 } from "./docx-sections.js";
-import { mergeRunCharStyle } from "./docx-style-props.js";
+import { mergeRunCharStyle, type ParagraphMeta } from "./docx-style-props.js";
 import { parseStylesWithDefaults } from "./docx-styles.js";
 import { contrastPage } from "./docx-table/auto-contrast.js";
 import { applyDocxTheme } from "./docx-table/theme.js";
@@ -166,10 +166,27 @@ function collectParagraphRuns(pXml: string, ctx: ParseContext, styleDef: DocxSty
   return { segments: contentSegments, preBreakExtras, postBreakExtras };
 }
 
+function stampParagraphMedia(
+  blocks: DocxBlock[],
+  meta: ParagraphMeta,
+  inCell: boolean,
+): DocxBlock[] {
+  return blocks.map((block) => {
+    if (block.kind !== "chart" && block.kind !== "shape" && block.kind !== "image") return block;
+    if (block.kind === "image" && block.floating) return block;
+    return {
+      ...block,
+      ...(meta.align !== "left" && block.kind !== "shape" ? { align: meta.align } : {}),
+      ...(inCell ? { indentPt: meta.indentLeft, indentRightPt: meta.indentRight } : {}),
+    };
+  });
+}
+
 function parseParagraphBlocks(
   pXml: string,
   ctx: ParseContext,
   cellStyleOverride?: Partial<DocxStyleDef>,
+  inCell = false,
 ) {
   const pPr = matchTagBlocks(pXml.split(/<w:(?:drawing|pict)\b/, 1)[0], "w:pPr")[0]?.body ?? "";
   const sectBlock = matchTagBlocks(pPr, "w:sectPr")[0];
@@ -194,15 +211,9 @@ function parseParagraphBlocks(
     else meta.listMarker = marker;
   }
   const blocks = buildParagraphBlocksFromSegments(segments, meta, hasExtras);
-  const stampAlign = (arr: DocxBlock[]) =>
-    arr.map((b) =>
-      meta.align !== "left" && (b.kind === "chart" || (b.kind === "image" && !b.floating))
-        ? { ...b, align: meta.align }
-        : b,
-    );
   const i = blocks.findIndex((b) => b.kind === "pageBreak");
-  const pre = stampAlign(preBreakExtras);
-  const post = stampAlign(postBreakExtras);
+  const pre = stampParagraphMedia(preBreakExtras, meta, inCell);
+  const post = stampParagraphMedia(postBreakExtras, meta, inCell);
   const ordered =
     i === -1
       ? orderAnchors(blocks, [...pre, ...post])
@@ -219,7 +230,8 @@ function parseParagraphBlocks(
 }
 
 function parseTable(tblXml: string, ctx: ParseContext, countNested: () => void): DocxTable {
-  const cb = (pXml: string, o?: Partial<DocxStyleDef>) => parseParagraphBlocks(pXml, ctx, o).blocks;
+  const cb = (pXml: string, o?: Partial<DocxStyleDef>) =>
+    parseParagraphBlocks(pXml, ctx, o, true).blocks;
   return parseDocxTable(tblXml, cb, ctx.tableStyles, countNested);
 }
 
