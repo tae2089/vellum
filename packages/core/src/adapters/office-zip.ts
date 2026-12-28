@@ -215,6 +215,35 @@ export async function readZipEntryBytes(
   );
 }
 
+// CDATA is ordinary text to OOXML readers. Escape it once so it cannot create XML markup
+// or impersonate an existing entity when read by specialized part parsers.
+function normalizeOfficeCdata(xml: string): string {
+  const chunks: string[] = [];
+  const special = /<!--|<\?|<!DOCTYPE\b|<!\[CDATA\[/g;
+  let cursor = 0;
+  for (let mark = special.exec(xml); mark; mark = special.exec(xml)) {
+    const opener = mark[0];
+    if (opener === "<!DOCTYPE") return xml; // OPC does not use DTDs. Leave non-OPC declarations alone.
+    const cdata = opener === "<![CDATA[";
+    const terminal = cdata ? "]]>" : opener === "<!--" ? "-->" : "?>";
+    const contentStart = special.lastIndex;
+    const end = xml.indexOf(terminal, contentStart);
+    if (end < 0) break;
+    special.lastIndex = end + terminal.length;
+    if (!cdata) continue;
+    chunks.push(
+      xml.slice(cursor, mark.index),
+      xml
+        .slice(contentStart, end)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;"),
+    );
+    cursor = special.lastIndex;
+  }
+  return chunks.length ? chunks.join("") + xml.slice(cursor) : xml;
+}
+
 export async function readZipEntryText(
   bytes: Uint8Array,
   entry: ZipEntryMeta,
@@ -222,7 +251,14 @@ export async function readZipEntryText(
 ): Promise<string> {
   const data = await readZipEntryBytes(bytes, entry, options);
   // OPC XML may carry a UTF-16 BOM. ZIP entry names are decoded separately as UTF-8.
-  if (data[0] === 0xff && data[1] === 0xfe) return utf16LeDecoder.decode(data);
-  if (data[0] === 0xfe && data[1] === 0xff) return utf16BeDecoder.decode(data);
-  return textDecoder.decode(data);
+  const decoder =
+    data[0] === 0xff && data[1] === 0xfe
+      ? utf16LeDecoder
+      : data[0] === 0xfe && data[1] === 0xff
+        ? utf16BeDecoder
+        : textDecoder;
+  const text = decoder.decode(data);
+  return text.includes("<![CDATA[") && /\.(?:xml|rels|vml)$/i.test(entry.name)
+    ? normalizeOfficeCdata(text)
+    : text;
 }
