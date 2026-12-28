@@ -65,7 +65,7 @@ function tableRows(table: string): string {
   const widths = [...table.matchAll(/<w:gridCol\b[^>]*w:w="(\d+)"/g)].map((m) => Number(m[1]));
   const borders = matchTagBlocks(table, "w:tblBorders")[0]?.body ?? "";
   const lines = edges(borders, ["top", "bottom", "left", "right", "insideV"]);
-  const grid = lines.length ? `${widths.map((w) => w / 20).join(",")}|${lines.join(",")}` : "";
+  const grid = widths.length ? `${widths.map((w) => w / 20).join(",")}|${lines.join(",")}` : "";
   const start = (cell: number) => widths.slice(0, cell).reduce((sum, w) => sum + w, 0);
   const stops = widths
     .slice(1)
