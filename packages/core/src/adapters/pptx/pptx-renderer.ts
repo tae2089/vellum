@@ -16,6 +16,7 @@ import {
   paintPictureBackground,
   paintTiledPicture,
   resolveLinearGradientFill,
+  withPptxShapeShadow,
   withPptxStrokeGeometry,
 } from "./pptx-geometry.js";
 import { correctedPicture } from "./pptx-picture-effects.js";
@@ -154,7 +155,9 @@ function drawTextBox(
   onWarning?: (warning: string) => void,
 ): void {
   // Apply flipH/flipV only to shape geometry, never mirroring text glyphs (#1573).
-  withBoxTransform(ctx, box, () => drawShapeBackground(ctx, box, bitmapByPath, onWarning));
+  withBoxTransform(ctx, box, () =>
+    withPptxShapeShadow(ctx, box, () => drawShapeBackground(ctx, box, bitmapByPath, onWarning)),
+  );
   if (box.paragraphs.length === 0) return;
   withBoxTransform(ctx, textFrame(box), () =>
     drawPptxBoxTextLines(ctx, box, fontStack, bitmapByPath),
