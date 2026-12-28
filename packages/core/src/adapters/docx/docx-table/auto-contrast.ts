@@ -8,7 +8,7 @@ import {
 
 const LIGHT_TEXT = "#ffffff";
 
-function isDark(color: string): boolean {
+export function isDark(color: string): boolean {
   const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16));
   return ((r ?? 255) * 0.299 + (g ?? 255) * 0.587 + (b ?? 255) * 0.114) / 255 < 0.4;
 }
@@ -49,6 +49,19 @@ export function contrastParagraph<T extends Listed>(
   };
 }
 
+/** Marks what the page, and nothing nearer, made light: a drawing behind may undo it. */
+function pageLit(before: DocxParagraph, after: DocxParagraph): DocxParagraph {
+  const mark = (style: DocxRunStyle): DocxRunStyle => ({ ...style, pageLit: true });
+  const marker = after.listMarkerStyle;
+  return {
+    ...after,
+    runs: after.runs.map((run, i) =>
+      run === before.runs[i] ? run : { ...run, style: mark(run.style) },
+    ),
+    ...(marker && marker !== before.listMarkerStyle ? { listMarkerStyle: mark(marker) } : {}),
+  };
+}
+
 /**
  * Text that lies straight on a dark page is light too (#3442). A paragraph or cell
  * with a fill of its own hides the page, and was settled when it was parsed.
@@ -56,7 +69,7 @@ export function contrastParagraph<T extends Listed>(
 export function contrastPage(blocks: readonly DocxBlock[], background: string | undefined): void {
   for (const block of blocks) {
     if (block.kind === "paragraph" && !block.shading)
-      Object.assign(block, contrastParagraph(block, background));
+      Object.assign(block, pageLit(block, contrastParagraph(block, background)));
     if (block.kind !== "table") continue;
     for (const cell of block.rows.flat()) {
       if (cell.shading) continue;
