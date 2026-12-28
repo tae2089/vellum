@@ -22,6 +22,7 @@ import { prepareHeaderFooterPictures } from "./xlsx-page/header-footer-images.js
 import type { XlsxPaperLayout, XlsxPrintRows } from "./xlsx-page/print-pagination.js";
 import { prepareShapeBulletBitmaps } from "./xlsx-page/shape-bullets.js";
 import { paintSheetBackground, prepareSheetBackground } from "./xlsx-page/sheet-background.js";
+import { xlsxViewerFontStack } from "./xlsx-page/viewer-font-stack.js";
 import { columnExtent, type XlsxColumnWindow } from "./xlsx-page-columns.js";
 import { colIndexToLetters } from "./xlsx-parser.js";
 import {
@@ -242,7 +243,7 @@ export async function renderXlsxSheetToCanvas(
     onWarning,
   );
   if (OfficeBitmapCache.isDisposed(bitmapCache)) return;
-  const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
+  const fontStack = xlsxViewerFontStack(fontFamily);
   const cfMap = getCachedConditionalFillMap(sheet);
 
   ctx.save();

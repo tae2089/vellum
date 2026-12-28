@@ -1,11 +1,13 @@
 import type { NormalizedRect, TextSpan } from "../../types.js";
 import { registerSearchRects } from "../office-search-widths.js";
 import { getPptxSpanMeasurer } from "../pptx/pptx-text-render.js";
+import { measureForRows } from "./xlsx-cell/row-measure.js";
 import { layoutXlsxSheetCell } from "./xlsx-cell-text.js";
 import type { XlsxConditionalStyle } from "./xlsx-cf-eval.js";
 import { conditionalCell } from "./xlsx-cf-style.js";
 import { computeXlsxOverflowWidth } from "./xlsx-overlays.js";
 import { buildXlsxSelectionSpans } from "./xlsx-page/selection-layout.js";
+import { xlsxViewerFontStack } from "./xlsx-page/viewer-font-stack.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
 import type { XlsxTextBox, XlsxTextLayout, XlsxTextMeasure } from "./xlsx-text-pieces.js";
 import type { XlsxCell, XlsxSheet } from "./xlsx-types.js";
@@ -99,9 +101,11 @@ export function registerXlsxCellSearch(
   let prepared: { text: XlsxTextLayout; measure: XlsxTextMeasure } | undefined;
   const prepare = (cache: boolean) => {
     if (prepared) return prepared;
-    const measurer = getPptxSpanMeasurer(fontFamily);
-    const measure: XlsxTextMeasure = (part, { size, bold, italic }) =>
-      measurer(part, size, bold, italic);
+    const fallback = getPptxSpanMeasurer();
+    // Use each segment's real font stack when the viewer has supplied a font.
+    const measure: XlsxTextMeasure = fontFamily
+      ? measureForRows
+      : (part, { size, bold, italic }) => fallback(part, size, bold, italic);
     const styled = conditionalCell(source, cfMapOf(sheet).get(key), sheet.date1904) ?? source;
     const cell = visibleCell(sheet, styled);
     const text = layoutXlsxSheetCell(
@@ -111,7 +115,7 @@ export function registerXlsxCellSearch(
         defaultColW: layout.colWidths[source.col],
         overflowFn: computeXlsxOverflowWidth,
         measure,
-        fontStack: "",
+        fontStack: xlsxViewerFontStack(fontFamily),
       },
       cell,
       rect,

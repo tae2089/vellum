@@ -95,6 +95,7 @@ function computeRowHeightMap(
   colWidths: number[],
   defaultColW: number,
   defaultRowH: number,
+  fontStack: string,
 ): Map<number, number> {
   const heightByRow = new Map<number, number>();
   for (const source of cells) {
@@ -104,7 +105,7 @@ function computeRowHeightMap(
     const explicitH = sheet.rowHeights?.get(cell.row);
     const base = explicitH ?? Math.max(defaultRowH, Math.ceil(fSize * 1.45) + 6);
     const cw = colWidths[cell.col] ?? defaultColW;
-    const text = measureXlsxTextRows(cell, cw);
+    const text = measureXlsxTextRows(cell, cw, fontStack);
     // A row stored thinner than the smallest text row is thin on purpose (#2676).
     if (explicitH !== undefined && explicitH < MIN_TEXT_ROW_H) {
       heightByRow.set(cell.row, explicitH);
@@ -124,6 +125,7 @@ export function computeXlsxGridLayout(
   pageCells?: readonly XlsxCell[],
   pageMerges?: readonly XlsxMergeRange[],
   layoutBudget?: XlsxLayoutBudget,
+  fontStack = "sans-serif",
 ): XlsxGridLayout {
   const safeStart = Math.max(0, rowStart);
   const safeEnd = Math.max(safeStart + 1, rowEnd);
@@ -140,6 +142,7 @@ export function computeXlsxGridLayout(
     colWidths,
     defaultColW,
     defaultRowH,
+    fontStack,
   );
   if (layoutBudget) consumeXlsxLayoutWork(layoutBudget, safeEnd - safeStart, sheet.name);
   const rowYs: number[] = [];

@@ -39,6 +39,7 @@ export function buildSheetPages(
   sheet: XlsxSheet,
   sheetIndex: number,
   layoutBudget: XlsxLayoutBudget,
+  fontStack?: string,
 ): SheetPageState[] {
   const pageRanges = computeSheetPageRanges(sheet, layoutBudget, XLSX_MAX_ROWS_PER_PAGE);
   consumeXlsxPages(layoutBudget, pageRanges.length, sheet.name);
@@ -62,6 +63,7 @@ export function buildSheetPages(
       bucketCells,
       mergeBuckets[i] ?? [],
       layoutBudget,
+      fontStack,
     );
     pages.push({
       sheet,
