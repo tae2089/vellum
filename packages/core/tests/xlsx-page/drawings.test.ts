@@ -34,3 +34,14 @@ test("XLSX excludes hidden pictures, shapes and nested group descendants #2827",
   expect(nested.images).toHaveLength(0);
   expect(drawings(picture("0")).images).toHaveLength(1);
 });
+
+test("XLSX shape stroke color does not become an explicit no-fill shape's brush #2602", () => {
+  const line = '<a:ln w="28575"><a:solidFill><a:srgbClr val="DD0022"/></a:solidFill></a:ln>';
+  const xml = (brush: string) => `<xdr:sp><xdr:spPr>${brush}${line}</xdr:spPr></xdr:sp>`;
+  const transparent = drawings(xml("<a:noFill/> ")).shapes[0];
+  expect(transparent?.stroke).toBe("#dd0022");
+  expect(transparent?.fill).toBeUndefined();
+  expect(
+    drawings(xml('<a:solidFill><a:srgbClr val="00CC22"/></a:solidFill>')).shapes[0]?.fill,
+  ).toBe("#00cc22");
+});

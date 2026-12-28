@@ -33,8 +33,14 @@ function readRun(body: string): Run {
     color: props ? (resolveDrawingColor(props.body, theme) ?? undefined) : undefined,
   };
 }
+/** A line has its own fill paint; exclude its complete element from the shape brush. */
+export function xlsxShapeBrushXml(props: string, line = matchTagBlocks(props, "ln")[0]): string {
+  const brush = line ? props.slice(0, line.start) + props.slice(line.end) : props;
+  return matchTagBlocks(brush, "noFill").length === 0 ? brush : "";
+}
+
 export function parseShapeStyle(xml: string) {
-  const props = matchTagBlocks(xml, "xdr:spPr")[0]?.body ?? "";
+  const props = matchTagBlocks(xml, "spPr")[0]?.body ?? "";
   const body =
     matchTagBlocks(xml, "xdr:txBody")[0]?.body ?? matchTagBlocks(xml, "txBody")[0]?.body ?? "";
   const paras = matchTagBlocks(body, "a:p");
@@ -43,7 +49,12 @@ export function parseShapeStyle(xml: string) {
     return runs.length ? runs.map((r) => readRun(r.body)) : [readRun(para.body)];
   });
   const text = lines.map((line) => line.map((run) => run.text).join("")).join("\n");
-  return { text, lines, gradient: parseGradientFill(props, theme), ...parseTransformMeta(props) };
+  return {
+    text,
+    lines,
+    gradient: parseGradientFill(xlsxShapeBrushXml(props), theme),
+    ...parseTransformMeta(props),
+  };
 }
 
 export function positionShapeRuns(

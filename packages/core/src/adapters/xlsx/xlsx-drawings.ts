@@ -8,7 +8,7 @@ import {
 import { parsePictureStyle } from "../office-picture.js";
 import { matchBalancedTags, visitOfficeTags } from "../office-xml-balance.js";
 import { normalizeArgb } from "./xlsx-colors.js";
-import { parseShapeStyle } from "./xlsx-shape.js";
+import { parseShapeStyle, xlsxShapeBrushXml } from "./xlsx-shape.js";
 import type { XlsxSheet, XlsxSheetImage, XlsxSheetShape } from "./xlsx-types.js";
 
 const EMU_PER_PX = 9525;
@@ -219,8 +219,7 @@ function extractShapeFillOrStroke(xml: string): {
   const ln = firstTag(spPr.body, ["a:ln", "ln"]);
   const strokeSrgb = ln ? firstTag(ln.body, ["a:srgbClr", "srgbClr"]) : undefined;
   const stroke = strokeSrgb ? normalizeArgb(getXmlAttr(strokeSrgb.header, "val")) : undefined;
-  const withoutLn = ln ? spPr.body.replace(ln.header + ln.body, "") : spPr.body;
-  const solid = firstTag(withoutLn, ["a:solidFill", "solidFill"]);
+  const solid = firstTag(xlsxShapeBrushXml(spPr.body, ln), ["a:solidFill", "solidFill"]);
   const fillSrgb = solid ? firstTag(solid.body, ["a:srgbClr", "srgbClr"]) : undefined;
   const fill = fillSrgb ? normalizeArgb(getXmlAttr(fillSrgb.header, "val")) : undefined;
   return {
