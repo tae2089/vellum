@@ -50,3 +50,20 @@ test("#2886 stretches the interior space, not the trailing one, in justified sof
   const beta = first?.runs.find((run) => run.text === "beta");
   expect((beta?.x ?? 0) + (beta?.width ?? 0)).toBeCloseTo(width);
 });
+
+test("#2883 justifies sparse lines with more than 18 extra points in one gap", () => {
+  const avail = visible + 26;
+  const para: DocxParagraph = {
+    kind: "paragraph",
+    align: "justify",
+    indentLeft: 0,
+    spaceBefore: 0,
+    spaceAfter: 0,
+    runs: [{ text: "Alpha beta Supercalifragilistic", style }],
+  };
+  const [first, ...rest] = layoutParagraphIntoLines(para, 0, 0, avail).lines;
+  const lastWord = first?.runs.at(-1);
+  expect(lastWord?.text).toBe("beta");
+  expect((lastWord?.x ?? 0) + (lastWord?.width ?? 0)).toBeCloseTo(avail);
+  expect(rest.at(-1)?.runs[0]?.x).toBe(0);
+});
