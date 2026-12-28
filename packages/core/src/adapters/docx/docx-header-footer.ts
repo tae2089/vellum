@@ -1,5 +1,6 @@
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { resolveWordPath } from "./docx-notes.js";
+import { markDocGrid } from "./docx-page/doc-grid.js";
 import { type HeaderTab, headerTabStops } from "./docx-page/header-tabs.js";
 import { extractHeaderFragmentText, LINK_MARK } from "./docx-page/header-text.js";
 import { type DocxWatermark, extractHeaderWatermark } from "./docx-page/header-watermark.js";
@@ -294,6 +295,7 @@ export async function applySectionHeadersFooters(
   );
   markNoteSettings(settingsXml, sections);
   markPageBorders(sections);
+  markDocGrid(sections);
   await readNoteLinks(bytes, byName, budget, sections[0]?.pageSetup);
   let prevH: DocxHeaderFooterSet | undefined;
   let prevF: DocxHeaderFooterSet | undefined;

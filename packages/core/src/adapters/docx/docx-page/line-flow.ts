@@ -6,6 +6,7 @@ import { rememberStyle } from "../docx-page-fields.js";
 import type { DocxParagraph } from "../docx-types.js";
 import { type FieldContext, resolveBodyFields } from "./body-fields.js";
 import { remainingParagraph } from "./column-reflow.js";
+import { snapToGrid } from "./doc-grid.js";
 import { floatSegments } from "./float-segments.js";
 
 /** The part of a paragraph in one column of one page. */
@@ -90,6 +91,7 @@ function fillRow(
       current = rewrap(current, block, segment.x, st.y, segment.width);
     const laid = current.lines[current.next++];
     if (!laid) break;
+    laid.height = snapToGrid(laid.height, st.pageSetup, block.lineSpacing);
     if (!current.started) addOutline(st, block);
     current.started = true;
     const x = segment.x + (laid.x - current.x);
@@ -118,6 +120,7 @@ export function emitLaidLines(
   let queue: Queue = { lines, next: 0, x, width, started: false };
   while (queue.next < queue.lines.length) {
     const line = queue.lines[queue.next];
+    line.height = snapToGrid(line.height, st.pageSetup, block.lineSpacing);
     st.noteSpace.fitLine(st, line, () => advance(st));
     const drop = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
     const left = columnLeft(st) + drop;
