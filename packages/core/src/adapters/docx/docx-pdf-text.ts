@@ -5,6 +5,7 @@ import { hexToRgb01, selectAsciiPdfFont } from "./docx-pdf-draw.js";
 import {
   type EmbeddedTtfMetrics,
   encodeTextWithTtf,
+  needsPaintedText,
   rasterizeRunToPdfImage,
 } from "./docx-pdf-font.js";
 import type { DocxRunStyle } from "./docx-types.js";
@@ -284,8 +285,10 @@ export function emitMixedPdfText(
   // The glyphs are written in the order they are seen; readers take the text as written (#3559).
   if (rtl) cmds.push(`/Span << /ActualText <${pdfHexUtf16Be(raw, true).slice(1, -1)}> >> BDC`);
   let cursorX = startX;
+  // A gradient or see-through fill is painted as a picture, Latin letters too (#3720).
+  const painted = ctx.useCanvasRaster && needsPaintedText(run.style);
   for (const chunk of chunks) {
-    if (chunk.ascii) {
+    if (chunk.ascii && !painted) {
       const text = rtl ? reversedText(chunk.text) : chunk.text;
       cmds.push(
         `BT ${asciiFont} ${effSize.toFixed(1)} Tf ${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg 1 0 0 1 ${cursorX.toFixed(2)} ${y.toFixed(2)} Tm (${pdfEscapeAscii(text)}) Tj ET`,
