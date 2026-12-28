@@ -8,7 +8,13 @@ export interface DocxRunEffects {
   textFillColor?: string;
   glow?: { color: string; radiusPt: number };
   /** `w:eastAsianLayout`: two lines in one, or upright characters (#2490). */
-  eastAsianLayout?: { combine?: boolean; brackets?: string; vert?: boolean };
+  eastAsianLayout?: {
+    combine?: boolean;
+    brackets?: string;
+    vert?: boolean;
+    /** Upright characters squeezed into the line height (#3370). */
+    vertCompress?: boolean;
+  };
 }
 
 /** The first colour in `xml`, as `#rrggbbaa` when `w14:alpha`, a transparency, thins it. */
@@ -50,6 +56,7 @@ function parseEastAsianLayout(rPr: string): DocxRunEffects["eastAsianLayout"] {
     ...(on("w:combine") ? { combine: true } : {}),
     ...(brackets && brackets !== "none" ? { brackets } : {}),
     ...(on("w:vert") ? { vert: true } : {}),
+    ...(on("w:vertCompress") ? { vertCompress: true } : {}),
   };
 }
 
