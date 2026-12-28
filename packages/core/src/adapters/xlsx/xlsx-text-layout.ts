@@ -138,13 +138,15 @@ function wrapSegments(
 export function measureXlsxTextRows(
   cell: XlsxRowFitCell,
   colW: number,
+  /** The CSS font stack the cells are drawn with, the viewer's font first (#3481). */
+  fontStack = "sans-serif",
 ): { count: number; size: number } {
   if (cell.noRowFit) return { count: 0, size: 0 };
   const size = cell.fontSize ?? 12;
   const wraps = wrapsXlsxText(cell);
   // Without wrapping, Excel keeps even text with line breaks on one line (#2616).
   if (!wraps) return { count: 1, size };
-  const segments = buildSegments({ ...cell, fontVertAlign: undefined }, cell.value, "sans-serif");
+  const segments = buildSegments({ ...cell, fontVertAlign: undefined }, cell.value, fontStack);
   const availW = wrapWidth(cell, colW - (cell.indent ?? 0) * 8);
   const count = wrapSegments(cell.value, segments, availW, measureForRows).length;
   return { count, size: segments.reduce((m, s) => Math.max(m, s.size), size) };
