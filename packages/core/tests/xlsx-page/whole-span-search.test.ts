@@ -18,6 +18,28 @@ test("a whole Office text match uses registered per-glyph regions #3459", () => 
   expect(findPageTextMatches(0, text, [span], /beta/g)[0]?.rects).toEqual(chunks);
 });
 
+test("whole Office matches merge touching same-axis boxes in either reading direction, but not gaps #3459 #2484", () => {
+  const text = "WORD";
+  const rect = { left: 0.125, top: 0.25, width: 0.5, height: 0.125 };
+  const span: TextSpan = { text, rect, fontSize: 20, charStart: 0, charEnd: text.length };
+  const width = 0.125;
+  const horiz = [0.5, 0.375, 0.25, 0.125].map((left) => ({
+    left,
+    top: 0.25,
+    width,
+    height: 0.125,
+  }));
+  registerSearchRects(rect, () => horiz);
+  expect(findPageTextMatches(0, text, [span], /WORD/g)[0]?.rects).toEqual([rect]);
+  expect(findPageTextMatches(0, text, [span], /OR/g)[0]?.rects).toEqual(horiz);
+  const vertical = [0.25, 0.375, 0.625].map((top) => ({ left: 0.125, top, width, height: 0.125 }));
+  registerSearchRects(rect, () => vertical);
+  expect(findPageTextMatches(0, text, [span], /WORD/g)[0]?.rects).toEqual([
+    { left: 0.125, top: 0.25, width, height: 0.25 },
+    vertical[2],
+  ]);
+});
+
 test("XLSX exact matches retain the cell-sized region and partial matches retain painted geometry #3459", async () => {
   const adapter = new XlsxDocumentAdapter();
   const bytes = fixtureWorkbookBytes([{ name: "검색", rows: [["검색 예문"], ["다른 행"]] }]);
