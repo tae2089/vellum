@@ -22,6 +22,7 @@ import {
   unsupportedChartFeatures,
 } from "./office-chart/plot-support.js";
 import { parseScatterStyle } from "./office-chart/plots/scatter.js";
+import { hasRenderableUpDownBars, parseUpDownBars } from "./office-chart/plots/up-down-bars.js";
 import { parseBarGapWidth, parseChartSeriesAppearance } from "./office-chart/series-appearance.js";
 import { parseSeriesOrdering, sortOrderedSeries } from "./office-chart/series-order.js";
 import {
@@ -231,6 +232,7 @@ function parseSeriesInBlock(
   const gapWidth = parseBarGapWidth(blockXml, seriesType);
   const areaGrouping = seriesType === "area" ? readAreaGrouping(blockXml) : undefined;
   const scatterStyle = seriesType === "scatter" ? parseScatterStyle(blockXml) : undefined;
+  const upDownBars = seriesType === "line" ? parseUpDownBars(blockXml) : undefined;
   const connector =
     seriesType === "line" || seriesType === "bar"
       ? parseChartConnector(blockXml, seriesType === "line" ? "c:dropLines" : "c:serLines")
@@ -243,6 +245,7 @@ function parseSeriesInBlock(
     ...(gapWidth !== undefined ? { gapWidth } : {}),
     ...(areaGrouping ? { areaGrouping } : {}),
     ...(scatterStyle ? { scatterStyle } : {}),
+    ...(upDownBars ? { upDownBars } : {}),
   }));
 }
 
@@ -351,7 +354,13 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
     const plotLayout = parseManualChartLayout(plotArea);
     const extras = parseChartExtras(xml, plotArea);
     const omittedFeatures = unsupportedChartFeatures(xml, plotArea, plots).filter(
-      (feature) => !extras.extras?.handled.includes(feature),
+      (feature) =>
+        !extras.extras?.handled.includes(feature) &&
+        !(
+          feature === "up/down bars" &&
+          parsed.barDir !== "bar" &&
+          hasRenderableUpDownBars(parsed.series)
+        ),
     );
     return applyDefaultChartStyle({
       type: first.type,

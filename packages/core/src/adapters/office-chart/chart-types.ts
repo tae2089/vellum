@@ -48,6 +48,7 @@ export interface OoxmlChartSeries {
   seriesType?: OoxmlChartType;
   /** Clustered bar plot overlap percentage (`c:overlap`, −100 to 100). */
   barOverlap?: number;
+  upDownBars?: import("./plots/up-down-bars.js").ChartUpDownBars;
   scatterStyle?: import("./plots/scatter.js").ChartScatterStyle;
   areaGrouping?: "standard" | "stacked" | "percentStacked";
   gapWidth?: number;

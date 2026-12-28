@@ -3,6 +3,7 @@ import type { ChartCartesianPlan } from "../../office-chart-geometry.js";
 import type { OoxmlChart } from "../../office-chart-parser.js";
 import { drawChartAreas } from "./area.js";
 import { drawChartScatters } from "./scatter.js";
+import { drawChartUpDownBars } from "./up-down-bars.js";
 
 export function drawAdditionalCartesianPlots(
   ctx: CanvasRenderingContext2D,
@@ -13,6 +14,7 @@ export function drawAdditionalCartesianPlots(
   axis: AxisDrawOptions,
 ): void {
   drawChartAreas(ctx, plan, plot, count, axis);
+  drawChartUpDownBars(ctx, plan, plot, count, axis);
   drawChartScatters(ctx, chart, plan, plot);
 }
 
