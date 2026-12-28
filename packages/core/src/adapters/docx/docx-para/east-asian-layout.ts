@@ -1,4 +1,5 @@
 import { graphemes } from "../../../graphemes.js";
+import { mathRunHeight, mathRunWidth, paintMathRun } from "../../office-math/run-box.js";
 import type { DocxRunStyle } from "../docx-types.js";
 
 const BRACKETS = new Map([
@@ -10,6 +11,10 @@ const BRACKETS = new Map([
 
 export function isEastAsianBox(style: DocxRunStyle): boolean {
   return Boolean(style.eastAsianLayout?.vert || style.eastAsianLayout?.combine);
+}
+
+export function isAtomicDocxRun(style: DocxRunStyle): boolean {
+  return Boolean(style.math) || isEastAsianBox(style);
 }
 
 export const combinedRowOffsets = [-0.4, 0.1] as const;
@@ -25,6 +30,7 @@ export function eastAsianBoxWidth(
   style: DocxRunStyle,
   measure: (text: string, style: DocxRunStyle) => number,
 ): number {
+  if (style.math) return mathRunWidth(style, measure);
   const layout = style.eastAsianLayout;
   const base = { ...style, eastAsianLayout: undefined };
   if (layout?.vert)
@@ -40,6 +46,7 @@ export function verticalBoxScale(count: number, style: DocxRunStyle): number {
 }
 
 export function eastAsianBoxHeight(text: string, style: DocxRunStyle): number {
+  if (style.math) return mathRunHeight(style);
   if (!style.eastAsianLayout?.vert) return 0;
   const count = [...graphemes(text)].length;
   return (count + 0.25) * style.fontSize * verticalBoxScale(count, style);
@@ -76,6 +83,10 @@ export function paintEastAsianBox(
   font: number,
   style: DocxRunStyle,
 ): void {
+  if (style.math) {
+    paintMathRun(ctx, x, y, style);
+    return;
+  }
   const layout = style.eastAsianLayout;
   const draw = style.outline ? ctx.strokeText.bind(ctx) : ctx.fillText.bind(ctx);
   ctx.save();

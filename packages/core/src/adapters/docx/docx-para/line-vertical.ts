@@ -1,7 +1,24 @@
+import { mathBox } from "../../office-math/box.js";
 import { lineTextOffset } from "../docx-inline.js";
 import type { LayoutLine } from "../docx-layout-types.js";
 import { getEffectiveFontSize } from "../docx-metrics.js";
 import type { DocxParagraph, DocxRunStyle } from "../docx-types.js";
+
+export function applyMathLineBounds(line: LayoutLine, exact: boolean): void {
+  if (exact || !line.runs.some(({ style }) => style.math)) return;
+  const natural = line.baseline ?? lineTextOffset(line) + largestLineFont(line) * 0.85;
+  let ascent = natural;
+  let descent = 0;
+  for (const { style, baselineShift } of line.runs) {
+    if (!style.math) continue;
+    const box = mathBox(style.math, style.fontSize, () => 0);
+    const shift = runBaselineShift(style) + (baselineShift ?? 0);
+    ascent = Math.max(ascent, box.ascent - shift);
+    descent = Math.max(descent, box.descent + shift);
+  }
+  line.baseline = ascent;
+  line.height = Math.max(line.height + ascent - natural, ascent + descent);
+}
 
 export function largestLineFont(line: LayoutLine): number {
   return line.runs.reduce(

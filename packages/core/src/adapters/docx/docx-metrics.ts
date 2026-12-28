@@ -1,6 +1,6 @@
 import { distributeLine } from "./docx-distribute.js";
 import { canvasBidiOverride } from "./docx-para/bidi-override.js";
-import { eastAsianBoxWidth, isEastAsianBox } from "./docx-para/east-asian-layout.js";
+import { eastAsianBoxWidth, isAtomicDocxRun } from "./docx-para/east-asian-layout.js";
 import { smallCapsSpans } from "./docx-para/small-caps.js";
 import { buildTabLeader } from "./docx-para/tab-leader.js";
 import type { DocxAlign, DocxParagraph, DocxRun, DocxRunStyle, DocxTabStop } from "./docx-types.js";
@@ -183,7 +183,7 @@ function estimateFallbackCharWidth(ch: string, effSize: number): number {
 export function estimateTextWidth(text: string, style: DocxRunStyle): number {
   const clean = text.replaceAll("\n", "");
   if (!clean) return 0;
-  if (isEastAsianBox(style)) return eastAsianBoxWidth(clean, style, estimateTextWidth);
+  if (isAtomicDocxRun(style)) return eastAsianBoxWidth(clean, style, estimateTextWidth);
   if (!style.smallCaps) return measureOrdinaryText(clean, style);
   return smallCapsSpans(clean, style).reduce(
     (sum, span) => sum + measureOrdinaryText(span.text, span.style),
@@ -316,7 +316,7 @@ export function layoutTabbedParagraphLine(
 function countSpaces(runs: PositionedRun[]): number {
   let count = 0;
   for (const r of runs) {
-    if (r.style.inline || isEastAsianBox(r.style)) continue;
+    if (r.style.inline || isAtomicDocxRun(r.style)) continue;
     for (const ch of r.text) if (ch === " ") count += 1;
   }
   return count;
@@ -328,7 +328,7 @@ function splitRunForJustify(
   perSpace: number,
   out: PositionedRun[],
 ): void {
-  if (r.style.inline || isEastAsianBox(r.style) || !r.text.includes(" ")) {
+  if (r.style.inline || isAtomicDocxRun(r.style) || !r.text.includes(" ")) {
     out.push({ ...r, x: r.x + stretch.shift });
     return;
   }
