@@ -1,6 +1,12 @@
 import type { OutlineItem } from "../../types.js";
 import { resolveBookmarks } from "./docx-bookmarks.js";
-import { ColumnBalance, columnGeometry, columnLeft, enterColumn } from "./docx-columns.js";
+import {
+  addColumnRules,
+  ColumnBalance,
+  columnGeometry,
+  columnLeft,
+  enterColumn,
+} from "./docx-columns.js";
 import { FootnoteSpace } from "./docx-footnote-space.js";
 import { addPictureLinks } from "./docx-inline.js";
 import {
@@ -82,6 +88,7 @@ function advanceFlow(st: LayoutState): void {
 }
 
 function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStart?: number): void {
+  addColumnRules(st);
   st.sectionPageNumber = resetSectionPage ? 1 : st.sectionPageNumber + 1;
   st.displayPageNumber =
     nextDisplayStart !== undefined ? nextDisplayStart : st.displayPageNumber + 1;
@@ -202,6 +209,7 @@ function layoutParagraphBlock(
 
 function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
   st.balance.finish(st);
+  addColumnRules(st);
   recordMaxY(st);
   const next = brk.pageSetup;
   const sameSize = next.widthPt === st.widthPt && next.heightPt === st.heightPt;
@@ -327,6 +335,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
   }
 
   st.balance.finish(st);
+  addColumnRules(st);
   for (const page of st.pages) {
     const setup = page.pageSetup ?? doc.pageSetup;
     const body = { ...setup, ...page.bodyMargins };
