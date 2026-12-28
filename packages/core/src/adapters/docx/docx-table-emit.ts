@@ -34,6 +34,8 @@ export interface PendingCell {
   textDirection?: DocxTextDirection;
   vMerge?: "restart" | "continue";
   vAlign?: "center" | "bottom";
+  /** Exact-height row whose text runs past it. */
+  clipContent?: boolean;
   lines: LayoutLine[];
   media: PositionedCellMedia[];
   height: number;
@@ -104,6 +106,7 @@ export function buildLayoutCell(
     ...(c.textDirection ? { textDirection: c.textDirection } : {}),
     ...(floatRect ? { floatRect } : {}),
     ...(isRepeatedHeader ? { isRepeatedHeader: true } : {}),
+    ...(c.clipContent ? { clipContent: true } : {}),
     lines,
   };
 }
