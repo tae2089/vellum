@@ -23,3 +23,28 @@ test("#2806 heavy and middle-dot leaders occupy the tab gap", () => {
   expect(middle[1]?.text).toMatch(/^·{3,}$/);
   expect(middle[2]?.x).toBeCloseTo(heavy[2]?.x ?? 0);
 });
+
+test("#2613 default tab stops use a grid relative to the text area", () => {
+  const runs = [{ text: "A\tFirst\tSecond", style: DEFAULT_RUN_STYLE }];
+  const first = layoutTabbedParagraphLines(
+    runs,
+    [],
+    10,
+    0,
+    200,
+    200,
+    undefined,
+    undefined,
+    true,
+    true,
+    72,
+  )?.[0];
+  expect(first?.runs.map(({ text }) => text).join("")).toBe("A\tFirst\tSecond");
+  expect(first?.runs.filter(({ text }) => text !== "\t").map(({ text, x }) => [text, x])).toEqual([
+    ["A", 0],
+    ["First", 62],
+    ["Second", 134],
+  ]);
+  const standard = layoutTabbedParagraphLines(runs, [], 0, 0, 200, 200)?.[0];
+  expect(standard?.runs.filter(({ text }) => text !== "\t").map(({ x }) => x)).toEqual([0, 36, 72]);
+});

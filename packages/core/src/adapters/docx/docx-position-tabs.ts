@@ -1,4 +1,10 @@
 import type { DocxParagraph, DocxRun } from "./docx-types.js";
+import { readTwipsAttr } from "./docx-xml.js";
+
+export function readDefaultTabStop(settings: string): number {
+  const pt = readTwipsAttr(settings, "w:defaultTabStop", "w:val", 36);
+  return pt > 0 ? pt : 36;
+}
 
 export function positionTabs(para: DocxParagraph, width: number) {
   const bars = para.tabs?.filter((t) => t.bar).map((t) => t.posPt) ?? [];

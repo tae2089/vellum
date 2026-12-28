@@ -21,6 +21,7 @@ import {
 import { parseWithLinkTooltip } from "./docx-para/link-tooltip.js";
 import { isSuppressedParagraphMark } from "./docx-para/paragraph-mark.js";
 import { buildParagraphMeta } from "./docx-para/paragraph-meta.js";
+import { readDefaultTabStop } from "./docx-position-tabs.js";
 import { rubyRunXml } from "./docx-ruby.js";
 import { createDocxRunBudget, type DocxRunBudget } from "./docx-run-limits.js";
 import {
@@ -71,6 +72,7 @@ interface ParseContext {
   tableStyles: Map<string, DocxTableStyleDef>;
   docDefaults: DocxStyleDef;
   defaultParagraphStyleId?: string;
+  defaultTabStopPt: number;
   numbering: DocxNumberingMap;
   listCounters: DocxNumberingState;
   runBudget: DocxRunBudget;
@@ -270,6 +272,7 @@ export async function parseDocxArchive(
     tableStyles: ps.tableStyles,
     docDefaults: ps.docDefaults,
     defaultParagraphStyleId: ps.defaultParagraphStyleId,
+    defaultTabStopPt: readDefaultTabStop(settingsXml),
     numbering: numberingXml ? parseNumbering(numberingXml, ps.styles) : new Map(),
     listCounters: createDocxNumberingState(),
     runBudget: createDocxRunBudget({ warnings: sharedWarnings }),
