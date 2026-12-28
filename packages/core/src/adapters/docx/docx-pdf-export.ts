@@ -13,14 +13,18 @@ import {
   pushFootnoteDividerPdf,
   pushImagePdf,
   pushImagesPdf,
-  pushLineNumbersPdf,
   pushPageBackgroundPdf,
   pushParagraphBoxesPdf,
   pushPdfRunText,
   pushUniqueDocWarning,
 } from "./docx-pdf-draw.js";
 import { embedTrueTypeFontPdf, hasCanvas2dRuntime, parseTrueTypeMetrics } from "./docx-pdf-font.js";
-import { collectEmbeddedImages, drawRunDecorationsPdf, pushRunBoxPdf } from "./docx-pdf-images.js";
+import {
+  collectEmbeddedImages,
+  drawRunDecorationsPdf,
+  pushLineNumbersPdf,
+  pushRunBoxPdf,
+} from "./docx-pdf-images.js";
 import {
   buildFallbackCjkFontPdf,
   emitMixedPdfText,
@@ -260,7 +264,7 @@ function buildPageStream(
   pushFootnoteDividerPdf(cmds, page, page.pageSetup ?? doc.pageSetup);
   draw(page.lines);
   shapes(false);
-  pushLineNumbersPdf(cmds, page, page.pageSetup ?? doc.pageSetup);
+  pushLineNumbersPdf(cmds, page, page.pageSetup ?? doc.pageSetup, ctx);
   paint("front");
   return cmds.join("\n");
 }
