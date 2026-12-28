@@ -1,3 +1,4 @@
+import { documentWarnings } from "../../document-warnings.js";
 import type { PageLink, TextSpan } from "../../types.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
@@ -11,6 +12,7 @@ import {
 import { registerSearchWidths, runOffsets } from "../office-search-widths.js";
 import { getPptxSpanMeasurer, transformPptxLineRect } from "../pptx/pptx-text-render.js";
 import { buildConditionalFillMap, type XlsxConditionalStyle } from "./xlsx-cf-eval.js";
+import { containInCellImage, placeInCellImages } from "./xlsx-page/in-cell-images.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
 import { paintShape, positionShapeRuns } from "./xlsx-shape.js";
 import type { XlsxSheet } from "./xlsx-types.js";
@@ -233,6 +235,7 @@ export function appendDrawingLinks(
 }
 
 interface SheetImage {
+  inCell?: boolean;
   style?: PictureStyle;
   bounds: NonNullable<ReturnType<typeof resolveAnchorBounds>>;
   mediaPath: string;
@@ -248,7 +251,8 @@ export async function prepareSheetImages(
   cache: Map<string, ImageBitmap | null>,
   onWarning?: (warning: string) => void,
 ): Promise<SheetImage[]> {
-  const placed: Array<Pick<SheetImage, "bounds" | "style" | "mediaPath">> = [];
+  const placed: Array<Pick<SheetImage, "bounds" | "style" | "mediaPath" | "inCell">> =
+    placeInCellImages(sheet, layout);
   for (const img of sheet.images ?? []) {
     const bounds = resolveAnchorBounds(img, layout, 24, 24);
     if (!bounds) continue;
@@ -262,23 +266,28 @@ export async function prepareSheetImages(
   );
   if (OfficeBitmapCache.isDisposed(cache)) return [];
   for (const w of batch.warnings) onWarning?.(w);
-  return placed.map(({ bounds, mediaPath, style }) => {
-    const reason = batch.reasons.get(mediaPath);
-    return {
-      bounds,
-      mediaPath,
-      style,
-      bitmap: batch.bitmaps.get(mediaPath) ?? null,
-      ...(reason ? { reason } : {}),
-    };
-  });
+  if (placed.some((item) => item.inCell && !batch.bitmaps.get(item.mediaPath))) {
+    onWarning?.(documentWarnings.xlsxInCellImage);
+  }
+  return placed.map((item) => ({
+    ...item,
+    bitmap: batch.bitmaps.get(item.mediaPath) ?? null,
+    reason: batch.reasons.get(item.mediaPath),
+  }));
 }
 
 /** Draws embedded worksheet images onto the sheet canvas with exact oneCellAnchor sizing (#670, #709). */
-export function drawSheetImages(ctx: CanvasRenderingContext2D, images: SheetImage[]): void {
-  for (const { bounds, bitmap, mediaPath, reason, style } of images) {
-    if (bitmap) paintPicture(ctx, bitmap, bounds, style);
-    else
+export function drawSheetImages(
+  ctx: CanvasRenderingContext2D,
+  images: SheetImage[],
+  inCell = false,
+): void {
+  for (const item of images) {
+    const { bounds, bitmap, mediaPath, reason, style } = item;
+    if (Boolean(item.inCell) !== inCell) continue;
+    if (bitmap)
+      paintPicture(ctx, bitmap, inCell ? containInCellImage(bounds, bitmap) : bounds, style);
+    else if (!inCell)
       drawMissingImagePlaceholder(
         ctx,
         bounds.x,

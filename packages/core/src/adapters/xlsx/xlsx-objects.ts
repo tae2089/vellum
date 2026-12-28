@@ -5,6 +5,7 @@ import { applyConditionalRuleDetails } from "./xlsx-cf-rules.js";
 import { applyWorkbookSheetComments } from "./xlsx-comments.js";
 import { formulaResultWarnings } from "./xlsx-formula-warnings.js";
 import { parseSheetRels } from "./xlsx-links.js";
+import { applyInCellImages } from "./xlsx-page/in-cell-images.js";
 import { readSheetBackground } from "./xlsx-page/sheet-background.js";
 import { parseXlsxPrintSettings } from "./xlsx-print-settings.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
@@ -248,6 +249,7 @@ export async function applyWorkbookSheetExtras(
   if (!warnings.includes(documentWarnings.xlsxFrozenPanes) && hasXlsxFrozenPanes(sheetXml)) {
     warnings.push(documentWarnings.xlsxFrozenPanes);
   }
+  await applyInCellImages(bytes, entries, sheetXml, sheet, warnings, budget);
   warnings.push(...formulaResultWarnings(sheet));
 }
 
