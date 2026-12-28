@@ -21,6 +21,7 @@ import { collectEmbeddedImages } from "./docx-pdf-images.js";
 import {
   buildFallbackCjkFontPdf,
   emitMixedPdfText,
+  emitSimplePdfText,
   encodePdfTextRun,
   type PdfExportCtx,
   pdfEscapeAscii,
@@ -28,7 +29,7 @@ import {
   serializePdfObjects,
 } from "./docx-pdf-text.js";
 import { isVerticalTextDirection, pushCellBordersPdf } from "./docx-table-borders.js";
-import type { DocxParsedDocument, DocxRunStyle } from "./docx-types.js";
+import type { DocxParsedDocument } from "./docx-types.js";
 
 const encoder = new TextEncoder();
 
@@ -80,27 +81,14 @@ function emitStyledPdfRun(
   return actualWidth;
 }
 
-function emitSimplePdfText(
+/** A chart label, written as body text is so that Korean shows and can be found. */
+function writeChartText(
   cmds: string[],
-  raw: string,
-  x: number,
-  y: number,
-  fontSize: number,
-  colorHex: string,
+  text: string,
+  look: { size: number; bold: boolean; color: string },
   ctx: PdfExportCtx,
 ): void {
-  const style: DocxRunStyle = {
-    bold: false,
-    italic: false,
-    underline: false,
-    strike: false,
-    fontSize,
-    color: colorHex,
-    highlight: null,
-    fontFamily: "sans-serif",
-  };
-  const synRun = { text: raw, x: 0, width: 0, style };
-  emitMixedPdfText(cmds, raw, synRun, x, y, fontSize, colorHex, ctx);
+  emitSimplePdfText(cmds, text, 0, 0, look.size, look.color, ctx, look.bold);
 }
 
 function drawLineCmds(cmds: string[], line: LayoutLine, pageH: number, ctx: PdfExportCtx): void {
@@ -257,7 +245,14 @@ function buildPageStream(
     drawShapeCmds(cmds, shape, page.height, ctx),
   );
   pushEachClipped(cmds, page.charts ?? [], page.height, (ch) =>
-    drawChartCmdsPdf(cmds, ch, page.height, (raw) => encodePdfTextRun(raw, ctx), note),
+    drawChartCmdsPdf(
+      cmds,
+      ch,
+      page.height,
+      (raw) => encodePdfTextRun(raw, ctx),
+      note,
+      (own, raw, look) => writeChartText(own, raw, look, ctx),
+    ),
   );
   pushFootnoteDividerPdf(cmds, page, page.pageSetup ?? doc.pageSetup);
   draw(page.lines);

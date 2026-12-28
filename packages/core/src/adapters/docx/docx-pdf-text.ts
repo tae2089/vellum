@@ -7,6 +7,7 @@ import {
   encodeTextWithTtf,
   rasterizeRunToPdfImage,
 } from "./docx-pdf-font.js";
+import type { DocxRunStyle } from "./docx-types.js";
 
 export interface PdfExportCtx {
   ttf: EmbeddedTtfMetrics | null;
@@ -293,6 +294,31 @@ export function emitMixedPdfText(
     }
   }
   return cursorX - startX;
+}
+
+/** A label in one plain style, such as a text box line or a chart label. */
+export function emitSimplePdfText(
+  cmds: string[],
+  raw: string,
+  x: number,
+  y: number,
+  fontSize: number,
+  colorHex: string,
+  ctx: PdfExportCtx,
+  bold = false,
+): void {
+  const style: DocxRunStyle = {
+    bold,
+    italic: false,
+    underline: false,
+    strike: false,
+    fontSize,
+    color: colorHex,
+    highlight: null,
+    fontFamily: "sans-serif",
+  };
+  const synRun = { text: raw, x: 0, width: 0, style };
+  emitMixedPdfText(cmds, raw, synRun, x, y, fontSize, colorHex, ctx);
 }
 
 /** Character codes of `/UniKS-UTF16-H` are UTF-16 units, so each one stands for itself. */
