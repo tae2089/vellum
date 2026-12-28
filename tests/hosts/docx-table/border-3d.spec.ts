@@ -27,3 +27,15 @@ test("a DOCX outset page border has a light and a dark side #3724", async ({ pag
   await expect.poll(async () => (await tones(canvas)).dark).toBeGreaterThan(500);
   expect((await tones(canvas)).light).toBeGreaterThan(500);
 });
+
+test("a DOCX outset paragraph border has a light and a dark side #3724", async ({ page: p }) => {
+  const sides = ["top", "left", "bottom", "right"]
+    .map((s) => `<w:${s} w:val="outset" w:sz="48" w:color="808080"/>`)
+    .join("");
+  const canvas = await openDocx(
+    p,
+    `<w:p><w:pPr><w:pBdr>${sides}</w:pBdr></w:pPr><w:r><w:t>입체 문단 테두리</w:t></w:r></w:p>`,
+  );
+  await expect.poll(async () => (await tones(canvas)).dark).toBeGreaterThan(200);
+  expect((await tones(canvas)).light).toBeGreaterThan(200);
+});
