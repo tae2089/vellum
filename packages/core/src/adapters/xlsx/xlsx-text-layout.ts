@@ -1,6 +1,7 @@
 import { resolveCellTextX } from "./xlsx-alignment.js";
 import { fitGeneralNumber, type XlsxDisplayCell } from "./xlsx-cell/general-fit.js";
 import { mirrorPieces } from "./xlsx-cell/reading-order.js";
+import type { XlsxRowFitCell } from "./xlsx-cell/row-fit.js";
 import { scriptRunSize } from "./xlsx-cell/script-run.js";
 import { spreadLineYs, spreadVertAlign } from "./xlsx-cell/vert-spread.js";
 import { computeVertStartY } from "./xlsx-cell-style-draw.js";
@@ -124,7 +125,11 @@ function wrapSegments(
 }
 
 /** Lines the row must make room for, wrapped exactly as they will be drawn. */
-export function measureXlsxTextRows(cell: XlsxCell, colW: number): { count: number; size: number } {
+export function measureXlsxTextRows(
+  cell: XlsxRowFitCell,
+  colW: number,
+): { count: number; size: number } {
+  if (cell.noRowFit) return { count: 0, size: 0 };
   const size = cell.fontSize ?? 12;
   const wraps = wrapsXlsxText(cell);
   // Without wrapping, Excel keeps even text with line breaks on one line (#2616).
