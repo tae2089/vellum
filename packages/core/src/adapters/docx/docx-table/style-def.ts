@@ -57,6 +57,7 @@ export interface DocxStyleDef extends DocxRunEffects, AutoSpaceFlags, DocxRelati
   /** Complex-script values, used instead of the Latin ones by right-to-left runs (#2600). */
   complexScript?: boolean;
   fontSizeCs?: number;
+  fontFamilyCs?: string;
   boldCs?: boolean;
   italicCs?: boolean;
 }
