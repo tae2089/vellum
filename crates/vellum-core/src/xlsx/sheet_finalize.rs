@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::xlsx::cell_map::XlsxCellMap;
 use crate::xlsx::cf::CfState;
 use crate::xlsx::links::RawHyperlink;
 use crate::xlsx::print::PrintCapture;
@@ -40,7 +41,7 @@ use crate::xlsx::sheet_meta::{
 use crate::xlsx::sheet_warnings::add_default_band_style;
 use crate::xlsx::sparkline::SparklineState;
 use crate::xlsx::styles::ParsedStyles;
-use crate::xlsx::types::{XlsxBandStyle, XlsxCell, XlsxSheetModel};
+use crate::xlsx::types::{XlsxBandStyle, XlsxSheetModel};
 use crate::xlsx_merge_caps::{
     XLSX_MAX_MERGE_SPAN_CELLS, XLSX_MAX_TOTAL_MERGED_CELLS_PER_SHEET, filter_and_cap_merges,
 };
@@ -69,7 +70,7 @@ pub(crate) struct SheetAcc {
     pub custom_height_rows: BTreeSet<u32>,
     pub row_heights: BTreeMap<String, u32>,
     pub row_styles: BTreeMap<String, XlsxBandStyle>,
-    pub hidden_cells: BTreeMap<String, XlsxCell>,
+    pub hidden_cells: XlsxCellMap,
     pub raw_merges: Vec<XlsxStreamMerge>,
     pub zero_height_default: bool,
     pub in_row: bool,

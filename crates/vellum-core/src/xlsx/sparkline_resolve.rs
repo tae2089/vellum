@@ -58,11 +58,10 @@ fn read_range_slots(
             if !display_hidden && is_col_hidden(sh, c) {
                 continue;
             }
-            let key = format!("{r}:{c}");
             let cell = sh
                 .cells
-                .get(&key)
-                .or_else(|| sh.hidden_cells.as_ref().and_then(|h| h.get(&key)));
+                .get_rc(r, c)
+                .or_else(|| sh.hidden_cells.as_ref().and_then(|h| h.get_rc(r, c)));
             out.push(cell_numeric(cell));
         }
     }

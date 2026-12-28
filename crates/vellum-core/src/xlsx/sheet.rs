@@ -31,6 +31,7 @@ impl<'a> SheetParseState<'a> {
         styles: &'a ParsedStyles,
         defined_names: &'a HashMap<String, String>,
         date1904: bool,
+        xml_len: usize,
     ) -> Self {
         Self {
             name,
@@ -40,6 +41,9 @@ impl<'a> SheetParseState<'a> {
             date1904,
             sheet: XlsxSheetModel {
                 name: name.to_string(),
+                cells: crate::xlsx::cell_map::XlsxCellMap::with_capacity(
+                    (xml_len / 48).min(200_000),
+                ),
                 table_styles: styles.table_styles.clone(),
                 ..Default::default()
             },
@@ -362,7 +366,7 @@ pub fn parse_xlsx_worksheet(
 ) -> Result<ParsedSheetResult, XlsxParseError> {
     let mut tok = XmlStreamTokenizer::new(xml)
         .map_err(|e| XlsxParseError::document_open_failed(e.to_string()))?;
-    let mut st = SheetParseState::new(name, shared, styles, defined_names, date1904);
+    let mut st = SheetParseState::new(name, shared, styles, defined_names, date1904, xml.len());
 
     while let Some(token) = tok
         .next_token()

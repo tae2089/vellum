@@ -173,13 +173,12 @@ fn style_one_pivot(
             if edges.has_any_side() {
                 resolved.borders = Some(edges);
             }
-            let key = format!("{row}:{col}");
-            let cell = sheet.cells.entry(key).or_insert_with(|| XlsxCell {
+            let cell = sheet.cells.entry_rc(row, col).or_insert_with(|| XlsxCell {
                 row,
                 col,
                 cell_ref: format!("{}{}", col_index_to_letters(col), row + 1),
                 value: String::new(),
-                raw_type: "s".to_string(),
+                raw_type: std::borrow::Cow::Borrowed("s"),
                 ..Default::default()
             });
             apply_band_to_cell(cell, &resolved, normal_color.as_deref());

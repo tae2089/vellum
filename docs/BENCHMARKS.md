@@ -13,6 +13,19 @@ Measured on `2026-12-29` (macOS, Node.js, 5 warmups + 15 rounds, realistic 20,00
 
 - End-to-end `pnpm bench:office` (cold Node `worker_threads` spawn + WASM init + render + search): XLSX 20k-cell CJK wrap (`775 KB`, 5 pages) render p0 `26 ms`, search `21 ms`, `1` hit.
 
+### Large-Sheet XLSX Optimization (`2026-12-29`, `perf/xlsx-wasm-large-sheet-opt`)
+
+Follow-up optimization targeting `120k`–`200k` cell sheets (`format_general_number` integer fast path, O(1) UTF-8 slicing in `XmlStreamTokenizer`, zero-allocation `XlsxCellMap` with SplitMix64 hashing & pre-sizing, `Cow<'static, str>` `raw_type`, skip `cell_ref` allocation on `VXW1`, single `f64` parse in `format_xlsx_number_val`, `Arc<str>` `font_name`, and aligned typed-array + row-prefix caching in `decodeXlsxWorkbookBinary`). `vellum_core.wasm`: **`1,491,919` bytes (`1.42 MiB <= 1.5 MiB`)**.
+
+| Case                               | Zip / Raw XML (MB) |        Before (ms) | After Median / Min (ms) | WASM / Decode / Hydrate (ms) |                                 Change |
+| ---------------------------------- | -----------------: | -----------------: | ----------------------: | ---------------------------: | -------------------------------------: |
+| **XLSX 20k mixed** (2k × 10)       |        0.13 / 0.72 |               39.3 |         **33.0 / 31.3** |             28.8 / 3.7 / 0.3 |                   **-15.9%** (`1.19×`) |
+| **XLSX 120k** (20k × 6)            |        0.58 / 4.06 |              241.6 |       **160.8 / 152.3** |           119.7 / 38.1 / 1.7 |                   **-33.4%** (`1.50×`) |
+| **XLSX 200k** (20k × 10, cap)      |        0.78 / 6.34 | 434.8 _(357 WASM)_ |       **260.8 / 250.2** |       **178.3** / 83.4 / 2.7 |          **-40.0%** (**WASM `2.00×`**) |
+| **XLSX 250k** (25k × 10, over-cap) |        0.97 / 7.98 |              393.5 |       **267.3 / 252.2** |           184.9 / 75.5 / 2.8 | **-32.1%** (`50k` omitted + 1 warning) |
+
+> On `200k` cells, bare V8 `Map.set(key, { row, col })` accounts for `47.8 ms` of the `75–83 ms` JS decode time. Going meaningfully below `200 ms` total on `200k` cells requires replacing eager `Map<string, XlsxCell>` with a lazy/virtual backing (future architectural slice).
+
 ## Latest Summary (`2026-12-26`, WASM Hot Paths, 100 MB+ Streaming & Bundle Slimming)
 
 1. **Bundle Slimming** (`@vellum/ui/viewer` subpath export, lazy modals/Tools Hub sub-panels, lazy `pdf-signing.js`, lazy `@vellum/core/layers` & `@vellum/core/attachments`):

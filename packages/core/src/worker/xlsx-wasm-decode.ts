@@ -86,7 +86,101 @@ function decodeCellAt(
   return cell;
 }
 
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+
+function applyOptionalCellFlags(
+  cell: Record<string, unknown>,
+  flags: number,
+  ssIdx: number,
+  fOff: number,
+  fLen: number,
+  runsIdx: number,
+  rawNum: number,
+  pool: string,
+  runsTable: Array<Array<Record<string, unknown>>>,
+): void {
+  if ((flags & 16) !== 0) cell.generalFormat = true;
+  if ((flags & 32) !== 0) cell.noRowFit = true;
+  if ((flags & 64) !== 0) cell.checkbox = true;
+  if ((flags & 128) !== 0) cell.rawNumericValue = rawNum;
+  if ((flags & 256) !== 0 && ssIdx >= 0) cell.sharedStringIndex = ssIdx;
+  if ((flags & 512) !== 0 && fLen > 0) cell.formula = pool.slice(fOff, fOff + fLen);
+  if ((flags & 2048) !== 0 && runsIdx >= 0) cell.runs = runsTable[runsIdx];
+}
+
+function decodeCellBatchAligned(
+  bytes: Uint8Array,
+  offset: number,
+  count: number,
+  pool: string,
+  styles: Array<Record<string, unknown>>,
+  runsTable: Array<Array<Record<string, unknown>>>,
+  useMaps: boolean,
+): {
+  cells: Record<string, Record<string, unknown>> | Map<string, Record<string, unknown>>;
+  nextOffset: number;
+} {
+  const byteStart = bytes.byteOffset + offset;
+  const u32 = new Uint32Array(bytes.buffer, byteStart, count * 12);
+  const i32 = new Int32Array(bytes.buffer, byteStart, count * 12);
+  const f64 = new Float64Array(bytes.buffer, byteStart, count * 6);
+  const mapCells = useMaps ? new Map<string, Record<string, unknown>>() : null;
+  const objCells = useMaps ? null : ({} as Record<string, Record<string, unknown>>);
+
+  let prevRow = -1;
+  let rowPlusOneStr = "";
+  let rowPrefix = "";
+
+  for (let i = 0; i < count; i++) {
+    const u = i * 12;
+    const row = u32[u] as number;
+    const col = u32[u + 1] as number;
+    const flags = u32[u + 2] as number;
+    const styleIdx = i32[u + 3] as number;
+    const valOff = u32[u + 5] as number;
+    const valLen = u32[u + 6] as number;
+
+    if (row !== prevRow) {
+      prevRow = row;
+      rowPlusOneStr = String(row + 1);
+      rowPrefix = `${row}:`;
+    }
+
+    const baseStyle = styleIdx >= 0 ? styles[styleIdx] : undefined;
+    const cell: Record<string, unknown> = baseStyle ? { ...baseStyle } : {};
+    cell.row = row;
+    cell.col = col;
+    cell.ref = colLetters(col) + rowPlusOneStr;
+    cell.value = valLen > 0 ? pool.slice(valOff, valOff + valLen) : "";
+    cell.rawType = RAW_TYPES[flags & 7] ?? "n";
+    cell.hasCachedValue = (flags & 8) !== 0;
+    if ((flags & 0xbf0) !== 0) {
+      applyOptionalCellFlags(
+        cell,
+        flags,
+        i32[u + 4] as number,
+        u32[u + 7] as number,
+        u32[u + 8] as number,
+        i32[u + 9] as number,
+        f64[i * 6 + 5] as number,
+        pool,
+        runsTable,
+      );
+    }
+
+    const key = rowPrefix + String(col);
+    if (mapCells) mapCells.set(key, cell);
+    else (objCells as Record<string, Record<string, unknown>>)[key] = cell;
+  }
+
+  return {
+    cells: mapCells ?? (objCells as Record<string, Record<string, unknown>>),
+    nextOffset: offset + count * 48,
+  };
+}
+
 function decodeCellBatch(
+  bytes: Uint8Array,
   view: DataView,
   offset: number,
   count: number,
@@ -98,6 +192,9 @@ function decodeCellBatch(
   cells: Record<string, Record<string, unknown>> | Map<string, Record<string, unknown>>;
   nextOffset: number;
 } {
+  if (IS_LITTLE_ENDIAN && count > 0 && (bytes.byteOffset + offset) % 8 === 0) {
+    return decodeCellBatchAligned(bytes, offset, count, pool, styles, runsTable, useMaps);
+  }
   let pos = offset;
   if (useMaps) {
     const cells = new Map<string, Record<string, unknown>>();
@@ -186,6 +283,7 @@ export function decodeXlsxWorkbookBinary(
   for (const shMeta of meta.sheets) {
     const { visibleCellCount, hiddenCellCount, cellExtras, ...rest } = shMeta;
     const vis = decodeCellBatch(
+      bytes,
       view,
       cursor,
       visibleCellCount,
@@ -199,6 +297,7 @@ export function decodeXlsxWorkbookBinary(
     const sheetObj: Record<string, unknown> = { ...rest, cells: vis.cells };
     if (hiddenCellCount > 0) {
       const hid = decodeCellBatch(
+        bytes,
         view,
         cursor,
         hiddenCellCount,

@@ -2,6 +2,7 @@
 
 pub mod binary;
 pub mod binary_meta;
+pub mod cell_map;
 pub mod cf;
 pub mod cf_x14;
 pub mod chart;

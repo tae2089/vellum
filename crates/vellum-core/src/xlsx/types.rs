@@ -1,9 +1,12 @@
 //! Serde-serializable XLSX workbook model matching `XlsxParsedWorkbook` (#3872).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::xlsx::cell_map::XlsxCellMap;
 use crate::xlsx::types_extra::{
     XlsxCellRef, XlsxComment, XlsxConditionalRule, XlsxDxfStyle, XlsxFrozenPane, XlsxPrintArea,
     XlsxTableStyleCatalog,
@@ -142,6 +145,17 @@ pub struct XlsxTextRun {
     pub vert_align: Option<String>,
 }
 
+#[allow(clippy::ref_option)]
+fn serialize_opt_arc_str<S: serde::Serializer>(
+    val: &Option<Arc<str>>,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    match val {
+        Some(arc) => s.serialize_str(arc),
+        None => s.serialize_none(),
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct XlsxCell {
@@ -150,7 +164,7 @@ pub struct XlsxCell {
     #[serde(rename = "ref")]
     pub cell_ref: String,
     pub value: String,
-    pub raw_type: String,
+    pub raw_type: Cow<'static, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shared_string_index: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -185,8 +199,11 @@ pub struct XlsxCell {
     pub color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_size: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub font_name: Option<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_opt_arc_str"
+    )]
+    pub font_name: Option<Arc<str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub align: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -260,9 +277,9 @@ pub struct XlsxSheetModel {
     pub name: String,
     pub rows: u32,
     pub cols: u32,
-    pub cells: BTreeMap<String, XlsxCell>,
+    pub cells: XlsxCellMap,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub hidden_cells: Option<BTreeMap<String, XlsxCell>>,
+    pub hidden_cells: Option<XlsxCellMap>,
     pub merges: Vec<XlsxStreamMerge>,
     pub col_widths: BTreeMap<String, u32>,
     #[serde(skip_serializing_if = "Option::is_none")]

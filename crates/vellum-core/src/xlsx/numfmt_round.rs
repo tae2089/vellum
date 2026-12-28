@@ -195,6 +195,15 @@ pub fn format_general_number(value: f64) -> String {
     if abs_val == 0.0 {
         return "0".to_string();
     }
+    if abs_val < 1e11 && abs_val.fract() == 0.0 {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let int_val = abs_val as u64;
+        return if value < 0.0 {
+            format!("-{int_val}")
+        } else {
+            int_val.to_string()
+        };
+    }
     let exp_raw = format!("{abs_val:.14e}");
     let exp: i32 = exp_raw
         .split_once('e')

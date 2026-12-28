@@ -244,6 +244,20 @@ pub fn format_xlsx_number<S: std::hash::BuildHasher>(
             color: None,
         };
     }
+    format_xlsx_number_val(num, num_fmt_id, custom_formats, date1904, indexed_colors)
+}
+
+#[must_use]
+pub fn format_xlsx_number_val<S: std::hash::BuildHasher>(
+    num: f64,
+    num_fmt_id: Option<u32>,
+    custom_formats: &HashMap<u32, String, S>,
+    date1904: bool,
+    indexed_colors: &[String],
+) -> FormattedValue {
+    if !num.is_finite() {
+        return FormattedValue::default();
+    }
     let Some(fmt_id) = num_fmt_id else {
         return FormattedValue {
             text: format_general_number(num),
