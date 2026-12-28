@@ -70,6 +70,8 @@ export interface LayoutShape extends ShapeProperties {
   behind?: boolean;
   /** The wrapped text of a text box; `text` is only the fallback for rotated boxes. */
   lines?: LayoutLine[];
+  /** The cells of the tables inside a text box, drawn over the shape. */
+  cells?: LayoutCell[];
   shapeType: string;
   x: number;
   y: number;

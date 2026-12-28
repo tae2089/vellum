@@ -1,7 +1,8 @@
 import { layoutParagraphIntoLines } from "../docx-layout-extras.js";
-import type { DocxLayoutPage, LayoutLine, LayoutShape } from "../docx-layout-types.js";
+import type { DocxLayoutPage, LayoutCell, LayoutLine, LayoutShape } from "../docx-layout-types.js";
 import { type ParagraphFieldFrame, parseSingleRunBody } from "../docx-run-parser.js";
-import type { DocxParagraph, DocxRun } from "../docx-types.js";
+import { layoutDocxTable } from "../docx-table-layout.js";
+import type { DocxParagraph, DocxRun, DocxTable } from "../docx-types.js";
 import {
   getXmlAttr,
   matchTagBlocks,
@@ -10,14 +11,18 @@ import {
   parseTabStops,
 } from "../docx-xml.js";
 import { resolveBodyFields } from "./body-fields.js";
-import { tableRows } from "./header-rich.js";
 import { expandGroup } from "./shape-group.js";
+
+const TABLE_MARK = "\uE00E";
 
 /** What a text box says and how it sits in its shape (`wps:bodyPr`). */
 export interface TextboxContent {
   paragraphs: DocxParagraph[];
   insets: { left: number; top: number; right: number; bottom: number };
   anchor: "t" | "ctr" | "b";
+  /** The XML of this box's own tables, in order, and what the body parser made of it (#2596). */
+  tableXml: string[];
+  tables?: DocxTable[];
 }
 
 function paragraph(xml: string, color?: string): DocxParagraph {
@@ -70,12 +75,11 @@ function splitAtBreaks(block: DocxParagraph): DocxParagraph[] {
 export function parseTextbox(wsp: string, color?: string): TextboxContent | undefined {
   const content = matchTagBlocks(wsp, "w:txbxContent")[0]?.body;
   if (!content) return undefined;
-  // Table rows become lines with a tab stop at each cell; cell borders are not drawn.
+  // Each table leaves a marker paragraph; the parsed tables are attached by the body parser.
   let body = content;
-  for (const table of matchTagBlocks(content, "w:tbl"))
-    body = body.replace(table.full, () =>
-      tableRows(table.full.replace(/<w:tblBorders>[\s\S]*?<\/w:tblBorders>/, "")),
-    );
+  const tableXml = matchTagBlocks(content, "w:tbl").map((table) => table.full);
+  for (const [i, table] of tableXml.entries())
+    body = body.replace(table, () => `<w:p><w:r><w:t>${TABLE_MARK}${i}</w:t></w:r></w:p>`);
   const paragraphs = matchTagBlocks(body, "w:p").flatMap((p) =>
     splitAtBreaks(paragraph(p.body, color)),
   );
@@ -88,6 +92,7 @@ export function parseTextbox(wsp: string, color?: string): TextboxContent | unde
   const anchor = getXmlAttr(bodyPr, "anchor");
   return {
     paragraphs,
+    tableXml,
     insets: {
       left: inset("lIns", 91440),
       top: inset("tIns", 45720),
@@ -98,12 +103,47 @@ export function parseTextbox(wsp: string, color?: string): TextboxContent | unde
   };
 }
 
-function textboxLines(shape: LayoutShape, { paragraphs, insets, anchor }: TextboxContent) {
+/** Lays a table of the box out like a body table, keeping its cells with the shape. */
+function placeTable(
+  page: DocxLayoutPage,
+  table: DocxTable,
+  cells: LayoutCell[],
+  box: { x: number; y: number; width: number },
+): number {
+  let y = box.y;
+  layoutDocxTable(table, {
+    startX: box.x,
+    contentWidth: box.width,
+    marginTop: box.y,
+    // The box clips what does not fit; its table does not move to another page.
+    bottomLimit: Number.MAX_SAFE_INTEGER,
+    getY: () => y,
+    setY: (next) => {
+      y = next;
+    },
+    newPage: () => {},
+    pushCell: (cell) => cells.push(cell),
+    pushImage: (image) => page.images.push(image),
+    recordLines: () => {},
+    layoutParagraph: layoutParagraphIntoLines,
+  });
+  return y;
+}
+
+function textboxContent(page: DocxLayoutPage, shape: LayoutShape, textbox: TextboxContent) {
+  const { paragraphs, insets, anchor, tables = [] } = textbox;
   const x = shape.x + insets.left;
   const width = Math.max(1, shape.width - insets.left - insets.right);
   const lines: LayoutLine[] = [];
+  const cells: LayoutCell[] = [];
   let y = shape.y + insets.top;
   for (const block of paragraphs) {
+    const mark = block.runs[0]?.text;
+    if (mark?.startsWith(TABLE_MARK)) {
+      const table = tables[Number(mark.slice(1))];
+      if (table) y = placeTable(page, table, cells, { x, y, width });
+      continue;
+    }
     y += block.spaceBefore;
     const laid = layoutParagraphIntoLines(block, x, y, width);
     lines.push(...laid.lines);
@@ -111,8 +151,9 @@ function textboxLines(shape: LayoutShape, { paragraphs, insets, anchor }: Textbo
   }
   const free = shape.y + shape.height - insets.bottom - y;
   const shift = anchor === "ctr" ? free / 2 : anchor === "b" ? free : 0;
-  for (const line of lines) line.y += shift;
-  return lines;
+  for (const line of [...lines, ...cells.flatMap((cell) => cell.lines)]) line.y += shift;
+  for (const cell of cells) cell.y += shift;
+  return { lines, cells };
 }
 
 /** Wraps the text of every upright text box into lines inside its shape (#2594). */
@@ -127,7 +168,9 @@ export function layoutTextboxes(pages: DocxLayoutPage[]): void {
         totalPages: pages.length,
         format: page.pageSetup?.pageNumberFormat,
       };
-      shape.lines = textboxLines(shape, textbox).map((line) => resolveBodyFields(line, context));
+      const { lines, cells } = textboxContent(page, shape, textbox);
+      shape.lines = lines.map((line) => resolveBodyFields(line, context));
+      if (cells.length) shape.cells = cells;
     }
   }
 }
