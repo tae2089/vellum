@@ -7,7 +7,7 @@ test("#2513 bars remain visible with an unsupported error-bar accessory", async 
 }, info) => {
   const series = chartSeries([5, 8]).replace(
     "<c:val>",
-    '<c:errBars><c:errValType val="fixedVal"/><c:val val="1"/></c:errBars><c:val>',
+    '<c:errBars><c:errDir val="x"/><c:errValType val="fixedVal"/><c:val val="1"/></c:errBars><c:val>',
   );
   const canvas = await openChart(page, `<c:barChart>${series}</c:barChart>`);
   const [notice, bars] = await canvas.evaluate((c: HTMLCanvasElement) => {
