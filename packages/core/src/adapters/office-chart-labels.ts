@@ -9,7 +9,8 @@ import {
 
 export interface CategoryLabelLayout {
   labels: string[];
-  mode: "horizontal" | "wrapped" | "rotated";
+  mode: "horizontal" | "wrapped" | "rotated" | "multiline";
+  lineChunks?: string[][];
   wrappedLines?: Array<[string, string] | null>;
   autoStride?: number;
   rotation?: number;
@@ -42,6 +43,32 @@ function explicitRotationLayout(
   };
 }
 
+function savedCategoryLines(
+  labels: string[],
+  slotWidth: number,
+  ctx?: CanvasRenderingContext2D,
+  stride?: number,
+): CategoryLabelLayout | undefined {
+  if (!labels.some((label) => /[\r\n]/.test(label))) return undefined;
+  const lineChunks = labels.map((label) => label.split(/\r\n?|\n/, 6));
+  let widest = 0;
+  let lineCount = 1;
+  for (const lines of lineChunks) {
+    lineCount = Math.max(lineCount, lines.length);
+    for (const line of lines)
+      widest = Math.max(widest, estimateTextWidth(line, AXIS_LABEL_FONT_SIZE, ctx));
+  }
+  const autoStride = Math.ceil((widest + 4) / Math.max(0.1, slotWidth));
+  return {
+    labels,
+    mode: "multiline",
+    lineChunks,
+    maxRotatedLen: widest,
+    maxRotatedHeight: 10 * lineCount + 4,
+    ...(stride === undefined && autoStride > 1 ? { autoStride } : {}),
+  };
+}
+
 /** Plans non-overlapping horizontal, 2-line wrapped, or rotated category label rendering (#1601, #1602). */
 export function planCategoryLabelLayout(
   cats: readonly string[],
@@ -60,6 +87,8 @@ export function planCategoryLabelLayout(
     return { labels, mode: "horizontal", maxRotatedHeight: 14, maxRotatedLen: 40 };
   }
   const slotW = (plotW * Math.min(stride, labels.length)) / labels.length;
+  const explicitLines = !rotation && savedCategoryLines(labels, slotW, ctx, specifiedStride);
+  if (explicitLines) return explicitLines;
   const maxAllowed = Math.max(12, slotW - 4);
   const widths = labels.map((l) => estimateTextWidth(l, AXIS_LABEL_FONT_SIZE, ctx));
   const maxW = Math.max(0, ...widths);
@@ -184,6 +213,25 @@ function drawRotatedCategoryLabels(
   }
 }
 
+function drawSavedCategoryLines(
+  ctx: CanvasRenderingContext2D,
+  plot: PlotRect,
+  rows: readonly string[][],
+  stride: number,
+  midCategory: boolean,
+  reversed: boolean,
+): void {
+  const maxWidth = Math.max(10, (plot.w * Math.min(stride, rows.length)) / rows.length - 3);
+  ctx.textAlign = "center";
+  for (let i = 0; i < rows.length; i += stride) {
+    const cx = categoryPointX(plot, i, rows.length, midCategory, reversed);
+    for (const [lineIndex, line] of (rows[i] ?? []).entries()) {
+      const text = truncateWithEllipsis(line, maxWidth, AXIS_LABEL_FONT_SIZE, ctx);
+      ctx.fillText(text, cx, plot.y + plot.h + 11 + 10 * lineIndex);
+    }
+  }
+}
+
 /** Draws vertical-chart category labels using horizontal, wrapped, or rotated layout without overlap. */
 export function drawVerticalCategoryLabels(
   ctx: CanvasRenderingContext2D,
@@ -201,6 +249,10 @@ export function drawVerticalCategoryLabels(
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
 
   const stride = specifiedStride ?? layout.autoStride ?? 1;
+  if (layout.lineChunks) {
+    drawSavedCategoryLines(ctx, plot, layout.lineChunks, stride, midCategory, reversed);
+    return;
+  }
   if (mode === "wrapped" && wrappedLines) {
     drawWrappedCategoryLabels(ctx, plot, labels, wrappedLines, midCategory, stride, reversed);
     return;
