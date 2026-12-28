@@ -18,14 +18,15 @@ export interface TextboxContent {
   anchor: "t" | "ctr" | "b";
 }
 
-function paragraph(xml: string): DocxParagraph {
+function paragraph(xml: string, color?: string): DocxParagraph {
   const pPr = matchTagBlocks(xml, "w:pPr")[0]?.body ?? "";
   const spacing = matchTagBlocks(pPr, "w:spacing")[0]?.header ?? "";
   const points = (name: string) => (Number(getXmlAttr(spacing, name)) || 0) / 20;
   const runs: DocxRun[] = [];
   const fields: ParagraphFieldFrame[] = [];
   for (const run of matchTagBlocks(xml, "w:r")) {
-    const style = parseRunStyle(matchTagBlocks(run.body, "w:rPr")[0]?.body ?? "");
+    const rPr = matchTagBlocks(run.body, "w:rPr")[0]?.body ?? "";
+    const style = parseRunStyle(rPr, color ? { headingLevel: null, color } : undefined);
     parseSingleRunBody(run.body, style, undefined, () => runs, [], fields);
   }
   // Without explicit stops a tab moves to the next half inch.
@@ -63,12 +64,15 @@ function splitAtBreaks(block: DocxParagraph): DocxParagraph[] {
 }
 
 /** Reads the paragraphs of a `wps:txbx`; tables inside it are left out. */
-export function parseTextbox(wsp: string): TextboxContent | undefined {
+/** `color` is the text color of the shape style, for runs that set none. */
+export function parseTextbox(wsp: string, color?: string): TextboxContent | undefined {
   const content = matchTagBlocks(wsp, "w:txbxContent")[0]?.body;
   if (!content) return undefined;
   let body = content;
   for (const table of matchTagBlocks(content, "w:tbl")) body = body.replace(table.full, "");
-  const paragraphs = matchTagBlocks(body, "w:p").flatMap((p) => splitAtBreaks(paragraph(p.body)));
+  const paragraphs = matchTagBlocks(body, "w:p").flatMap((p) =>
+    splitAtBreaks(paragraph(p.body, color)),
+  );
   if (!paragraphs.some((p) => p.runs.length)) return undefined;
   const bodyPr = /<wps:bodyPr\b[^>]*>/.exec(wsp)?.[0] ?? "";
   const inset = (name: string, fallback: number) => {

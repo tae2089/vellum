@@ -2,6 +2,7 @@ import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { parsePictureStyle } from "../office-picture.js";
 import { parseAnchor } from "./docx-anchor.js";
 import { shapeProperties } from "./docx-drawing-shape.js";
+import { shapeColors } from "./docx-page/shape-colors.js";
 import { parseTextbox } from "./docx-page/textbox.js";
 import { stripBalancedXmlTags } from "./docx-run-parser.js";
 import type {
@@ -173,14 +174,6 @@ export function parseFootnotesXml(xml: string, tag: "w:footnote" | "w:endnote"):
   return notes;
 }
 
-function normalizeShapeHex(xml: string, parentTag: string): string | undefined {
-  const parent = matchTagBlocks(xml, parentTag)[0];
-  if (!parent) return undefined;
-  const srgb = matchTagBlocks(parent.body, "a:srgbClr")[0];
-  const hex = srgb ? getXmlAttr(srgb.header, "val") : null;
-  return hex && /^[0-9a-fA-F]{6}$/.test(hex) ? `#${hex.toLowerCase()}` : undefined;
-}
-
 function extractShapeText(wspBody: string): string | undefined {
   const txbx = matchTagBlocks(wspBody, "wps:txbx")[0];
   if (!txbx) return undefined;
@@ -223,10 +216,7 @@ export function extractShapeFromRun(runXml: string): DocxShapeBlock | null {
   // Extensions such as `a14:hiddenFill` keep colors Office does not paint (#2593).
   const spPr = stripBalancedXmlTags(rawSpPr, matchTagBlocks(rawSpPr, "a:extLst"));
   const { widthPt, heightPt } = readExtentPt(spPr, runXml);
-  const line = matchTagBlocks(spPr, "a:ln")[0];
-  const ln = line?.body ?? "";
-  const fill = normalizeShapeHex(line ? spPr.replace(line.full, "") : spPr, "a:solidFill");
-  const stroke = normalizeShapeHex(ln, "a:solidFill");
+  const { fill, stroke, text: textColor } = shapeColors(spPr, wsp.body);
   const text = extractShapeText(wsp.body);
 
   const anchor = parseAnchor(runXml);
@@ -240,6 +230,6 @@ export function extractShapeFromRun(runXml: string): DocxShapeBlock | null {
     ...(stroke ? { stroke } : {}),
     ...(text ? { text } : {}),
   };
-  const textbox = parseTextbox(wsp.body);
+  const textbox = parseTextbox(wsp.body, textColor);
   return Object.assign(block, anchor ? { anchor } : {}, textbox ? { textbox } : {});
 }
