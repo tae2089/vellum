@@ -21,16 +21,20 @@ function resolveVertAlign(
   return inherited;
 }
 
-function resolveRunFontFamily(rPrXml: string, styleDef?: DocxStyleDef): string {
-  const fontBlock = matchTagBlocks(rPrXml, "w:rFonts")[0];
-  return (
-    (fontBlock &&
-      (getXmlAttr(fontBlock.header, "w:eastAsia") ??
-        getXmlAttr(fontBlock.header, "w:ascii") ??
-        getXmlAttr(fontBlock.header, "w:hAnsi"))) ||
+function resolveRunFonts(
+  rPrXml: string,
+  styleDef?: DocxStyleDef,
+): Pick<DocxRunStyle, "fontFamily" | "eastAsiaFontFamily"> {
+  const header = matchTagBlocks(rPrXml, "w:rFonts")[0]?.header ?? "";
+  const fontFamily =
+    (getXmlAttr(header, "w:ascii") ?? getXmlAttr(header, "w:hAnsi")) ||
     styleDef?.fontFamily ||
-    DEFAULT_RUN_STYLE.fontFamily
-  );
+    DEFAULT_RUN_STYLE.fontFamily;
+  const eastAsia = getXmlAttr(header, "w:eastAsia") || styleDef?.eastAsiaFontFamily;
+  return {
+    fontFamily,
+    ...(eastAsia && eastAsia !== fontFamily ? { eastAsiaFontFamily: eastAsia } : {}),
+  };
 }
 
 export function parseRunStyle(runProps: string, inherited?: DocxStyleDef): DocxRunStyle {
@@ -57,7 +61,7 @@ export function parseRunStyle(runProps: string, inherited?: DocxStyleDef): DocxR
         ? DEFAULT_RUN_STYLE.color
         : (normalizeHexColor(colorRaw) ?? styleDef?.color ?? DEFAULT_RUN_STYLE.color),
     highlight: extra.highlight ?? null,
-    fontFamily: resolveRunFontFamily(rPrXml, styleDef),
+    ...resolveRunFonts(rPrXml, styleDef),
     ...(vertAlign ? { vertAlign } : {}),
     ...(caps ? { caps: true } : {}),
     ...(smallCaps ? { smallCaps: true } : {}),

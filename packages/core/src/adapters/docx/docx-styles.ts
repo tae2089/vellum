@@ -41,12 +41,9 @@ function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
   const color = rawColor === "auto" ? DEFAULT_RUN_STYLE.color : normalizeHexColor(rawColor);
   const bold = readToggle(rPr, "w:b");
   const italic = readToggle(rPr, "w:i");
-  const fontBlock = matchTagBlocks(rPr, "w:rFonts")[0];
-  const fontFamily = fontBlock
-    ? (getXmlAttr(fontBlock.header, "w:eastAsia") ??
-      getXmlAttr(fontBlock.header, "w:ascii") ??
-      getXmlAttr(fontBlock.header, "w:hAnsi"))
-    : null;
+  const fonts = matchTagBlocks(rPr, "w:rFonts")[0]?.header ?? "";
+  const fontFamily = getXmlAttr(fonts, "w:ascii") ?? getXmlAttr(fonts, "w:hAnsi");
+  const eastAsiaFontFamily = getXmlAttr(fonts, "w:eastAsia");
   const vaBlock = matchTagBlocks(rPr, "w:vertAlign")[0];
   const vaVal = vaBlock ? getXmlAttr(vaBlock.header, "w:val")?.toLowerCase() : null;
   const vertAlign = vaVal === "superscript" || vaVal === "subscript" ? vaVal : undefined;
@@ -59,6 +56,7 @@ function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
     ...(italic !== undefined ? { italic } : {}),
     ...(color ? { color } : {}),
     ...(fontFamily ? { fontFamily } : {}),
+    ...(eastAsiaFontFamily ? { eastAsiaFontFamily } : {}),
     ...(vertAlign ? { vertAlign } : {}),
     ...(caps !== undefined ? { caps } : {}),
     ...(smallCaps !== undefined ? { smallCaps } : {}),

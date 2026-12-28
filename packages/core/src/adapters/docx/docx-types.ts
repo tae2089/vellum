@@ -46,6 +46,8 @@ export interface DocxRunStyle {
   color: string;
   highlight: string | null;
   fontFamily: string;
+  /** `w:rFonts w:eastAsia` when it differs; layout splits the run by script (#2753). */
+  eastAsiaFontFamily?: string;
   vertAlign?: "superscript" | "subscript";
   caps?: boolean;
   smallCaps?: boolean;
