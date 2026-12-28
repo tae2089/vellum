@@ -10,6 +10,7 @@ import { lineTextOffset } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { drawLineNumbers } from "./docx-line-numbers.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
+import { footerTop, headerTop } from "./docx-page/header-footer-space.js";
 import { resolvePageFields } from "./docx-page-fields.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
@@ -196,14 +197,7 @@ function drawHeaderFooter(
   ctx.font = "400 9px sans-serif";
   ctx.fillStyle = "#6b7280";
   if (header.text) {
-    drawHeaderFooterLines(
-      ctx,
-      header.text,
-      header.align,
-      ps,
-      page.width,
-      Math.max(16, ps.marginTop * 0.4),
-    );
+    drawHeaderFooterLines(ctx, header.text, header.align, ps, page.width, headerTop(ps));
   }
   if (footer.text) {
     const fLines = footer.text.split("\n").filter((l) => l.length > 0).length;
@@ -213,7 +207,7 @@ function drawHeaderFooter(
       footer.align,
       ps,
       page.width,
-      page.height - Math.max(24, ps.marginBottom * 0.5) - Math.max(0, fLines - 1) * 12,
+      footerTop(page.height, ps, fLines),
     );
   }
 }
