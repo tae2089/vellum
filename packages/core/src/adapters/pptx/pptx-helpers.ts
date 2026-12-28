@@ -7,6 +7,7 @@ import {
   parsePptxTableCellParagraphs,
 } from "./pptx-table-cell.js";
 import { cellPaint } from "./pptx-table-paint.js";
+import { parseXmlBool } from "./pptx-text-styles.js";
 import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
 import type { PptxTable, PptxTableCell } from "./pptx-types.js";
 
@@ -156,12 +157,6 @@ const FALLBACK_THEME: PptxThemeColors = new Map<string, string>([
   ["folHlink", "#7c3aed"],
 ]);
 
-function parseBoolFlag(raw: string | null): boolean | undefined {
-  if (raw === "1") return true;
-  if (raw === "0") return false;
-  return undefined;
-}
-
 function mapParaAlign(algn: string | null): PptxTableCell["align"] {
   if (algn === "ctr") return "center";
   if (algn === "r") return "right";
@@ -178,8 +173,8 @@ function parseCellRunProps(
   const rPr = matchTagBlocks(tcBody, "a:rPr")[0];
   if (!rPr) return align ? { align } : {};
   const sz = Number.parseInt(getXmlAttr(rPr.header, "sz") ?? "0", 10);
-  const bold = parseBoolFlag(getXmlAttr(rPr.header, "b"));
-  const italic = parseBoolFlag(getXmlAttr(rPr.header, "i"));
+  const bold = parseXmlBool(getXmlAttr(rPr.header, "b"));
+  const italic = parseXmlBool(getXmlAttr(rPr.header, "i"));
   const solid = matchTagBlocks(rPr.body, "a:solidFill")[0];
   const color = solid && theme ? resolveDrawingColor(solid.body, theme) : null;
   return {

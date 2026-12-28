@@ -2,7 +2,7 @@ import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import { parsePptxParagraph } from "./pptx-text-parse.js";
 import { createPptxTextMeasurer, drawSingleRun } from "./pptx-text-render.js";
-import { isVerticalTextBox } from "./pptx-text-styles.js";
+import { isVerticalTextBox, parseXmlBool } from "./pptx-text-styles.js";
 import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
 import type {
   PptxBoxInsets,
@@ -102,10 +102,10 @@ function collectParagraphRunOverrides(
       overrides.push(last);
       continue;
     }
-    const bAttr = getXmlAttr(rPr.header, "b");
+    const bold = parseXmlBool(getXmlAttr(rPr.header, "b"));
     const sz = Number.parseInt(getXmlAttr(rPr.header, "sz") ?? "0", 10);
     last = {
-      ...(bAttr === "1" || bAttr === "0" ? { hasBold: true } : {}),
+      ...(bold !== undefined ? { hasBold: true } : {}),
       ...(sz > 0 ? { hasFontSize: true } : {}),
       ...(hasExplicitRunColor(rPr.body, theme) ? { hasColor: true } : {}),
     };
