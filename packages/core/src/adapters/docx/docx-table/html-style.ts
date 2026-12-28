@@ -2,6 +2,11 @@
 export interface HtmlTextStyle {
   color?: string;
   halfPoints?: number;
+  /** The background, drawn behind text and table cells (#3723). */
+  fill?: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
 }
 
 const NAMED: Record<string, string> = {
@@ -57,18 +62,69 @@ const attribute = (tag: string, name: string) => {
   return found?.[1] ?? found?.[2] ?? found?.[3] ?? "";
 };
 
-/** The style an opening tag adds to the one around it. */
-export function elementStyle(tag: string, inherited: HtmlTextStyle): HtmlTextStyle {
-  const style = { ...inherited };
-  const own = color(attribute(tag, "color"));
-  if (own) style.color = own;
-  for (const declaration of attribute(tag, "style").split(";")) {
-    const [property, value = ""] = declaration.split(":");
-    const name = property?.trim().toLowerCase();
-    const found = name === "color" ? color(value) : undefined;
-    if (found) style.color = found;
-    const size = name === "font-size" ? halfPoints(value) : undefined;
-    if (size) style.halfPoints = size;
+/** Rules of `<style>` sheets for a tag, a class or both; other selectors are left out. */
+export interface HtmlRule {
+  tag: string;
+  className: string;
+  body: string;
+}
+
+const SIMPLE = /^([a-z][a-z0-9]*)?(?:\.([\w-]+))?$/i;
+
+export function sheetRules(html: string): HtmlRule[] {
+  const rules: HtmlRule[] = [];
+  for (const [, sheet = ""] of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi))
+    for (const [, selectors = "", body = ""] of sheet
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .matchAll(/([^{}]+)\{([^{}]*)\}/g))
+      for (const selector of selectors.split(",")) {
+        const [whole, tag = "", className = ""] = SIMPLE.exec(selector.trim()) ?? [];
+        if (whole) rules.push({ tag: tag.toLowerCase(), className, body });
+      }
+  return rules;
+}
+
+/** The rules that match, weakest first: by tag, then by class, then by both. */
+function matching(tag: string, token: string, rules: readonly HtmlRule[]): string[] {
+  const classes = new Set(attribute(token, "class").split(/\s+/).filter(Boolean));
+  const weight = (rule: HtmlRule) => (rule.className ? 2 : 0) + (rule.tag ? 1 : 0);
+  return rules
+    .filter((rule) => !rule.tag || rule.tag === tag)
+    .filter((rule) => !rule.className || classes.has(rule.className))
+    .sort((a, b) => weight(a) - weight(b))
+    .map((rule) => rule.body);
+}
+
+function declare(style: HtmlTextStyle, name: string, value: string): void {
+  const text = value.trim().toLowerCase();
+  if (name === "color" || name === "background-color" || name === "background") {
+    const found = color(value);
+    if (found) style[name === "color" ? "color" : "fill"] = found;
+  } else if (name === "font-size") {
+    style.halfPoints = halfPoints(value) ?? style.halfPoints;
+  } else if (name === "font-weight") {
+    style.bold = text === "bold" || text === "bolder" || Number(text) >= 600;
+  } else if (name === "font-style") {
+    style.italic = text === "italic" || text === "oblique";
+  } else if (name === "text-decoration") {
+    style.underline = text.includes("underline");
   }
+}
+
+/** The style an opening tag adds to the one around it. */
+export function elementStyle(
+  name: string,
+  token: string,
+  inherited: HtmlTextStyle,
+  rules: readonly HtmlRule[],
+): HtmlTextStyle {
+  const style = { ...inherited };
+  const own = color(attribute(token, "color"));
+  if (own) style.color = own;
+  for (const body of [...matching(name, token, rules), attribute(token, "style")])
+    for (const declaration of body.split(";")) {
+      const [property = "", value = ""] = declaration.split(":");
+      declare(style, property.trim().toLowerCase(), value);
+    }
   return style;
 }
