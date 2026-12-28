@@ -1,4 +1,4 @@
-import type { NormalizedRect, PageInfo, PageTextContent, Rotation } from "@vellum/core";
+import type { NormalizedRect, PageInfo, PageTextContent, Rotation, TextSpan } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { elementStyle } from "../styles/element-style.js";
 
@@ -55,7 +55,11 @@ export function renderTextLayer(
   rotation: Rotation,
   page?: PageInfo,
 ): TemplateResult | typeof nothing {
-  if (!content || content.spans.length === 0) {
+  // Where the glyphs were drawn, for documents that know it apart from their text boxes (#2878).
+  const spans =
+    (content as (PageTextContent & { selectionSpans?: TextSpan[] }) | undefined)?.selectionSpans ??
+    content?.spans;
+  if (!content || !spans || spans.length === 0) {
     return nothing;
   }
   // Lay out text in reading order. Rotate the entire page so native selection and
@@ -73,7 +77,7 @@ export function renderTextLayer(
 
   return html`
     <div class="text-layer" part="text-layer" data-rotation=${rotation} ${elementStyle(layerStyle)}>
-      ${content.spans.map((span) => {
+      ${spans.map((span) => {
         const { rect } = span;
         const textExtentH = rect.height * pageHPx;
         const textExtentW = rect.width * pageWPx;
