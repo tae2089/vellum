@@ -138,6 +138,7 @@ function buildPendingCell(
     ...(cell.borderSizePt !== undefined ? { borderSizePt: cell.borderSizePt } : {}),
     ...(cell.borders !== undefined ? { borders: cell.borders } : {}),
     ...(cell.textDirection ? { textDirection: cell.textDirection } : {}),
+    ...(cell.vAlign && !isVertical ? { vAlign: cell.vAlign } : {}),
     vMerge: cell.vMerge,
     lines,
     nested,

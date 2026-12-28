@@ -163,6 +163,7 @@ export interface DocxTableCell {
   borderSizePt?: number;
   borders?: DocxTableBorders;
   textDirection?: DocxTextDirection;
+  vAlign?: "center" | "bottom";
 }
 
 export interface DocxTable {
