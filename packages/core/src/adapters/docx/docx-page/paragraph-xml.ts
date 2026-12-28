@@ -37,6 +37,17 @@ function alignEquation(xml: string): string {
   return xml.replace(/<w:p\b[^>]*>/, (open) => `${open}<w:pPr>${jc}</w:pPr>`);
 }
 
+/**
+ * A link inside a text box would otherwise split the paragraph around it and break the box
+ * apart (#2596). The box keeps the text; the link itself is not carried into shapes yet.
+ */
+function unwrapTextboxLinks(xml: string): string {
+  return xml.replace(/<w:txbxContent>[\s\S]*?<\/w:txbxContent>/g, (box) =>
+    box.replace(/<\/?w:hyperlink\b[^>]*>/g, ""),
+  );
+}
+
 export function prepareParagraphXml(xml: string): string {
-  return alignEquation(objectsAsPictures(markOmitted(expandSimplePageFields(xml))));
+  const plain = unwrapTextboxLinks(xml);
+  return alignEquation(objectsAsPictures(markOmitted(expandSimplePageFields(plain))));
 }
