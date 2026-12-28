@@ -2,6 +2,7 @@ import { lineTextOffset, placeInline } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { justifyPositionedRuns } from "./docx-metrics.js";
 import { addAutoScriptSpacing } from "./docx-para/auto-script-spacing.js";
+import { positionDirectionalRuns } from "./docx-para/bidi-override.js";
 import { keepNextGroupHeight, paragraphSpacing } from "./docx-para/keep-next.js";
 import { alignLineText, applyLineBaseline } from "./docx-para/line-vertical.js";
 import {
@@ -214,7 +215,7 @@ function buildDocxLayoutLine(
     height: entry.height,
     align: para.align,
     ...(para.bidi ? { bidi: true } : {}),
-    runs: para.bidi ? runs.map((run) => ({ ...run, x: width - run.x - run.width })) : runs,
+    runs: positionDirectionalRuns(runs, width, para.bidi),
     joinBefore: resolveEntryJoinBefore(entry),
     ...marker,
   };

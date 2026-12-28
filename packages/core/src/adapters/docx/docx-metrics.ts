@@ -1,4 +1,5 @@
 import { distributeLine } from "./docx-distribute.js";
+import { canvasBidiOverride } from "./docx-para/bidi-override.js";
 import { eastAsianBoxWidth, isEastAsianBox } from "./docx-para/east-asian-layout.js";
 import { smallCapsSpans } from "./docx-para/small-caps.js";
 import { buildTabLeader } from "./docx-para/tab-leader.js";
@@ -163,7 +164,7 @@ function measureWithCanvas(display: string, style: DocxRunStyle, effSize: number
     const slant = style.italic ? "italic" : "normal";
     const fam = style.fontFamily || "sans-serif";
     ctx.font = `${slant} ${weight} ${effSize}px "${fam}", sans-serif`;
-    const measured = ctx.measureText(display).width;
+    const measured = ctx.measureText(canvasBidiOverride(display, style.directionOverride)).width;
     return Number.isFinite(measured) && measured > 0 ? measured : null;
   } catch {
     return null;

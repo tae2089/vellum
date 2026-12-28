@@ -1,6 +1,7 @@
 import { graphemes } from "../../graphemes.js";
 import type { LayoutLine } from "./docx-layout.js";
 import { getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
+import { canvasBidiOverride } from "./docx-para/bidi-override.js";
 import { isEastAsianBox, paintEastAsianBox } from "./docx-para/east-asian-layout.js";
 import { strokeDocxRunBorder } from "./docx-para/edge-stroke.js";
 import { docxShadingFill } from "./docx-para/shading-pattern.js";
@@ -171,11 +172,12 @@ function drawScaledOrSpacedText(
   ry: number,
   scaleX: number,
   spacing: number,
-  outline: boolean,
+  style: LayoutLine["runs"][number]["style"],
 ): void {
   const draw = (text: string, x: number, y: number) => {
-    if (outline) ctx.strokeText(text, x, y);
-    else ctx.fillText(text, x, y);
+    const visual = canvasBidiOverride(text, style.directionOverride);
+    if (style.outline) ctx.strokeText(visual, x, y);
+    else ctx.fillText(visual, x, y);
   };
   if (scaleX === 1 && spacing === 0) {
     draw(display, rx, ry);
@@ -188,7 +190,8 @@ function drawScaledOrSpacedText(
     draw(display, 0, 0);
   } else {
     let localX = 0;
-    for (const ch of graphemes(display)) {
+    const units = graphemes(display);
+    for (const ch of style.directionOverride?.direction === "rtl" ? [...units].reverse() : units) {
       draw(ch, localX, 0);
       localX += ctx.measureText(ch).width + spacing / scaleX;
     }
@@ -268,15 +271,7 @@ export function drawRunTextAndMarks(
     if (isEastAsianBox(style)) {
       paintEastAsianBox(ctx, display, rx + dx, ry + dy, run.width, effSize, style);
     } else {
-      drawScaledOrSpacedText(
-        ctx,
-        display,
-        rx + dx,
-        ry + dy,
-        scaleX,
-        spacing,
-        Boolean(style.outline),
-      );
+      drawScaledOrSpacedText(ctx, display, rx + dx, ry + dy, scaleX, spacing, style);
     }
   };
   if (style.shadow || style.emboss || style.imprint) {

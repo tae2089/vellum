@@ -18,6 +18,7 @@ import {
   parseNumbering,
   resolveDocxListMarker,
 } from "./docx-numbering.js";
+import { markBidiOverrideRuns, readBidiOverride } from "./docx-para/bidi-override.js";
 import { parseWithLinkTooltip } from "./docx-para/link-tooltip.js";
 import { isSuppressedParagraphMark } from "./docx-para/paragraph-mark.js";
 import { buildParagraphMeta } from "./docx-para/paragraph-meta.js";
@@ -121,6 +122,8 @@ function parseRunItems(
       break;
     }
     const style = parseRunStyle(rPrXml, runDef);
+    const override = readBidiOverride(node.attrs);
+    if (override) style.directionOverride = override;
     const target = segments.some((s) => s.kind === "pageBreak") ? postBreakExtras : preBreakExtras;
     parseRunContent(runXml, ctx, target, style, hyperlink, getCurrentRuns, (xml) => {
       parseSingleRunBody(
@@ -155,7 +158,7 @@ function collectParagraphRuns(pXml: string, ctx: ParseContext, styleDef: DocxSty
         fieldState,
       ),
     );
-  parseLinkedRuns(cleanP, ctx, segments, parseSlice);
+  parseLinkedRuns(markBidiOverrideRuns(cleanP), ctx, segments, parseSlice);
   // Parsing a leading page break may create an empty run segment before it.
   // It is not a paragraph and must not claim the list marker before the break.
   const contentSegments = segments.filter((seg) => seg.kind === "pageBreak" || seg.runs.length > 0);

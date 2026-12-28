@@ -102,3 +102,20 @@ test("#2671 parses current DOCX paragraph and run properties, not revisions", as
   });
   expect(block?.kind === "paragraph" && block.pageBreakBefore).not.toBe(true);
 });
+
+test("#2601 preserves logical text and stamps the nearest direction override across a hyperlink", async () => {
+  const doc = await parseBody(
+    '<w:p><w:bdo w:val="rtl"><w:r><w:t>abc</w:t></w:r><w:hyperlink w:anchor="anchor"><w:r><w:t>def</w:t></w:r></w:hyperlink><w:bdo w:val="ltr"><w:r><w:t>مرحبا</w:t></w:r></w:bdo></w:bdo><w:r><w:t>after</w:t></w:r></w:p>',
+  );
+  const block = doc.blocks[0];
+  const runs = block?.kind === "paragraph" ? block.runs : [];
+  expect(runs.map(({ text }) => text)).toEqual(["abc", "def", "مرحبا", "after"]);
+  expect(runs.map(({ style }) => style.directionOverride?.direction)).toEqual([
+    "rtl",
+    "rtl",
+    "ltr",
+    undefined,
+  ]);
+  expect(runs[0]?.style.directionOverride?.group).toBe(runs[1]?.style.directionOverride?.group);
+  expect(runs[2]?.style.directionOverride?.group).not.toBe(runs[0]?.style.directionOverride?.group);
+});
