@@ -311,9 +311,10 @@ export function computeAlignedLineX(
   align: PptxTextBox["paragraphs"][number]["align"],
   noWrap: boolean,
 ): number {
-  if (noWrap) return textLeft;
-  if (align === "center") return textLeft + Math.max(0, (availW - visualW) / 2);
-  if (align === "right") return textLeft + Math.max(0, availW - visualW);
+  // With wrapping off a long line spills past the box on the side(s) its alignment leaves open.
+  const room = noWrap ? availW - visualW : Math.max(0, availW - visualW);
+  if (align === "center") return textLeft + room / 2;
+  if (align === "right") return textLeft + room;
   return textLeft;
 }
 
