@@ -109,7 +109,7 @@ function numberOrHashes(
 function wrapSegments(
   source: string,
   segments: readonly XlsxTextSegment[],
-  availW: number | undefined,
+  availW: number,
 ): XlsxLineRange[] {
   let at = 0;
   return wrapXlsxTextRanges(source, availW, (ch, index) => {
@@ -123,11 +123,12 @@ function wrapSegments(
 export function measureXlsxTextRows(cell: XlsxCell, colW: number): { count: number; size: number } {
   const size = cell.fontSize ?? 12;
   const wraps = wrapsXlsxText(cell);
-  if (!wraps && !cell.value.includes("\n")) return { count: 1, size };
+  // Without wrapping, Excel keeps even text with line breaks on one line (#2616).
+  if (!wraps) return { count: 1, size };
   const segments = buildSegments({ ...cell, fontVertAlign: undefined }, cell.value, "");
-  const availW = wraps ? xlsxWrapWidth(colW - (cell.indent ?? 0) * 8) : undefined;
+  const availW = xlsxWrapWidth(colW - (cell.indent ?? 0) * 8);
   const count = wrapSegments(cell.value, segments, availW).length;
-  return { count, size: wraps ? segments.reduce((m, s) => Math.max(m, s.size), size) : size };
+  return { count, size: segments.reduce((m, s) => Math.max(m, s.size), size) };
 }
 
 /**
@@ -179,8 +180,9 @@ export function layoutXlsxCellText(
     const lines = placeStackedText(cell, rect, align, source, maxSize, wraps, slice);
     return { ...base, lines, align: "center" };
   }
-  const wrapW = wraps ? xlsxWrapWidth(room - indent) : undefined;
-  const ranges = wrapSegments(source, segments, wrapW);
+  const ranges = wraps
+    ? wrapSegments(source, segments, xlsxWrapWidth(room - indent))
+    : [{ start: 0, end: source.length, last: true }];
   if (turned) return { ...base, ...placeRotatedLines(cell, rect, align, ranges.map(slice), lineH) };
 
   const shift = cell.runs?.length ? 0 : baselineShift(cell);
