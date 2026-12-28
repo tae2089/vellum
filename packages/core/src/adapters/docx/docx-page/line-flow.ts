@@ -1,11 +1,34 @@
 import { columnLeft } from "../docx-columns.js";
 import type { LayoutState } from "../docx-layout.js";
 import { layoutParagraphIntoLines, pushLineArtifacts } from "../docx-layout-extras.js";
-import type { LayoutLine } from "../docx-layout-types.js";
+import type { DocxLayoutPage, LayoutLine } from "../docx-layout-types.js";
 import { rememberStyle } from "../docx-page-fields.js";
 import type { DocxParagraph } from "../docx-types.js";
 import { remainingParagraph } from "./column-reflow.js";
 import { floatSegments } from "./float-segments.js";
+
+/** The part of a paragraph in one column of one page. */
+export interface Fragment {
+  page: DocxLayoutPage;
+  left: number;
+  width: number;
+  top: number;
+  bottom: number;
+}
+
+function extend(fragments: Fragment[], st: LayoutState, height: number) {
+  const left = columnLeft(st);
+  const last = fragments.at(-1);
+  if (last?.page === st.current && last.left === left) last.bottom = st.y + height;
+  else
+    fragments.push({
+      page: st.current,
+      left,
+      width: st.columnWidth,
+      top: st.y,
+      bottom: st.y + height,
+    });
+}
 
 interface Queue {
   lines: LayoutLine[];
@@ -46,6 +69,7 @@ function fillRow(
   block: DocxParagraph,
   queue: Queue,
   segments: Array<{ x: number; width: number }>,
+  fragments: Fragment[],
 ): Queue {
   let current = queue;
   let rowHeight = 0;
@@ -62,6 +86,7 @@ function fillRow(
     place(st, block, { ...laid, ...unnumbered, x, y: st.y, columnX: columnLeft(st) });
     rowHeight = Math.max(rowHeight, laid.height);
   }
+  if (rowHeight) extend(fragments, st, rowHeight);
   st.y += rowHeight;
   return current;
 }
@@ -77,7 +102,8 @@ export function emitLaidLines(
   x: number,
   width: number,
   advance: (st: LayoutState) => void,
-): void {
+): Fragment[] {
+  const fragments: Fragment[] = [];
   let queue: Queue = { lines, next: 0, x, width, started: false };
   while (queue.next < queue.lines.length) {
     const line = queue.lines[queue.next];
@@ -89,6 +115,7 @@ export function emitLaidLines(
       st.y = row.below;
       continue;
     }
-    queue = fillRow(st, block, queue, row.segments);
+    queue = fillRow(st, block, queue, row.segments, fragments);
   }
+  return fragments;
 }
