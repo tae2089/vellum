@@ -54,6 +54,7 @@ export function scriptView(
     style: styleDef && {
       ...styleDef,
       fontFamily: font ?? styleDef.fontFamily,
+      hAnsiFontFamily: undefined,
       fontSize: styleDef.fontSizeCs,
       bold: styleDef.boldCs ?? false,
       italic: styleDef.italicCs ?? false,
