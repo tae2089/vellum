@@ -17,6 +17,7 @@ import {
   prepareSheetImages,
   resolveAnchorBounds,
 } from "./xlsx-overlays.js";
+import { prepareXlsxChartPictures } from "./xlsx-page/chart-picture-bitmaps.js";
 import {
   drawRepeatedFrozenRowHeadings,
   repeatedFrozenRowsLayout,
@@ -249,6 +250,13 @@ export async function renderXlsxSheetToCanvas(
     bitmapCache,
     onWarning,
   );
+  const chartPictures = await prepareXlsxChartPictures(
+    sheet,
+    layout,
+    media,
+    bitmapCache,
+    onWarning,
+  );
   if (OfficeBitmapCache.isDisposed(bitmapCache)) return;
   const fontStack = xlsxViewerFontStack(fontFamily);
   const cfMap = getCachedConditionalFillMap(sheet);
@@ -285,7 +293,7 @@ export async function renderXlsxSheetToCanvas(
     if (!drawings) return;
     drawSheetImages(ctx, images, true);
     drawSheetSparklines(ctx, part, grid);
-    drawSheetCharts(ctx, part, grid, undefined, options.locale);
+    drawSheetCharts(ctx, part, grid, undefined, options.locale, chartPictures);
     drawSheetImages(ctx, images);
     drawSheetShapes(ctx, part, grid, fontStack, bullets);
     drawSheetControls(ctx, part, grid, fontStack);
@@ -299,6 +307,7 @@ export async function renderXlsxSheetToCanvas(
       layout,
       { x: 0, y: 0, width: w / k, height: h / k },
       options.locale,
+      chartPictures,
     );
   } else if (printPage) drawPrintPage(ctx, sheet, printPage, fontStack, drawPart);
   else drawScreenPage(ctx, sheet, layout, fontStack, renderSize.clamped, drawPart);

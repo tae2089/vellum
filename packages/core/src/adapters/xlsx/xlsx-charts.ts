@@ -1,6 +1,6 @@
 import { documentWarnings } from "../../document-warnings.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import { attachChartUserShapes } from "../office-chart/extras/index.js";
+import { attachChartUserShapes, chartDrawingPictures } from "../office-chart/extras/index.js";
 import { resolveChartTheme } from "../office-chart/theme-fill.js";
 import { parseOoxmlChartXml } from "../office-charts-omml.js";
 import { XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
@@ -51,25 +51,64 @@ function hasSmartArt(anchor: string): boolean {
   });
 }
 
-async function readChartUserShapesXml(
+async function readChartPartRels(
+  bytes: Uint8Array,
+  entries: ZipEntryMeta[],
+  path: string,
+  budget: ZipReadBudget,
+) {
+  const slash = path.lastIndexOf("/");
+  const dir = path.slice(0, slash);
+  const relPart = findEntry(entries, `${dir}/_rels/${path.slice(slash + 1)}.rels`);
+  return { dir, xml: relPart ? await readZipEntryText(bytes, relPart, { budget }) : "" };
+}
+
+async function readChartUserDrawing(
   bytes: Uint8Array,
   entries: ZipEntryMeta[],
   chartPath: string,
   chartXml: string,
   budget: ZipReadBudget,
-): Promise<string | undefined> {
+): Promise<{ entry: ZipEntryMeta; xml: string } | undefined> {
   if (!chartXml.includes("userShapes")) return undefined;
   const shape = matchTagBlocks(chartXml, "c:userShapes")[0];
   const relId = shape && getXmlAttr(shape.header, "r:id");
   if (!relId) return undefined;
-  const slash = chartPath.lastIndexOf("/");
-  const dir = chartPath.slice(0, slash);
-  const relPart = findEntry(entries, `${dir}/_rels/${chartPath.slice(slash + 1)}.rels`);
-  if (!relPart) return undefined;
-  const rels = parseSheetRels(await readZipEntryText(bytes, relPart, { budget }), dir);
-  const target = rels.get(relId);
+  const relPart = await readChartPartRels(bytes, entries, chartPath, budget);
+  const target = parseSheetRels(relPart.xml, relPart.dir).get(relId);
   const part = target?.toLowerCase().startsWith("xl/") && findEntry(entries, target);
-  return part ? readZipEntryText(bytes, part, { budget }) : undefined;
+  return part ? { entry: part, xml: await readZipEntryText(bytes, part, { budget }) } : undefined;
+}
+
+function internalChartImagePath(header: string, dir: string) {
+  const mode = getXmlAttr(header, "TargetMode")?.toLowerCase() ?? "internal";
+  if (mode !== "internal" || !getXmlAttr(header, "Type")?.endsWith("/image")) return undefined;
+  const target = getXmlAttr(header, "Target");
+  if (!target || /^[a-z][a-z\d+.-]*:|^\/\/|\\/i.test(target)) return undefined;
+  const path = normalizeZipPath(dir, target);
+  return path.toLowerCase().startsWith("xl/media/") ? path : undefined;
+}
+
+/** Resolve only embedded pictures of this particular chartDrawing (its rIds are local). */
+async function readChartPicturePaths(
+  bytes: Uint8Array,
+  entries: ZipEntryMeta[],
+  drawing: { entry: ZipEntryMeta; xml: string },
+  budget: ZipReadBudget,
+): Promise<ReadonlyMap<string, string> | undefined> {
+  if (!drawing.xml.includes("<cdr:pic")) return undefined;
+  const ids = new Set(chartDrawingPictures(drawing.xml));
+  if (!ids.size) return undefined;
+  const { dir, xml } = await readChartPartRels(bytes, entries, drawing.entry.name, budget);
+  const paths = new Map<string, string>();
+  for (const { header } of matchTagBlocks(xml, "Relationship")) {
+    const id = getXmlAttr(header, "Id");
+    if (!id || !ids.has(id) || paths.has(id)) continue;
+    const path = internalChartImagePath(header, dir);
+    const part = path && findEntry(entries, path);
+    if (part) paths.set(id, part.name);
+  }
+  return paths.size ? paths : undefined;
 }
 
 async function parseSingleChartAnchor(
@@ -118,8 +157,10 @@ async function parseSingleChartAnchor(
         : `Unsupported or empty chart: ${chartPath}`,
     };
   }
-  const drawing = await readChartUserShapesXml(bytes, entries, chartEntry.name, chartXml, budget);
-  return { chart: { ...base, chart: drawing ? attachChartUserShapes(parsed, drawing) : parsed } };
+  const drawing = await readChartUserDrawing(bytes, entries, chartEntry.name, chartXml, budget);
+  if (!drawing) return { chart: { ...base, chart: parsed } };
+  const pictures = await readChartPicturePaths(bytes, entries, drawing, budget);
+  return { chart: { ...base, chart: attachChartUserShapes(parsed, drawing.xml, pictures) } };
 }
 
 async function collectDrawingAnchors(

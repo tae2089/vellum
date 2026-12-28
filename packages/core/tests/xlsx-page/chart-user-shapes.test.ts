@@ -9,7 +9,8 @@ async function chartWith(include: boolean) {
 
 test("XLSX chart userShapes part is resolved relative to its chart and removes the omission #3393", async () => {
   const chart = await chartWith(true);
-  expect(chart?.extras?.userShapes?.[0]?.lines[0]?.text).toBe(chartShapeLabel);
+  const shape = chart?.extras?.userShapes?.[0];
+  expect(shape && "lines" in shape ? shape.lines[0]?.text : undefined).toBe(chartShapeLabel);
   expect(chart?.omittedFeatures ?? []).not.toContain("user shapes");
   expect(chart?.series[0]?.values).toEqual([4, 8]);
 });
