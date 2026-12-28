@@ -117,6 +117,22 @@ export function buildLayoutCell(
   };
 }
 
+/** Places one drawing, behind the text when its anchor says so (#3446). */
+function pushDrawing(
+  m: PositionedCellMedia,
+  box: { x: number; y: number; width: number; height: number; clip?: LayoutClip },
+  cb: TableLayoutCallbacks,
+): void {
+  const behind = "anchor" in m.block && Boolean(m.block.anchor?.behind);
+  if (m.block.kind === "image") {
+    cb.pushImage?.({ ...m.block, ...box, ...(behind ? { behindDoc: true } : {}) });
+  } else if (m.block.kind === "shape") {
+    cb.pushShape?.({ ...m.block, ...box, ...(behind ? { behind: true } : {}) });
+  } else if (m.block.kind === "chart") {
+    cb.pushChart?.({ chart: m.block.chart, ...box });
+  }
+}
+
 export function emitCellMedia(
   items: PositionedCellMedia[],
   pageY: number,
@@ -131,14 +147,7 @@ export function emitCellMedia(
       cb.positionMedia({ ...m, relX: x, relY: y, clip });
       continue;
     }
-    const box = { x, y, width: m.width, height: m.height, ...(clip ? { clip } : {}) };
-    if (m.block.kind === "image") {
-      cb.pushImage?.({ ...m.block, ...box });
-    } else if (m.block.kind === "shape") {
-      cb.pushShape?.({ ...m.block, ...box });
-    } else if (m.block.kind === "chart") {
-      cb.pushChart?.({ chart: m.block.chart, ...box });
-    }
+    pushDrawing(m, { x, y, width: m.width, height: m.height, ...(clip ? { clip } : {}) }, cb);
   }
 }
 

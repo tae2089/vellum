@@ -34,7 +34,10 @@ function clipCell(cell: PendingCell, height: number): void {
     return line.y + (drawn ? 0 : line.height * VISIBLE_SHARE) < height;
   });
   const box = { x: cell.startX, y: 0, width: cell.spanW, height };
-  cell.media = cell.media.filter((item) => item.relY < height).map((item) => clipMedia(item, box));
+  // A floating drawing may hang below its row; it is not dropped for that.
+  cell.media = cell.media
+    .filter((item) => isFloatingMedia(item.block) || item.relY < height)
+    .map((item) => clipMedia(item, box));
   if (cell.nested) {
     cell.nested = cell.nested
       .filter((nested) => nested.y < height)
