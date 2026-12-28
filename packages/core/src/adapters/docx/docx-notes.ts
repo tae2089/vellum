@@ -5,7 +5,7 @@ import { shapeProperties } from "./docx-drawing-shape.js";
 import { notePieces } from "./docx-page/note-text.js";
 import { shapeColors } from "./docx-page/shape-colors.js";
 import { fitGroup, groupMembers, groupRotation } from "./docx-page/shape-group.js";
-import { autoFitHeight, parseTextbox } from "./docx-page/textbox.js";
+import { fittedHeight, parseTextbox } from "./docx-page/textbox.js";
 import { stripBalancedXmlTags } from "./docx-run-parser.js";
 import { dropDeletedContent } from "./docx-table/deleted-content.js";
 import type {
@@ -276,8 +276,7 @@ export function extractShapeFromRun(
   // An unpainted floating box grows to its table, so that no row is cut off (#3546).
   if (textbox?.tableXml.length && !fill && !stroke && runXml.includes("<wp:anchor"))
     textbox.autoFit = true;
-  if (textbox?.autoFit)
-    block.heightPt = Math.max(block.heightPt, autoFitHeight(textbox, block.widthPt));
+  if (textbox?.autoFit) block.heightPt = fittedHeight(textbox, block.widthPt, block.heightPt);
   if (spPr.includes("schemeClr") || wsp.body.includes("<wps:style"))
     Object.assign(block, { themeSource: { spPr, wsp: wsp.body } });
   return Object.assign(block, anchor ? { anchor } : {}, textbox ? { textbox } : {});

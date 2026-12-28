@@ -149,6 +149,15 @@ function placeTable(
   return y;
 }
 
+/** A saved height this far over the text is stale: Word saves the fitted one. */
+const STALE_FIT = 0.7;
+
+/** The height of an auto-fit box: grown to its text, or shrunk from a stale size (#3485). */
+export function fittedHeight(textbox: TextboxContent, width: number, saved: number): number {
+  const needed = autoFitHeight(textbox, width);
+  return needed > 0 && needed < saved * STALE_FIT ? needed : Math.max(saved, needed);
+}
+
 /**
  * The height an auto-fit box needs, so the flow can make room for it. Its tables count once the
  * body parser has attached them.
