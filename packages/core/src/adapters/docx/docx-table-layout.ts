@@ -3,6 +3,7 @@ import { DOCX_MAX_TABLE_COLS } from "../office-limits.js";
 import type { LayoutCell, LayoutLine } from "./docx-layout.js";
 import { centerCellLines } from "./docx-table/cell-lines.js";
 import { computeColumnWidths } from "./docx-table/column-widths.js";
+import { clipExactRows } from "./docx-table/exact-clip.js";
 import { spreadMergedHeights } from "./docx-table/merged-height.js";
 import { isVerticalTextDirection } from "./docx-table-borders.js";
 import {
@@ -225,12 +226,14 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
       rh?.rule === "exact" && minHeight > 0 ? minHeight : Math.max(contentH, minHeight);
     return { rowHeight: rowHeight + gap, cells, gap, minHeight };
   });
+  const isExact = (r: number) => table.rowHeights?.[r]?.rule === "exact";
   spreadMergedHeights(
     rows,
     (cell) => cell.height,
-    (r) => table.rowHeights?.[r]?.rule === "exact",
+    isExact,
     Math.max(22, cb.bottomLimit - cb.marginTop),
   );
+  clipExactRows(rows, isExact);
 
   const activeVMerge = new Map<number, LayoutCell>();
   if (table.floating) {
