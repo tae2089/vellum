@@ -5,7 +5,7 @@ import {
   formatNumValue,
 } from "./docx-numbering-fmt.js";
 import type { DocxStyleDef } from "./docx-types.js";
-import { getXmlAttr, matchTagBlocks } from "./docx-xml.js";
+import { getXmlAttr, matchTagBlocks, parseMeasure } from "./docx-xml.js";
 
 export interface DocxNumLevel {
   ilvl: number;
@@ -59,10 +59,7 @@ function parseSingleLevel(lvlBody: string, header: string): DocxNumLevel {
   const defaultLvlText = numFmt === "bullet" ? "•" : `%${ilvl + 1}.`;
   const pPrXml = matchTagBlocks(lvlBody, "w:pPr")[0]?.body ?? "";
   const indHdr = matchTagBlocks(pPrXml, "w:ind")[0]?.header ?? "";
-  const leftRaw = Number.parseInt(
-    getXmlAttr(indHdr, "w:left") ?? getXmlAttr(indHdr, "w:start") ?? "",
-    10,
-  );
+  const leftRaw = parseMeasure(getXmlAttr(indHdr, "w:left") ?? getXmlAttr(indHdr, "w:start"));
   const indentLeft = Number.isFinite(leftRaw) && leftRaw >= 0 ? leftRaw / 20 : undefined;
   const unclippedText = rawText ?? defaultLvlText;
   const lvlText = clampNumberingText(unclippedText, DOCX_MAX_LVL_TEXT_LENGTH);

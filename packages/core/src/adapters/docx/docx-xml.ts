@@ -143,10 +143,11 @@ function noteFormat(xml: string, kind: "footnote" | "endnote") {
 function parseLineNumbers(sectBody: string): Partial<DocxPageSetup> {
   const header = matchTagBlocks(sectBody, "w:lnNumType")[0]?.header;
   if (!header) return {};
-  const attr = (key: string, fallback: number) => {
+  const read = (key: string, fallback: number, valid: (val: number) => boolean) => {
     const val = parseMeasure(getXmlAttr(header, `w:${key}`));
-    return Number.isSafeInteger(val) && val >= 0 ? val : fallback;
+    return valid(val) && val >= 0 ? val : fallback;
   };
+  const attr = (key: string, fallback: number) => read(key, fallback, Number.isSafeInteger);
   const restart = getXmlAttr(header, "w:restart");
   const countBy = attr("countBy", 1);
   if (!countBy) return {};
@@ -154,7 +155,7 @@ function parseLineNumbers(sectBody: string): Partial<DocxPageSetup> {
     lineNumbering: {
       start: attr("start", 1),
       countBy,
-      distance: attr("distance", 180) / 20,
+      distance: read("distance", 180, Number.isFinite) / 20,
       restart: restart === "continuous" || restart === "newSection" ? restart : "newPage",
     },
   };
