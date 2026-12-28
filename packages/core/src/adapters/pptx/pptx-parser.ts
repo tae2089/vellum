@@ -8,11 +8,13 @@ import type { ZipEntryMeta, ZipReadBudget } from "../office-zip.js";
 import {
   appendBaseElements,
   emptyElements,
+  hasVisibleAncestorShapes,
   loadSlideAncestors,
   type PptxCache,
   readTableStyles,
   resolveCachedAncestorElements,
   type SlideAncestors,
+  slideColorContext,
 } from "./pptx-ancestor-cache.js";
 import { readCommentAuthors, readSlideComments } from "./pptx-comments.js";
 import { hasAncestorEffects, hasUnsupportedEffects } from "./pptx-effects.js";
@@ -103,7 +105,8 @@ interface BuildSlideParams {
 }
 
 function buildSlideObject(p: BuildSlideParams): { slide: PptxSlide; parserPath: "ts" | "wasm" } {
-  const { ancestors, cache, shapeBudget, stats, theme } = p;
+  const { cache, shapeBudget, stats } = p;
+  const { ancestors, theme, hasOverride } = slideColorContext(p.ancestors, p.theme, p.slideXml);
   // Respect showMasterSp on both slide AND layout (#1476).
   const showMaster =
     shouldShowSlideMasterShapes(p.slideXml) &&
@@ -113,9 +116,8 @@ function buildSlideObject(p: BuildSlideParams): { slide: PptxSlide; parserPath: 
     getCachedPartBackground(cache, "layout", ancestors.layout, ancestors.master.key, theme) ??
     getCachedPartBackground(cache, "master", ancestors.master, ancestors.master.key, theme);
   const bg = bgStyle?.color ?? "#ffffff";
-  const ancestorsHaveShapes =
-    showMaster && (ancestors.master.hasVisibleShapes || ancestors.layout.hasVisibleShapes);
-  if (!ancestorsHaveShapes) {
+  const ancestorsHaveShapes = showMaster && hasVisibleAncestorShapes(ancestors);
+  if (!ancestorsHaveShapes && !hasOverride) {
     const wasmSlide = tryParsePptxSlideWithWasm(
       p.slideIndex,
       p.slideXml,

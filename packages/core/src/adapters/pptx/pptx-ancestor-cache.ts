@@ -21,7 +21,7 @@ import {
   type PptxShapeBudget,
 } from "./pptx-style-cache.js";
 import type { PptxTextStyleCascade } from "./pptx-text-styles.js";
-import type { PptxThemeColors } from "./pptx-theme.js";
+import { type PptxThemeColors, resolveSlideColorMap } from "./pptx-theme.js";
 import type { PptxTextBox } from "./pptx-types.js";
 
 export type PptxCache = PptxArchiveCache<PlaceholderBoxMap, SlideElements> & {
@@ -57,6 +57,29 @@ const MASTER_PATH_RE = /slidemasters\/slideMaster\d+\.xml$/i;
 export interface SlideAncestors {
   layout: CachedPart<PlaceholderBoxMap>;
   master: CachedPart<PlaceholderBoxMap>;
+}
+
+export function hasVisibleAncestorShapes(parts: SlideAncestors): boolean {
+  return parts.master.hasVisibleShapes || parts.layout.hasVisibleShapes;
+}
+
+/** Backgrounds, text styles and ancestor shapes cache resolved colors by mapping variant. */
+export function slideColorContext(
+  source: SlideAncestors,
+  masterTheme: PptxThemeColors,
+  slideXml: string,
+) {
+  const override = resolveSlideColorMap(masterTheme, slideXml, source.layout.xml);
+  if (!override) return { ancestors: source, theme: masterTheme, hasOverride: false };
+  const variant = (part: CachedPart<PlaceholderBoxMap>) => ({
+    ...part,
+    key: `${part.key}#${override.key}`,
+  });
+  return {
+    ancestors: { layout: variant(source.layout), master: variant(source.master) },
+    theme: override.theme,
+    hasOverride: true,
+  };
 }
 
 export async function loadSlideAncestors(
