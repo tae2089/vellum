@@ -3,6 +3,7 @@ import { type ByteRangeSegment, ProgressivePdfLoader } from "../progressive-pdf-
 import { DEFAULT_MAX_CACHED_CHUNKS } from "../range-chunk-reader.js";
 import { createPdfiumAvailSession, type PdfiumAvailSession } from "./pdfium-avail.js";
 import type { PdfiumModule } from "./pdfium-types.js";
+import { mayHaveUserUnit } from "./pdfium-user-unit.js";
 import { withWasmBuffers } from "./wasm-memory.js";
 
 const MAX_AVAIL_ROUNDS = 48;
@@ -134,6 +135,11 @@ export class ProgressivePdfSession {
       );
       if (ready === true && !loader.getState().fallbackToFullGet) {
         const docHandle = session.getDocument(pdfium, params.password);
+        if (docHandle && session.namesUserUnit()) {
+          // PDFium ignores /UserUnit and only the whole file says the page sizes (#3476).
+          pdfium._FPDF_CloseDocument(docHandle);
+          return await fallback();
+        }
         if (docHandle) {
           loader.pinVersion();
           opened = true;
@@ -148,6 +154,19 @@ export class ProgressivePdfSession {
         else loader.clear();
       }
     }
+  }
+
+  /** Whether the data already fetched shows a `/UserUnit`, in an object stream or not. */
+  private namesUserUnit(): boolean {
+    for (let at = 0; at < this.totalBytes; at += this.chunkSize) {
+      const length = Math.min(this.chunkSize, this.totalBytes - at);
+      if (
+        this.loader.isRangeAvailable(at, length) &&
+        mayHaveUserUnit(this.loader.readCachedSlice(at, length) ?? new Uint8Array())
+      )
+        return true;
+    }
+    return false;
   }
 
   private getDocument(pdfium: PdfiumModule, password?: string): number {
