@@ -169,7 +169,7 @@ export function emitPptxTextWarnings(
   }
 }
 
-/** Transforms a line bounding rect through a text box's rotation and flip flags. */
+/** Turns a line's bounding rect the way the text of its box is drawn. */
 export function transformPptxLineRect(
   x: number,
   y: number,
@@ -178,14 +178,12 @@ export function transformPptxLineRect(
   box: PptxTextBox,
 ): { x: number; y: number; w: number; h: number } {
   const angle = textRotation(box);
-  if (!angle && !box.flipH && !box.flipV) return { x, y, w, h };
+  if (!angle) return { x, y, w, h };
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
   const rad = (angle * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
-  const sx = box.flipH ? -1 : 1;
-  const sy = box.flipV ? -1 : 1;
   const corners = [
     [x, y],
     [x + w, y],
@@ -197,8 +195,8 @@ export function transformPptxLineRect(
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
   for (const [px, py] of corners) {
-    const dx = ((px ?? 0) - cx) * sx;
-    const dy = ((py ?? 0) - cy) * sy;
+    const dx = (px ?? 0) - cx;
+    const dy = (py ?? 0) - cy;
     const rx = cx + dx * cos - dy * sin;
     const ry = cy + dx * sin + dy * cos;
     minX = Math.min(minX, rx);

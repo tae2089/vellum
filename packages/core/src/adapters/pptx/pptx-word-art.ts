@@ -116,9 +116,14 @@ export function placeBodyText(
     return lines.reduce((h, l) => Math.max(h, l.y + l.height - frame.startY), 0);
 }
 
+/** The frame text is drawn in: flips belong to the shape outline and never mirror glyphs. */
+export function textFrame(box: PptxTextBox): PptxTextBox {
+  return { ...box, flipH: false, flipV: false };
+}
+
+/** Degrees by which laid-out text is turned about the box center. */
 export function textRotation(box: PptxTextBox) {
-  const mirror = Boolean(box.flipH) !== Boolean(box.flipV);
-  return (box.rot ?? 0) + (mirror ? -1 : 1) * (box.bodyText?.rotation ?? 0);
+  return (textFrame(box).rot ?? 0) + (box.bodyText?.rotation ?? 0);
 }
 
 function centerLines(lines: PptxLaidOutLine[], frame: Frame, left: number, right: number) {
