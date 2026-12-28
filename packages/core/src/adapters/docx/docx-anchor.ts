@@ -131,6 +131,20 @@ function verticalPlace(a: DocxAnchor | undefined, frame: Frame, height: number):
   return start + (position.align ? 0 : position.offset);
 }
 
+function coversText(
+  page: DocxLayoutPage,
+  box: { x: number; y: number; width: number; height: number },
+): boolean {
+  return page.lines.some(
+    (line) =>
+      line.y < box.y + box.height &&
+      line.y + line.height > box.y &&
+      line.runs.some(
+        (run) => line.x + run.x < box.x + box.width && line.x + run.x + run.width > box.x,
+      ),
+  );
+}
+
 /** Places a floating object and reserves the space text must keep clear of it. */
 export function anchoredBox(
   a: DocxAnchor | undefined,
@@ -141,8 +155,10 @@ export function anchoredBox(
 ): { x: number; y: number } {
   const [start, span] = horizontalSpan(frame, a?.relative ?? "column", columnLeft);
   const x = start + horizontalOffset(a, span - width, onLeftPage(frame));
-  const y = verticalPlace(a, frame, height);
+  let y = verticalPlace(a, frame, height);
   if (a?.wrap === "none") return { x, y };
+  // Text already set cannot be wrapped again: stay level with the paragraph instead (#2931).
+  if (y < frame.y && coversText(frame.current, { x, y, width, height })) y = frame.y;
   const top = a?.top ?? 0,
     bottom = a?.bottom ?? 6;
   const left = a?.left ?? 10,
