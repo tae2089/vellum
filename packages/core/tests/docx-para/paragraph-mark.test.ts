@@ -42,9 +42,10 @@ test("#2837 only fully hidden list items stop consuming numbers", async () => {
     ].join(""),
     '<w:numbering><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"/></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>',
   );
+  // The visible item with a hidden paragraph mark still consumes 3, but #2768 hides its label.
   expect(
     parsed.blocks.flatMap((block) => (block.kind === "paragraph" ? (block.listMarker ?? []) : [])),
-  ).toEqual(["1.", "2.", "3.", "4.", "5."]);
+  ).toEqual(["1.", "2.", "4.", "5."]);
 });
 
 test("#2828 final-body parsing accepts tracked paragraph-mark deletions", async () => {
@@ -83,4 +84,21 @@ test("#2546 automatic spacing overrides explicit twips unless switched off", asy
     spaceBefore: 5,
     spaceAfter: 3,
   });
+});
+
+test("#2671 parses current DOCX paragraph and run properties, not revisions", async () => {
+  const previousPara =
+    '<w:pPrChange w:id="1"><w:pPr><w:pageBreakBefore/><w:jc w:val="right"/><w:ind w:left="3000"/></w:pPr></w:pPrChange>';
+  const previousRun =
+    '<w:rPrChange w:id="2"><w:rPr><w:color w:val="FF0000"/><w:sz w:val="120"/></w:rPr></w:rPrChange>';
+  const doc = await parseBody(
+    `<w:p><w:pPr>${previousPara}</w:pPr><w:r><w:rPr><w:b/>${previousRun}</w:rPr><w:t>Current</w:t></w:r></w:p>`,
+  );
+  const block = doc.blocks[0];
+  expect(block).toMatchObject({
+    align: "left",
+    indentLeft: 0,
+    runs: [{ style: { bold: true, fontSize: 11 } }],
+  });
+  expect(block?.kind === "paragraph" && block.pageBreakBefore).not.toBe(true);
 });
