@@ -7,6 +7,7 @@ import type { XlsxConditionalStyle } from "./xlsx-cf-eval.js";
 import { conditionalCell } from "./xlsx-cf-style.js";
 import { computeXlsxOverflowWidth } from "./xlsx-overlays.js";
 import { buildXlsxSelectionSpans } from "./xlsx-page/selection-layout.js";
+import { clipTurnedTextBox } from "./xlsx-page/turned-text-clip.js";
 import { xlsxViewerFontStack } from "./xlsx-page/viewer-font-stack.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
 import type { XlsxTextBox, XlsxTextLayout, XlsxTextMeasure } from "./xlsx-text-pieces.js";
@@ -36,19 +37,14 @@ function lineStretches(
   return out;
 }
 
-function outerBox({ spin }: XlsxTextLayout, box: XlsxTextBox): XlsxTextBox {
-  if (!spin) return box;
-  const cos = Math.cos(spin.angle);
-  const sin = Math.sin(spin.angle);
-  const w = Math.abs(cos) * box.w + Math.abs(sin) * box.h;
-  const h = Math.abs(sin) * box.w + Math.abs(cos) * box.h;
-  const cx = box.x + box.w / 2;
-  const cy = box.y + box.h / 2;
+function clipTextBox(box: XlsxTextBox, clip: XlsxTextBox): XlsxTextBox {
+  const x = Math.max(clip.x, box.x);
+  const y = Math.max(clip.y, box.y);
   return {
-    x: spin.x + cx * cos - cy * sin - w / 2,
-    y: spin.y + cx * sin + cy * cos - h / 2,
-    w,
-    h,
+    x,
+    y,
+    w: Math.min(box.x + box.w, clip.x + clip.w) - x,
+    h: Math.min(box.y + box.h, clip.y + clip.h) - y,
   };
 }
 
@@ -60,21 +56,18 @@ export function xlsxTextRangeRects(
   page: { width: number; height: number },
   measure: XlsxTextMeasure,
 ): NormalizedRect[] {
-  const { clip, lineH } = layout;
+  const { clip, lineH, spin } = layout;
   const rects: NormalizedRect[] = [];
   for (const line of layout.lines) {
     for (const { from, to } of lineStretches(line, start, end, measure)) {
-      const box = outerBox(layout, { x: from, y: line.y - lineH / 2, w: to - from, h: lineH });
-      const left = Math.max(clip.x, box.x);
-      const top = Math.max(clip.y, box.y);
-      const width = Math.min(clip.x + clip.w, box.x + box.w) - left;
-      const height = Math.min(clip.y + clip.h, box.y + box.h) - top;
-      if (width <= 0 || height <= 0) continue;
+      const box = { x: from, y: line.y - lineH / 2, w: to - from, h: lineH };
+      const hit = spin ? clipTurnedTextBox(box, spin, clip)?.pageBox : clipTextBox(box, clip);
+      if (!hit || hit.w <= 0 || hit.h <= 0) continue;
       rects.push({
-        left: left / page.width,
-        top: top / page.height,
-        width: Math.max(0.002, width / page.width),
-        height: height / page.height,
+        left: hit.x / page.width,
+        top: hit.y / page.height,
+        width: spin ? hit.w / page.width : Math.max(0.002, hit.w / page.width),
+        height: hit.h / page.height,
       });
     }
   }

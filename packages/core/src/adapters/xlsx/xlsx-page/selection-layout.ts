@@ -1,6 +1,7 @@
 import type { TextSpan } from "../../../types.js";
 import { scriptRunShift } from "../xlsx-cell/script-run.js";
 import type { XlsxTextLayout, XlsxTextMeasure, XlsxTextPiece } from "../xlsx-text-pieces.js";
+import { clipTurnedTextBox, selectionClipPath } from "./turned-text-clip.js";
 
 function prefixAt(widthOf: (count: number) => number, length: number, target: number) {
   let lo = 0;
@@ -26,7 +27,7 @@ function clippedSource(
   measure: XlsxTextMeasure,
 ) {
   const { text, x, w, segment } = piece;
-  if (left === x && right === x + w) return { text, start: 0 };
+  if (left === x && right === x + w) return { text, start: 0, from: x, to: x + w };
   const measured = measure(text, segment);
   const k = measured > 0 ? w / measured : 1;
   const widthOf = (n: number) => measure(text.slice(0, n), segment) * k;
@@ -35,35 +36,26 @@ function clippedSource(
   let end = prefixAt(widthOf, text.length, right - x);
   if (start > 0 && isLowSurrogate(text, start)) start--;
   if (isLowSurrogate(text, end)) end++;
-  return { text: text.slice(start, end), start };
+  return { text: text.slice(start, end), start, from: x + widthOf(start), to: x + widthOf(end) };
 }
 
-interface LineAxes {
-  x: number;
-  y: number;
-  cos: number;
-  sin: number;
-}
-
-function clipAxis(origin: number, step: number, min: number, max: number) {
-  if (Math.abs(step) < 1e-8) {
-    return origin >= min && origin <= max ? [-Infinity, Infinity] : [Infinity, -Infinity];
-  }
-  const from = (min - origin) / step;
-  const to = (max - origin) / step;
-  return [Math.min(from, to), Math.max(from, to)];
-}
-
-function visibleTurnedRun(axes: LineAxes, piece: XlsxTextPiece, layout: XlsxTextLayout) {
-  const { clip, lineH } = layout;
-  const { x, y, cos, sin } = axes;
-  // A glyph may touch the cell even if its centre is slightly outside it. Expand the
-  // clip bounds by the transverse extent of the rotated strip before taking its interval.
-  const dx = (Math.abs(sin) * lineH) / 2;
-  const dy = (Math.abs(cos) * lineH) / 2;
-  const [x0, x1] = clipAxis(x, cos, clip.x - dx, clip.x + clip.w + dx);
-  const [y0, y1] = clipAxis(y, sin, clip.y - dy, clip.y + clip.h + dy);
-  return [Math.max(piece.x, x0, y0), Math.min(piece.x + piece.w, x1, y1)];
+function visibleTurnedPiece(
+  piece: XlsxTextPiece,
+  y: number,
+  layout: XlsxTextLayout,
+  spin: NonNullable<XlsxTextLayout["spin"]>,
+  measure: XlsxTextMeasure,
+) {
+  const h = layout.lineH;
+  const hit = clipTurnedTextBox({ x: piece.x, y, w: piece.w, h }, spin, layout.clip);
+  if (!hit) return undefined;
+  const { x, w } = hit.localBox;
+  const clipped = clippedSource(piece, x, x + w, measure);
+  const advance = clipped.to - clipped.from;
+  if (!clipped.text || advance <= 0) return undefined;
+  const selectionClip =
+    hit.polygon && selectionClipPath(hit.polygon, { x: clipped.from, y, w: advance, h });
+  return { ...clipped, advance, selectionClip };
 }
 
 function turnedSelectionSpans(
@@ -77,25 +69,24 @@ function turnedSelectionSpans(
   const sin = Math.sin(spin.angle);
   const angle = (Math.round((spin.angle * 180) / Math.PI) + 360) % 360;
   const sideways = angle === 90 || angle === 270;
-  const out: (TextSpan & { angle: number })[] = [];
+  const out: (TextSpan & { angle: number; selectionClip?: string })[] = [];
   for (const line of layout.lines) {
     for (const piece of line.pieces) {
       const y0 = line.y + scriptRunShift(piece.segment);
-      const axes = { cos, sin, x: spin.x - y0 * sin, y: spin.y + y0 * cos };
-      const [left, right] = visibleTurnedRun(axes, piece, layout);
-      if (right <= left) continue;
-      const clipped = clippedSource(piece, left, right, measure);
-      if (!clipped.text) continue;
+      const y = y0 - layout.lineH / 2;
+      const clipped = visibleTurnedPiece(piece, y, layout, spin, measure);
+      if (!clipped) continue;
       const charStart = Math.min(span.charEnd, span.charStart + piece.start + clipped.start);
-      const middle = (left + right) / 2;
-      const advance = right - left;
+      // Preserve each partly visible glyph's advance and clip its paint, rather than squeezing it.
+      const middle = (clipped.from + clipped.to) / 2;
+      const { advance, selectionClip } = clipped;
       // These extents are along the turned text itself, not its diagonal bounding box.
       // The text layer reads them in swapped order for quarter-turns.
       const w = sideways ? layout.lineH : advance;
       const h = sideways ? advance : layout.lineH;
       const rect = {
-        left: (axes.x + middle * cos - w / 2) / page.width,
-        top: (axes.y + middle * sin - h / 2) / page.height,
+        left: (spin.x + middle * cos - y0 * sin - w / 2) / page.width,
+        top: (spin.y + middle * sin + y0 * cos - h / 2) / page.height,
         width: w / page.width,
         height: h / page.height,
       };
@@ -107,6 +98,7 @@ function turnedSelectionSpans(
         charStart,
         charEnd: Math.min(span.charEnd, charStart + clipped.text.length),
         fontSize: piece.segment.size,
+        ...(selectionClip ? { selectionClip } : {}),
       });
     }
   }
