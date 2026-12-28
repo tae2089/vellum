@@ -76,10 +76,19 @@ export function formatAxisTick(
   return formatChartNumber(val, numFmt, { step, percentStacked });
 }
 
-export function chartValueRange(series: readonly OoxmlChartSeries[]): ValueRange {
+export function chartValueRange(
+  series: readonly OoxmlChartSeries[],
+  tightenPositiveRange = false,
+): ValueRange {
   const nums = series.flatMap((s) => s.values).filter((v) => Number.isFinite(v));
-  const minVal = Math.min(0, ...nums);
+  const dataMin = Math.min(...nums);
   const maxVal = Math.max(0, ...nums);
+  const span = maxVal - dataMin;
+  // A narrow, positive line range can omit zero; columns still need a zero baseline.
+  const minVal =
+    tightenPositiveRange && span > 0 && span < maxVal / 6
+      ? dataMin - span / 2
+      : Math.min(0, dataMin);
   if (maxVal === minVal) return { minVal: 0, maxVal: 1 };
   return { minVal, maxVal };
 }
@@ -162,12 +171,13 @@ export function computeAxisRange(
   axisMeta?: OoxmlChartAxis,
 ): ValueRange {
   let base: ValueRange;
+  const lineOnly = series.every((s) => (s.seriesType ?? chartType) === "line");
   if (!stacked) {
-    base = chartValueRange(series);
+    base = chartValueRange(series, lineOnly);
   } else {
     const bars = series.filter((s) => (s.seriesType ?? chartType) === "bar");
     if (bars.length === 0) {
-      base = chartValueRange(series);
+      base = chartValueRange(series, lineOnly);
     } else {
       const barRange = stackedBarValueRange(bars, percentStacked);
       const lines = series.filter((s) => (s.seriesType ?? chartType) === "line");
