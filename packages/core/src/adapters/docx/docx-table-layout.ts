@@ -24,7 +24,7 @@ import {
   floatOriginX,
   floatOriginY,
 } from "./docx-table-float.js";
-import type { DocxCellMargins, DocxTable } from "./docx-types.js";
+import type { DocxCellMargins, DocxTable, DocxTableRowHeight } from "./docx-types.js";
 
 export type { TableLayoutCallbacks } from "./docx-table-emit.js";
 
@@ -56,6 +56,7 @@ function layoutCellContent(
   isVertical: boolean,
   explicitRowH: number | undefined,
   cb: TableLayoutCallbacks,
+  keepLine = false,
 ): { lines: LayoutLine[]; media: PositionedCellMedia[]; nested: LayoutCell[]; cy: number } {
   const nested: LayoutCell[] = [];
   let cy = pad.top;
@@ -105,7 +106,7 @@ function layoutCellContent(
           para,
           isVertical ? innerW : width,
           (p, w) => cb.layoutParagraph(p, x, y, w),
-          isVertical,
+          isVertical || keepLine,
         ),
       nested,
     );
@@ -122,21 +123,19 @@ function buildPendingCell(
   startX: number,
   spanW: number,
   cellPad: number,
-  explicitRowH: number | undefined,
+  rowHeight: DocxTableRowHeight | undefined,
   cb: TableLayoutCallbacks,
 ): PendingCell {
   // Word's default cell margins are left and right only (#2848).
   const pad = { top: 0, bottom: 0, left: cellPad, right: cellPad, ...cell.margins };
   const isVertical = isVerticalTextDirection(cell.textDirection);
-  const { lines, media, nested, cy } = layoutCellContent(
-    cell,
-    startX,
-    spanW,
-    pad,
-    isVertical,
-    explicitRowH,
-    cb,
-  );
+  const content = (keepLine?: boolean) =>
+    layoutCellContent(cell, startX, spanW, pad, isVertical, rowHeight?.heightPt, cb, keepLine);
+  let laid = content();
+  // An exactly tall row would cut wrapped `w:noWrap` text off: its lines stay whole (#3445).
+  const cut = rowHeight?.rule === "exact" && laid.cy + pad.bottom > rowHeight.heightPt;
+  if (cell.noWrap && cut) laid = content(true);
+  const { lines, media, nested, cy } = laid;
   const height = isVertical
     ? Math.max(0, ...lines.map((l) => (l.width || l.height) + pad.top + pad.bottom))
     : cell.vMerge === "continue"
@@ -236,7 +235,7 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
       const startX =
         rowStartX + gap / 2 + (table.bidiVisual ? tableWidth - offset - gridWidth : offset);
       colIdx += cell.colSpan;
-      const pending = buildPendingCell(cell, colStart, startX, spanW, cellPad, rh?.heightPt, cb);
+      const pending = buildPendingCell(cell, colStart, startX, spanW, cellPad, rh, cb);
       const coordinates = { tableIndex: cb.tableIndex ?? 0, row: rIdx, column: colStart };
       for (const line of pending.lines) line.tableCell = coordinates;
       return pending;

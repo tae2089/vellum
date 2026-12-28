@@ -31,11 +31,12 @@ export function fitCellParagraph(
   paragraph: DocxParagraph,
   width: number,
   layout: Layout,
-  vertical = false,
+  keepLine = false,
 ) {
   const laid = layout(paragraph, width);
-  // A vertical cell grows along its one column; wrapped columns would be cut at its side.
-  if (!cell.fitText && !(cell.noWrap && vertical)) return laid;
+  // Set where wrapping would cut text off: a vertical cell (wrapped columns leave its side)
+  // and an exactly tall row.
+  if (!cell.fitText && !(cell.noWrap && keepLine)) return laid;
   const unwrapped = layout(paragraph, UNWRAPPED_PT);
   const needed = Math.max(0, ...unwrapped.lines.map((line) => line.width));
   if (needed <= width) return laid;
