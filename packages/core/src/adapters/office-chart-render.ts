@@ -5,6 +5,7 @@ import {
   planLegendPlacement,
   reserveLegendColumn,
 } from "./office-chart/legend-placement.js";
+import { chartNotice } from "./office-chart/plot-support.js";
 import { drawChartTitle, planChartTitle } from "./office-chart/title-layout.js";
 import {
   type AxisDrawOptions,
@@ -49,6 +50,27 @@ function drawUnsupportedChart(
   ctx.textAlign = "center";
   ctx.fillText(resolveUnsupportedChartLabel(chart), plot.x + plot.w / 2, plot.y + plot.h / 2);
   ctx.textAlign = "left";
+}
+
+function drawChartNotice(
+  ctx: CanvasRenderingContext2D,
+  bounds: ChartBounds,
+  text: string,
+  extraTop: number,
+): void {
+  if (bounds.height < 16 || bounds.width < 16) return;
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#92400e";
+  ctx.font = "bold 11px system-ui, sans-serif";
+  ctx.fillText(
+    text,
+    bounds.x + bounds.width / 2,
+    bounds.y + Math.min(extraTop + 3, bounds.height - 12),
+    bounds.width - 8,
+  );
+  ctx.restore();
 }
 
 function hideTickLabels(axis?: OoxmlChartAxis): boolean {
@@ -282,6 +304,8 @@ export function renderOoxmlChartToCanvas(
       ? undefined
       : resolveChartCartesianPlan(chart);
   const titleLayout = planChartTitle(ctx, chart.title, bounds);
+  const notice = chartNotice(chart);
+  const noticeTop = chart.title ? titleLayout.extraTop + 24 : 0;
   const { plot, catLayout, legendPlacement } = resolvePlotPadding(
     ctx,
     chart,
@@ -292,7 +316,7 @@ export function renderOoxmlChartToCanvas(
     catFmt,
     plan,
     legendItems,
-    titleLayout.extraTop,
+    titleLayout.extraTop + (notice ? 15 : 0),
   );
 
   ctx.save();
@@ -322,5 +346,6 @@ export function renderOoxmlChartToCanvas(
     const { layout, x, w, lastRowY } = legendPlacement;
     drawChartLegend(ctx, legendItems, x, lastRowY, w, layout);
   }
+  if (notice) drawChartNotice(ctx, bounds, notice, noticeTop);
   ctx.restore();
 }

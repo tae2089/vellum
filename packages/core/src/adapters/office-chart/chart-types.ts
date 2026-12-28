@@ -89,5 +89,6 @@ export interface OoxmlChart {
   secondaryValAxis?: OoxmlChartAxis;
   /** Non-fatal warnings emitted while parsing this chart (e.g. data limit exceeded, #1390). */
   warnings?: string[];
+  omittedPlots?: string[];
   series: OoxmlChartSeries[];
 }
