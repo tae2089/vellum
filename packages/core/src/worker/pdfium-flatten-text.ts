@@ -10,7 +10,7 @@ function textError() {
   return new VellumError("PAGE_OPERATION_FAILED", "Failed to flatten the PDF text box.");
 }
 
-function rasterize(
+export function rasterizeFreeText(
   layout: ReturnType<typeof layoutFreeText>,
   width: number,
   height: number,
@@ -116,7 +116,7 @@ export function appendFlattenedText(
       pdfium,
       docHandle,
       { left: 0, bottom: 0, right: width, top: height },
-      rasterize({ ...layout, lines: pixels }, width, height, color),
+      rasterizeFreeText({ ...layout, lines: pixels }, width, height, color),
     );
     if (!image) throw textError();
     objects.push(image);

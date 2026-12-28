@@ -34,6 +34,7 @@ import {
   renderedSignatureIds,
   syncLivePdfAnnotationsRemoved,
 } from "./pdfium-annot-sync.js";
+import { withFreeTextAppearances } from "./pdfium-freetext-appearance.js";
 import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
@@ -118,7 +119,7 @@ export async function executeWorkerSaveDocumentWithReport(
       );
       imageFallbackWarning = report.imageFallbackWarning;
       deduplicatedImageCount = Math.max(deduplicatedImageCount, report.deduplicatedImageCount);
-      return report.pdfBytes;
+      return withFreeTextAppearances(pdfium, docHandle, pages, annotations, report.pdfBytes);
     },
     (b) => (redactedFieldNames.size > 0 ? scrubRedactedFieldValues(b, redactedFieldNames) : b),
     (b, opt) => optimizePdfBytes(b, opt).bytes,
