@@ -156,11 +156,16 @@ function cellShading(tcPr: string, inherited: string | undefined): string | unde
   return normalizeHexColor(fill ?? null) ?? inherited;
 }
 
-function parseCellWidth(tcPr: string): { widthPt?: number } {
+function parseCellWidth(tcPr: string): { widthPt?: number; widthShare?: number } {
   const header = matchTagBlocks(tcPr, "w:tcW")[0]?.header ?? "";
   const type = getXmlAttr(header, "w:type");
   const raw = getXmlAttr(header, "w:w");
-  if ((type && type !== "dxa") || raw?.endsWith("%")) return {};
+  if (type === "pct" || raw?.endsWith("%")) {
+    // Fiftieths of a percent, unless written with the sign (#3444).
+    const share = Number.parseFloat(raw ?? "") / (raw?.endsWith("%") ? 100 : 5000);
+    return share > 0 && share <= 1 ? { widthShare: share } : {};
+  }
+  if (type && type !== "dxa") return {};
   const twips = parseMeasure(raw);
   return twips > 0 ? { widthPt: twips / 20 } : {};
 }
