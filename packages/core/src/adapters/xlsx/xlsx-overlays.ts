@@ -192,20 +192,24 @@ function lookupMediaBytes(
   return undefined;
 }
 
-export function appendPictureLinks(
+export function appendDrawingLinks(
   links: PageLink[],
   sheet: XlsxSheet,
   layout: XlsxGridLayout,
   pageIndex: number,
 ) {
-  for (const img of sheet.images ?? []) {
-    const uri = img.style?.href;
-    if (!uri) continue;
-    const bounds = resolveAnchorBounds(img, layout, 24, 24);
-    if (!bounds) continue;
-    const b = pictureLinkBounds(bounds, img.style?.rot);
+  const append = (
+    kind: "image" | "shape",
+    uri: string | undefined,
+    anchor: Parameters<typeof resolveAnchorBounds>[0],
+    rotation?: number,
+  ) => {
+    if (!uri) return;
+    const bounds = resolveAnchorBounds(anchor, layout, 24, kind === "shape" ? 18 : 24);
+    if (!bounds) return;
+    const b = pictureLinkBounds(bounds, rotation);
     links.push({
-      id: `xlsx-image-${pageIndex}-${links.length}`,
+      id: `xlsx-${kind}-${pageIndex}-${links.length}`,
       pageIndex,
       uri,
       destPageIndex: null,
@@ -216,7 +220,9 @@ export function appendPictureLinks(
         height: b.height / layout.height,
       },
     });
-  }
+  };
+  for (const img of sheet.images ?? []) append("image", img.style?.href, img, img.style?.rot);
+  for (const shape of sheet.shapes ?? []) append("shape", shape.href, shape, shape.rot);
 }
 
 interface SheetImage {

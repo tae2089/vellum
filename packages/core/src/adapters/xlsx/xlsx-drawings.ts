@@ -1,3 +1,4 @@
+import { isSafeExternalUrl } from "../../url-policy.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import {
   assertOfficeXmlDepth,
@@ -322,6 +323,15 @@ function hiddenDrawingStarts(xml: string): Set<number> {
   return hidden;
 }
 
+function shapeHref(xml: string, rels: ReadonlyMap<string, string>): string | undefined {
+  if (!xml.includes("hlinkClick")) return undefined;
+  const meta = firstTag(xml, ["cNvPr"]);
+  const link = meta && firstTag(meta.body, ["hlinkClick"]);
+  const id = link && getXmlAttr(link.header, "r:id");
+  const url = id ? rels.get(id) : undefined;
+  return url && isSafeExternalUrl(url) ? url : undefined;
+}
+
 /** Extracts all pics (including multiple inside `xdr:grpSp`) and shapes/textboxes from one anchor (#1691, #1692). */
 export function extractAnchorPicsAndShapes(
   anchorBody: string,
@@ -367,7 +377,8 @@ export function extractAnchorPicsAndShapes(
     const g = grp
       ? computeChildGeom(geom, sp.body, picBlocks.length + idx, { ...grpXf, count: totalCount })
       : geom;
-    shapes.push({ ...g, ...shape, ...style });
+    const href = shapeHref(sp.body, drawRels);
+    shapes.push({ ...g, ...shape, ...style, ...(href ? { href } : {}) });
   });
 
   const cxn = firstTag(scope, ["xdr:cxnSp", "cxnSp"]);

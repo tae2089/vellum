@@ -25,7 +25,7 @@ import {
   type XlsxLayoutLimitOptions,
   type XlsxLayoutStats,
 } from "./xlsx-caps.js";
-import { appendPictureLinks } from "./xlsx-overlays.js";
+import { appendDrawingLinks } from "./xlsx-overlays.js";
 import { paginateXlsxForPrint, type XlsxPaperPage } from "./xlsx-page/print-pagination.js";
 import { buildSheetPages, type SheetPageState } from "./xlsx-page/sheet-pages.js";
 import { buildXlsxPageLinks } from "./xlsx-page-links.js";
@@ -133,7 +133,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     if (!page.links) {
       const layout = page.layout;
       page.links = buildXlsxPageLinks(layout, page.bucketCells, pageIndex, this.pages);
-      appendPictureLinks(page.links, page.sheet, layout, pageIndex);
+      appendDrawingLinks(page.links, page.sheet, layout, pageIndex);
     }
     return {
       layout: page.layout,

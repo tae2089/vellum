@@ -110,3 +110,29 @@ test("a no-fill shape paints its colored outline without painting its interior #
   expect((await measure()).redCenter).toBe(false);
   await captureSheet(p, info, 2602);
 });
+
+test("clicking a worksheet shape follows its drawing hyperlink #2604", async ({
+  page: p,
+}, info) => {
+  const url = "https://example.test/shape";
+  await p.addInitScript(() => {
+    document.addEventListener("vellum-external-link", (event) => {
+      event.preventDefault();
+      document.body.dataset.openedLink = (event as CustomEvent<{ uri: string }>).detail.uri;
+    });
+  });
+  const linked = shape(fill("2277CC")).replace(
+    "<xdr:cNvPr />",
+    '<xdr:cNvPr><a:hlinkClick r:id="link"/></xdr:cNvPr>',
+  );
+  await openDrawing(
+    p,
+    anchor(30, linked),
+    `<Relationship Id="link" TargetMode="External" Target="${url}"/>`,
+  );
+  const link = p.getByRole("link", { name: url });
+  await expect(link).toHaveAttribute("href", url);
+  await link.click();
+  await expect(p.locator("body")).toHaveAttribute("data-opened-link", url);
+  await captureSheet(p, info, 2604);
+});
