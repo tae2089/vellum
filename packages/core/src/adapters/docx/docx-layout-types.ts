@@ -4,6 +4,7 @@ import type { PictureStyle } from "../office-picture.js";
 import type { ShapeProperties } from "./docx-drawing-shape.js";
 import type {
   DocxAlign,
+  DocxImageBlock,
   DocxPageSetup,
   DocxParagraphBorders,
   DocxRunStyle,
@@ -13,6 +14,8 @@ import type {
 import type { PositionedRun } from "./docx-wrap.js";
 
 export interface LayoutLine {
+  /** The picture bullet that stands in for the list marker of this line (#3366). */
+  listMarkerImage?: DocxImageBlock;
   /** Left edge of the text column, where the line number is drawn from. */
   /** Distance from `y` to the alphabetic baseline; without it the largest font decides. */
   baseline?: number;
