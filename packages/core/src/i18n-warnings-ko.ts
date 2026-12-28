@@ -225,6 +225,8 @@ export const koreanWarnings = {
   [documentWarnings.officeNoVisiblePages]:
     "이 Office 문서에는 표시하거나 인쇄할 페이지가 없습니다.",
   [documentWarnings.xlsxConnector]: "시트의 연결선 도형을 지원하지 않아 표시하지 않습니다.",
+  [documentWarnings.xlsxSmartArt]:
+    "이 통합 문서의 SmartArt 다이어그램을 지원하지 않아 대신 자리 표시자를 표시합니다.",
   [documentWarnings.xlsxSheetBackground]: "시트 배경 그림을 표시하지 못했습니다.",
   [documentWarnings.xlsxInCellImage]: "셀에 배치한 그림 일부를 지원하지 않아 표시하지 않습니다.",
   [documentWarnings.xlsxFrozenPanes]:

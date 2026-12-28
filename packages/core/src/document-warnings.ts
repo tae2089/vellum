@@ -13,6 +13,8 @@ export const documentWarnings = {
   docxPictureBullet: "DOCX picture bullets are not supported and are shown as ordinary bullets.",
   officeNoVisiblePages: "This Office document has no visible pages to display or print.",
   xlsxConnector: "Sheet contains an unsupported connector drawing object.",
+  xlsxSmartArt:
+    "SmartArt diagrams are not supported and are shown as placeholders in this workbook.",
   xlsxSheetBackground: "A worksheet background picture could not be displayed.",
   xlsxInCellImage:
     "Some pictures placed in worksheet cells are not supported and are not displayed.",
