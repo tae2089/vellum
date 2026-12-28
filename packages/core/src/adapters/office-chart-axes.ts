@@ -39,6 +39,7 @@ export interface AxisDrawOptions {
   hasLegend?: boolean;
   catLayout?: CategoryLabelLayout;
   hideCategoryLabels?: boolean;
+  categoryOrientation?: OoxmlChartAxis["orientation"];
   hideValueLabels?: boolean;
   hideSecondaryValueLabels?: boolean;
 }
@@ -55,6 +56,15 @@ export function isHorizontalBar(chart: OoxmlChart): boolean {
 export function categoryCenterX(plot: PlotRect, idx: number, count: number): number {
   const safeCount = Math.max(1, count);
   return plot.x + (idx + 0.5) * (plot.w / safeCount);
+}
+
+/** Maps a category index onto the top-down slot order for a horizontal bar chart. */
+export function horizontalCategorySlot(
+  index: number,
+  count: number,
+  orientation?: OoxmlChartAxis["orientation"],
+): number {
+  return orientation === "maxMin" ? index : count - index - 1;
 }
 
 export function formatAxisTick(
@@ -321,7 +331,9 @@ export function drawHorizontalAxes(
       ctx.fillText(
         truncateWithEllipsis(formatted, maxW, AXIS_LABEL_FONT_SIZE, ctx),
         x - 4,
-        y + (i + 0.5) * catStep + 3,
+        y +
+          (horizontalCategorySlot(i, cats.length, options?.categoryOrientation) + 0.5) * catStep +
+          3,
       );
     }
   }

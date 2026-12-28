@@ -295,7 +295,8 @@ describe("Phase 101-3: #1473 horizontal & stacked bar charts", () => {
     expect(bars[1]?.w).toBeCloseTo((bars[0]?.w ?? 0) * 4, 3);
     expect(bars[0]?.x).toBeCloseTo(bars[1]?.x ?? -1, 3);
     expect(bars[0]?.h).toBeCloseTo(bars[1]?.h ?? -1, 3);
-    expect((bars[1]?.y ?? 0) > (bars[0]?.y ?? 0)).toBe(true);
+    // The default minMax axis puts the first category at the bottom, next to the value axis (#2915).
+    expect((bars[1]?.y ?? 0) < (bars[0]?.y ?? 0)).toBe(true);
     // Category labels sit left of the plot area with right alignment.
     expect(rec.texts.find((t) => t.text === "Alpha")?.align).toBe("right");
     expect(rec.texts.find((t) => t.text === "Beta")?.align).toBe("right");

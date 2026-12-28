@@ -1,4 +1,5 @@
 import type { PlotRect, ValueRange } from "./office-chart-axes.js";
+import type { BarGeometryOptions } from "./office-chart-bar-geometry.js";
 import { formatChartNumber } from "./office-chart-format.js";
 import {
   type ChartBarRect,
@@ -63,9 +64,18 @@ export function renderBarGroup(
   stacked: boolean,
   percentStacked: boolean,
   valFmt?: string,
+  options?: BarGeometryOptions,
 ): void {
   if (items.length === 0) return;
-  const { bars } = computeBarGroupGeometry(items, range, plot, horizontal, stacked, percentStacked);
+  const { bars } = computeBarGroupGeometry(
+    items,
+    range,
+    plot,
+    horizontal,
+    stacked,
+    percentStacked,
+    options,
+  );
   for (const bar of bars) {
     ctx.fillStyle = bar.color;
     ctx.fillRect(bar.x, bar.y, bar.w, bar.h);
