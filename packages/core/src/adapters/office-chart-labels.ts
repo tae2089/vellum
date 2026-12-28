@@ -11,6 +11,7 @@ export interface CategoryLabelLayout {
   labels: string[];
   mode: "horizontal" | "wrapped" | "rotated";
   wrappedLines?: Array<[string, string] | null>;
+  autoStride?: number;
   maxRotatedHeight: number;
   maxRotatedLen: number;
 }
@@ -25,8 +26,9 @@ export function planCategoryLabelLayout(
   catFmt: string | undefined,
   date1904: boolean,
   ctx?: CanvasRenderingContext2D,
-  stride = 1,
+  specifiedStride?: number,
 ): CategoryLabelLayout {
+  const stride = specifiedStride ?? 1;
   const labels = cats.map((raw, i) =>
     i % stride === 0 ? formatChartCategory(raw, catFmt, date1904) : "",
   );
@@ -38,7 +40,14 @@ export function planCategoryLabelLayout(
   const widths = labels.map((l) => estimateTextWidth(l, AXIS_LABEL_FONT_SIZE, ctx));
   const maxW = Math.max(0, ...widths);
   if (maxW <= maxAllowed) {
-    return { labels, mode: "horizontal", maxRotatedHeight: 14, maxRotatedLen: maxW };
+    const autoStride = Math.ceil((maxW + 4) / Math.max(0.1, slotW));
+    return {
+      labels,
+      mode: "horizontal",
+      ...(specifiedStride === undefined && autoStride > 1 ? { autoStride } : {}),
+      maxRotatedHeight: 14,
+      maxRotatedLen: maxW,
+    };
   }
   if (slotW >= 34) {
     const wrapped = labels.map((l) => wrapLabelTwoLines(l, maxAllowed, AXIS_LABEL_FONT_SIZE, ctx));
@@ -119,7 +128,7 @@ export function drawVerticalCategoryLabels(
   ctx.fillStyle = "#475569";
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
 
-  const stride = specifiedStride ?? 1;
+  const stride = specifiedStride ?? layout.autoStride ?? 1;
   if (mode === "wrapped" && wrappedLines) {
     drawWrappedCategoryLabels(ctx, plot, labels, wrappedLines, midCategory, stride, reversed);
     return;
