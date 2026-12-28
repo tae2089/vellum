@@ -48,8 +48,8 @@ export function reserveHeaderFooter(doc: DocxParsedDocument, st: FlowState): voi
   const page = st.current;
   const setup = page.pageSetup ?? st.pageSetup;
   const headerText = contentTemplate(doc, page, "headers");
-  const header = headerFooterHeight(headerText);
-  const footer = headerFooterHeight(contentTemplate(doc, page, "footers"));
+  const header = headerFooterHeight(headerText, setup);
+  const footer = headerFooterHeight(contentTemplate(doc, page, "footers"), setup);
   const top = header ? headerTop(setup) + header : 0;
   const bottom = footer ? st.heightPt - footerTop(st.heightPt, setup, footer) : 0;
   // A header cannot take more than half of the page, a footer more than a quarter.
@@ -59,7 +59,7 @@ export function reserveHeaderFooter(doc: DocxParsedDocument, st: FlowState): voi
   page.bodyMargins = moved ? { marginTop, marginBottom } : undefined;
   st.marginTop = marginTop;
   st.bottomLimit = st.heightPt - marginBottom - st.noteSpace.reserved;
-  for (const picture of headerPictures(headerText)) {
+  for (const picture of headerPictures(headerText, setup)) {
     reservePicture(page, setup, headerTop(setup) + picture.y, picture.image, picture.anchor);
   }
 }

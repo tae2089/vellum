@@ -6,6 +6,7 @@ import { estimateTextWidth } from "../docx-metrics.js";
 import { resolvePageFields } from "../docx-page-fields.js";
 import { buildTabLeader } from "../docx-para/tab-leader.js";
 import type { DocxPageSetup, DocxParsedDocument, DocxRunStyle } from "../docx-types.js";
+import { snapToGrid } from "./doc-grid.js";
 import { pushHeaderPicture } from "./header/floating.js";
 import { type CellPlace, layoutRow, placeCells, rowCells } from "./header/table-layout.js";
 import { footerTop, HEADER_FOOTER_LINE_HEIGHT, headerTop } from "./header-footer-space.js";
@@ -48,6 +49,7 @@ interface Line {
   cells?: CellPlace[];
   gap?: number;
   gapAfter?: number;
+  offGrid?: boolean;
   /** Column widths and `side:color:size` edges of the borders around the line. */
   borders: string[];
 }
@@ -68,6 +70,7 @@ interface Reader {
   href?: string;
   style: DocxRunStyle;
   borders: string[];
+  offGrid?: boolean;
 }
 
 function picturePiece(mark: string, style: DocxRunStyle): Piece {
@@ -75,6 +78,14 @@ function picturePiece(mark: string, style: DocxRunStyle): Piece {
   const image = { mediaPath, width: Number(width), height: Number(height) };
   const anchor = floating ? parseAnchor(decodeURIComponent(floating)) : undefined;
   return { text: "", style, image, ...(anchor ? { anchor } : {}) };
+}
+
+/** Borders and table columns, a cell paragraph's format (`~`) or "off the grid" (`!`). */
+function readLineMark(mark: string, reader: Reader, pieces: Piece[]) {
+  if (mark === "!") reader.offGrid = true;
+  else if (mark.startsWith("~"))
+    pieces.push({ text: "", style: reader.style, paragraph: mark.slice(1) });
+  else reader.borders.push(mark);
 }
 
 function parseGroup(group: string, reader: Reader): Piece[] {
@@ -93,9 +104,7 @@ function parseGroup(group: string, reader: Reader): Piece[] {
     const [, url, format, image, border] = mark;
     if (url !== undefined) reader.href = url && isSafeExternalUrl(url) ? url : undefined;
     if (format !== undefined) reader.style = format ? formatted(format) : STYLE;
-    if (border?.startsWith("~"))
-      pieces.push({ text: "", style: reader.style, paragraph: border.slice(1) });
-    else if (border !== undefined) reader.borders.push(border);
+    if (border !== undefined) readLineMark(border, reader, pieces);
     if (image !== undefined) pieces.push(picturePiece(image, reader.style));
   }
   push(group.slice(at));
@@ -106,7 +115,7 @@ function parseGroup(group: string, reader: Reader): Piece[] {
 function parseLine(line: string): Line {
   const reader: Reader = { style: STYLE, borders: [] };
   const groups = line.split("\t").map((group) => parseGroup(group, reader));
-  return { groups, borders: reader.borders };
+  return { groups, borders: reader.borders, ...(reader.offGrid ? { offGrid: true } : {}) };
 }
 
 /** A table row becomes as many lines as its longest cell needs at the column widths. */
@@ -144,14 +153,21 @@ function lineHeight({ groups, borders }: Line): number {
   );
 }
 
-const lineSpace = (line: Line) => (line.gap ?? 0) + lineHeight(line) + (line.gapAfter ?? 0);
+/** On a line grid a text line takes whole rows; table rows and lines off the grid do not. */
+function gridHeight(line: Line, setup?: DocxPageSetup): number {
+  const height = lineHeight(line);
+  return setup && height && !line.cells && !line.offGrid ? snapToGrid(height, setup) : height;
+}
+
+const lineSpace = (line: Line, setup?: DocxPageSetup) =>
+  (line.gap ?? 0) + gridHeight(line, setup) + (line.gapAfter ?? 0);
 
 /** The floating pictures of a header template, each with the top of its line. */
-export function headerPictures(text: string) {
+export function headerPictures(text: string, setup?: DocxPageSetup) {
   let top = 0;
   return templateLines(text).flatMap((line) => {
     const y = top;
-    top += lineSpace(line);
+    top += lineSpace(line, setup);
     return line.groups
       .flat()
       .flatMap((piece) =>
@@ -161,8 +177,8 @@ export function headerPictures(text: string) {
 }
 
 /** Heights of the lines of a header or footer template, for the space it takes. */
-export function headerFooterHeight(text: string): number {
-  return templateLines(text).reduce((sum, line) => sum + lineSpace(line), 0);
+export function headerFooterHeight(text: string, setup?: DocxPageSetup): number {
+  return templateLines(text).reduce((sum, line) => sum + lineSpace(line, setup), 0);
 }
 
 /** Horizontal position of every piece, measured from the left margin. */
@@ -241,8 +257,10 @@ const edge = (spec: string) => {
   return { side, border: { style: "single" as const, color: `#${color}`, sizePt: Number(size) } };
 };
 
+type HeaderBox = LayoutParagraphBox & { inHeader?: boolean };
+
 /** Borders of a paragraph, or borders and shading of the cells of a table row. */
-function borderBoxes(spec: string, line: LayoutLine): LayoutParagraphBox[] {
+function borderBoxes(spec: string, line: LayoutLine): HeaderBox[] {
   const [columns = "", list = ""] = spec.split("|");
   const borders = Object.fromEntries(
     list
@@ -257,7 +275,8 @@ function borderBoxes(spec: string, line: LayoutLine): LayoutParagraphBox[] {
     ...box,
     x: line.x + cell.x,
     width: cell.width,
-    ...(cell.shading ? { shading: `#${cell.shading}` } : {}),
+    // A fill has to be painted before the header's text, unlike the body's boxes (#3430).
+    ...(cell.shading ? { shading: `#${cell.shading}`, inHeader: true } : {}),
     borders: { ...borders, left: borders.left ?? inside, right: borders.right ?? inside },
   }));
 }
@@ -317,9 +336,9 @@ function entryLines(
 ): LayoutLine[] {
   const parsed = templateLines(resolvePageFields(entry.text, page), entry.tabs);
   const width = page.width - setup.marginLeft - setup.marginRight;
-  let y = top(parsed.reduce((sum, line) => sum + lineSpace(line), 0));
+  let y = top(parsed.reduce((sum, line) => sum + lineSpace(line, setup), 0));
   return parsed.map((content) => {
-    const height = lineHeight(content);
+    const height = gridHeight(content, setup);
     const rowTop = y;
     y += content.gap ?? 0;
     const line: LayoutLine = {

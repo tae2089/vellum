@@ -1,6 +1,7 @@
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { resolveWordPath } from "./docx-notes.js";
 import { markDocGrid } from "./docx-page/doc-grid.js";
+import { offGridMark } from "./docx-page/header/grid.js";
 import { CELL_BREAK, HEADER_MARK, markHeaderContent } from "./docx-page/header-rich.js";
 import { inheritHeaderStyles } from "./docx-page/header-style.js";
 import { type HeaderTab, headerTabStops } from "./docx-page/header-tabs.js";
@@ -97,7 +98,7 @@ export function extractHeaderFooterEntry(
     if (parsedAlign && lines.length === 0) align = parsedAlign;
     const t = extractHeaderFragmentText(p.body, rels);
     if (!t) continue;
-    lines.push(t);
+    lines.push(offGridMark(p.body, stylesXml) + t);
     tabs.push(t.includes("\t") ? headerTabStops(p.body, stylesXml) : []);
   }
   const text = lines.join("\n");
