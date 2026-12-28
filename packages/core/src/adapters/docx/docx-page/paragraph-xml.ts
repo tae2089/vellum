@@ -1,3 +1,5 @@
+import { styleMathRuns } from "./math-runs.js";
+
 /** Rewrites of a body paragraph before it is parsed, for content the parser has no form for. */
 
 const char = (type: string) => `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`;
@@ -49,5 +51,6 @@ function unwrapTextboxLinks(xml: string): string {
 
 export function prepareParagraphXml(xml: string): string {
   const plain = unwrapTextboxLinks(xml);
-  return alignEquation(objectsAsPictures(markOmitted(expandSimplePageFields(plain))));
+  const marked = objectsAsPictures(markOmitted(expandSimplePageFields(plain)));
+  return styleMathRuns(alignEquation(marked));
 }
