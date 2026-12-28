@@ -11,6 +11,12 @@ import {
   recordRepeatedHeaderLinks,
 } from "./docx-para/link-tooltip.js";
 import { listLineIndents } from "./docx-para/list-indent-layout.js";
+import {
+  alignPictureBullet,
+  listMarkerFields,
+  placePictureBullet,
+  sizeFirstListLine,
+} from "./docx-para/list-marker-layout.js";
 import { splitSmallCapsRuns } from "./docx-para/small-caps.js";
 import { positionTabs } from "./docx-position-tabs.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
@@ -33,6 +39,7 @@ export function pushLineArtifacts(
   linkCounter: { value: number },
 ): string {
   const extra = lineTextOffset(line);
+  placePictureBullet(page, line);
   if (line.isRepeatedHeader) {
     recordRepeatedHeaderLinks(page, line, extra, linkCounter);
     return "";
@@ -203,14 +210,6 @@ function buildDocxLayoutLine(
     (para.align === "justify" && !isLast) || para.align === "distribute"
       ? Math.max(alignedWidth, availW)
       : alignedWidth;
-  const marker =
-    idx === 0 && para.listMarker
-      ? {
-          listMarker: para.listMarker,
-          listMarkerOffset: markerOffset,
-          listMarkerStyle: para.listMarkerStyle,
-        }
-      : undefined;
   const line: LayoutLine = {
     x: x + lineIndent + offset,
     y: curY,
@@ -220,9 +219,10 @@ function buildDocxLayoutLine(
     ...(para.bidi ? { bidi: true } : {}),
     runs: positionDirectionalRuns(runs, width, para.bidi),
     joinBefore: resolveEntryJoinBefore(entry),
-    ...marker,
+    ...listMarkerFields(para, idx, markerOffset),
   };
   applyLineBaseline(line, para.lineSpacing?.rule === "exact");
+  alignPictureBullet(line);
   alignLineText(line, para.textAlignment);
   return line;
 }
@@ -273,13 +273,7 @@ export function layoutParagraphIntoLines(
       height: computeDocxLineHeight(fontSize, para.lineSpacing),
     });
   }
-  const first = wrapped[0];
-  if (first && para.listMarker && para.listMarkerStyle) {
-    first.height = Math.max(
-      first.height,
-      computeDocxLineHeight(para.listMarkerStyle.fontSize, para.lineSpacing),
-    );
-  }
+  sizeFirstListLine(wrapped[0], para);
   const lines: LayoutLine[] = [];
   let curY = y;
   wrapped.forEach((entry, idx) => {
