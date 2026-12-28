@@ -33,3 +33,18 @@ describe("#2195 vertical table cells in a PDF exported from DOCX", () => {
     expect(turned).toContain("( AB) Tj");
   });
 });
+
+describe("#3490 vertical cell text stays inside its cell", () => {
+  it.each(["tbRl", "btLr"])("clips the %s text to the cell box", async (direction) => {
+    const pdf = await exported(direction, "abcdefghijklmnopqrstuvwxyz");
+    const clip = pdf.search(/q [\d.]+ [\d.]+ [\d.]+ [\d.]+ re W n/);
+    expect(clip).toBeGreaterThan(0);
+    const turn = pdf.indexOf(direction === "tbRl" ? "q 0 -1 1 0" : "q 0 1 -1 0");
+    expect(turn).toBeGreaterThan(clip);
+    expect(pdf.indexOf("\nQ\nQ", turn)).toBeGreaterThan(turn);
+  });
+
+  it("leaves an ordinary cell unclipped", async () => {
+    expect(await exported("lrTb", "abc")).not.toContain("re W n");
+  });
+});
