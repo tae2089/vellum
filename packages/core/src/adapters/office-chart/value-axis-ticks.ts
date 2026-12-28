@@ -88,10 +88,14 @@ export function drawVerticalValueTicks(
     bounds && (ctx.textAlign === "left" ? bounds.x + bounds.width - x : x - bounds.x);
   const maxWidth =
     available === undefined ? undefined : Math.max(1, available - (options.axis?.title ? 20 : 4));
+  let lastY: number | undefined;
   for (let i = ticks.values.length - 1; i >= 0; i--) {
     const value = ticks.values[i];
     if (value === undefined) continue;
     const fraction = axisValueFraction(range, value);
+    const y = plot.y + (1 - fraction) * plot.h + fraction * Math.min(6, plot.h);
+    if (lastY !== undefined && Math.abs(y - lastY) < 9) continue;
+    lastY = y;
     const text = formatValueAxisTick(
       value,
       ticks.step,
@@ -100,7 +104,6 @@ export function drawVerticalValueTicks(
       options.fmt,
       options.date1904,
     );
-    const y = plot.y + (1 - fraction) * plot.h + fraction * 6;
     if (maxWidth === undefined) ctx.fillText(text, x, y);
     else ctx.fillText(text, x, y, maxWidth);
   }

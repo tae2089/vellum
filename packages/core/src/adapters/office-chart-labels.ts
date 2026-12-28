@@ -249,11 +249,18 @@ export function drawVerticalCategoryLabels(
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
 
   const stride = specifiedStride ?? layout.autoStride ?? 1;
-  if (layout.lineChunks) {
+  const area = categoryLabelArea(options);
+  const labelRoom = area ? area.bottom - plot.y - plot.h : Infinity;
+  if (labelRoom < 11) return;
+  if (
+    layout.lineChunks &&
+    labelRoom >=
+      11 + (layout.lineChunks.reduce((count, lines) => Math.max(count, lines.length), 1) - 1) * 10
+  ) {
     drawSavedCategoryLines(ctx, plot, layout.lineChunks, stride, midCategory, reversed);
     return;
   }
-  if (mode === "wrapped" && wrappedLines) {
+  if (mode === "wrapped" && wrappedLines && labelRoom >= 21) {
     drawWrappedCategoryLabels(ctx, plot, labels, wrappedLines, midCategory, stride, reversed);
     return;
   }
@@ -267,7 +274,7 @@ export function drawVerticalCategoryLabels(
       specifiedStride ?? layout.autoStride,
       reversed,
       layout.rotation ?? -ROTATE_RAD,
-      categoryLabelArea(options),
+      area,
     );
     return;
   }
