@@ -1,3 +1,4 @@
+import { drawChartDropLines, drawChartStackedConnectors } from "./office-chart/connector-lines.js";
 import {
   type ChartPointLabel,
   type DataLabelPosition,
@@ -117,6 +118,7 @@ export function renderBarGroup(
     percentStacked,
     options,
   );
+  if (stacked) drawChartStackedConnectors(ctx, bars, items, horizontal);
   for (const bar of bars) {
     if (!bar.noFill) {
       ctx.fillStyle = bar.color;
@@ -233,6 +235,7 @@ export function strokeSeriesLine(
   valFmt?: string,
   midCategory = false,
   reversed = false,
+  dropTo = plot.y + plot.h,
 ): void {
   const segments = computeLineSegments(item, range, plot, catCount, midCategory, reversed);
   if (segments.length === 0) return;
@@ -241,6 +244,8 @@ export function strokeSeriesLine(
     : resolveSeriesColor(item.series, item.colorIndex);
   const points = segments.flat();
   const visiblePoints = points.filter(({ v }) => v >= range.minVal && v <= range.maxVal);
+  if (item.series.connector)
+    drawChartDropLines(ctx, visiblePoints, dropTo, plot, item.series.connector);
   const clipLine =
     visiblePoints.length !== points.length &&
     typeof ctx.clip === "function" &&

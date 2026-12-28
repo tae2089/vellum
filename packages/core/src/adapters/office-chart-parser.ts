@@ -1,6 +1,7 @@
 import { decodeXmlEntities } from "../xml-entities.js";
 import { readChartTitle, resolveChartTitle } from "./office-chart/chart-title.js";
 import type { OoxmlChart, OoxmlChartSeries, OoxmlChartType } from "./office-chart/chart-types.js";
+import { parseChartConnector } from "./office-chart/connector-lines.js";
 import {
   type ChartDataLabels,
   mergeChartDataLabels,
@@ -230,10 +231,15 @@ function parseSeriesInBlock(
   }
   budget.seriesCount += serBlocks.length;
   const plotLabels = parseChartDataLabels(blockXml);
+  const connector =
+    seriesType === "line" || seriesType === "bar"
+      ? parseChartConnector(blockXml, seriesType === "line" ? "c:dropLines" : "c:serLines")
+      : undefined;
   const varyColors = seriesType === "bar" && serBlocks.length === 1 && parseVaryColors(blockXml);
   return serBlocks.map((serXml) => ({
     ...parseSingleSeries(serXml, seriesType, budget, isSecondary, plotLabels),
     ...(varyColors ? { varyColors: true as const } : {}),
+    ...(connector ? { connector } : {}),
   }));
 }
 

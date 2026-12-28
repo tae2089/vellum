@@ -1,3 +1,4 @@
+import { resolveValueCrossing, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
 import { reserveAxisTickPadding } from "./office-chart/axis-title-padding.js";
 import { drawChartFrame } from "./office-chart/chart-frame.js";
 import {
@@ -185,6 +186,7 @@ function renderLinesForAxis(
   defaultFmt: string | undefined,
   midCategory = false,
   reversed = false,
+  dropTo?: number,
 ): void {
   const drawMarkers = catCount > 0;
   for (const item of lines) {
@@ -198,6 +200,7 @@ function renderLinesForAxis(
       item.series.valueFormatCode ?? defaultFmt,
       midCategory,
       reversed,
+      dropTo,
     );
   }
 }
@@ -266,6 +269,11 @@ function renderCartesianPlot(
     );
   }
   if (plan.horizontal) return;
+  const crossing = resolveValueCrossing(plan.primaryRange, chart.catAxis);
+  const dropTo =
+    crossing === undefined
+      ? plot.y + plot.h
+      : valueAxisCoordinate(plot, plan.primaryRange, crossing, false);
   renderLinesForAxis(
     ctx,
     plan.primaryLines,
@@ -275,6 +283,7 @@ function renderCartesianPlot(
     plan.valFmt,
     axisOpts.midCategory,
     axisOpts.categoryOrientation === "maxMin",
+    dropTo,
   );
   if (plan.secondaryRange) {
     renderLinesForAxis(
@@ -286,6 +295,7 @@ function renderCartesianPlot(
       plan.secValFmt,
       axisOpts.midCategory,
       axisOpts.categoryOrientation === "maxMin",
+      dropTo,
     );
   }
 }
