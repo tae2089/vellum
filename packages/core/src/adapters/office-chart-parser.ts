@@ -14,6 +14,7 @@ import {
   parseChartAxesMeta,
   parseLegendMeta,
   parseSeriesPointColors,
+  parseVaryColors,
 } from "./office-chart-meta.js";
 import { extractAllTagBodies, matchBalancedTags } from "./office-xml-balance.js";
 
@@ -215,9 +216,11 @@ function parseSeriesInBlock(
   }
   budget.seriesCount += serBlocks.length;
   const plotLabels = parseChartDataLabels(blockXml);
-  return serBlocks.map((serXml) =>
-    parseSingleSeries(serXml, seriesType, budget, isSecondary, plotLabels),
-  );
+  const varyColors = seriesType === "bar" && serBlocks.length === 1 && parseVaryColors(blockXml);
+  return serBlocks.map((serXml) => ({
+    ...parseSingleSeries(serXml, seriesType, budget, isSecondary, plotLabels),
+    ...(varyColors ? { varyColors: true as const } : {}),
+  }));
 }
 
 function parseBarOverlap(plotXml: string): number | undefined {

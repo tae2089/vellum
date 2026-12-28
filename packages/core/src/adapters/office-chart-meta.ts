@@ -260,6 +260,14 @@ export function parseChartAppearance(
   };
 }
 
+/** Parses the per-point color flag on a bar plot. */
+export function parseVaryColors(plot: string): boolean {
+  const node = matchBalancedTags(plot, ["c:varyColors", "c:ser"]).find(
+    (n) => n.tag === "c:varyColors",
+  );
+  return node !== undefined && parseBoolTagVal(node.full, "c:varyColors") === true;
+}
+
 /** Parses the clockwise first slice angle in degrees. */
 function parseFirstSliceAngle(pie: string): number | undefined {
   const raw = /<c:firstSliceAng\b[^>]*\bval\s*=\s*["'](\d+)["']/.exec(pie)?.[1];

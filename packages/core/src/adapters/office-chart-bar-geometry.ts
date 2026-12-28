@@ -5,7 +5,7 @@ import {
 } from "./office-chart/axis-crossing.js";
 import { categoryAbsSum, type PlotRect, type ValueRange } from "./office-chart-axes.js";
 import type { ChartBarRect, IndexedChartSeries } from "./office-chart-geometry.js";
-import { resolveSeriesColor } from "./office-chart-legend.js";
+import { resolvePointColor, resolveSeriesColor } from "./office-chart-legend.js";
 import type { OoxmlChartAxis } from "./office-chart-parser.js";
 
 export interface BarGeometryOptions {
@@ -42,7 +42,10 @@ function resolveBarPaint(
   rawValue: number,
 ): Pick<ChartBarRect, "color" | "strokeColor" | "noFill"> {
   const pointColor = item.series.pointColors?.[catIdx];
-  const color = pointColor ?? resolveSeriesColor(item.series, item.colorIndex);
+  const paletteColor = item.series.varyColors
+    ? resolvePointColor(item.series, catIdx)
+    : resolveSeriesColor(item.series, item.colorIndex);
+  const color = pointColor ?? paletteColor;
   if (pointColor) return { color };
   if (item.series.noFill) return { color, noFill: true };
   const negative = rawValue < 0 ? item.series.negativeFillColor : undefined;

@@ -27,7 +27,30 @@ export function resolveSeriesColor(series: OoxmlChartSeries | undefined, index: 
 
 /** Resolves the fill color for a pie slice or bar point, honoring explicit `<c:dPt>` colors. */
 export function resolvePointColor(series: OoxmlChartSeries | undefined, index: number): string {
-  return series?.pointColors?.[index] ?? CHART_PALETTE[index % CHART_PALETTE.length] ?? "#2563eb";
+  return (
+    series?.pointColors?.[index] ??
+    series?.pointPalette?.[index % CHART_PALETTE.length] ??
+    CHART_PALETTE[index % CHART_PALETTE.length] ??
+    "#2563eb"
+  );
+}
+
+function pointLegendItems(
+  chart: OoxmlChart,
+  first: OoxmlChartSeries,
+  hidden: ReadonlySet<number>,
+): ChartLegendItem[] {
+  const count = Math.max(first.values.length, first.categories.length);
+  const catFmt = chart.catAxis?.numFmt ?? first.categoryFormatCode;
+  const items: ChartLegendItem[] = [];
+  for (let i = 0; i < count; i++) {
+    if (hidden.has(i)) continue;
+    const raw = first.categories[i];
+    const fallback = chart.type === "pie" ? `Item ${i + 1}` : String(i + 1);
+    const label = raw ? formatChartCategory(raw, catFmt, chart.date1904) : fallback;
+    items.push({ label, color: resolvePointColor(first, i) });
+  }
+  return items;
 }
 
 /**
@@ -38,19 +61,13 @@ export function resolvePointColor(series: OoxmlChartSeries | undefined, index: n
 export function resolveLegendItems(chart: OoxmlChart): ChartLegendItem[] {
   if (chart.type === "unsupported" || chart.showLegend === false) return [];
   const hidden = new Set(chart.deletedLegendEntries);
-  if (chart.type === "pie") {
-    const first = chart.series[0];
+  const first = chart.series[0];
+  if (
+    chart.type === "pie" ||
+    (chart.type === "bar" && chart.series.length === 1 && first?.varyColors)
+  ) {
     if (!first) return [];
-    const count = Math.max(first.values.length, first.categories.length);
-    const catFmt = chart.catAxis?.numFmt ?? first.categoryFormatCode;
-    const items: ChartLegendItem[] = [];
-    for (let i = 0; i < count; i++) {
-      if (hidden.has(i)) continue;
-      const raw = first.categories[i];
-      const label = raw ? formatChartCategory(raw, catFmt, chart.date1904) : `Item ${i + 1}`;
-      items.push({ label, color: resolvePointColor(first, i) });
-    }
-    return items;
+    return pointLegendItems(chart, first, hidden);
   }
   return chart.series.flatMap((s, i) =>
     hidden.has(s.index ?? i)

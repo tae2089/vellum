@@ -47,6 +47,8 @@ export interface OoxmlChartSeries {
   schemeColor?: string;
   noFill?: true;
   negativeFillColor?: string;
+  varyColors?: true;
+  pointPalette?: readonly (string | undefined)[];
   /** Explicit per-point fill colors (`c:ser > c:dPt`) keyed by point index (#1600). */
   pointColors?: Record<number, string>;
   /** Whether data value labels (`c:dLbls > c:showVal`) are enabled (#1600, #1601). */
