@@ -28,6 +28,8 @@ export interface OoxmlChartAxis {
   numFmt?: string;
   /** Suppresses axis tick labels without deleting the axis line. */
   tickLblPos?: "none";
+  /** Axis scaling direction (`c:scaling > c:orientation`). */
+  orientation?: "minMax" | "maxMin";
 }
 
 export interface OoxmlChartSeries {

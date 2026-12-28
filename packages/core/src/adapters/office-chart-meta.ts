@@ -72,13 +72,10 @@ export function extractFormatCode(block: string | undefined): string | undefined
 }
 
 function parseSingleAxis(body: string): OoxmlChartAxis {
-  const scaling = matchBalancedTags(body, ["c:scaling"])[0]?.body;
-  const minRaw = scaling
-    ? /<c:min\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(scaling)?.[1]
-    : undefined;
-  const maxRaw = scaling
-    ? /<c:max\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(scaling)?.[1]
-    : undefined;
+  const scaling = matchBalancedTags(body, ["c:scaling"])[0]?.body ?? "";
+  const orientation = /<c:orientation\b[^>]*\bval\s*=\s*["'](minMax|maxMin)["']/.exec(scaling)?.[1];
+  const minRaw = /<c:min\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(scaling)?.[1];
+  const maxRaw = /<c:max\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(scaling)?.[1];
   const min = minRaw !== undefined ? Number.parseFloat(minRaw) : undefined;
   const max = maxRaw !== undefined ? Number.parseFloat(maxRaw) : undefined;
   const titleNode = matchBalancedTags(body, ["c:title"])[0];
@@ -94,6 +91,7 @@ function parseSingleAxis(body: string): OoxmlChartAxis {
   const tickLblPos = /<c:tickLblPos\b[^>]*\bval\s*=\s*["']none["']/.test(body) ? "none" : undefined;
   return {
     ...(tickLblPos ? { tickLblPos } : {}),
+    ...(orientation === "minMax" || orientation === "maxMin" ? { orientation } : {}),
     ...(min !== undefined && Number.isFinite(min) ? { min } : {}),
     ...(max !== undefined && Number.isFinite(max) ? { max } : {}),
     ...(titleText ? { title: decodeXmlEntities(titleText) } : {}),
@@ -108,7 +106,8 @@ function hasAxisMeta(ax: OoxmlChartAxis | undefined): ax is OoxmlChartAxis {
         ax.max !== undefined ||
         ax.title !== undefined ||
         ax.numFmt !== undefined ||
-        ax.tickLblPos !== undefined),
+        ax.tickLblPos !== undefined ||
+        ax.orientation !== undefined),
   );
 }
 

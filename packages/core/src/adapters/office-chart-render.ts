@@ -1,4 +1,5 @@
 import {
+  type AxisDrawOptions,
   type CategoryLabelLayout,
   drawHorizontalAxes,
   drawVerticalAxes,
@@ -71,13 +72,14 @@ function buildAxisOptions(
   valFmt: string | undefined,
   secValFmt: string | undefined,
   catLayout: CategoryLabelLayout | undefined,
-) {
+): AxisDrawOptions {
   return {
     ...(catFmt ? { catFmt } : {}),
     ...(valFmt ? { valFmt } : {}),
     ...(secValFmt ? { secValFmt } : {}),
     date1904: chart.date1904 ?? false,
     hideCategoryLabels: chart.catAxis?.tickLblPos === "none",
+    categoryOrientation: chart.catAxis?.orientation ?? "minMax",
     hideValueLabels: chart.valAxis?.tickLblPos === "none",
     hideSecondaryValueLabels: chart.secondaryValAxis?.tickLblPos === "none",
     ...(chart.catAxis?.title ? { catTitle: chart.catAxis.title } : {}),
@@ -153,6 +155,7 @@ function renderCartesianPlot(
     plan.stacked,
     plan.percentStacked,
     plan.valFmt,
+    { categoryOrientation: axisOpts.categoryOrientation },
   );
   if (plan.secondaryRange) {
     renderBarGroup(
@@ -164,6 +167,7 @@ function renderCartesianPlot(
       plan.stacked,
       plan.percentStacked,
       plan.secValFmt,
+      { categoryOrientation: axisOpts.categoryOrientation },
     );
   }
   if (plan.horizontal) return;

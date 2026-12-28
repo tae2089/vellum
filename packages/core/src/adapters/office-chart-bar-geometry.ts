@@ -1,6 +1,16 @@
-import { categoryAbsSum, type PlotRect, type ValueRange } from "./office-chart-axes.js";
+import {
+  categoryAbsSum,
+  horizontalCategorySlot,
+  type PlotRect,
+  type ValueRange,
+} from "./office-chart-axes.js";
 import type { ChartBarRect, IndexedChartSeries } from "./office-chart-geometry.js";
 import { resolveSeriesColor } from "./office-chart-legend.js";
+import type { OoxmlChartAxis } from "./office-chart-parser.js";
+
+export interface BarGeometryOptions {
+  categoryOrientation?: OoxmlChartAxis["orientation"];
+}
 
 interface BarGeometryParams {
   horizontal: boolean;
@@ -28,6 +38,7 @@ function makeSingleBarRect(
   p: BarGeometryParams,
   item: IndexedChartSeries,
   catIdx: number,
+  slotIdx: number,
   seriesIdx: number,
   rawVal: number,
   normVal: number,
@@ -47,7 +58,7 @@ function makeSingleBarRect(
   const barStart = Math.max(p.axisStart, Math.min(p.axisStart + p.axisLen, rawStart));
   const barEnd = Math.max(p.axisStart, Math.min(p.axisStart + p.axisLen, rawStart + rawLen));
   const size = Math.max(0, barEnd - barStart);
-  const baseCoord = p.catStart + catIdx * p.groupSize;
+  const baseCoord = p.catStart + slotIdx * p.groupSize;
   const primaryCoord = baseCoord + p.clusterInset + (p.stacked ? 0 : seriesIdx * p.seriesStep);
   const color =
     item.series.pointColors?.[catIdx] ?? resolveSeriesColor(item.series, item.colorIndex);
@@ -74,6 +85,7 @@ function buildBarCategoryRects(
   p: BarGeometryParams,
   items: readonly IndexedChartSeries[],
   catIdx: number,
+  slotIdx: number,
   absSum: number,
   out: ChartBarRect[],
 ): void {
@@ -86,14 +98,39 @@ function buildBarCategoryRects(
     const normVal = normalizeBarVal(rawVal, p.percentStacked, absSum);
     if (normVal === null) continue;
     const acc = p.stacked ? (normVal >= 0 ? posAcc : Math.abs(negAcc)) : 0;
-    out.push(makeSingleBarRect(p, item, catIdx, s, rawVal, normVal, acc));
+    out.push(makeSingleBarRect(p, item, catIdx, slotIdx, s, rawVal, normVal, acc));
     if (!p.stacked) continue;
     if (normVal >= 0) posAcc += normVal;
     else negAcc += normVal;
   }
 }
 
-/** Computes exact bar rectangles (including negative bars below zero baseline) in top-down coords. */
+function clusterMetrics(
+  groupSize: number,
+  itemCount: number,
+  overlap: number,
+  stacked: boolean,
+  reverse: boolean,
+): Pick<BarGeometryParams, "barThickness" | "seriesStep" | "clusterInset"> {
+  if (stacked) {
+    return {
+      barThickness: Math.max(2, groupSize * 0.64),
+      seriesStep: 0,
+      clusterInset: groupSize * 0.18,
+    };
+  }
+  const seriesGaps = itemCount - 1;
+  const stepRatio = 1 - overlap / 100;
+  const barThickness = (groupSize * 0.72) / (1 + seriesGaps * stepRatio);
+  const seriesStep = barThickness * stepRatio;
+  return {
+    barThickness,
+    seriesStep: reverse ? -seriesStep : seriesStep,
+    clusterInset: groupSize * 0.14 + (reverse ? seriesGaps * seriesStep : 0),
+  };
+}
+
+/** Computes exact bar rectangles (including negative bars below the baseline) in top-down coords. */
 export function computeBarGroupGeometry(
   items: readonly IndexedChartSeries[],
   range: ValueRange,
@@ -101,6 +138,7 @@ export function computeBarGroupGeometry(
   horizontal: boolean,
   stacked: boolean,
   percentStacked: boolean,
+  options?: BarGeometryOptions,
 ): { bars: ChartBarRect[]; basePos: number } {
   if (items.length === 0) return { bars: [], basePos: horizontal ? plot.x : plot.y + plot.h };
   const rawSeries = items.map((it) => it.series);
@@ -112,11 +150,9 @@ export function computeBarGroupGeometry(
   const basePos = horizontal
     ? plot.x + ((baseVal - range.minVal) / span) * plot.w
     : plot.y + ((range.maxVal - baseVal) / span) * plot.h;
-  const seriesGaps = items.length - 1;
-  const stepRatio = 1 - (items[0]?.series.barOverlap ?? 0) / 100;
-  const barThickness = stacked
-    ? Math.max(2, groupSize * 0.64)
-    : (groupSize * 0.72) / (1 + seriesGaps * stepRatio);
+  const orientation = options?.categoryOrientation;
+  // On a bottom-up category axis, the series offsets must increase upwards too.
+  const reverseSeriesSlots = horizontal && orientation === "minMax";
   const params: BarGeometryParams = {
     horizontal,
     stacked,
@@ -128,14 +164,19 @@ export function computeBarGroupGeometry(
     catStart: horizontal ? plot.y : plot.x,
     groupSize,
     basePos,
-    barThickness,
-    seriesStep: barThickness * stepRatio,
-    clusterInset: groupSize * (stacked ? 0.18 : 0.14),
+    ...clusterMetrics(
+      groupSize,
+      items.length,
+      items[0]?.series.barOverlap ?? 0,
+      stacked,
+      reverseSeriesSlots,
+    ),
   };
   const bars: ChartBarRect[] = [];
   for (let i = 0; i < count; i++) {
     const absSum = percentStacked ? categoryAbsSum(rawSeries, i) : 1;
-    buildBarCategoryRects(params, items, i, absSum, bars);
+    const slot = horizontal && orientation ? horizontalCategorySlot(i, count, orientation) : i;
+    buildBarCategoryRects(params, items, i, slot, absSum, bars);
   }
   return { bars, basePos };
 }
