@@ -57,6 +57,8 @@ export interface LayoutCell {
 
 export interface LayoutImage {
   behindDoc?: boolean;
+  /** A floating header picture: painted before the header text too. */
+  underText?: boolean;
   pictureStyle?: PictureStyle;
   mediaPath: string;
   x: number;

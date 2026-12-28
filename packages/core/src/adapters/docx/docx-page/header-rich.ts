@@ -31,7 +31,13 @@ function pictureMark(run: string, rels?: ReadonlyMap<string, DocxRelationship>):
   if (!target || !extent) return "";
   const points = (name: string) => (Number(getXmlAttr(extent, name)) || 0) / 12700;
   const path = `word/${target.replace(/^\/?(?:word\/|\.\.\/)?/, "")}`;
-  return text(`\uE008${path}|${points("cx")}|${points("cy")}\uE009`);
+  // A floating picture keeps its anchor, so layout can place it outside the line.
+  const anchor = /<wp:anchor\b[^>]*>/.exec(run)?.[0];
+  const position = run.match(/<wp:position([HV])\b[\s\S]*?<\/wp:position\1>/g)?.join("") ?? "";
+  const floating = anchor
+    ? encodeURIComponent(`${anchor}${position}<wp:wrapNone/></wp:anchor>`)
+    : "";
+  return text(`\uE008${path}|${points("cx")}|${points("cy")}|${floating}\uE009`);
 }
 
 function markRuns(xml: string, rels?: ReadonlyMap<string, DocxRelationship>): string {

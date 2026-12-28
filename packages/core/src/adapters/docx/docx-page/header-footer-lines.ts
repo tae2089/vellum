@@ -1,3 +1,4 @@
+import { anchoredBox, type DocxAnchor, parseAnchor } from "../docx-anchor.js";
 import { resolveHeaderFooterEntryForPage } from "../docx-header-footer.js";
 import type { DocxLayoutPage, LayoutLine, LayoutParagraphBox } from "../docx-layout-types.js";
 import { isSafeExternalUrl } from "../docx-link-target.js";
@@ -25,6 +26,8 @@ interface Piece {
   style: DocxRunStyle;
   href?: string;
   image?: { mediaPath: string; width: number; height: number };
+  /** The anchor of a floating picture, which takes no room in its line. */
+  anchor?: DocxAnchor;
 }
 
 interface Line {
@@ -51,6 +54,13 @@ interface Reader {
   borders: string[];
 }
 
+function picturePiece(mark: string, style: DocxRunStyle): Piece {
+  const [mediaPath = "", width, height, floating] = mark.split("|");
+  const image = { mediaPath, width: Number(width), height: Number(height) };
+  const anchor = floating ? parseAnchor(decodeURIComponent(floating)) : undefined;
+  return { text: "", style, image, ...(anchor ? { anchor } : {}) };
+}
+
 function parseGroup(group: string, reader: Reader): Piece[] {
   const pieces: Piece[] = [];
   let at = 0;
@@ -65,11 +75,7 @@ function parseGroup(group: string, reader: Reader): Piece[] {
     if (url !== undefined) reader.href = url && isSafeExternalUrl(url) ? url : undefined;
     if (format !== undefined) reader.style = format ? formatted(format) : STYLE;
     if (border !== undefined) reader.borders.push(border);
-    if (image !== undefined) {
-      const [mediaPath = "", width, height] = image.split("|");
-      const size = { mediaPath, width: Number(width), height: Number(height) };
-      pieces.push({ text: "", style: reader.style, image: size });
-    }
+    if (image !== undefined) pieces.push(picturePiece(image, reader.style));
   }
   push(group.slice(at));
   return pieces;
@@ -83,10 +89,15 @@ function parseLine(line: string): Line {
 }
 
 /** A line is as tall as its largest text or picture, and never less than the default. */
-function lineHeight({ groups }: Line): number {
+function lineHeight({ groups, borders }: Line): number {
+  const pieces = groups.flat();
+  // A paragraph that only anchors pictures is not part of the header's height.
+  if (pieces.length && !borders.length && pieces.every((piece) => piece.anchor)) return 0;
   return Math.max(
     HEADER_FOOTER_LINE_HEIGHT,
-    ...groups.flat().map((p) => p.image?.height ?? Math.ceil(p.style.fontSize * 1.3)),
+    ...pieces
+      .filter((piece) => !piece.anchor)
+      .map((p) => p.image?.height ?? Math.ceil(p.style.fontSize * 1.3)),
   );
 }
 
@@ -103,7 +114,7 @@ function placePieces(groups: Piece[][], stops: HeaderTab[], width: number, align
   const sized = groups.map((pieces) =>
     pieces.map((piece) => ({
       ...piece,
-      width: piece.image?.width ?? estimateTextWidth(piece.text, piece.style),
+      width: piece.anchor ? 0 : (piece.image?.width ?? estimateTextWidth(piece.text, piece.style)),
     })),
   );
   const resolved = stops
@@ -163,6 +174,53 @@ function borderBoxes(spec: string, line: LayoutLine): LayoutParagraphBox[] {
   });
 }
 
+/** Header pictures lie under all text, whatever `behindDoc` says (#2511). */
+function pushFloating(
+  page: DocxLayoutPage,
+  setup: DocxPageSetup,
+  y: number,
+  image: NonNullable<Piece["image"]>,
+  anchor: DocxAnchor,
+) {
+  const contentWidth = page.width - setup.marginLeft - setup.marginRight;
+  const frame = {
+    current: page,
+    widthPt: page.width,
+    heightPt: page.height,
+    marginLeft: setup.marginLeft,
+    marginTop: setup.marginTop,
+    pageSetup: setup,
+    contentWidth,
+    columnWidth: contentWidth,
+    y,
+  };
+  const at = anchoredBox(anchor, frame, setup.marginLeft, image.width, image.height);
+  page.images.push({ ...image, ...at, behindDoc: true, underText: true });
+}
+
+/** Text becomes runs of the line; pictures go to the page. */
+function fillLine(
+  page: DocxLayoutPage,
+  setup: DocxPageSetup,
+  line: LayoutLine,
+  pieces: ReturnType<typeof placePieces>,
+) {
+  for (const piece of pieces) {
+    if (piece.image) {
+      if (piece.anchor) pushFloating(page, setup, line.y, piece.image, piece.anchor);
+      else page.images.push({ ...piece.image, x: line.x + piece.x, y: line.y });
+      continue;
+    }
+    line.runs.push({
+      text: piece.text,
+      x: piece.x,
+      width: piece.width,
+      style: piece.style,
+      ...(piece.href ? { hyperlink: piece.href } : {}),
+    });
+  }
+}
+
 function entryLines(
   entry: ReturnType<typeof resolveHeaderFooterEntryForPage>,
   page: DocxLayoutPage,
@@ -184,20 +242,8 @@ function entryLines(
       runs: [],
     };
     y += height;
-    for (const piece of placePieces(content.groups, entry.tabs?.[i] ?? [], width, entry.align)) {
-      if (piece.image) {
-        const x = line.x + piece.x;
-        page.images.push({ ...piece.image, x, y: line.y });
-        continue;
-      }
-      line.runs.push({
-        text: piece.text,
-        x: piece.x,
-        width: piece.width,
-        style: piece.style,
-        ...(piece.href ? { hyperlink: piece.href } : {}),
-      });
-    }
+    const pieces = placePieces(content.groups, entry.tabs?.[i] ?? [], width, entry.align);
+    fillLine(page, setup, line, pieces);
     for (const spec of content.borders) {
       page.paraBoxes ??= [];
       page.paraBoxes.push(...borderBoxes(spec, line));
