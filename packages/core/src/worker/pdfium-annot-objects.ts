@@ -10,6 +10,7 @@ import {
   isNonAsciiText,
   resolveStrokeWidthPt,
 } from "./pdfium-annot-appearance.js";
+import { buildUpright } from "./pdfium-annot-upright.js";
 import {
   buildCalloutLeaderObjects,
   buildNoteIconObjects,
@@ -382,8 +383,11 @@ export function createAnnotationPageObjects(
   const markup = createMarkupPageObjects(pdfium, page, pageInfo, annotation);
   if (markup.length > 0) return markup;
   const box = toPdfBox(pdfium, page, annotation.rect, pageInfo);
-  return (
-    createShapeAnnotationObjects(pdfium, page, pageInfo, annotation, box) ??
-    createTextAnnotationObjects(pdfium, docHandle, page, pageInfo, box, annotation, decodedImages)
-  );
+  const labelled = (into: PdfBox) =>
+    createTextAnnotationObjects(pdfium, docHandle, page, pageInfo, into, annotation, decodedImages);
+  // A stamp reads the way the page is shown, also on a turned page. A signature keeps to the
+  // page's own direction, as the viewer draws it (#2376).
+  if (kind.type === "stamp")
+    return buildUpright(pdfium, page, pageInfo, annotation.rect, box, labelled);
+  return createShapeAnnotationObjects(pdfium, page, pageInfo, annotation, box) ?? labelled(box);
 }
