@@ -28,6 +28,7 @@ import type {
   PptxSlide,
   PptxTextBox,
 } from "./pptx-types.js";
+import { textFrame } from "./pptx-word-art.js";
 
 function paintShapeFill(
   ctx: CanvasRenderingContext2D,
@@ -152,7 +153,7 @@ function drawTextBox(
   // Apply flipH/flipV only to shape geometry, never mirroring text glyphs (#1573).
   withBoxTransform(ctx, box, () => drawShapeBackground(ctx, box, bitmapByPath, onWarning));
   if (box.paragraphs.length === 0) return;
-  withBoxTransform(ctx, { ...box, flipH: false, flipV: false }, () =>
+  withBoxTransform(ctx, textFrame(box), () =>
     drawPptxBoxTextLines(ctx, box, fontStack, bitmapByPath),
   );
 }
