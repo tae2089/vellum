@@ -19,3 +19,40 @@ test("DOCX oversized text on an exact line keeps clear of the following line #28
   expect((normal?.y ?? 0) - (large?.y ?? 0)).toBeGreaterThan(8);
   await captureTable(page, info, 2875);
 });
+
+test("DOCX shifted text reserves height and keeps its search hit on the ink #2587", async ({
+  page,
+}, info) => {
+  const row = (text: string, position: number) =>
+    `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr><w:r><w:rPr><w:position w:val="${position}"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`;
+  await recordTextPaint(page);
+  const canvas = await openTable(
+    page,
+    row("Above control", 0) +
+      row("Raised sample", 36) +
+      row("Lowered sample", -36) +
+      row("Below control", 0),
+  );
+  const paint = await readTextPaint(page);
+  const y = (text: string) => {
+    const p = paint.find((value) => value.text === text);
+    expect(p, text).toBeDefined();
+    return p?.y ?? 0;
+  };
+  expect(y("Raised sample") - y("Above control")).toBeGreaterThan(8);
+  expect(y("Below control") - y("Lowered sample")).toBeGreaterThan(8);
+  await page.locator('[data-action="toggle-search"]').click();
+  await page.locator(".search-input").fill("Raised sample");
+  await page.getByRole("search").getByRole("button", { name: "Search", exact: true }).click();
+  const hit = page.locator(".search-hit.active").first();
+  await expect(hit).toBeVisible();
+  const baseline = await canvas.evaluate((element: HTMLCanvasElement, pointY) => {
+    const rect = element.getBoundingClientRect();
+    return rect.y + (pointY * rect.height) / element.height;
+  }, y("Raised sample"));
+  const bbox = await hit.boundingBox();
+  expect(bbox).toBeTruthy();
+  expect(bbox?.y ?? 0).toBeLessThan(baseline);
+  expect((bbox?.y ?? 0) + (bbox?.height ?? 0)).toBeGreaterThan(baseline - 2);
+  await captureTable(page, info, 2587);
+});

@@ -4,6 +4,7 @@ import { isSafeExternalUrl } from "../docx-link-target.js";
 import { getEffectiveFontSize } from "../docx-metrics.js";
 import type { ParagraphSegment } from "../docx-run-parser.js";
 import type { PositionedRun } from "../docx-wrap.js";
+import { runBaselineShift } from "./line-vertical.js";
 
 /** Marks only the new runs created by this hyperlink slice, including page-split text. */
 export function parseWithLinkTooltip(
@@ -37,7 +38,10 @@ export function positionedRunRect(
   textOffset: number,
 ): NormalizedRect {
   const font = getEffectiveFontSize(run.style);
-  const top = line.baseline === undefined ? textOffset : line.baseline - font * 0.85;
+  const top =
+    line.baseline === undefined
+      ? textOffset
+      : line.baseline + runBaselineShift(run.style) - font * 0.85;
   const height = line.baseline === undefined ? line.height - textOffset : font * 1.05;
   return {
     left: (line.x + run.x) / page.width,
