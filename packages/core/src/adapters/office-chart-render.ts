@@ -175,6 +175,7 @@ function buildAxisOptions(
     bounds,
     hasLegend,
     legendExtraBottom,
+    textColor: chart.textAppearance?.color,
     ...(catLayout ? { catLayout } : {}),
   };
 }
@@ -328,7 +329,7 @@ export function renderOoxmlChartToCanvas(
     chart.type === "pie" || chart.type === "unsupported"
       ? undefined
       : resolveChartCartesianPlan(chart);
-  const titleLayout = planChartTitle(ctx, chart.title, bounds);
+  const titleLayout = planChartTitle(ctx, chart.title, bounds, chart.textAppearance);
   const notice = chartNotice(chart);
   const noticeTop = chart.title ? titleLayout.extraTop + 24 : 0;
   const { plot, catLayout, legendPlacement } = resolvePlotPadding(
@@ -371,7 +372,7 @@ export function renderOoxmlChartToCanvas(
     );
   if (legendPlacement) {
     const { layout, x, w, lastRowY } = legendPlacement;
-    drawChartLegend(ctx, legendItems, x, lastRowY, w, layout);
+    drawChartLegend(ctx, legendItems, x, lastRowY, w, layout, chart.textAppearance?.color);
   }
   if (notice) drawChartNotice(ctx, bounds, notice, noticeTop);
   ctx.restore();

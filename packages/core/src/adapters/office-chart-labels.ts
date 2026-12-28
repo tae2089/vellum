@@ -262,7 +262,7 @@ export function drawVerticalCategoryLabels(
   const { labels, mode, wrappedLines, maxRotatedLen } = layout;
   if (labels.length === 0) return;
   const canRotate = typeof ctx.translate === "function" && typeof ctx.rotate === "function";
-  ctx.fillStyle = "#475569";
+  ctx.fillStyle = options?.textColor ?? "#475569";
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
 
   const stride = specifiedStride ?? layout.autoStride ?? 1;

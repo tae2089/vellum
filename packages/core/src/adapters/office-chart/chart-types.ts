@@ -1,4 +1,5 @@
-import type { ChartFrame } from "./chart-frame.js";
+import type { ChartFrame, ChartOutline } from "./chart-frame.js";
+import type { ChartTextAppearance } from "./chart-text-appearance.js";
 import type { ChartConnector } from "./connector-lines.js";
 import type { ChartDataLabels } from "./data-labels.js";
 import type { ChartLineAppearance } from "./line-appearance.js";
@@ -46,6 +47,10 @@ export interface OoxmlChartSeries {
   seriesType?: OoxmlChartType;
   /** Clustered bar plot overlap percentage (`c:overlap`, −100 to 100). */
   barOverlap?: number;
+  gapWidth?: number;
+  barOutline?: ChartOutline;
+  explosion?: number;
+  pointExplosions?: Readonly<Record<number, number>>;
   /** Value axis binding (`"primary"` or `"secondary"`) for combo charts (#1599). */
   axis?: "primary" | "secondary";
   /** X values for scatter charts when present. */
@@ -91,6 +96,7 @@ export interface OoxmlChart {
   legendLayout?: ManualChartLayout;
   plotLayout?: ManualChartLayout;
   frame?: ChartFrame;
+  textAppearance?: ChartTextAppearance;
   deletedLegendEntries?: number[];
   /** True when workbook/chart uses the 1904 Excel date epoch (`c:date1904`). */
   date1904?: boolean;
