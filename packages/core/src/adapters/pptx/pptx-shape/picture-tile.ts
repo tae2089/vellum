@@ -1,5 +1,5 @@
 import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
-import { officeBitmapPointsPerPixel } from "../../office-image-cache.js";
+import { type OfficeRasterImage, officeBitmapPointsPerPixel } from "../../office-image-cache.js";
 import { parseDrawingPercent } from "./drawing-percent.js";
 
 const anchors = {
@@ -57,7 +57,7 @@ export function parseBlipFillTile(xml: string): PictureTile | undefined {
   };
 }
 
-function tileSource(bmp: ImageBitmap, tile: PictureTile) {
+function tileSource(bmp: OfficeRasterImage, tile: PictureTile) {
   if (!tile.flip) return { source: bmp, width: bmp.width, height: bmp.height };
   if (typeof OffscreenCanvas === "undefined" && typeof document === "undefined") return;
   const nx = tile.flip.includes("x") ? 2 : 1;
@@ -84,7 +84,7 @@ function tileSource(bmp: ImageBitmap, tile: PictureTile) {
 
 export function paintImageTile(
   ctx: CanvasRenderingContext2D,
-  bmp: ImageBitmap,
+  bmp: OfficeRasterImage,
   frame: Frame,
   tile?: PictureTile,
 ): boolean {
@@ -112,7 +112,7 @@ export function paintImageTile(
 
 export function paintTiledPicture(
   ctx: CanvasRenderingContext2D,
-  bitmap: ImageBitmap,
+  bitmap: OfficeRasterImage,
   box: Frame & { fillImageTile?: PictureTile },
 ): boolean {
   return paintImageTile(ctx, bitmap, box, box.fillImageTile);

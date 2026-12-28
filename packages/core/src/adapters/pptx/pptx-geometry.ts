@@ -300,6 +300,7 @@ export function applyLineDash(
 export { applyPptxPathFill } from "./pptx-custom-geom.js";
 export { drawImageWithSrcRect } from "./pptx-shape/picture-paint.js";
 export { paintTiledPicture } from "./pptx-shape/picture-tile.js";
+export { tonePptxPictureBitmap } from "./pptx-shape/picture-tone.js";
 export { withPptxShapeShadow } from "./pptx-shape/shape-shadow.js";
 export { withPptxStrokeGeometry } from "./pptx-shape/stroke-geometry.js";
 

@@ -204,6 +204,7 @@ export function applyPptxPathFill(box: PptxTextBox, fill?: string): PptxTextBox 
   const { fillColor, fillGradient, fillPattern } = box;
   return {
     ...box,
+    ...(box.fillImagePath ? { fillImageTone: amount } : {}),
     ...(fillColor ? { fillColor: tone(fillColor) } : {}),
     ...(fillGradient
       ? {

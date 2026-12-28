@@ -99,7 +99,8 @@ interface PixelScale {
   y: number;
 }
 const defaultPixelScale: Readonly<PixelScale> = { x: 72 / 96, y: 72 / 96 };
-const bitmapPixelScales = new WeakMap<ImageBitmap, Readonly<PixelScale>>();
+export type OfficeRasterImage = ImageBitmap | HTMLCanvasElement | OffscreenCanvas;
+const bitmapPixelScales = new WeakMap<OfficeRasterImage, Readonly<PixelScale>>();
 
 function pngPhysicalPixelScale(bytes: Uint8Array): PixelScale | undefined {
   if (bytes.byteLength < 8) return;
@@ -126,8 +127,22 @@ export function rememberOfficeBitmapDensity(bitmap: ImageBitmap, bytes: Uint8Arr
   if (scale) bitmapPixelScales.set(bitmap, scale);
 }
 
-export function officeBitmapPointsPerPixel(bitmap: ImageBitmap): Readonly<PixelScale> {
+export function officeBitmapPointsPerPixel(bitmap: OfficeRasterImage): Readonly<PixelScale> {
   return bitmapPixelScales.get(bitmap) ?? defaultPixelScale;
+}
+
+/** Preserve a raster's physical size when making a resized, derived picture. */
+export function preserveOfficeBitmapDensity(
+  source: OfficeRasterImage,
+  target: OfficeRasterImage,
+): void {
+  const scale = officeBitmapPointsPerPixel(source);
+  if (target.width && target.height) {
+    bitmapPixelScales.set(target, {
+      x: scale.x * (source.width / target.width),
+      y: scale.y * (source.height / target.height),
+    });
+  }
 }
 
 /** Computes exact bitmap pixel footprint using safe integer fallback. */
