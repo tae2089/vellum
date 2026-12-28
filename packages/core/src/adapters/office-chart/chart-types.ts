@@ -45,6 +45,7 @@ export interface OoxmlChartSeries {
   /** Explicit series fill/line color (`c:ser > c:spPr`) (#1601). */
   color?: string;
   schemeColor?: string;
+  styleColor?: string;
   noFill?: true;
   negativeFillColor?: string;
   varyColors?: true;
@@ -64,6 +65,7 @@ export interface OoxmlChart {
   type: OoxmlChartType;
   title?: string;
   firstSliceAngle?: number;
+  styleId?: number;
   /** Horizontal/vertical bar direction (`bar` or `col`) and grouping (`clustered`, `stacked`, etc.). */
   barDir?: string;
   grouping?: string;

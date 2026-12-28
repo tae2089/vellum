@@ -251,12 +251,15 @@ export function parseLegendMeta(
 export function parseChartAppearance(
   xml: string,
   plot?: BalancedTagMatch,
-): Pick<OoxmlChart, "date1904" | "firstSliceAngle"> {
+): Pick<OoxmlChart, "date1904" | "firstSliceAngle" | "styleId"> {
   const date1904 = parseDate1904Flag(xml);
+  const styleNode = matchBalancedTags(xml, ["c:style", "c:chart", "c:plotArea"])[0];
+  const styleId = styleNode?.tag === "c:style" ? parseUnsignedChartVal(styleNode.attrs) : undefined;
   const firstSliceAngle = plot?.tag === "c:pieChart" ? parseFirstSliceAngle(plot.body) : undefined;
   return {
     ...(date1904 ? { date1904: true } : {}),
     ...(firstSliceAngle !== undefined ? { firstSliceAngle } : {}),
+    ...(styleId !== undefined && styleId >= 1 && styleId <= 48 ? { styleId } : {}),
   };
 }
 

@@ -15,6 +15,7 @@ export async function openChart(
   width = 500,
   height = 300,
   chartExtras = "",
+  spaceExtras = "",
 ) {
   return openSlide(
     p,
@@ -24,7 +25,7 @@ export async function openChart(
         '<Relationships><Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>',
       ),
       "ppt/charts/chart1.xml": new TextEncoder().encode(
-        `<c:chartSpace><c:chart><c:plotArea>${plotXml}</c:plotArea>${chartExtras}</c:chart></c:chartSpace>`,
+        `<c:chartSpace>${spaceExtras}<c:chart><c:plotArea>${plotXml}</c:plotArea>${chartExtras}</c:chart></c:chartSpace>`,
       ),
     },
   );
