@@ -1,6 +1,7 @@
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
 import { classifyFieldInstr } from "./docx-field-instruction.js";
 import { resolveWordPath } from "./docx-notes.js";
+import { type HeaderTab, headerTabStops } from "./docx-page/header-tabs.js";
 import { formatPageNumber } from "./docx-page/page-number-format.js";
 import { stripAlternateContentFallbacks } from "./docx-run-parser.js";
 import type { DocxAlign, DocxPageSetup, DocxRelationship } from "./docx-types.js";
@@ -33,6 +34,8 @@ export interface DocxHeaderFooterSet {
   evenAlign?: DocxAlign;
   differentFirstPage?: boolean;
   differentOddEven?: boolean;
+  /** Tab stops per line of each text above (#2510). */
+  tabs?: Partial<Record<"default" | "first" | "even", HeaderTab[][]>>;
   watermark?: DocxWatermark;
 }
 
@@ -80,6 +83,12 @@ export function extractHeaderWatermark(xml: string): DocxWatermark | undefined {
     if (wm) return wm;
   }
   return undefined;
+}
+
+interface HeaderFooterEntry {
+  text: string;
+  align: DocxAlign;
+  tabs?: HeaderTab[][];
 }
 
 interface FieldFrame {
@@ -136,45 +145,52 @@ function processHeaderToken(
     }
     return;
   }
-  if (tag === "w:t") {
-    const suppressed = stack.some((f) => !f.inResult || f.token !== null);
-    if (!suppressed) out.push(decodeXmlEntities(body ?? ""));
-  }
+  const suppressed = stack.some((f) => !f.inResult || f.token !== null);
+  if (suppressed) return;
+  if (tag === "w:t") out.push(decodeXmlEntities(body ?? ""));
+  else out.push("\t");
 }
 
 function extractHeaderFragmentText(xml: string): string {
   const out: string[] = [];
   const stack: FieldFrame[] = [];
   const tokenPattern =
-    /<(w:fldSimple|w:fldChar|w:instrText|w:t)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/g;
-  let match = tokenPattern.exec(xml);
+    /<(w:fldSimple|w:fldChar|w:instrText|w:t|w:tab|w:ptab)\b([^>]*?)(?:\/>|>([\s\S]*?)<\/\1>)/g;
+  // Tab stop definitions in `w:pPr` are not tabs in the text.
+  const content = xml.replace(/<w:pPr\b[^>]*>[\s\S]*?<\/w:pPr>/g, "");
+  let match = tokenPattern.exec(content);
   while (match !== null) {
     processHeaderToken(match[1] ?? "", match[2] ?? "", match[3], stack, out);
-    match = tokenPattern.exec(xml);
+    match = tokenPattern.exec(content);
   }
-  return out.join("").trim();
+  const text = out.join("");
+  return text.trim() ? text.replace(/^[ \r\n]+|[ \r\n]+$/g, "") : "";
 }
 
 /**
  * Extracts a header/footer template stripping duplicate `mc:AlternateContent` fallbacks,
  * keeping each paragraph on its own line (`\n`), and preserving PAGE/NUMPAGES sentinels (#1464).
  */
-export function extractHeaderFooterEntry(xml: string): { text: string; align: DocxAlign } {
+export function extractHeaderFooterEntry(xml: string, stylesXml = ""): HeaderFooterEntry {
   const clean = stripAlternateContentFallbacks(xml);
   const paras = matchTagBlocks(clean, "w:p");
   if (paras.length === 0) {
     return { text: extractHeaderFragmentText(clean), align: "left" };
   }
   const lines: string[] = [];
+  const tabs: HeaderTab[][] = [];
   let align: DocxAlign = "left";
   for (const p of paras) {
     const jc = getXmlAttr(matchTagBlocks(p.body, "w:jc")[0]?.header ?? "", "w:val");
     const parsedAlign = parseAlign(jc);
     if (parsedAlign && lines.length === 0) align = parsedAlign;
     const t = extractHeaderFragmentText(p.body);
-    if (t) lines.push(t);
+    if (!t) continue;
+    lines.push(t);
+    tabs.push(t.includes("\t") ? headerTabStops(p.body, stylesXml) : []);
   }
-  return { text: lines.join("\n"), align };
+  const text = lines.join("\n");
+  return { text, align, ...(text.includes("\t") ? { tabs } : {}) };
 }
 
 export function extractHeaderFooterTemplate(xml: string): string {
@@ -204,7 +220,7 @@ export function resolveHeaderFooterEntryForPage(
   totalPages: number,
   sectionPageNumber = pageNumber,
   pageNumberFormat?: string,
-): { text: string; align: DocxAlign } {
+): HeaderFooterEntry {
   if (!set) {
     return {
       text: expandHeaderFooterTemplate(fallbackText, pageNumber, totalPages, pageNumberFormat),
@@ -213,16 +229,20 @@ export function resolveHeaderFooterEntryForPage(
   }
   let chosen = set.defaultText;
   let align: DocxAlign = set.defaultAlign ?? "left";
+  let tabs = set.tabs?.default;
   if (sectionPageNumber === 1 && set.differentFirstPage) {
     chosen = set.firstText ?? "";
     align = set.firstAlign ?? "left";
+    tabs = set.tabs?.first;
   } else if (pageNumber % 2 === 0 && set.differentOddEven && set.evenText !== undefined) {
     chosen = set.evenText;
     align = set.evenAlign ?? "left";
+    tabs = set.tabs?.even;
   }
   return {
     text: expandHeaderFooterTemplate(chosen, pageNumber, totalPages, pageNumberFormat),
     align,
+    ...(tabs ? { tabs } : {}),
   };
 }
 
@@ -242,11 +262,21 @@ export function resolveHeaderFooterForPage(
     totalPages,
     sectionPageNumber,
     pageNumberFormat,
-  ).text;
+  ).text.replaceAll("\t", "    ");
+}
+
+/** A referenced header brings its own tabs; a linked one keeps the previous section's. */
+function mergeTabs(byType: Record<string, HeaderFooterEntry>, previous?: DocxHeaderFooterSet) {
+  const tabs = { ...previous?.tabs };
+  for (const type of ["default", "first", "even"] as const) {
+    const entry = byType[type];
+    if (entry) tabs[type] = entry.tabs;
+  }
+  return tabs.default || tabs.first || tabs.even ? tabs : undefined;
 }
 
 function mergeHeaderFooterSet(
-  byType: Record<string, { text: string; align: DocxAlign }>,
+  byType: Record<string, HeaderFooterEntry>,
   hasTitlePg: boolean,
   hasEvenOdd: boolean,
   previous?: DocxHeaderFooterSet,
@@ -261,6 +291,7 @@ function mergeHeaderFooterSet(
   const evenText = evenEntry ? evenEntry.text : previous?.evenText;
   const evenAlign = evenEntry?.align ?? previous?.evenAlign;
   const effWatermark = watermark ?? previous?.watermark;
+  const tabs = mergeTabs(byType, previous);
   return {
     defaultText: defEntry ? defEntry.text : (previous?.defaultText ?? ""),
     ...(defaultAlign ? { defaultAlign } : {}),
@@ -270,6 +301,7 @@ function mergeHeaderFooterSet(
     ...(evenAlign ? { evenAlign } : {}),
     ...(hasTitlePg ? { differentFirstPage: true } : {}),
     ...(hasEvenOdd ? { differentOddEven: true } : {}),
+    ...(tabs ? { tabs } : {}),
     ...(effWatermark ? { watermark: effWatermark } : {}),
   };
 }
@@ -285,7 +317,9 @@ export async function readSectionHeaderFooterSet(
   budget: ZipReadBudget,
   previous?: DocxHeaderFooterSet,
 ): Promise<DocxHeaderFooterSet> {
-  const byType: Record<string, { text: string; align: DocxAlign }> = {};
+  const byType: Record<string, HeaderFooterEntry> = {};
+  const styles = byName.get("word/styles.xml");
+  let stylesXml: string | undefined;
   let watermark: DocxWatermark | undefined;
   for (const ref of matchTagBlocks(sectXml, refTag)) {
     const relId = getXmlAttr(ref.header, "r:id") ?? "";
@@ -294,7 +328,9 @@ export async function readSectionHeaderFooterSet(
     const rawType = (getXmlAttr(ref.header, "w:type") ?? "default").toLowerCase();
     const entry = byName.get(resolveWordPath(target).toLowerCase());
     const xml = entry ? await readZipEntryText(bytes, entry, { budget }) : "";
-    if (!(rawType in byType)) byType[rawType] = extractHeaderFooterEntry(xml);
+    if (styles && /<w:tab\b(?![^>]*w:pos)/.test(xml))
+      stylesXml ??= await readZipEntryText(bytes, styles, { budget });
+    if (!(rawType in byType)) byType[rawType] = extractHeaderFooterEntry(xml, stylesXml);
     if (!watermark && refTag === "w:headerReference") watermark = extractHeaderWatermark(xml);
   }
   return mergeHeaderFooterSet(
