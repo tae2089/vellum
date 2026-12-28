@@ -1,4 +1,5 @@
 import { allocUtf8Checked, type WasmHeapModule, withWasmBuffers } from "./wasm-memory.js";
+import { decodeXlsxWorkbookBinary } from "./xlsx-wasm-decode.js";
 
 /** Default XML byte threshold above which Office Worker routes parsing to `vellum_core.wasm`. */
 export const DEFAULT_OOXML_WASM_THRESHOLD_BYTES = 64 * 1024;
@@ -10,12 +11,29 @@ export interface OoxmlWasmExports extends WasmHeapModule {
   // biome-ignore lint/style/useNamingConvention: Rust C ABI export
   _vellum_rs_free_string(ptr: number): void;
   // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_free_bytes?(ptr: number, len: number): void;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
   _vellum_rs_parse_xlsx_shared_strings_xml?(xmlPtr: number): number;
   // biome-ignore lint/style/useNamingConvention: Rust C ABI export
   _vellum_rs_parse_xlsx_sheet_xml?(
     xmlPtr: number,
     sharedStringsJsonPtr: number,
     maxCells: number,
+  ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_parse_xlsx_workbook?(
+    bytesPtr: number,
+    bytesLen: number,
+    fileNamePtr: number,
+    optionsJsonPtr: number,
+  ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_parse_xlsx_workbook_bin?(
+    bytesPtr: number,
+    bytesLen: number,
+    fileNamePtr: number,
+    optionsJsonPtr: number,
+    outLenPtr: number,
   ): number;
   // biome-ignore lint/style/useNamingConvention: Rust C ABI export
   _vellum_rs_parse_docx_stream_xml?(titlePtr: number, xmlPtr: number): number;
@@ -214,6 +232,54 @@ export function parseXlsxSheetWithWasm(
     const ssPtr = utf8(JSON.stringify(sharedStrings), "xlsx-shared-strings-json");
     const outPtr = parse.call(mod, xmlPtr, ssPtr, maxCells);
     return readAndFreeJson<WasmXlsxStreamSheet>(mod, outPtr);
+  });
+}
+
+export interface WasmXlsxWorkbookOptions {
+  maxTotalCellChars?: number;
+  maxSharedStringsChars?: number;
+}
+
+export type WasmXlsxWorkbookEnvelope =
+  { ok: true; workbook: Record<string, unknown> } | { ok: false; code: string; message: string };
+
+export function parseXlsxWorkbookWithWasm(
+  bytes: Uint8Array,
+  fileName: string,
+  options?: WasmXlsxWorkbookOptions,
+  mod: OoxmlWasmExports | null = registeredModule,
+): WasmXlsxWorkbookEnvelope | null {
+  if (!mod) return null;
+  const parseBin = mod._vellum_rs_parse_xlsx_workbook_bin;
+  const freeBytes = mod._vellum_rs_free_bytes;
+  if (parseBin && freeBytes) {
+    return withWasmBuffers(mod, ({ bytes: allocBytes, malloc, utf8 }) => {
+      const bytesPtr = bytes.byteLength > 0 ? allocBytes(bytes, "xlsx-archive") : 0;
+      const namePtr = utf8(fileName, "xlsx-file-name");
+      const optsPtr = options ? utf8(JSON.stringify(options), "xlsx-options") : 0;
+      const outLenPtr = malloc(4, "xlsx-bin-len");
+      const outPtr = parseBin.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr, outLenPtr);
+      if (!outPtr) return null;
+      const outLen = new DataView(
+        mod.HEAPU8.buffer,
+        mod.HEAPU8.byteOffset + outLenPtr,
+        4,
+      ).getUint32(0, true);
+      try {
+        return decodeXlsxWorkbookBinary(mod.HEAPU8.subarray(outPtr, outPtr + outLen));
+      } finally {
+        freeBytes.call(mod, outPtr, outLen);
+      }
+    });
+  }
+  const parse = mod._vellum_rs_parse_xlsx_workbook;
+  if (!parse) return null;
+  return withWasmBuffers(mod, ({ bytes: allocBytes, utf8 }) => {
+    const bytesPtr = bytes.byteLength > 0 ? allocBytes(bytes, "xlsx-archive") : 0;
+    const namePtr = utf8(fileName, "xlsx-file-name");
+    const optsPtr = options ? utf8(JSON.stringify(options), "xlsx-options") : 0;
+    const outPtr = parse.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr);
+    return readAndFreeJson<WasmXlsxWorkbookEnvelope>(mod, outPtr);
   });
 }
 

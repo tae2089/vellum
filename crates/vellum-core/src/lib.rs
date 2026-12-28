@@ -45,6 +45,7 @@ pub mod xfdf;
 mod xfdf_coords;
 mod xfdf_import;
 mod xfdf_parse;
+pub mod xlsx;
 mod xlsx_merge_caps;
 pub mod xlsx_stream;
 mod xlsx_stream_types;

@@ -18,6 +18,7 @@ mod office_ffi;
 mod search_ffi;
 mod security_ffi;
 mod xfdf_ffi;
+mod xlsx_ffi;
 pub use binary_ffi::*;
 pub use compute_ffi::*;
 pub use office_ffi::{
@@ -36,6 +37,7 @@ pub use xfdf_ffi::{
     vellum_rs_store_export_xfdf_with_page_sizes, vellum_rs_store_import_xfdf_report_json,
     vellum_rs_store_import_xfdf_with_page_sizes, vellum_rs_store_remap_rotate_page,
 };
+pub use xlsx_ffi::{vellum_rs_parse_xlsx_workbook, vellum_rs_parse_xlsx_workbook_bin};
 
 pub(crate) fn into_c_string(s: String) -> *mut c_char {
     CString::new(s).unwrap_or_default().into_raw()
