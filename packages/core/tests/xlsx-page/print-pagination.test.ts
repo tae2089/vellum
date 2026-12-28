@@ -161,3 +161,20 @@ test("XLSX warns when nonempty print headers or footers will be omitted #2945", 
   const { info: empty } = await open(10, "<headerFooter><oddHeader> </oddHeader></headerFooter>");
   expect(empty.warnings ?? []).toHaveLength(0);
 });
+
+test("re-rendering a long XLSX page does not append a warning per zoom value #2949", async () => {
+  const { adapter, info } = await open(300);
+  const { canvas } = visibleCanvas();
+  for (const scale of [1.3, 1.5, 2, 1.3]) {
+    await adapter.renderPage(0, canvas, { scale, devicePixelRatio: 1 });
+  }
+  const warning = "XLSX rendering resolution was reduced to stay within the canvas size limit.";
+  expect(info.warnings?.filter((w) => /render|canvas/i.test(w))).toEqual([warning]);
+  const bytes = fixtureWorkbookBytes([
+    { name: "Next sheet", rows: Array.from({ length: 300 }, () => [1]) },
+  ]);
+  const next = await adapter.load({ bytes, fileName: "next.xlsx", mimeType: "" }, {});
+  expect(next.warnings ?? []).not.toContain(warning);
+  await adapter.renderPage(0, canvas, { scale: 2, devicePixelRatio: 1 });
+  expect(next.warnings?.filter((w) => /render|canvas/i.test(w))).toEqual([warning]);
+});

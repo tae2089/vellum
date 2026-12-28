@@ -8,6 +8,7 @@ export const documentWarnings = {
     "Some PPTX shape effects such as shadows, glow, reflection or soft edges are not displayed.",
   pptxAutoNum: "Some PPTX list number formats are not supported and are shown as Arabic numbers.",
   pptxPreset: "Some PPTX shapes use unsupported presets and are shown as rectangles.",
+  xlsxCanvasClamped: "XLSX rendering resolution was reduced to stay within the canvas size limit.",
   xlsxHeaderFooter: "XLSX print headers and footers are not supported and will be omitted.",
   omittedPageLinks:
     "Some links were omitted from the extracted copy because their destination pages were not selected.",

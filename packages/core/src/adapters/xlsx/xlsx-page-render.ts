@@ -1,3 +1,4 @@
+import { documentWarnings } from "../../document-warnings.js";
 import { VellumError } from "../../errors.js";
 import type { PrintCanvasRect } from "../../render-options.js";
 import type { RenderOptions } from "../../types.js";
@@ -184,7 +185,7 @@ export async function renderXlsxSheetToCanvas(
     canvas,
     resolveCanvasRenderSize(width, height, options.scale, dpr, rotation, "XLSX"),
   );
-  if (renderSize.warning) onWarning?.(renderSize.warning);
+  if (renderSize.warning) onWarning?.(documentWarnings.xlsxCanvasClamped);
   if (printPage) reportPageArea(options, canvas, printPage, layout, renderSize.effectiveScale);
 
   const ctx = canvas.getContext("2d");
