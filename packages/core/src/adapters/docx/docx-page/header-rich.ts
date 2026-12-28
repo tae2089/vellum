@@ -47,7 +47,8 @@ function markRuns(xml: string, rels?: ReadonlyMap<string, DocxRelationship>): st
   return xml.replace(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g, (run) => {
     if (run.includes("<a:blip")) return pictureMark(run, rels) || run;
     const format = runFormat(/<w:rPr>([\s\S]*?)<\/w:rPr>/.exec(run)?.[1] ?? "");
-    if (!format || !run.includes("<w:t")) return run;
+    // A field's number is drawn with the format of the run that opens it.
+    if (!format || !/<w:(?:t|fldChar)\b/.test(run)) return run;
     return `${text(`\uE005${format}\uE006`)}${run}${text("\uE005\uE006")}`;
   });
 }
