@@ -72,6 +72,7 @@ interface WrapLineState {
   trailingSpaces: { count: number; width: number };
   lineSpacing?: DocxLineSpacing;
   kinsoku: boolean;
+  wordWrap: boolean;
 }
 
 function currentSafeMax(st: WrapLineState): number {
@@ -180,6 +181,10 @@ function processWrapToken(st: WrapLineState, token: string, run: DocxRun): void 
   }
   const tokenW = estimateTextWidth(token, run.style);
   const safeMax = currentSafeMax(st);
+  if (!st.wordWrap && !run.style.ruby && token.length > 1 && st.curX + tokenW > safeMax) {
+    breakOversizedGroup(st, [{ text: token, run }]);
+    return;
+  }
   if (st.curX + tokenW > safeMax && st.curRuns.length > 0) {
     flushWrapLine(st);
     if (token === " ") {
@@ -228,6 +233,10 @@ function processWrapGroup(st: WrapLineState, tokens: WrapToken[]): void {
     return;
   }
   const group = measureWrapGroup(tokens);
+  if (!st.wordWrap && st.curX + group.width > currentSafeMax(st)) {
+    breakOversizedGroup(st, tokens);
+    return;
+  }
   if (st.curX + group.width > currentSafeMax(st) && st.curRuns.length) flushWrapLine(st);
   if (group.width > currentSafeMax(st)) breakOversizedGroup(st, tokens);
   else appendMeasuredGroup(st, group);
@@ -239,6 +248,7 @@ export function wrapRuns(
   firstLineMaxWidth = maxWidth,
   lineSpacing?: DocxLineSpacing,
   kinsoku = true,
+  wordWrap = true,
 ): {
   runs: PositionedRun[];
   width: number;
@@ -257,6 +267,7 @@ export function wrapRuns(
     curJoinBefore: "\n",
     trailingSpaces: { count: 0, width: 0 },
     kinsoku,
+    wordWrap,
     ...(lineSpacing ? { lineSpacing } : {}),
   };
 

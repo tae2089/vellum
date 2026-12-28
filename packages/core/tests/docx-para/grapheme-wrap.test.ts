@@ -58,6 +58,16 @@ test("#2887 keeps punctuation with adjacent characters even across styled runs",
   ).toBe(true);
 });
 
+test("#2697 wordWrap=false fits the start of an English word on the current line", () => {
+  const text = "한글한글 internationalization";
+  const runs = [{ text, style: DEFAULT_RUN_STYLE }];
+  const normal = wrapRuns(runs, 70);
+  const anywhere = wrapRuns(runs, 70, 70, undefined, true, false);
+  expect(normal[0]?.runs[0]?.text.trimEnd()).toBe("한글한글");
+  expect(anywhere[0]?.runs[0]?.text).toMatch(/^한글한글 [a-z]+$/);
+  expect(anywhere.flatMap((line) => line.runs.map((run) => run.text)).join("")).toBe(text);
+});
+
 test("#2887 applies punctuation rules to tabbed paragraphs", () => {
   const text = "(괄호)「낫표。」가".repeat(10);
   const lines =

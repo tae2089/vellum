@@ -137,6 +137,7 @@ interface TabWrapState {
   lineSpacing?: DocxLineSpacing;
   metrics?: DocxTabLayoutMetrics;
   kinsoku: boolean;
+  wordWrap: boolean;
 }
 
 function activeMaxWidth(st: TabWrapState): number {
@@ -198,6 +199,10 @@ function appendWrappedText(st: TabWrapState, text: string, run: DocxRun): void {
   for (const group of groupOfficeLineUnits(tokenizeFragment(text), (unit) => unit, st.kinsoku)) {
     const token = group.join("");
     const tokenW = group.reduce((sum, unit) => sum + estimateTextWidth(unit, run.style), 0);
+    if (!st.wordWrap && token.length > 1 && st.cursorX + tokenW > activeMaxWidth(st)) {
+      breakTabToken(st, token, run);
+      continue;
+    }
     if (st.cursorX + tokenW > activeMaxWidth(st) && st.curRuns.length > 0) {
       flushTabLine(st);
       if (token === " ") continue;
@@ -311,6 +316,7 @@ export function layoutTabbedParagraphLines(
   lineSpacing?: DocxLineSpacing,
   metrics?: DocxTabLayoutMetrics,
   kinsoku = true,
+  wordWrap = true,
 ): Array<{ runs: PositionedRun[]; width: number; height: number }> | null {
   if (
     !runs.some((r) => r.text.includes("\t")) ||
@@ -329,6 +335,7 @@ export function layoutTabbedParagraphLines(
     tabStopIdx: 0,
     lastTabAbsX: Number.NEGATIVE_INFINITY,
     kinsoku,
+    wordWrap,
     ...(lineSpacing ? { lineSpacing } : {}),
     ...(metrics ? { metrics } : {}),
   };
