@@ -2,8 +2,7 @@ import { VellumError } from "../../errors.js";
 import { DOCX_MAX_TABLE_COLS } from "../office-limits.js";
 import type { LayoutCell, LayoutLine } from "./docx-layout.js";
 import { fitCellParagraph } from "./docx-table/cell-fit.js";
-import { cellFloats, isFloatingMedia, placeFloats } from "./docx-table/cell-float.js";
-import { mediaBox } from "./docx-table/cell-media.js";
+import { cellFloats, placeCellMedia } from "./docx-table/cell-float.js";
 import { layoutCellParagraph } from "./docx-table/cell-paragraph.js";
 import { computeColumnWidths } from "./docx-table/column-widths.js";
 import { clipExactRows } from "./docx-table/exact-clip.js";
@@ -91,7 +90,8 @@ function layoutCellContent(
         },
       );
     }
-    cy = placeFloats(floats, cell.media ?? [], index, cy, media);
+    const at = { index, last: cell.paragraphs.length, left: startX + pad.left, width: mW };
+    cy = placeCellMedia(floats, cell.media ?? [], at, cy, media);
     const para = cell.paragraphs[index];
     if (!para) continue;
     const { x, width } = floats.area(cy);
@@ -108,12 +108,6 @@ function layoutCellContent(
     cy = laid.bottom;
   }
 
-  for (const blk of cell.media ?? []) {
-    if (isFloatingMedia(blk)) continue;
-    const { dx, width, height } = mediaBox(blk, mW);
-    media.push({ block: blk, relX: startX + pad.left + dx, relY: cy, width, height });
-    cy += height + 4;
-  }
   return { lines, media, nested, cy: Math.max(cy, floats.bottom()) };
 }
 
