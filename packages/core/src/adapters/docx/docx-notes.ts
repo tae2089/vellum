@@ -163,12 +163,13 @@ export function parseFootnotesXml(xml: string, tag: "w:footnote" | "w:endnote"):
       .trim();
     if (!text) continue;
     const note: DocxFootnote = { id, text };
-    if (block.body.includes("<w:rPr") || pieces.some((piece) => piece.linkId)) {
+    if (block.body.includes("<w:rPr") || pieces.some((p) => p.linkId || p.pageField)) {
       const base = { headingLevel: null, fontSize: 9, color: "#475569" };
       note.runs = pieces.map((piece) => ({
         text: piece.text,
         style: parseRunStyle(piece.rPr, base),
         ...(piece.linkId ? { linkId: piece.linkId } : {}),
+        ...(piece.pageField ? { pageField: piece.pageField } : {}),
       }));
     }
     notes.push(note);
