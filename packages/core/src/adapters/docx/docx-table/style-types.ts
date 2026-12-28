@@ -14,7 +14,16 @@ export interface DocxTableStyleRegion {
 
 /** Conditional `w:tblStylePr` regions beyond the first row and the odd row band. */
 export type DocxTablePart =
-  "lastRow" | "firstCol" | "lastCol" | "nwCell" | "neCell" | "swCell" | "seCell";
+  | "band2H"
+  | "band1V"
+  | "band2V"
+  | "lastRow"
+  | "firstCol"
+  | "lastCol"
+  | "nwCell"
+  | "neCell"
+  | "swCell"
+  | "seCell";
 
 export interface DocxTableStyleDef {
   id: string;
@@ -26,6 +35,9 @@ export interface DocxTableStyleDef {
   borderSizePt?: number;
   /** Formatting the style body gives every cell. */
   whole?: DocxTableStyleRegion;
+  /** Rows or columns in one band (`w:tblStyleRowBandSize`/`ColBandSize`, default 1). */
+  rowBandSize?: number;
+  colBandSize?: number;
   firstRow?: DocxTableStyleRegion;
   band1H?: DocxTableStyleRegion;
   parts?: Partial<Record<DocxTablePart, DocxTableStyleRegion>>;

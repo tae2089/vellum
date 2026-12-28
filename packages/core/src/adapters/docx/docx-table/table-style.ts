@@ -10,6 +10,7 @@ import { getXmlAttr, isOnValue, matchTagBlocks } from "../docx-xml.js";
 export interface TableLook {
   firstRow: boolean;
   bandRow: boolean;
+  bandCol: boolean;
   lastRow: boolean;
   firstCol: boolean;
   lastCol: boolean;
@@ -35,7 +36,8 @@ export function parseTableLookFlags(
     lastRow: flag("w:lastRow", 0x0040, style?.parts?.lastRow),
     firstCol: flag("w:firstColumn", 0x0080, style?.parts?.firstCol),
     lastCol: flag("w:lastColumn", 0x0100, style?.parts?.lastCol),
-    bandRow: flag("w:noHBand", 0x0200, style?.band1H, true),
+    bandRow: flag("w:noHBand", 0x0200, style?.band1H ?? style?.parts?.band2H, true),
+    bandCol: flag("w:noVBand", 0x0400, style?.parts?.band1V ?? style?.parts?.band2V, true),
   };
 }
 
@@ -67,11 +69,16 @@ function conditionalLayers(style: DocxTableStyleDef, look: TableLook, at: CellPo
     left: look.firstCol && at.colStart === 0,
     right: look.lastCol && at.colEnd >= at.totalCols,
   };
-  const bodyRow = look.firstRow ? at.row - 1 : at.row;
-  const banded = look.bandRow && !edges.top && !edges.bottom && bodyRow % 2 === 0;
   const parts = style.parts;
+  // Bands count from the first row or column that is not a header or first column.
+  const isSecond = (index: number, size = 1) => Math.floor(index / size) % 2 === 1;
+  const rowBand = look.bandRow && !edges.top && !edges.bottom;
+  const colBand = look.bandCol && !edges.left && !edges.right;
+  const secondRow = isSecond(at.row - Number(look.firstRow), style.rowBandSize);
+  const secondCol = isSecond(at.colStart - Number(look.firstCol), style.colBandSize);
   return [
-    banded ? style.band1H : undefined,
+    colBand ? (secondCol ? parts?.band2V : parts?.band1V) : undefined,
+    rowBand ? (secondRow ? parts?.band2H : style.band1H) : undefined,
     edges.top ? style.firstRow : undefined,
     edges.bottom ? parts?.lastRow : undefined,
     edges.left ? parts?.firstCol : undefined,
