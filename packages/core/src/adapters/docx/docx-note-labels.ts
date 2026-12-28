@@ -1,5 +1,5 @@
 import { formatNumValue } from "./docx-numbering-fmt.js";
-import type { DocxBlock, DocxFootnote, DocxPageSetup, DocxRun } from "./docx-types.js";
+import type { DocxBlock, DocxFootnote, DocxPageSetup, DocxRun, DocxTable } from "./docx-types.js";
 
 function createLabeler(notes: DocxFootnote[]) {
   const byId = new Map(notes.map((note) => [note.id, note]));
@@ -42,13 +42,25 @@ export function labelDocxNotes(
       if (run.endnoteRefId) end.apply(run.endnoteRefId, run, runs[i + 1], section.endnoteFormat);
     }
   }
+  // A nested table sits before the cell paragraph at its `before` index.
+  function visitTable(table: DocxTable) {
+    for (const cell of table.rows.flat()) {
+      const nested = cell.nestedTables ?? [];
+      for (let i = 0; i <= cell.paragraphs.length; i++) {
+        for (const entry of nested) if (entry.before === i) visitTable(entry.table);
+        visit(cell.paragraphs[i]?.runs ?? []);
+      }
+    }
+  }
   for (const block of blocks) {
     if (block.kind === "sectionBreak") section = block.pageSetup;
     if (block.kind === "paragraph") visit(block.runs);
-    if (block.kind === "table")
-      block.rows.forEach((row) => {
-        for (const cell of row) for (const p of cell.paragraphs) visit(p.runs);
-      });
+    if (block.kind === "table") visitTable(block);
+  }
+  // Note lists follow reference order; unreferenced footnotes stay after them (#2631).
+  if (parts.footnotes) {
+    const used = new Set(foot.used.values());
+    parts.footnotes = [...used, ...parts.footnotes.filter((note) => !used.has(note))];
   }
   if (parts.endnotes) parts.endnotes = [...end.used.values()];
 }
