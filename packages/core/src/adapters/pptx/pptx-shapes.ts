@@ -23,6 +23,7 @@ import {
 import type { PptxTableStyleCatalog } from "./pptx-shape/custom-table-style.js";
 import { parsePictureFillRect } from "./pptx-shape/picture-paint.js";
 import { pictureMediaPath } from "./pptx-shape/picture-relationship.js";
+import { resolvePlaceholderPaint } from "./pptx-shape/placeholder-paint.js";
 import {
   consumeShapeBudget,
   createShapeLevelStyleResolver,
@@ -88,7 +89,13 @@ function parseShapeBox(
   textOnly = false,
 ): PptxTextBox | null {
   const box = resolveShapeBox(spXml, ctx.layoutBoxes, ctx.masterBoxes, group);
-  const { fontRefColor, ...paint } = parseShapeFillStroke(spXml, ctx.theme, ctx.rels, groupFill);
+  const { fontRefColor, ...paint } = resolvePlaceholderPaint(
+    spXml,
+    ctx.theme,
+    ctx.rels,
+    ctx,
+    groupFill,
+  );
   const style: typeof paint = textOnly ? {} : paint;
   const meta = applyGroupMeta(
     parseTransformMeta(matchTagBlocks(spXml, "p:spPr")[0]?.body ?? spXml),
@@ -180,6 +187,8 @@ export interface WalkShapeContext {
   slideNumber: number;
   layoutBoxes?: PlaceholderBoxMap;
   masterBoxes?: PlaceholderBoxMap;
+  layoutRels?: ReadonlyMap<string, string>;
+  masterRels?: ReadonlyMap<string, string>;
   styleCascade?: PptxTextStyleCascade;
   skipPlaceholders?: boolean;
   shapeBudget?: PptxShapeBudget;

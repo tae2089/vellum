@@ -188,6 +188,8 @@ function buildSlideObject(p: BuildSlideParams): { slide: PptxSlide; parserPath: 
     slideNumber: p.displaySlideNumber,
     layoutBoxes: ancestors.layout.boxes,
     masterBoxes: ancestors.master.boxes,
+    layoutRels: ancestors.layout.rels,
+    masterRels: ancestors.master.rels,
     styleCascade,
     shapeBudget,
     parseStats: stats,

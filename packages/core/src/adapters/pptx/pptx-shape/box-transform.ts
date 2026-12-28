@@ -17,9 +17,13 @@ export function parseOptionalTransform(xml: string): PptxBox | null {
   };
 }
 
-export interface PlaceholderBoxMap {
-  byIdx: Map<string, PptxBox>;
-  byType: Map<string, PptxBox>;
+interface PlaceholderMap<T> {
+  byIdx: Map<string, T>;
+  byType: Map<string, T>;
+}
+
+export interface PlaceholderBoxMap extends PlaceholderMap<PptxBox> {
+  paint?: PlaceholderMap<string>;
 }
 
 const DEFAULT_BOX: PptxBox = { x: 40, y: 40, width: 640, height: 120 };
@@ -36,20 +40,24 @@ export function extractPlaceholderRef(
 export function collectPlaceholderBoxes(xml: string): PlaceholderBoxMap {
   const byIdx = new Map<string, PptxBox>();
   const byType = new Map<string, PptxBox>();
+  const paint = { byIdx: new Map<string, string>(), byType: new Map<string, string>() };
   for (const sp of matchTagBlocks(xml, "p:sp")) {
     const ref = extractPlaceholderRef(sp.body);
+    if (!ref) continue;
+    if (ref.idx && !paint.byIdx.has(ref.idx)) paint.byIdx.set(ref.idx, sp.body);
+    if (ref.type && !paint.byType.has(ref.type)) paint.byType.set(ref.type, sp.body);
     const box = parseOptionalTransform(sp.body);
-    if (!ref || !box) continue;
+    if (!box) continue;
     if (ref.idx && !byIdx.has(ref.idx)) byIdx.set(ref.idx, box);
     if (ref.type && !byType.has(ref.type)) byType.set(ref.type, box);
   }
-  return { byIdx, byType };
+  return { byIdx, byType, paint };
 }
 
-function lookupPlaceholderBox(
+export function lookupPlaceholder<T>(
   ref: { type: string | null; idx: string | null },
-  map: PlaceholderBoxMap | undefined,
-): PptxBox | null {
+  map: PlaceholderMap<T> | undefined,
+): T | null {
   if (!map) return null;
   if (ref.idx) {
     const hit = map.byIdx.get(ref.idx);
@@ -74,8 +82,7 @@ export function resolveShapeBox(
   if (explicit) return mapBoxThroughGroup(explicit, group ?? null);
   const ref = extractPlaceholderRef(xml);
   if (ref) {
-    const inherited =
-      lookupPlaceholderBox(ref, layoutBoxes) ?? lookupPlaceholderBox(ref, masterBoxes);
+    const inherited = lookupPlaceholder(ref, layoutBoxes) ?? lookupPlaceholder(ref, masterBoxes);
     if (inherited) return inherited;
   }
   return mapBoxThroughGroup({ ...DEFAULT_BOX }, group ?? null);
