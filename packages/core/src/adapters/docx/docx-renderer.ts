@@ -11,6 +11,7 @@ import { drawLineNumbers } from "./docx-line-numbers.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
 import { listMarkerFont } from "./docx-page/list-marker.js";
+import { drawBorderLine, pageBorderPlan } from "./docx-page/page-borders.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
 import type { DocxParsedDocument } from "./docx-types.js";
@@ -95,29 +96,11 @@ function drawPageBorders(
   page: DocxLayoutPage,
   ps: DocxParsedDocument["pageSetup"],
 ): void {
-  const b = ps.pageBorders;
-  if (!b) return;
-  const pad = 12;
-  const x1 = pad;
-  const y1 = pad;
-  const x2 = page.width - pad;
-  const y2 = page.height - pad;
-  const edges: Array<[typeof b.top, number, number, number, number]> = [
-    [b.top, x1, y1, x2, y1],
-    [b.bottom, x1, y2, x2, y2],
-    [b.left, x1, y1, x1, y2],
-    [b.right, x2, y1, x2, y2],
-  ];
+  const number = page.sectionPageNumber ?? page.pageIndex + 1;
+  const plan = pageBorderPlan(ps, page.width, page.height, number);
+  if (!plan) return;
   ctx.save();
-  for (const [edge, ax, ay, bx, by] of edges) {
-    if (!edge) continue;
-    ctx.strokeStyle = edge.color;
-    ctx.lineWidth = edge.sizePt;
-    ctx.beginPath();
-    ctx.moveTo(ax, ay);
-    ctx.lineTo(bx, by);
-    ctx.stroke();
-  }
+  for (const line of Object.values(plan)) drawBorderLine(ctx, line);
   ctx.restore();
 }
 

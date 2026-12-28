@@ -5,6 +5,7 @@ import { extractHeaderFragmentText, LINK_MARK } from "./docx-page/header-text.js
 import { type DocxWatermark, extractHeaderWatermark } from "./docx-page/header-watermark.js";
 import { markMirrorMargins } from "./docx-page/mirror-margins.js";
 import { markNoteSettings, readNoteLinks } from "./docx-page/note-settings.js";
+import { markPageBorders } from "./docx-page/page-borders.js";
 import { formatPageNumber } from "./docx-page/page-number-format.js";
 import { stripAlternateContentFallbacks } from "./docx-run-parser.js";
 import type { DocxAlign, DocxPageSetup, DocxRelationship } from "./docx-types.js";
@@ -292,6 +293,7 @@ export async function applySectionHeadersFooters(
     sections.map((sec) => sec.pageSetup),
   );
   markNoteSettings(settingsXml, sections);
+  markPageBorders(sections);
   await readNoteLinks(bytes, byName, budget, sections[0]?.pageSetup);
   let prevH: DocxHeaderFooterSet | undefined;
   let prevF: DocxHeaderFooterSet | undefined;
