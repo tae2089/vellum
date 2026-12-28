@@ -20,8 +20,8 @@ test("DOCX row exception borders show on that row only #2762", async ({ page: p 
     table(row() + row(exception) + row(), `<w:tblBorders>${borders}</w:tblBorders>`),
   );
   await captureTable(p, info, 2762);
-  // Down the middle of a column: blue top, the two red edges of row two, blue bottom.
-  expect(await fillRows(canvas, 130)).toEqual(["blue", "red", "red", "blue"]);
+  // Down the middle of a column: blue top, the two double red edges of row two, blue bottom.
+  expect(await fillRows(canvas, 130)).toEqual(["blue", "red", "red", "red", "red", "blue"]);
   // The centre line x=204 is painted beside rows one and three only.
   const painted = await canvas.evaluate((c: HTMLCanvasElement) => {
     const ctx = c.getContext("2d");

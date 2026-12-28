@@ -74,7 +74,9 @@ export function borderStrokes(
 ): BorderStroke[] {
   const length = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
   const normal: [number, number] = [-(to[1] - from[1]) / length, (to[0] - from[0]) / length];
-  const gap = Math.max(1.5, side.sizePt * 0.9);
+  // Two hairlines closer than this blur into one thick line at 100% (#3437).
+  const least = side.style === "double" || side.style === "doubleWave" ? 2.5 : 1.5;
+  const gap = Math.max(least, side.sizePt * 0.9);
   const lines = PARALLEL[side.style] ?? [[0, 1] as [number, number]];
   const wavy = side.style === "wave" || side.style === "doubleWave";
   return lines.map(([at, share]) => {
