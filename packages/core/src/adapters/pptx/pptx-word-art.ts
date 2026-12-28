@@ -14,6 +14,8 @@ export interface BodyTextOptions {
   arch?: boolean;
   /** `rtlCol`: columns fill from the right. */
   rtlCol?: boolean;
+  /** `vertOverflow="clip"`: text outside the box is not painted. */
+  clip?: boolean;
 }
 export function bodyTextOptions(header: string, body: string): BodyTextOptions | undefined {
   const isSet = (name: string) => ["true", "1"].includes(getXmlAttr(header, name) ?? "");
@@ -23,8 +25,10 @@ export function bodyTextOptions(header: string, body: string): BodyTextOptions |
   const rotation = Number.isFinite(degrees) ? degrees : 0;
   const warp = matchTagBlocks(body, "a:prstTxWarp")[0];
   const arch = Boolean(warp && getXmlAttr(warp.header, "prst") === "textArchUp");
-  if (!(anchorCenter || rotation || arch || rtlCol)) return undefined;
-  return { anchorCenter, rotation, arch, ...(rtlCol ? { rtlCol } : {}) };
+  const clip = getXmlAttr(header, "vertOverflow") === "clip";
+  if (!(anchorCenter || rotation || arch || rtlCol || clip)) return undefined;
+  const flags = { ...(rtlCol ? { rtlCol } : {}), ...(clip ? { clip } : {}) };
+  return { anchorCenter, rotation, arch, ...flags };
 }
 
 function glyphs(line: PptxLaidOutLine, measure: PptxTextMeasurer) {
