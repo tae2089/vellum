@@ -326,8 +326,8 @@ describe("Phase 100-2 #1214: DOCX→PDF charts share geometry, render pie & nega
     expect(pdf).toContain(`${pieGeom.cx.toFixed(2)} ${(page0.height - pieGeom.cy).toFixed(2)} m`);
   });
 
-  it("draws Unsupported chart notice and records warning for doughnut, radar, and scatter charts", async () => {
-    for (const tag of ["doughnutChart", "radarChart", "scatterChart"]) {
+  it("draws Unsupported chart notice and records warning for doughnut, radar, and bubble charts", async () => {
+    for (const tag of ["doughnutChart", "radarChart", "bubbleChart"]) {
       const parsed = await parseDocxArchive(
         buildChartDocx(makeChartXml(tag, `Title_${tag}`, [50, -30, 20])),
         `${tag}.docx`,

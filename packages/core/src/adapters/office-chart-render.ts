@@ -14,7 +14,11 @@ import {
 } from "./office-chart/legend-placement.js";
 import { manualPlotWidth } from "./office-chart/manual-layout.js";
 import { chartNotice } from "./office-chart/plot-support.js";
-import { drawChartAreas } from "./office-chart/plots/area.js";
+import {
+  categorySeriesForPlot,
+  drawAdditionalCartesianPlots,
+  scatterAxisTopSpace,
+} from "./office-chart/plots/cartesian-plots.js";
 import { drawChartTitle, planChartTitle } from "./office-chart/title-layout.js";
 import {
   type AxisDrawOptions,
@@ -41,7 +45,7 @@ import {
   resolveLegendItems,
   shouldShowLegend,
 } from "./office-chart-legend.js";
-import type { OoxmlChart, OoxmlChartAxis } from "./office-chart-parser.js";
+import type { OoxmlChart, OoxmlChartAxis, OoxmlChartSeries } from "./office-chart-parser.js";
 import {
   type IndexedSeries,
   renderBarGroup,
@@ -250,7 +254,7 @@ function renderCartesianPlot(
       axisOpts,
     );
   }
-  drawChartAreas(ctx, plan, plot, cats.length, axisOpts);
+  drawAdditionalCartesianPlots(ctx, chart, plan, plot, cats.length, axisOpts);
   renderBarGroup(
     ctx,
     plan.primaryBars,
@@ -316,9 +320,8 @@ function renderCartesianPlot(
 }
 
 /** Fallback names for ordinary category slots when no category list was saved. */
-function defaultCategoryNames(chart: OoxmlChart, barsOnly = false): string[] {
+function defaultCategoryNames(chart: OoxmlChart, series: readonly OoxmlChartSeries[]): string[] {
   if (chart.type === "pie" || chart.type === "unsupported") return [];
-  const series = barsOnly ? chart.series.filter((item) => item.seriesType === "bar") : chart.series;
   const count = Math.max(0, ...series.map((item) => item.values.length));
   return Array.from({ length: count }, (_, index) => String(index + 1));
 }
@@ -336,12 +339,9 @@ export function renderOoxmlChartToCanvas(
       ? undefined
       : withHorizontalLineOverlay(chart, resolveChartCartesianPlan(chart));
   const hasSecondary = plan?.hasSecondary ?? false;
-  const catSeries = chart.series.find(
-    (series) =>
-      (!plan?.verticalOverlay || series.seriesType === "bar") && series.categories.some(Boolean),
-  );
-  const cats =
-    catSeries?.categories ?? defaultCategoryNames(chart, plan?.verticalOverlay !== undefined);
+  const categorySeries = categorySeriesForPlot(chart, plan);
+  const catSeries = categorySeries.find((series) => series.categories.some(Boolean));
+  const cats = catSeries?.categories ?? defaultCategoryNames(chart, categorySeries);
   const catFmt = catSeries ? (chart.catAxis?.numFmt ?? catSeries.categoryFormatCode) : undefined;
   const titleLayout = planChartTitle(ctx, chart.title, bounds, chart.textAppearance);
   const notice = chartNotice(chart);
@@ -357,7 +357,7 @@ export function renderOoxmlChartToCanvas(
     catFmt,
     plan,
     legendItems,
-    titleLayout.extraTop + (notice ? 15 : 0),
+    titleLayout.extraTop + (notice ? 15 : 0) + scatterAxisTopSpace(chart, plan),
     catSeries?.categoryLevels,
     extrasBottom,
   );

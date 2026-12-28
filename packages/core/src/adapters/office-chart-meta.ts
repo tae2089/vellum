@@ -176,24 +176,34 @@ function hasAxisMeta(ax: OoxmlChartAxis | undefined): ax is OoxmlChartAxis {
   return Boolean(ax && Object.keys(ax).length);
 }
 
+function readCategoryAxis(plotArea: string): OoxmlChartAxis | undefined {
+  const node = matchBalancedTags(plotArea, ["c:catAx", "c:dateAx"])[0];
+  if (!node) return undefined;
+  const axis = parseSingleAxis(node.body);
+  return node.tag === "c:dateAx" ? { ...axis, dateAxis: true } : axis;
+}
+
 /** Parses category/date axis and primary/secondary value axis metadata from `c:plotArea`. */
 export function parseChartAxesMeta(
   plotArea: string,
   secondaryValAxIds: ReadonlySet<string>,
+  scatterXId?: string,
 ): {
   catAxis?: OoxmlChartAxis;
   valAxis?: OoxmlChartAxis;
   secondaryValAxis?: OoxmlChartAxis;
+  scatterXAxis?: OoxmlChartAxis;
 } {
-  const catNode = matchBalancedTags(plotArea, ["c:catAx", "c:dateAx"])[0];
-  const catAxis = catNode ? parseSingleAxis(catNode.body) : undefined;
-  if (catAxis && catNode?.tag === "c:dateAx") catAxis.dateAxis = true;
+  const catAxis = readCategoryAxis(plotArea);
   let valAxis: OoxmlChartAxis | undefined;
   let secondaryValAxis: OoxmlChartAxis | undefined;
+  let scatterXAxis: OoxmlChartAxis | undefined;
   for (const axNode of matchBalancedTags(plotArea, ["c:valAx"])) {
     const id = /<c:axId\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(axNode.body)?.[1];
     const parsed = parseSingleAxis(axNode.body);
-    if (id && secondaryValAxIds.has(id)) {
+    if (id && id === scatterXId) {
+      scatterXAxis = parsed;
+    } else if (id && secondaryValAxIds.has(id)) {
       if (!secondaryValAxis) secondaryValAxis = parsed;
     } else if (!valAxis) {
       valAxis = parsed;
@@ -203,6 +213,7 @@ export function parseChartAxesMeta(
     ...(hasAxisMeta(catAxis) ? { catAxis } : {}),
     ...(valAxis ? { valAxis } : {}),
     ...(secondaryValAxis ? { secondaryValAxis } : {}),
+    ...(scatterXAxis ? { scatterXAxis } : {}),
   };
 }
 

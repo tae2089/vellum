@@ -8,7 +8,7 @@ export function extractAxIds(block: string): string[] {
   return ids;
 }
 
-export function resolveSecondaryValAxIds(plotArea: string): Set<string> {
+export function resolveSecondaryValAxIds(plotArea: string, scatterXId?: string): Set<string> {
   const valAxes = matchBalancedTags(plotArea, ["c:valAx"]);
   const secondary = new Set<string>();
   if (valAxes.length < 2) return secondary;
@@ -17,13 +17,22 @@ export function resolveSecondaryValAxIds(plotArea: string): Set<string> {
       id: extractAxIds(ax.body)[0],
       pos: /<c:axPos\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(ax.body)?.[1]?.toLowerCase(),
     }))
-    .filter((ax): ax is { id: string; pos: string | undefined } => Boolean(ax.id));
+    .filter(
+      (ax): ax is { id: string; pos: string | undefined } => Boolean(ax.id) && ax.id !== scatterXId,
+    );
   if (parsed.length < 2) return secondary;
   const primary = parsed.find((ax) => ax.pos === "l" || ax.pos === "b") ?? parsed[0];
   for (const ax of parsed) {
     if (ax.id !== primary?.id) secondary.add(ax.id);
   }
   return secondary;
+}
+
+export function readScatterXAxisId(
+  plots: ReturnType<typeof matchBalancedTags>,
+): string | undefined {
+  const scatter = plots.find(({ tag }) => tag === "c:scatterChart");
+  return scatter ? extractAxIds(scatter.body)[0] : undefined;
 }
 
 export function resolveOrthogonalValAxIds(

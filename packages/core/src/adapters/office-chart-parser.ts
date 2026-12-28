@@ -1,6 +1,7 @@
 import { decodeXmlEntities } from "../xml-entities.js";
 import {
   extractAxIds,
+  readScatterXAxisId,
   resolveOrthogonalValAxIds,
   resolveSecondaryValAxIds,
 } from "./office-chart/axis-linkage.js";
@@ -20,6 +21,7 @@ import {
   selectSupportedChartPlots,
   unsupportedChartFeatures,
 } from "./office-chart/plot-support.js";
+import { parseScatterStyle } from "./office-chart/plots/scatter.js";
 import { parseBarGapWidth, parseChartSeriesAppearance } from "./office-chart/series-appearance.js";
 import { parseSeriesOrdering, sortOrderedSeries } from "./office-chart/series-order.js";
 import {
@@ -81,6 +83,7 @@ function mapPlotTagToType(tag: string): { type: OoxmlChartType; unsupported?: st
   if (tag === "c:barChart") return { type: "bar" };
   if (tag === "c:lineChart") return { type: "line" };
   if (tag === "c:areaChart") return { type: "area" };
+  if (tag === "c:scatterChart") return { type: "scatter" };
   if (tag === "c:pieChart") return { type: "pie" };
   return { type: "unsupported", unsupported: tag.slice(2) };
 }
@@ -227,6 +230,7 @@ function parseSeriesInBlock(
   const plotLabels = parseChartDataLabels(blockXml);
   const gapWidth = parseBarGapWidth(blockXml, seriesType);
   const areaGrouping = seriesType === "area" ? readAreaGrouping(blockXml) : undefined;
+  const scatterStyle = seriesType === "scatter" ? parseScatterStyle(blockXml) : undefined;
   const connector =
     seriesType === "line" || seriesType === "bar"
       ? parseChartConnector(blockXml, seriesType === "line" ? "c:dropLines" : "c:serLines")
@@ -238,6 +242,7 @@ function parseSeriesInBlock(
     ...(connector ? { connector } : {}),
     ...(gapWidth !== undefined ? { gapWidth } : {}),
     ...(areaGrouping ? { areaGrouping } : {}),
+    ...(scatterStyle ? { scatterStyle } : {}),
   }));
 }
 
@@ -301,14 +306,19 @@ function parsePlotsInArea(
 }
 
 function describeChartPlots(plotArea: string, plots: ReturnType<typeof matchBalancedTags>) {
+  const scatterXId = readScatterXAxisId(plots);
   if (horizontalComboPlots(plots))
     return {
       first: mapPlotTagToType("c:barChart"),
       secondaryValAxIds: resolveOrthogonalValAxIds(plotArea, plots),
+      scatterXId,
     };
   return {
-    first: mapPlotTagToType(plots[0]?.tag ?? ""),
-    secondaryValAxIds: resolveSecondaryValAxIds(plotArea),
+    first: mapPlotTagToType(
+      (plots.find(({ tag }) => tag !== "c:scatterChart") ?? plots[0])?.tag ?? "",
+    ),
+    secondaryValAxIds: resolveSecondaryValAxIds(plotArea, scatterXId),
+    scatterXId,
   };
 }
 
@@ -333,10 +343,10 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
       series: [],
     };
   }
-  const { first, secondaryValAxIds } = describeChartPlots(plotArea, plots);
+  const { first, secondaryValAxIds, scatterXId } = describeChartPlots(plotArea, plots);
   try {
     const parsed = parsePlotsInArea(plots, secondaryValAxIds);
-    const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds);
+    const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds, scatterXId);
     const legendMeta = parseLegendMeta(xml);
     const plotLayout = parseManualChartLayout(plotArea);
     const extras = parseChartExtras(xml, plotArea);
