@@ -17,6 +17,7 @@ import {
   paintPptxSlideBackgroundFill,
   paintTiledPicture,
   resolveLinearGradientFill,
+  tonePptxPictureBitmap,
   withPptxStrokeGeometry,
 } from "./pptx-geometry.js";
 import { correctedPicture } from "./pptx-picture-effects.js";
@@ -45,8 +46,9 @@ function paintShapeFill(
     ctx.restore();
     return;
   }
-  const fillBmp = box.fillImagePath ? bitmapByPath.get(box.fillImagePath) : undefined;
-  if (fillBmp) {
+  const picture = box.fillImagePath ? bitmapByPath.get(box.fillImagePath) : undefined;
+  if (picture) {
+    const fillBmp = tonePptxPictureBitmap(picture, box.fillImageTone);
     ctx.save();
     if (typeof ctx.clip === "function") ctx.clip();
     if (!paintTiledPicture(ctx, fillBmp, box)) {
