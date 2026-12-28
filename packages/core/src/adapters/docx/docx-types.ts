@@ -135,6 +135,8 @@ export interface DocxParagraph extends AutoSpaceFlags {
   listMarker?: string;
   /** Run formatting of the list marker (`w:lvl/w:rPr`, #2768). */
   listMarkerStyle?: DocxRunStyle;
+  /** The picture drawn in place of the marker text (`w:lvlPicBulletId`, #3366). */
+  listMarkerImage?: DocxImageBlock;
   listSuffix?: "nothing" | "space" | "tab";
   /** `w:defaultTabStop` of the document settings, in points (#2613). */
   defaultTabStopPt?: number;
