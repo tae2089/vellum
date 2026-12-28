@@ -1,5 +1,5 @@
 import { contrastRuns } from "./docx-table/auto-contrast.js";
-import { parseFrame } from "./docx-table/frame-props.js";
+import { type AutoSpaceFlags, parseParaFlowFlags } from "./docx-table/flow-flags.js";
 import { parseBorderPatch, resolveBorders } from "./docx-table/paragraph-box.js";
 import { parseRunEffects } from "./docx-table/run-effects.js";
 import { splitScriptFonts } from "./docx-table/script-fonts.js";
@@ -228,6 +228,8 @@ export function computeDocxLineHeight(maxFont: number, lineSpacing?: DocxLineSpa
   return base * (lineSpacing.line / 240);
 }
 
+export { parseParaFlowFlags };
+
 /** Parses `<w:framePr w:dropCap="drop|margin" w:lines="N"/>` (#1705). */
 export function parseDropCap(pPrXml: string): { lines: number } | undefined {
   const fr = matchTagBlocks(pPrXml, "w:framePr")[0];
@@ -238,47 +240,7 @@ export function parseDropCap(pPrXml: string): { lines: number } | undefined {
   return { lines: Number.isFinite(linesRaw) && linesRaw > 0 ? linesRaw : 3 };
 }
 
-const TEXT_ALIGNMENTS = ["top", "center", "bottom", "baseline", "auto"] as const;
-
-function parseTextAlignment(pPrXml: string): DocxParagraph["textAlignment"] {
-  const header = matchTagBlocks(pPrXml, "w:textAlignment")[0]?.header ?? "";
-  const value = getXmlAttr(header, "w:val");
-  return TEXT_ALIGNMENTS.find((name) => name === value);
-}
-
-/** Parses style-inheritable flow flags (`pageBreakBefore`, `keepNext`, `keepLines`, `contextualSpacing`). */
-export function parseParaFlowFlags(
-  pPrXml: string,
-  styleDef?: DocxStyleDef,
-): {
-  pageBreakBefore?: boolean;
-  keepNext?: boolean;
-  keepLines?: boolean;
-  contextualSpacing?: boolean;
-  suppressLineNumbers?: boolean;
-  textAlignment?: DocxParagraph["textAlignment"];
-  frame?: DocxParagraph["frame"];
-} {
-  const textAlignment = parseTextAlignment(pPrXml) ?? styleDef?.textAlignment;
-  const sl = readToggle(pPrXml, "w:suppressLineNumbers") ?? styleDef?.suppressLineNumbers;
-  const frame = parseDropCap(pPrXml) ? undefined : parseFrame(pPrXml);
-  const pb = readToggle(pPrXml, "w:pageBreakBefore") ?? styleDef?.pageBreakBefore;
-  const kn = readToggle(pPrXml, "w:keepNext") ?? styleDef?.keepNext;
-  const kl = readToggle(pPrXml, "w:keepLines") ?? styleDef?.keepLines;
-  const cs = readToggle(pPrXml, "w:contextualSpacing") ?? styleDef?.contextualSpacing;
-  return {
-    ...(frame ? { frame } : {}),
-    ...(textAlignment ? { textAlignment } : {}),
-    ...(pb ? { pageBreakBefore: true } : {}),
-    ...(kn ? { keepNext: true } : {}),
-    ...(kl ? { keepLines: true } : {}),
-    ...(cs ? { contextualSpacing: true } : {}),
-    // Kept when false, so a derived style can turn line numbers back on.
-    ...(sl !== undefined ? { suppressLineNumbers: sl } : {}),
-  };
-}
-
-export interface ParagraphMeta {
+export interface ParagraphMeta extends AutoSpaceFlags {
   bidi?: boolean;
   headingLevel: number | null;
   align: DocxParagraph["align"];

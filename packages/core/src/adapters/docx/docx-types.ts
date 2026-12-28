@@ -97,7 +97,7 @@ export interface DocxParagraphFrame {
   yAlign?: "top" | "center" | "bottom" | "inside" | "outside";
 }
 
-export interface DocxParagraph {
+export interface DocxParagraph extends AutoSpaceFlags {
   frame?: DocxParagraphFrame;
   bidi?: boolean;
   kind: "paragraph";
@@ -341,6 +341,7 @@ export interface DocxRelationship {
   type: string;
 }
 
+import type { AutoSpaceFlags } from "./docx-table/flow-flags.js";
 import type { DocxRunEffects } from "./docx-table/run-effects.js";
 import type { DocxStyleDef } from "./docx-table/style-def.js";
 
