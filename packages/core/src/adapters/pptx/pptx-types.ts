@@ -253,10 +253,20 @@ export interface PptxTableCell {
   vMerge?: boolean;
 }
 
+export interface PptxPictureBrush {
+  path: string;
+  tile?: PictureTile;
+  srcRect?: PptxImage["srcRect"];
+  fillRect?: PptxImage["fillRect"];
+  opacity?: number;
+}
+
 export interface PptxTable {
   customStyle?: boolean;
   backgroundColor?: string;
   backgroundGradient?: PptxGradientFill;
+  backgroundPattern?: PptxPatternFill;
+  backgroundImage?: PptxPictureBrush;
   x: number;
   y: number;
   width: number;

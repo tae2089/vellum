@@ -318,6 +318,7 @@ export function paintPictureBackground(ctx: CanvasRenderingContext2D, image: Ppt
 export function collectSlideMediaPaths(slide: PptxSlide): string[] {
   const paths = new Set<string>(slide.images.map((img) => img.mediaPath));
   for (const table of slide.tables) {
+    if (table.backgroundImage) paths.add(table.backgroundImage.path);
     for (const cell of table.cells?.flat() ?? []) {
       if (cell.fillImagePath) paths.add(cell.fillImagePath);
     }
