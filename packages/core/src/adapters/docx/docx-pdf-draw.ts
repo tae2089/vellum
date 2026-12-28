@@ -90,9 +90,12 @@ export function pushBoxBordersPdf(
 /** Paragraph shading and borders; paragraphs that share a border meet halfway (#2511). */
 export function pushParagraphBoxesPdf(
   cmds: string[],
-  boxes: readonly LayoutParagraphBox[] | undefined,
+  all: readonly LayoutParagraphBox[] | undefined,
   pageH: number,
+  /** The header's own boxes (`inHeader`) are painted before its text, the rest after (#3430). */
+  header = false,
 ): void {
+  const boxes = all?.filter((box) => "inHeader" in box === header);
   for (const [i, box] of (boxes ?? []).entries()) {
     const prev = box.joinsPrevious ? boxes?.[i - 1] : undefined;
     const next = boxes?.[i + 1]?.joinsPrevious ? boxes[i + 1] : undefined;

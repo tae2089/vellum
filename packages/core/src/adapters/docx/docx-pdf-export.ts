@@ -226,7 +226,6 @@ function buildPageStream(
   const cmds: string[] = [];
   pushPageBackgroundPdf(cmds, doc.pageBackground, page);
   drawHeaderFooterCmds(cmds, page, doc, totalPages, ctx);
-  // The screen's order: pictures under the header, its lines, pictures behind the body (#2511).
   const draw = (lines: readonly LayoutLine[]) => {
     for (const line of lines) drawLineCmds(cmds, line, page.height, ctx);
   };
@@ -243,7 +242,8 @@ function buildPageStream(
         else drawShapeCmds(cmds, shape, page.height, ctx);
       },
     );
-  paint("under");
+  paint("under"); // The screen's order: header pictures, shading, lines, then behind (#2511).
+  pushParagraphBoxesPdf(cmds, page.paraBoxes, page.height, true);
   draw(page.headerFooter ?? []);
   paint("behind");
   pushParagraphBoxesPdf(cmds, page.paraBoxes, page.height);
