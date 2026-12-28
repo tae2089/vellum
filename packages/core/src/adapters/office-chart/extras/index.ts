@@ -10,6 +10,7 @@ import {
   parseDataTable,
 } from "./data-table.js";
 import { type ChartErrorBar, drawErrorBars, parseErrorBars } from "./error-bars.js";
+import { themedColor } from "./theme-color.js";
 import { type ChartTrendline, drawTrendlines, parseTrendlines } from "./trendline.js";
 import {
   type ChartUserShape,
@@ -130,4 +131,46 @@ export function attachChartUserShapes(chart: OoxmlChart, drawingXml: string): Oo
   if (omittedFeatures?.length) next.omittedFeatures = omittedFeatures;
   else delete next.omittedFeatures;
   return next;
+}
+
+function themedShape(shape: ChartUserShape, theme: ReadonlyMap<string, string>): ChartUserShape {
+  const fill = themedColor(shape.fill, theme);
+  const line = themedColor(shape.line, theme);
+  return {
+    ...shape,
+    ...(fill ? { fill } : {}),
+    ...(line ? { line } : {}),
+    lines: shape.lines.map((text) => ({
+      ...text,
+      color: themedColor(text.color, theme) ?? text.color,
+    })),
+  };
+}
+
+/**
+ * Resolves the theme colors of trendlines and user shapes in the owning slide or workbook,
+ * without changing the shared chart (#3731, #3735).
+ */
+export function resolveChartExtrasTheme(
+  chart: OoxmlChart,
+  theme: ReadonlyMap<string, string>,
+): OoxmlChart {
+  const extras = extrasOf(chart);
+  if (!extras?.trendlines && !extras?.userShapes) return chart;
+  const trendlines = Object.fromEntries(
+    Object.entries(extras.trendlines ?? {}).map(([index, trends]) => [
+      index,
+      trends.map((trend) => {
+        const stroke = themedColor(trend.stroke, theme);
+        return stroke ? { ...trend, stroke } : trend;
+      }),
+    ]),
+  );
+  const userShapes = extras.userShapes?.map((shape) => themedShape(shape, theme));
+  const next: ChartExtras = {
+    ...extras,
+    ...(extras.trendlines ? { trendlines } : {}),
+    ...(userShapes ? { userShapes } : {}),
+  };
+  return { ...chart, ...{ extras: next } };
 }
