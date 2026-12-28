@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { layoutDocxDocument } from "../../src/adapters/docx/docx-layout.js";
 import { parseTextbox } from "../../src/adapters/docx/docx-page/textbox.js";
+import { parseDocxTable } from "../../src/adapters/docx/docx-table-parser.js";
 import { parsedDocx } from "./parsed-docx.js";
 
 function boxed(rot: number, vert?: string, align?: string) {
@@ -70,5 +71,32 @@ describe("#3414 rotated and vertical text boxes", () => {
     const { laid, spans } = boxed(0);
     expect(laid?.cells).toBeUndefined();
     expect(spans[0]?.text.length).toBeGreaterThan(1);
+  });
+});
+
+describe("#3543 vertical text box with a table", () => {
+  it("turns the table and its text with the box", () => {
+    const textbox = parseTextbox(
+      '<wps:txbx><w:txbxContent><w:p><w:r><w:t>intro</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr vert="eaVert"/>',
+    );
+    if (!textbox) throw new Error("no box");
+    const table = parseDocxTable(
+      '<w:tbl><w:tblGrid><w:gridCol w:w="1200"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+      () => parsedDocx(["cellword"]).blocks,
+    );
+    textbox.tables = [table];
+    textbox.paragraphs.push({
+      ...(textbox.paragraphs[0] as never),
+      runs: [{ text: "\uE00E0", style: textbox.paragraphs[0]?.runs[0]?.style as never }],
+    });
+    const shape = { kind: "shape", shapeType: "rect", widthPt: 100, heightPt: 160, textbox };
+    const page = layoutDocxDocument(parsedDocx([""], { blocks: [shape as never] })).pages[0];
+    const cells = page?.shapes[0]?.cells ?? [];
+    const texts = cells.filter((c) => c.lines.length);
+    expect(texts.map((c) => c.textDirection)).toEqual(["tbRl", "tbRl"]);
+    // The table is as tall as the column it was wide, and stands left of the first line.
+    const box = cells.find((c) => !c.lines.length);
+    expect(box?.height).toBeGreaterThan(box?.width ?? 0);
+    expect(texts[1]?.x).toBeLessThan(texts[0]?.x ?? 0);
   });
 });
