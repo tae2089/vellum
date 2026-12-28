@@ -98,7 +98,10 @@ export function renderTextLayer(
     <div class="text-layer" part="text-layer" data-rotation=${rotation} ${elementStyle(layerStyle)}>
       ${spans.map((span) => {
         const { rect } = span;
-        const { angle } = span as TextSpan & { angle?: number };
+        const { angle, selectionClip } = span as TextSpan & {
+          angle?: number;
+          selectionClip?: string;
+        };
         const sideways = angle === 90 || angle === 270;
         const textExtentH = sideways ? rect.width * pageWPx : rect.height * pageHPx;
         const textExtentW = sideways ? rect.height * pageHPx : rect.width * pageWPx;
@@ -120,7 +123,12 @@ export function renderTextLayer(
           transform: scaleX !== 1 ? `scaleX(${scaleX})` : undefined,
         };
         const placed = angle
-          ? { ...style, ...turnedBox(rect, textExtentW / scaleX, textExtentH, angle, scaleX) }
+          ? {
+              ...style,
+              ...turnedBox(rect, textExtentW / scaleX, textExtentH, angle, scaleX),
+              // The part of a turned cell's text that its cell shows (#3757).
+              "clip-path": selectionClip,
+            }
           : style;
         return html`<span ${elementStyle(placed)}>${span.text}</span>`;
       })}
