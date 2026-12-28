@@ -47,9 +47,10 @@ export function planLegendPlacement(
   items: readonly ChartLegendItem[],
   side: SidePadding,
   column: number,
+  titleExtra = 0,
 ): LegendPlacement {
   const position = chart.legendPos;
-  const titleInset = chart.title ? 24 : 6;
+  const titleInset = chart.title ? 24 + titleExtra : 6;
   const top = bounds.y + titleInset;
   if (column > 0) {
     const available = Math.max(LEGEND_ROW_HEIGHT, bounds.height - titleInset - 6);
