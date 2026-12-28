@@ -63,9 +63,10 @@ function readTarget(ctx: Context, attrs: string) {
   const instr = getXmlAttr(attrs, "w:instr");
   if (instr) return parseHyperlinkFieldInstr(instr.slice(0, ctx.runBudget.maxFieldInstrLength));
   const id = getXmlAttr(attrs, "r:id");
-  if (id) return ctx.rels.get(id)?.target;
-  const anchor = getXmlAttr(attrs, "w:anchor");
-  return anchor ? `#${anchor}` : undefined;
+  const anchor = getXmlAttr(attrs, "w:anchor")?.replace(/^#/, "");
+  if (!id) return anchor ? `#${anchor}` : undefined;
+  const target = ctx.rels.get(id)?.target;
+  return target && anchor ? `${target.split("#", 1)[0]}#${anchor}` : target;
 }
 
 export function resolveBookmarks(pages: DocxLayoutPage[]) {
