@@ -7,6 +7,7 @@ import { shapeColors } from "./docx-page/shape-colors.js";
 import { fitGroup, groupMembers, groupRotation } from "./docx-page/shape-group.js";
 import { autoFitHeight, parseTextbox } from "./docx-page/textbox.js";
 import { stripBalancedXmlTags } from "./docx-run-parser.js";
+import { dropDeletedContent } from "./docx-table/deleted-content.js";
 import type {
   DocxChartBlock,
   DocxFootnote,
@@ -156,7 +157,8 @@ export function parseFootnotesXml(xml: string, tag: "w:footnote" | "w:endnote"):
     const id = getXmlAttr(block.header, "w:id") ?? "";
     const numericId = Number.parseInt(id, 10);
     if (!id || (Number.isFinite(numericId) && numericId <= 0)) continue;
-    const pieces = notePieces(block.body);
+    // Each note on its own: a deleted paragraph mark joins only within it (#3364).
+    const pieces = notePieces(dropDeletedContent(block.body));
     const text = pieces
       .map((piece) => piece.text)
       .join("")
