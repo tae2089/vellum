@@ -34,6 +34,8 @@ export interface PageInfo {
   cropBox?: readonly [number, number, number, number];
   /** The page's `/UserUnit`, when it is not 1. `width` and `height` of a loaded document include it. */
   userUnit?: number;
+  /** The frozen rows and columns of a worksheet page: how tall and wide they are, in page px. */
+  xlsxFrozenPane?: { rowHeight: number; columnWidth: number; rightToLeft?: boolean };
 }
 
 export interface PrintPageInfo extends PageInfo {
