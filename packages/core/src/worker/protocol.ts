@@ -56,6 +56,7 @@ export type WorkerRequest =
   | {
       id: number;
       type: "render";
+      hideOverlayText?: boolean;
       pageIndex: number;
       pixelWidth: number;
       pixelHeight: number;

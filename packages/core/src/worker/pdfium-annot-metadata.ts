@@ -53,6 +53,7 @@ export function writeAnnotationMetadata(
     setAnnotString(pdfium, annot, "VellumOpacity", String(kind.opacity));
     setAnnotString(pdfium, annot, "VellumRotation", String(kind.rotationDeg));
   }
+  if (kind.type === "freeText") setAnnotString(pdfium, annot, "VellumType", "FreeText");
   if (kind.type === "signature" && isSafeAnnotationImageDataUrl(kind.imageDataUrl)) {
     setAnnotString(pdfium, annot, "VellumType", "Signature");
     setAnnotString(pdfium, annot, "VellumImage", kind.imageDataUrl);

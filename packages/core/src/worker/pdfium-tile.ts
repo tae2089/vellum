@@ -1,6 +1,7 @@
 import { VellumError } from "../errors.js";
 import type { Rotation } from "../types.js";
 import { swizzleBgraToRgba } from "./bgra-swizzle.js";
+import { renderWithoutOverlayText } from "./pdfium-render-overlay.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { assertSafeRenderDimensions } from "./render-limits.js";
 import { checkedMalloc } from "./wasm-memory.js";
@@ -18,6 +19,8 @@ export interface TileRenderRequest {
   tileWidth: number;
   tileHeight: number;
   rotation: Rotation;
+  /** The caller draws the annotation layer over the tile (#2537). */
+  hideOverlayText?: boolean;
 }
 
 export interface TileRenderResult {
@@ -35,6 +38,7 @@ export function renderPdfPageTile(
   pdfium: PdfiumModule,
   docHandle: number,
   req: TileRenderRequest,
+  drawnElsewhere?: ReadonlySet<string>,
 ): TileRenderResult {
   const { pageIndex, fullWidth, fullHeight, tileX, tileY, tileWidth, tileHeight, rotation } = req;
   assertSafeRenderDimensions(tileWidth, tileHeight);
@@ -80,15 +84,17 @@ export function renderPdfPageTile(
 
   try {
     pdfium._FPDFBitmap_FillRect(bitmap, 0, 0, tileWidth, tileHeight, 0xffffffff);
-    pdfium._FPDF_RenderPageBitmap(
-      bitmap,
-      page,
-      -Math.round(tileX),
-      -Math.round(tileY),
-      Math.round(fullWidth),
-      Math.round(fullHeight),
-      (rotation / 90) & 3,
-      FPDF_ANNOT | FPDF_LCD_TEXT,
+    renderWithoutOverlayText(pdfium, page, drawnElsewhere, () =>
+      pdfium._FPDF_RenderPageBitmap(
+        bitmap,
+        page,
+        -Math.round(tileX),
+        -Math.round(tileY),
+        Math.round(fullWidth),
+        Math.round(fullHeight),
+        (rotation / 90) & 3,
+        FPDF_ANNOT | FPDF_LCD_TEXT,
+      ),
     );
     const rgba = swizzleBgraToRgba(
       pdfium.HEAPU8.subarray(bufPtr, bufPtr + byteSize),

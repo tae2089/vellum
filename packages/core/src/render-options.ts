@@ -28,4 +28,9 @@ export interface RenderOptions {
   priority?: "high" | "normal" | "low";
   signal?: AbortSignal;
   print?: PrintRenderRequest;
+  /**
+   * Set by a caller that draws the annotation layer over the bitmap itself. Saved PDF text boxes
+   * it can draw are then left out of the bitmap. Unset, the page is painted whole (#2537).
+   */
+  hideOverlayText?: boolean;
 }

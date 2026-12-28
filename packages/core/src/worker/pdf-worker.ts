@@ -27,6 +27,7 @@ import { WorkerProgressiveController } from "./pdf-worker-progressive.js";
 import { extractPageFormFields, updatePageFormFieldWithRepair } from "./pdfium-forms.js";
 import { extractPageLinks } from "./pdfium-links.js";
 import { movePdfPage, rotatePdfPage } from "./pdfium-page-ops.js";
+import { overlayTextIds } from "./pdfium-render-overlay.js";
 import { PdfiumRuntime } from "./pdfium-runtime.js";
 import { renderPdfPageTile } from "./pdfium-tile.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
@@ -181,6 +182,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           request.pixelWidth,
           request.pixelHeight,
           request.rotation,
+          request.hideOverlayText ? overlayTextIds(runtime.requireStore().storeHandle) : undefined,
         );
         workerSelf.postMessage(
           {
@@ -199,7 +201,10 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         await progressive.ensurePageAvail(request.pageIndex, runtime);
         current();
         const { pdfium, docHandle } = runtime.requireDoc();
-        const tile = renderPdfPageTile(pdfium, docHandle, request);
+        const drawn = request.hideOverlayText
+          ? overlayTextIds(runtime.requireStore().storeHandle)
+          : undefined;
+        const tile = renderPdfPageTile(pdfium, docHandle, request, drawn);
         workerSelf.postMessage(
           {
             id: request.id,

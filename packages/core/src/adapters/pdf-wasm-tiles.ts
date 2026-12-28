@@ -142,11 +142,14 @@ export async function renderPdfWasmPageTiles(
     options.scale,
     { ...options, rotation },
   );
+  // Bitmaps with and without the saved text boxes are different pictures.
+  const cacheKey = (key: (typeof tiles)[number]["key"]) =>
+    options.hideOverlayText ? `${key}|overlay` : key;
   const ctx = canvas.getContext("2d");
   const missing: typeof tiles = [];
 
   for (const tile of tiles) {
-    const cached = tileCache.get(tile.key);
+    const cached = tileCache.get(cacheKey(tile.key));
     const expectedBytes = tile.width * tile.height * 4;
     if (cached && cached.byteLength === expectedBytes) {
       ctx?.putImageData(new ImageData(cached, tile.width, tile.height), tile.x, tile.y);
@@ -168,6 +171,7 @@ export async function renderPdfWasmPageTiles(
         tileWidth: tile.width,
         tileHeight: tile.height,
         rotation,
+        ...(options.hideOverlayText && { hideOverlayText: true }),
       },
       {
         priority: options.priority ?? "high",
@@ -176,7 +180,7 @@ export async function renderPdfWasmPageTiles(
       },
     );
     if (isCancelled() || rendered.pixels.byteLength !== tile.width * tile.height * 4) return;
-    tileCache.set(tile.key, rendered.pixels);
+    tileCache.set(cacheKey(tile.key), rendered.pixels);
     ctx?.putImageData(new ImageData(rendered.pixels, tile.width, tile.height), tile.x, tile.y);
   };
   const workers = Array.from(

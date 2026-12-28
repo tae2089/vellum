@@ -178,13 +178,15 @@ export class PdfiumRuntime {
     pixelWidth: number,
     pixelHeight: number,
     rotation: Rotation,
+    drawnElsewhere?: ReadonlySet<string>,
   ): ArrayBuffer {
     const { pdfium, page } = this.loadPageHandle(
       pageIndex,
       `Failed to load PDF page ${pageIndex + 1}`,
     );
     try {
-      return renderPageBitmapToRgba(pdfium, page, pageIndex, pixelWidth, pixelHeight, rotation);
+      const size = [pixelWidth, pixelHeight] as const;
+      return renderPageBitmapToRgba(pdfium, page, pageIndex, ...size, rotation, drawnElsewhere);
     } finally {
       pdfium._FPDF_ClosePage(page);
     }
