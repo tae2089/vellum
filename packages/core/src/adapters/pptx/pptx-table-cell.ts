@@ -296,6 +296,7 @@ function drawCellLine(
       : 0;
   let runX = line.x;
   for (const run of line.runs) {
+    if (line.hasTabs) runX = line.x + run.x;
     runX += eastAsianVert
       ? drawEastAsianRun(ctx, run, runX, baselineY, fontStack, extraGap, drawCellRun)
       : drawCellRun(ctx, run, runX, baselineY, fontStack, extraGap);
