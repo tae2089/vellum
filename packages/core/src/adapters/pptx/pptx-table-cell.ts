@@ -247,7 +247,9 @@ function drawCellRun(
   fontStack: string,
   extraGap: number,
 ): number {
-  if (run.paint) return drawSingleRun(ctx, run, x, lineBaselineY, fontStack, extraGap);
+  if (run.paint || run.letterSpacingPt) {
+    return drawSingleRun(ctx, run, x, lineBaselineY, fontStack, extraGap);
+  }
   const isSup = (run.baseline ?? 0) > 0;
   const isSub = (run.baseline ?? 0) < 0;
   const sz = isSup || isSub ? run.fontSize * 0.65 : run.fontSize;
