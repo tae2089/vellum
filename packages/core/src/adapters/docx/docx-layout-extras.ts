@@ -2,7 +2,8 @@ import type { NormalizedRect } from "../../types.js";
 import { lineTextOffset, placeInline } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { isSafeExternalUrl } from "./docx-link-target.js";
-import { justifyPositionedRuns, listMarkerWidth } from "./docx-metrics.js";
+import { justifyPositionedRuns } from "./docx-metrics.js";
+import { listLineIndents } from "./docx-para/list-indent-layout.js";
 import { positionTabs } from "./docx-position-tabs.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
 import { layoutTabbedParagraphLines } from "./docx-tab-wrap.js";
@@ -236,11 +237,8 @@ export function layoutParagraphIntoLines(
       totalHeight: emptyHeight,
     };
   }
-  const firstDelta = para.firstLineIndent ?? 0;
-  const markerOffset = listMarkerWidth(para);
-  const baseIndent = para.indentLeft + markerOffset;
+  const { firstIndent, baseIndent, markerOffset } = listLineIndents(para);
   const rightIndent = para.indentRight ?? 0;
-  const firstIndent = baseIndent + firstDelta;
   const restWidth = Math.max(40, maxWidth - baseIndent - rightIndent);
   const firstWidth = Math.max(40, maxWidth - firstIndent - rightIndent);
   const tabbed =

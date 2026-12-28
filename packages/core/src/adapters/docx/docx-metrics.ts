@@ -370,7 +370,7 @@ export function justifyPositionedRuns(
   return out;
 }
 
-export function listMarkerWidth(para: DocxParagraph): number {
+export function listMarkerWidth(para: DocxParagraph, minimumTabWidth = 16): number {
   if (!para.listMarker) return 0;
   const markerStyle = para.runs[0]?.style ?? {
     bold: false,
@@ -385,5 +385,7 @@ export function listMarkerWidth(para: DocxParagraph): number {
 
   const text = para.listMarker + (para.listSuffix === "nothing" ? "" : " ");
   const width = estimateTextWidth(text, markerStyle);
-  return para.listSuffix === "nothing" || para.listSuffix === "space" ? width : Math.max(16, width);
+  return para.listSuffix === "nothing" || para.listSuffix === "space"
+    ? width
+    : Math.max(minimumTabWidth, width);
 }
