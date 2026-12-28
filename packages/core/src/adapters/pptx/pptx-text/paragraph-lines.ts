@@ -42,11 +42,11 @@ function buildWrappedLine(
     geom.measure,
   );
   const runs = tabbed ? tabbed.runs : entry.runs;
-  const width = tabbed ? tabbed.width : entry.width;
+  // Spaces hanging at a wrap point stay out of the width, with or without tabs.
+  const hanging = entry.runs.reduce((sum, r) => sum + r.width, 0) - entry.width;
+  const width = tabbed ? tabbed.width - hanging : entry.width;
   const text = tabbed ? tabbed.text : entry.runs.map((r) => r.text).join("");
-  const startX = tabbed
-    ? geom.textLeft
-    : computeAlignedLineX(geom.textLeft, geom.availW, width, para.align, geom.noWrap);
+  const startX = computeAlignedLineX(geom.textLeft, geom.availW, width, para.align, geom.noWrap);
   const markerX = geom.markerGap > 0 ? Math.max(geom.innerX, startX - geom.markerGap) : geom.innerX;
   const prevEndedSpace = /\s$/.test(prev?.runs.at(-1)?.text ?? "");
   const droppedSpaceBefore = Boolean(entry.droppedSpaceBefore || prevEndedSpace);
