@@ -1,5 +1,7 @@
+import type { ChartFrame } from "./chart-frame.js";
 import type { ChartDataLabels } from "./data-labels.js";
 import type { ChartLineAppearance } from "./line-appearance.js";
+import type { ChartMajorTickMark } from "./major-tick-marks.js";
 import type { ManualChartLayout } from "./manual-layout.js";
 
 export type OoxmlChartType = "bar" | "line" | "pie" | "unsupported";
@@ -24,6 +26,7 @@ export interface OoxmlChartAxis {
   logBase?: number;
   majorUnit?: number;
   majorGridlines?: true;
+  majorTickMark?: ChartMajorTickMark;
   displayUnit?: number;
   deleted?: true;
   tickLblSkip?: number;
@@ -83,6 +86,7 @@ export interface OoxmlChart {
   legendPos?: string;
   legendLayout?: ManualChartLayout;
   plotLayout?: ManualChartLayout;
+  frame?: ChartFrame;
   deletedLegendEntries?: number[];
   /** True when workbook/chart uses the 1904 Excel date epoch (`c:date1904`). */
   date1904?: boolean;

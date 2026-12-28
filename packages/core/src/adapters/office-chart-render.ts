@@ -1,4 +1,5 @@
 import { reserveAxisTickPadding } from "./office-chart/axis-title-padding.js";
+import { drawChartFrame } from "./office-chart/chart-frame.js";
 import {
   type LegendPlacement,
   legendColumnWidth,
@@ -332,11 +333,7 @@ export function renderOoxmlChartToCanvas(
   );
 
   ctx.save();
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(bounds.x, bounds.y, bounds.width, bounds.height);
-  ctx.strokeStyle = "#cbd5e1";
-  ctx.lineWidth = 1;
-  ctx.strokeRect(bounds.x, bounds.y, bounds.width, bounds.height);
+  drawChartFrame(ctx, bounds, chart.frame);
   if (bounds.height < 90 && typeof ctx.clip === "function" && typeof ctx.rect === "function") {
     ctx.beginPath();
     ctx.rect(bounds.x, bounds.y, bounds.width, bounds.height);
