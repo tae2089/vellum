@@ -1,6 +1,8 @@
+import type { DocxAnchor } from "../docx-anchor.js";
 import { columnLeft } from "../docx-columns.js";
 import type { LayoutState } from "../docx-layout.js";
 import type { DocxBlock, DocxPageSetup, DocxParsedDocument } from "../docx-types.js";
+import { type EarlyFloat, EarlyFloats } from "./early-floats.js";
 
 /** How one multi-column section came out of a layout pass. */
 interface SectionOutcome {
@@ -26,7 +28,10 @@ export class SectionFit {
   readonly outcomes = new Map<number, SectionOutcome>();
   private open?: { key: number; page: object; top: number };
 
-  constructor(private readonly heights: ReadonlyMap<number, number> = new Map()) {}
+  constructor(
+    private readonly heights: ReadonlyMap<number, number> = new Map(),
+    readonly early = new EarlyFloats(),
+  ) {}
 
   /** Starts the section whose first block follows `after`. */
   begin(st: LayoutState, after: number) {
@@ -104,11 +109,12 @@ function lowestHeight<T extends { sections: SectionFit }>(
 export function balanceSections<T extends { sections: SectionFit }>(
   doc: DocxParsedDocument,
   pass: Pass<T>,
+  placed?: ReadonlyMap<DocxAnchor, EarlyFloat>,
 ): T {
   const heights = new Map<number, number>();
   for (const { key, blocks, setup } of columnSections(doc)) {
     const height = lowestHeight({ ...doc, blocks, pageSetup: setup }, pass);
     if (height !== undefined) heights.set(key, height);
   }
-  return pass(doc, new SectionFit(heights));
+  return pass(doc, new SectionFit(heights, new EarlyFloats(placed)));
 }

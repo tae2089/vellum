@@ -22,7 +22,8 @@ import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
 import { layoutChartBlock, layoutImageBlock, layoutShapeBlock } from "./docx-page/block-layout.js";
 import { usesPageCount } from "./docx-page/body-fields.js";
 import { contrastNotes } from "./docx-page/dark-page.js";
-import { headerFooterLines, textChunks } from "./docx-page/header-footer-lines.js";
+import { addDetachedText } from "./docx-page/detached-text.js";
+import { withEarlyFloats } from "./docx-page/early-floats.js";
 import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
 import { emitLaidLines, resolveLine } from "./docx-page/line-flow.js";
 import { pageSetupFor } from "./docx-page/mirror-margins.js";
@@ -31,7 +32,6 @@ import type { PageNotes } from "./docx-page/note-restart.js";
 import { borderSpace, boxFragments } from "./docx-page/paragraph-decor.js";
 import { balanceSections, type SectionFit } from "./docx-page/section-balance.js";
 import { layoutTextboxes } from "./docx-page/textbox.js";
-import { addShapeText } from "./docx-page/turned-textbox.js";
 import { type LineSpans, turnVerticalCells } from "./docx-page/vertical-cell.js";
 import { indexPageFields } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
@@ -117,6 +117,7 @@ function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStar
   st.noteSpace.reset();
   st.curTexts = [];
   st.textCursor.value = 0;
+  st.sections.early.apply(st.current);
   st.pages.push(st.current);
   st.textBuffers.push(st.curTexts);
   enterColumn(st, 0);
@@ -287,25 +288,9 @@ function dispatchDocxBlock(st: LayoutState, index: number): void {
   recordMaxY(st);
 }
 
-/** Text boxes and headers follow the body, so that body offsets stay as they were (#2590). */
-function addDetachedText(
-  pages: DocxLayoutPage[],
-  doc: DocxParsedDocument,
-  linkCounter: { value: number },
-): void {
-  for (const page of pages) {
-    page.headerFooter = headerFooterLines(page, doc, pages.length);
-    const textCursor = { value: page.fullText.length };
-    const add = (line: LayoutLine) => {
-      page.fullText += pushLineArtifacts(page, line, textCursor, linkCounter);
-    };
-    addShapeText(page, add);
-    for (const line of (page.headerFooter ?? []).flatMap(textChunks)) add(line);
-  }
-}
-
 export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
-  const lay = (total: number) => balanceSections(doc, (part, s) => layoutPass(part, total, s));
+  const lay = (total: number) =>
+    withEarlyFloats((early) => balanceSections(doc, (d, s) => layoutPass(d, total, s), early));
   const first = lay(1);
   // `NUMPAGES` in the body needs the page count: lay out once more when it is used (#2743).
   const all = first.pages.length === 1 || !usesPageCount(doc) ? first : lay(first.pages.length);
@@ -362,6 +347,7 @@ function layoutPass(
   reserveHeaderFooter(doc, st);
   st.y = st.sectionTopY = st.sectionMaxY = st.marginTop;
 
+  sections.early.apply(firstPage);
   sections.begin(st, -1);
   for (let i = 0; i < doc.blocks.length; i++) dispatchDocxBlock(st, i);
   st.balance.finish(st);

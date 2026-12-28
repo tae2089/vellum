@@ -1,4 +1,5 @@
 import type { DocxLayoutPage, LayoutCell } from "./docx-layout-types.js";
+import type { EarlyFloats } from "./docx-page/early-floats.js";
 import type { WrapSide } from "./docx-page/float-segments.js";
 import { isVisibleBorderSide } from "./docx-table-borders.js";
 import type { DocxBlock } from "./docx-types.js";
@@ -110,6 +111,8 @@ interface Frame {
   contentWidth: number;
   columnWidth: number;
   y: number;
+  /** Body layout only: notes objects asked above their paragraph. */
+  sections?: { early: EarlyFloats };
 }
 
 type Span = [start: number, length: number];
@@ -177,6 +180,30 @@ function coversText(page: DocxLayoutPage, box: Box): boolean {
   );
 }
 
+/** The room text keeps clear of an object at `x`, `y`. */
+function wrapRect(
+  a: DocxAnchor | undefined,
+  { x, y }: { x: number; y: number },
+  width: number,
+  height: number,
+  column: { left: number; width: number },
+) {
+  const top = a?.top ?? 0,
+    bottom = a?.bottom ?? 6;
+  const left = a?.left ?? 10,
+    right = a?.right ?? 10;
+  const across = a?.wrap === "topBottom";
+  const points = a?.outline?.map(([fx, fy]): [number, number] => [x + fx * width, y + fy * height]);
+  return {
+    x: across ? column.left : x - left,
+    y: y - top,
+    width: across ? column.width : width + left + right,
+    height: height + top + bottom,
+    ...(a?.wrap === "square" && a.wrapText ? { side: a.wrapText } : {}),
+    ...(points ? { outline: { points, left, right } } : {}),
+  };
+}
+
 /** Places a floating object and reserves the space text must keep clear of it. */
 export function anchoredBox(
   a: DocxAnchor | undefined,
@@ -185,36 +212,25 @@ export function anchoredBox(
   width: number,
   height: number,
 ): { x: number; y: number } {
+  const page = frame.current.pageIndex;
+  const early = frame.sections?.early;
+  const noted = a && early?.take(a, frame.current);
+  if (noted) return noted;
   const [start, span] = horizontalSpan(frame, a?.relative ?? "column", columnLeft);
   const x = start + horizontalOffset(a, span - width, onLeftPage(frame));
   let y = verticalPlace(a, frame, height);
   if (a?.wrap === "none") return { x, y };
-  // Text already set cannot be wrapped again: stay level with the paragraph instead (#2931).
-  if (y < frame.y && coversText(frame.current, { x, y, width, height })) y = frame.y;
-  const top = a?.top ?? 0,
-    bottom = a?.bottom ?? 6;
-  const left = a?.left ?? 10,
-    right = a?.right ?? 10;
+  const column = { left: columnLeft, width: frame.columnWidth };
+  // Text already set cannot be wrapped in this pass: stay level with the paragraph (#2931).
+  if (y < frame.y && coversText(frame.current, { x, y, width, height })) {
+    const rect = wrapRect(a, { x, y }, width, height, column);
+    // Only text is wrapped again; tables keep the object level with its paragraph.
+    const overTable = frame.current.cells.some((cell) => overlaps(cell, { x, y, width, height }));
+    if (a && !overTable) early?.wanted.set(a, { page, at: { x, y }, rect });
+    y = frame.y;
+  }
   frame.current.frameRects ??= [];
-  frame.current.frameRects.push({
-    x: a?.wrap === "topBottom" ? columnLeft : x - left,
-    y: y - top,
-    width: a?.wrap === "topBottom" ? frame.columnWidth : width + left + right,
-    height: height + top + bottom,
-    ...(a?.wrap === "square" && a.wrapText ? { side: a.wrapText } : {}),
-    ...(a?.outline
-      ? {
-          outline: {
-            points: a.outline.map(([fx, fy]): [number, number] => [
-              x + fx * width,
-              y + fy * height,
-            ]),
-            left,
-            right,
-          },
-        }
-      : {}),
-  });
+  frame.current.frameRects.push(wrapRect(a, { x, y }, width, height, column));
   return { x, y };
 }
 
