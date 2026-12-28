@@ -14,6 +14,8 @@ export interface ParagraphFieldFrame {
   href?: string;
   /** Text from `w:ffData`, shown only when the field saved no result (#2634). */
   fallback?: string;
+  /** `w:checkBox/w:size` in points; `w:sizeAuto` follows the surrounding text. */
+  fallbackSize?: number;
 }
 
 const VML_SYMBOL_MAP: Record<string, string> = {
@@ -142,7 +144,13 @@ function pushNoteReferenceRun(
 
 function newFieldFrame(body = ""): ParagraphFieldFrame {
   const fallback = extractLegacyFormFieldText(body);
-  return { instr: "", inResult: false, ...(fallback ? { fallback } : {}) };
+  const size = /<w:checkBox>[\s\S]*?<w:size w:val="(\d+)"/.exec(body)?.[1];
+  return {
+    instr: "",
+    inResult: false,
+    ...(fallback ? { fallback } : {}),
+    ...(size ? { fallbackSize: Number(size) / 2 } : {}),
+  };
 }
 
 function handleFldCharToken(
@@ -169,7 +177,10 @@ function handleFldCharToken(
     const frame = fieldState?.at(-1);
     const href = hyperlink ?? activeFieldHyperlink(fieldState);
     appendRunText(textParts, style, href, getCurrentRuns(), budget);
-    if (frame?.fallback) appendRunText([frame.fallback], style, href, getCurrentRuns(), budget);
+    if (frame?.fallback) {
+      const sized = frame.fallbackSize ? { ...style, fontSize: frame.fallbackSize } : style;
+      appendRunText([frame.fallback], sized, href, getCurrentRuns(), budget);
+    }
     fieldState?.pop();
   }
 }
