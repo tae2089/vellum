@@ -18,6 +18,7 @@ export interface Outline {
   points: Array<[number, number]>;
   left: number;
   right: number;
+  through?: boolean;
 }
 
 interface Segment {
@@ -37,29 +38,65 @@ function cut(free: Segment[], from: number, to: number): Segment[] {
   });
 }
 
-/** How far left and right the polygon reaches between `top` and `bottom`, if it is there. */
-function reach({ points }: Outline, top: number, bottom: number): [number, number] | undefined {
-  const xs: number[] = [];
-  for (const [i, [x1, y1]] of points.entries()) {
-    const [x2, y2] = points[(i + 1) % points.length] ?? [x1, y1];
-    // The part of this edge inside the band.
+type Span = [number, number];
+type Edge = [number, number, number, number];
+
+const edgesOf = ({ points }: Outline): Edge[] =>
+  points.map(([x1, y1], i) => [x1, y1, ...(points[(i + 1) % points.length] ?? [x1, y1])]);
+
+/** Where the part of each edge inside the band lies, left to right. */
+function edgeSpans(edges: Edge[], top: number, bottom: number): Span[] {
+  return edges.flatMap(([x1, y1, x2, y2]): Span[] => {
     const low = Math.max(top, Math.min(y1, y2));
     const high = Math.min(bottom, Math.max(y1, y2));
-    if (low > high) continue;
-    if (y1 === y2) xs.push(x1, x2);
-    else for (const y of [low, high]) xs.push(x1 + ((x2 - x1) * (y - y1)) / (y2 - y1));
-  }
-  return xs.length ? [Math.min(...xs), Math.max(...xs)] : undefined;
+    if (low > high) return [];
+    const at = (y: number) => (y1 === y2 ? x1 : x1 + ((x2 - x1) * (y - y1)) / (y2 - y1));
+    const xs = y1 === y2 ? [x1, x2] : [at(low), at(high)];
+    return [[Math.min(...xs), Math.max(...xs)]];
+  });
 }
 
-/** The part of a wrap that a line between `top` and `bottom` has to keep off. */
+/** The stretches inside the polygon at height `y`, by the even-odd rule. */
+function insideSpans(edges: Edge[], y: number): Span[] {
+  const xs = edges
+    .filter(([, y1, , y2]) => y1 > y !== y2 > y)
+    .map(([x1, y1, x2, y2]) => x1 + ((x2 - x1) * (y - y1)) / (y2 - y1))
+    .sort((a, b) => a - b);
+  return xs.flatMap((x, i): Span[] => (i % 2 ? [] : [[x, xs[i + 1] ?? x]]));
+}
+
+function union(spans: Span[]): Span[] {
+  const out: Span[] = [];
+  for (const [from, to] of [...spans].sort((a, b) => a[0] - b[0])) {
+    const last = out.at(-1);
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out;
+}
+
+/**
+ * What the polygon takes between `top` and `bottom`: its outer reach for a tight wrap, each
+ * stretch of it for a through wrap, so that text can run into its hollows.
+ */
+function taken(outline: Outline, top: number, bottom: number): Span[] {
+  const edges = edgesOf(outline);
+  const spans = edgeSpans(edges, top, bottom);
+  if (!spans.length) return [];
+  if (!outline.through) {
+    return [[Math.min(...spans.map((s) => s[0])), Math.max(...spans.map((s) => s[1]))]];
+  }
+  return union([...spans, ...insideSpans(edges, (top + bottom) / 2)]);
+}
+
+/** The parts of a wrap that a line between `top` and `bottom` has to keep off. */
 function narrowed(wrap: Wrap, top: number, bottom: number): Wrap[] {
   const { outline } = wrap;
   if (!outline) return [wrap];
-  const span = reach(outline, top, bottom);
-  if (!span) return [];
-  const x = span[0] - outline.left;
-  return [{ ...wrap, x, width: span[1] + outline.right - x }];
+  return taken(outline, top, bottom).map(([from, to]) => {
+    const x = from - outline.left;
+    return { ...wrap, x, width: to + outline.right - x };
+  });
 }
 
 function around(free: Segment[], wrap: Wrap, left: number, right: number): Segment[] {
@@ -68,6 +105,11 @@ function around(free: Segment[], wrap: Wrap, left: number, right: number): Segme
   const from = side === "right" ? Number.NEGATIVE_INFINITY : wrap.x;
   const to = side === "left" ? Number.POSITIVE_INFINITY : wrap.x + wrap.width;
   return cut(free, from, to);
+}
+
+/** The obstacles a whole paragraph gives way to; a polygon is left to each line (#3725). */
+export function boxObstacles(page: DocxLayoutPage) {
+  return { cells: page.cells, frameRects: page.frameRects?.filter((r) => !r.outline) };
 }
 
 /**
