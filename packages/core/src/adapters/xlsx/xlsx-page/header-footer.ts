@@ -1,5 +1,6 @@
 import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
 import { decodeXmlTextWithCdata } from "../../docx/docx-xml-utils.js";
+import { applyTint } from "../xlsx-colors.js";
 
 export interface XlsxHeaderFooterPair {
   header?: string;
@@ -15,6 +16,8 @@ export interface XlsxHeaderFooter {
   headerMargin: number;
   footerMargin: number;
   scaleWithDoc: boolean;
+  /** The workbook theme colors in spreadsheet index order, for `&K` theme codes. */
+  themeSlots?: readonly string[];
 }
 
 /** What the codes of one printed page stand for. */
@@ -114,6 +117,13 @@ function fieldText(letter: string, numbering: XlsxPageNumbering, now: Date): str
   return letter === "&" ? "&" : "";
 }
 
+/** `&KRRGGBB`, or `&KTT±NNN`: a theme color by index, lightened or darkened by NNN percent. */
+function codeColor(code: string, themeSlots: readonly string[]): string {
+  if (/^[0-9a-f]{6}$/i.test(code)) return `#${code}`;
+  const base = themeSlots[Number(code.slice(0, 2))];
+  return base ? applyTint(base, Number(code.slice(2)) / 100) : PLAIN.color;
+}
+
 /** `&"Arial,Bold Italic"`: a dash keeps the font, and the style replaces bold and italic. */
 function fontStyle(spec: string, style: Style): Style {
   const [family = "", face = ""] = spec.split(",");
@@ -129,6 +139,7 @@ export function parseXlsxHeaderCodes(
   code: string,
   numbering: XlsxPageNumbering,
   now = new Date(),
+  themeSlots: readonly string[] = [],
 ): XlsxHeaderSections {
   const sections: XlsxHeaderSections = { left: [[]], center: [[]], right: [[]] };
   let section: keyof XlsxHeaderSections = "center";
@@ -142,9 +153,8 @@ export function parseXlsxHeaderCodes(
   const apply = (match: RegExpExecArray) => {
     const [, font, color, size, sign, offset, letter = ""] = match;
     if (font !== undefined) style = fontStyle(font, style);
-    else if (color !== undefined) {
-      style = { ...style, color: color.length === 6 ? `#${color}` : PLAIN.color };
-    } else if (size !== undefined) style = { ...style, size: Math.min(409, Number(size) || 11) };
+    else if (color !== undefined) style = { ...style, color: codeColor(color, themeSlots) };
+    else if (size !== undefined) style = { ...style, size: Math.min(409, Number(size) || 11) };
     else if (sign) write(String(numbering.page + (sign === "+" ? 1 : -1) * Number(offset)));
     else applyLetter(letter);
   };
