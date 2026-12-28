@@ -21,7 +21,7 @@ import { assignLineNumbers } from "./docx-line-numbers.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
 import { layoutChartBlock, layoutImageBlock, layoutShapeBlock } from "./docx-page/block-layout.js";
 import { usesPageCount } from "./docx-page/body-fields.js";
-import { headerFooterLines } from "./docx-page/header-footer-lines.js";
+import { headerFooterLines, textChunks } from "./docx-page/header-footer-lines.js";
 import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
 import { emitLaidLines, resolveLine } from "./docx-page/line-flow.js";
 import { pageSetupFor } from "./docx-page/mirror-margins.js";
@@ -284,7 +284,7 @@ function detachedLines(page: DocxLayoutPage): LayoutLine[] {
     ...(shape.cells ?? []).flatMap((cell) => cell.lines),
     ...(shape.lines ?? []),
   ]);
-  return [...boxed, ...(page.headerFooter ?? [])];
+  return [...boxed, ...(page.headerFooter ?? []).flatMap(textChunks)];
 }
 
 /** Text boxes and headers follow the body, so that body offsets stay as they were (#2590). */
