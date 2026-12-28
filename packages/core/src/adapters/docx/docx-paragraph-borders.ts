@@ -25,8 +25,9 @@ export function pushParagraphBox(
   previous?: DocxBlock,
 ): void {
   if (!boxPage.paraBoxes) boxPage.paraBoxes = [];
-  const boxX = colLeft + block.indentLeft;
-  const boxW = Math.max(40, effWidth - block.indentLeft - (block.indentRight ?? 0));
+  const leftEdge = block.indentLeft + Math.min(0, block.firstLineIndent ?? 0);
+  const boxX = colLeft + leftEdge;
+  const boxW = Math.max(40, effWidth - leftEdge - (block.indentRight ?? 0));
   const last = boxPage.paraBoxes.at(-1);
   const joinsPrevious =
     block.borders &&
