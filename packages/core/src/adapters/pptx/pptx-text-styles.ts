@@ -2,24 +2,22 @@ import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { mergeBulletStyleProps } from "./pptx-bullet-utils.js";
 import { getThemeFontScheme } from "./pptx-font-utils.js";
 import {
+  mergeLevelMaps,
   type PptxLevelStyle,
   type PptxLevelStyleMap,
   parseLstStyle,
   parseXmlBool,
 } from "./pptx-text/level-style.js";
+import {
+  buildPlaceholderStyles,
+  type PptxPlaceholderStyle,
+} from "./pptx-text/placeholder-styles.js";
 import type { PptxThemeColors } from "./pptx-theme.js";
 import type { PptxBoxInsets, PptxTextBox } from "./pptx-types.js";
 import { type BodyTextOptions, bodyTextOptions } from "./pptx-word-art.js";
 
-export type { PptxLevelStyle, PptxLevelStyleMap };
+export type { PptxLevelStyle, PptxLevelStyleMap, PptxPlaceholderStyle };
 export { parseXmlBool };
-
-export interface PptxPlaceholderStyle {
-  levels: PptxLevelStyleMap;
-  anchor?: "t" | "ctr" | "b";
-  bodyText?: BodyTextOptions;
-  insets?: PptxBoxInsets;
-}
 
 export interface PptxTextStyleCascade {
   defaultLevels: PptxLevelStyleMap;
@@ -32,15 +30,6 @@ export interface PptxTextStyleCascade {
 
 function mergeLevelStyle(base: PptxLevelStyle, override: PptxLevelStyle): PptxLevelStyle {
   return mergeBulletStyleProps(base, override);
-}
-
-function mergeLevelMaps(base: PptxLevelStyleMap, override: PptxLevelStyleMap): PptxLevelStyleMap {
-  const out: PptxLevelStyleMap = new Map(base);
-  for (const [k, v] of override) {
-    const prev = out.get(k);
-    out.set(k, prev ? mergeLevelStyle(prev, v) : v);
-  }
-  return out;
 }
 
 /** Parses `<a:bodyPr>` anchor, `wrap="none"`, `vert`, `numCol`, `normAutofit/@fontScale`, and insets. (#669, #972, #1474, #1574, #1588) */
@@ -60,7 +49,7 @@ export function parseBodyPr(txBodyXml: string): {
     rawAnchor === "ctr" || rawAnchor === "b" || rawAnchor === "t" ? rawAnchor : undefined;
   const noWrap = getXmlAttr(bodyPr.header, "wrap")?.toLowerCase() === "none";
   const rawVert = getXmlAttr(bodyPr.header, "vert");
-  const vert = rawVert && rawVert !== "horz" ? rawVert : undefined;
+  const vert = rawVert || undefined;
   const colRaw = Number.parseInt(getXmlAttr(bodyPr.header, "numCol") ?? "", 10);
   const numCol = Number.isFinite(colRaw) && colRaw > 1 ? colRaw : undefined;
   const autofit = matchTagBlocks(bodyPr.body, "a:normAutofit")[0];
@@ -122,22 +111,13 @@ export function buildPptxTextStyleCascade(
     defaultLevels,
     parseLstStyle(matchTagBlocks(txStyles, "p:otherStyle")[0]?.body ?? "", theme, masterRels),
   );
-  const layoutByIdx = new Map<string, PptxPlaceholderStyle>();
-  const layoutByType = new Map<string, PptxPlaceholderStyle>();
-  for (const sp of matchTagBlocks(layoutXml, "p:sp")) {
-    const ph = matchTagBlocks(sp.body, "p:ph")[0];
-    if (!ph) continue;
-    const type = getXmlAttr(ph.header, "type");
-    const idx = getXmlAttr(ph.header, "idx");
-    const txBody = matchTagBlocks(sp.body, "p:txBody")[0]?.body ?? "";
-    const lstStyle = matchTagBlocks(txBody, "a:lstStyle")[0]?.body ?? "";
-    const style: PptxPlaceholderStyle = {
-      levels: parseLstStyle(lstStyle, theme, layoutRels),
-      ...parseBodyPr(txBody),
-    };
-    if (idx) layoutByIdx.set(idx, style);
-    if (type) layoutByType.set(type, style);
-  }
+  const { layoutByIdx, layoutByType } = buildPlaceholderStyles(
+    masterXml,
+    layoutXml,
+    theme,
+    masterRels,
+    layoutRels,
+  );
   return { defaultLevels, titleLevels, bodyLevels, otherLevels, layoutByIdx, layoutByType };
 }
 
