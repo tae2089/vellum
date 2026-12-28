@@ -1,6 +1,7 @@
 import type { Annotation, AnnotationPoint, AnnotationRect } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type { PageInfo } from "../types.js";
+import { shapeNote } from "./annotation-shape-note.js";
 import {
   buildArrowObjects,
   buildCloudRectObjects,
@@ -57,7 +58,7 @@ export function getAnnotationContents(a: Annotation): string | null {
   if (k.type === "note") return k.contents;
   if (k.type === "freeText" || k.type === "callout" || k.type === "watermark") return k.text;
   if (k.type === "stamp") return k.label;
-  return k.type === "signature" ? (a.author ?? "Signature") : null;
+  return k.type === "signature" ? (a.author ?? "Signature") : shapeNote(a);
 }
 
 function createFilledRectObj(
