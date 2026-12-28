@@ -56,3 +56,18 @@ test("#2828 final-body parsing accepts tracked paragraph-mark deletions", async 
   );
   expect(text).toEqual(["Before", "Left right"]);
 });
+
+test("#2545 paragraph units use the mark font and the computed line height", async () => {
+  const pPr =
+    '<w:rPr><w:sz w:val="32"/></w:rPr><w:ind w:left="0" w:leftChars="400" w:hanging="0" w:hangingChars="200" w:rightChars="100"/><w:spacing w:line="320" w:lineRule="exact" w:before="80" w:beforeLines="200" w:afterLines="100"/>';
+  const doc = await parseBody(
+    `<w:p><w:pPr>${pPr}</w:pPr><w:r><w:t>Relative units</w:t></w:r></w:p>`,
+  );
+  expect(doc.blocks[0]).toMatchObject({
+    indentLeft: 64,
+    firstLineIndent: -32,
+    indentRight: 16,
+    spaceBefore: 32,
+    spaceAfter: 16,
+  });
+});
