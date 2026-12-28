@@ -27,6 +27,7 @@ export function unsupportedChartFeatures(plotArea: string, plots: Plots): string
   if (plots.some(({ body }) => /<c:upDownBars(?:\s|\/?>)/.test(body)))
     features.push("up/down bars");
   if (matchBalancedTags(plotArea, ["c:dTable"])[0]) features.push("data table");
+  if (plots.some(({ body }) => /<c:errBars(?:\s|\/?>)/.test(body))) features.push("error bars");
   return features;
 }
 
