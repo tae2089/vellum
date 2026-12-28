@@ -245,6 +245,7 @@ function collectParsedRows(
   const rows: DocxTableCell[][] = [];
   const rowHeights: Array<DocxTableRowHeight | undefined> = [];
   const rowGridBefore: number[] = [];
+  const rowAligns: DocxTable["rowAligns"] = [];
   let headerRowCount = 0;
   let inLeadingHeaders = true;
   for (let r = 0; r < trBlocks.length; r++) {
@@ -260,10 +261,11 @@ function collectParsedRows(
     rows.push(cells);
     rowHeights.push(height);
     rowGridBefore.push(gridBefore);
+    rowAligns.push(parseAlign(getXmlAttr(matchTagBlocks(trPr, "w:jc")[0]?.header ?? "", "w:val")));
     if (inLeadingHeaders && isTblHeader) headerRowCount += 1;
     else inLeadingHeaders = false;
   }
-  return { rows, rowHeights, rowGridBefore, headerRowCount };
+  return { rows, rowHeights, rowGridBefore, rowAligns, headerRowCount };
 }
 
 /** Parses `<w:tbl>` with alignment, `w:tblInd`, `w:tblpPr`, `w:trHeight`, `w:gridBefore`, per-side borders, and `w:textDirection`. */
@@ -309,7 +311,7 @@ export function parseDocxTable(
     lastRowIdx: Math.max(0, trBlocks.length - 1),
     totalCols: Math.max(colWidths.length, 1),
   };
-  const { rows, rowHeights, rowGridBefore, headerRowCount } = collectParsedRows(
+  const { rows, rowHeights, rowGridBefore, rowAligns, headerRowCount } = collectParsedRows(
     trBlocks,
     look,
     tctx,
@@ -328,6 +330,7 @@ export function parseDocxTable(
     ...(indentPt !== undefined ? { indentPt } : {}),
     ...(rowHeights.some((h) => h !== undefined) ? { rowHeights } : {}),
     ...(rowGridBefore.some((g) => g > 0) ? { rowGridBefore } : {}),
+    ...(rowAligns.some(Boolean) ? { rowAligns } : {}),
     ...(headerRowCount > 0 ? { headerRowCount } : {}),
     ...(floating ? { floating } : {}),
     cellSpacing,

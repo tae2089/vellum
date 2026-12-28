@@ -199,6 +199,8 @@ export interface DocxTable {
   indentPt?: number;
   rowHeights?: Array<DocxTableRowHeight | undefined>;
   rowGridBefore?: number[];
+  /** `w:trPr/w:jc`: where a row sits when it differs from the table (#2854). */
+  rowAligns?: Array<DocxAlign | undefined>;
   /** Number of leading contiguous rows with `w:tblHeader` enabled (#1219). */
   headerRowCount?: number;
   floating?: DocxTableFloatProps;

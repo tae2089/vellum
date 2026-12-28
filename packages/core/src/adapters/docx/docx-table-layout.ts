@@ -205,6 +205,8 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
   const rows: PendingRow[] = table.rows.map((row, rIdx) => {
     const rh = table.rowHeights?.[rIdx];
     let colIdx = table.rowGridBefore?.[rIdx] ?? 0;
+    const align = table.floating ? undefined : table.rowAligns?.[rIdx];
+    const rowStartX = align ? resolveTableOriginX({ ...table, align }, cb, tableWidth) : baseStartX;
     const cells = row.map((cell) => {
       const colStart = colIdx;
       const gridWidth = colWidths.slice(colIdx, colIdx + cell.colSpan).reduce((s, w) => s + w, 0);
@@ -212,7 +214,7 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
       const offset = colWidths.slice(0, colIdx).reduce((s, w) => s + w, 0);
       // Mirror the full grid cell, then inset half of the gap on either side.
       const startX =
-        baseStartX + gap / 2 + (table.bidiVisual ? tableWidth - offset - gridWidth : offset);
+        rowStartX + gap / 2 + (table.bidiVisual ? tableWidth - offset - gridWidth : offset);
       colIdx += cell.colSpan;
       const pending = buildPendingCell(cell, colStart, startX, spanW, cellPad, rh?.heightPt, cb);
       const coordinates = { tableIndex: cb.tableIndex ?? 0, row: rIdx, column: colStart };
