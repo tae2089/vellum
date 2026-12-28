@@ -25,6 +25,7 @@ export interface IndexedChartSeries {
 }
 
 export interface ChartBarRect {
+  noFill?: boolean;
   x: number;
   y: number;
   w: number;

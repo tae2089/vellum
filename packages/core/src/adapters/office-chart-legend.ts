@@ -17,6 +17,7 @@ export const CHART_PALETTE = [
 export interface ChartLegendItem {
   label: string;
   color: string;
+  noFill?: true;
 }
 
 /** Resolves the fill or stroke color for a cartesian series, honoring explicit `<c:spPr>` colors. */
@@ -52,6 +53,7 @@ export function resolveLegendItems(chart: OoxmlChart): ChartLegendItem[] {
   return chart.series.map((s, i) => ({
     label: s.name || `Series ${i + 1}`,
     color: resolveSeriesColor(s, i),
+    ...(s.noFill ? { noFill: true as const } : {}),
   }));
 }
 
@@ -95,8 +97,10 @@ export function drawChartLegend(
     const remaining = rightLimit - cx - swatchSize - swatchGap;
     if (remaining < 14) break;
     const label = truncateWithEllipsis(item.label, Math.min(96, remaining), fontSize, ctx);
-    ctx.fillStyle = item.color;
-    ctx.fillRect(cx, centerY - swatchSize / 2, swatchSize, swatchSize);
+    if (!item.noFill) {
+      ctx.fillStyle = item.color;
+      ctx.fillRect(cx, centerY - swatchSize / 2, swatchSize, swatchSize);
+    }
     ctx.fillStyle = "#334155";
     ctx.fillText(label, cx + swatchSize + swatchGap, centerY);
     cx += swatchSize + swatchGap + estimateTextWidth(label, fontSize, ctx) + itemGap;

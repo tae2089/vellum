@@ -86,8 +86,10 @@ export function renderBarGroup(
     options,
   );
   for (const bar of bars) {
-    ctx.fillStyle = bar.color;
-    ctx.fillRect(bar.x, bar.y, bar.w, bar.h);
+    if (!bar.noFill) {
+      ctx.fillStyle = bar.color;
+      ctx.fillRect(bar.x, bar.y, bar.w, bar.h);
+    }
     if (bar.showVal) {
       const label = formatChartNumber(percentStacked ? bar.normVal : bar.rawVal, valFmt, {
         percentStacked,
@@ -145,7 +147,9 @@ export function strokeSeriesLine(
 ): void {
   const segments = computeLineSegments(item, range, plot, catCount, midCategory, reversed);
   if (segments.length === 0) return;
-  const color = resolveSeriesColor(item.series, item.colorIndex);
+  const color = item.series.noFill
+    ? "transparent"
+    : resolveSeriesColor(item.series, item.colorIndex);
   const points = segments.flat();
   const visiblePoints = points.filter(({ v }) => v >= range.minVal && v <= range.maxVal);
   const clipLine =
