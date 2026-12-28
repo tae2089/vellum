@@ -6,6 +6,7 @@ import { getXmlAttr, matchTagBlocks, parseRelationships } from "../docx-xml.js";
 export type NoteSetup = DocxPageSetup & {
   footnoteStart?: number;
   footnoteRestart?: boolean;
+  footnoteEachPage?: boolean;
   footnoteBeneathText?: boolean;
   endnoteStart?: number;
   /** Link targets of `footnotes.xml` and `endnotes.xml`, by relationship ID. */
@@ -31,7 +32,9 @@ export function markNoteSettings(
     const endnoteStart = Number(read("endnote", "w:numStart")) || undefined;
     if (footnoteStart) setup.footnoteStart = footnoteStart;
     if (endnoteStart) setup.endnoteStart = endnoteStart;
-    if (read("footnote", "w:numRestart") === "eachSect") setup.footnoteRestart = true;
+    const restart = read("footnote", "w:numRestart");
+    if (restart === "eachSect") setup.footnoteRestart = true;
+    if (restart === "eachPage") setup.footnoteEachPage = true;
     if (read("footnote", "w:pos") === "beneathText") setup.footnoteBeneathText = true;
   }
 }
