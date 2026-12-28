@@ -1,4 +1,4 @@
-import { parseXlsxArchive, type XlsxParsedWorkbook } from "../src/adapters/xlsx/xlsx-parser.js";
+import { parseXlsxArchive, type XlsxParsedWorkbook } from "./xlsx-test-parse.js";
 
 function createStoredZip(entries: Array<{ name: string; data: Uint8Array | string }>): Uint8Array {
   const enc = new TextEncoder();

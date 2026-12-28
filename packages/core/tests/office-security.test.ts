@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { matchTagBlocks } from "../src/adapters/docx/docx-xml.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 function createStoredZip(entries: Array<{ name: string; content: string }>): Uint8Array {
   const enc = new TextEncoder();

@@ -27,9 +27,27 @@ fn map_plot_tag(tag: &str) -> Option<(&'static str, Option<&'static str>)> {
     }
 }
 
+fn scheme_slot_index(val: &str) -> Option<usize> {
+    match val {
+        "lt1" | "bg1" => Some(0),
+        "dk1" | "tx1" => Some(1),
+        "lt2" | "bg2" => Some(2),
+        "dk2" | "tx2" => Some(3),
+        "accent1" => Some(4),
+        "accent2" => Some(5),
+        "accent3" => Some(6),
+        "accent4" => Some(7),
+        "accent5" => Some(8),
+        "accent6" => Some(9),
+        "hlink" => Some(10),
+        "folHlink" => Some(11),
+        _ => None,
+    }
+}
+
 /// Parses an OOXML `<c:chartSpace>` XML document into a JSON `OoxmlChart` object.
 #[allow(clippy::too_many_lines)]
-pub fn parse_ooxml_chart_xml(xml: &str, _theme_slots: &[String]) -> Value {
+pub fn parse_ooxml_chart_xml(xml: &str, theme_slots: &[String]) -> Value {
     let mut budget = ChartBudget {
         series: 0,
         total_points: 0,
@@ -43,6 +61,9 @@ pub fn parse_ooxml_chart_xml(xml: &str, _theme_slots: &[String]) -> Value {
     let mut style_id: Option<u32> = None;
     let mut plot_type: Option<(&'static str, Option<&'static str>)> = None;
     let mut plot_count = 0usize;
+    let mut omitted_plots: Vec<String> = Vec::new();
+    let mut omitted_features: Vec<String> = Vec::new();
+    let mut user_shapes_rid: Option<String> = None;
     let mut cur_plot_type: Option<&'static str> = None;
     let mut bar_dir: Option<String> = None;
     let mut grouping: Option<String> = None;
@@ -99,6 +120,12 @@ pub fn parse_ooxml_chart_xml(xml: &str, _theme_slots: &[String]) -> Value {
                         "srgbClr" if ser.sec == 5 && ser.color.is_none() => {
                             ser.color = normalize_argb(find_attr(attrs, "val"));
                         }
+                        "schemeClr" if ser.sec == 5 && ser.color.is_none() => {
+                            ser.color = find_attr(attrs, "val")
+                                .and_then(scheme_slot_index)
+                                .and_then(|i| theme_slots.get(i))
+                                .cloned();
+                        }
                         "formatCode" if (ser.sec == 2 || ser.sec == 3) && !self_closing => {
                             ser.in_fmt = true;
                             ser.buf.clear();
@@ -152,13 +179,32 @@ pub fn parse_ooxml_chart_xml(xml: &str, _theme_slots: &[String]) -> Value {
                     "legendPos" if in_legend => {
                         legend_pos = find_attr(attrs, "val").map(ToString::to_string);
                     }
+                    "userShapes" => {
+                        if let Some(id) =
+                            find_attr(attrs, "r:id").or_else(|| find_attr(attrs, "id"))
+                        {
+                            user_shapes_rid = Some(id.to_string());
+                        }
+                        if !omitted_features.iter().any(|s| s == "user shapes") {
+                            omitted_features.push("user shapes".to_string());
+                        }
+                    }
                     "plotArea" if !self_closing => in_plot_area = true,
                     tag if in_plot_area && map_plot_tag(tag).is_some() => {
                         if let Some((pt, unsup)) = map_plot_tag(tag) {
-                            plot_count += 1;
-                            cur_plot_type = Some(pt);
-                            if plot_type.is_none() || plot_type.map(|p| p.0) == Some("scatter") {
-                                plot_type = Some((pt, unsup));
+                            let supported_cartesian =
+                                matches!(pt, "bar" | "line" | "area" | "scatter");
+                            if plot_type.is_some() && !supported_cartesian {
+                                if !omitted_plots.iter().any(|p| p == tag) {
+                                    omitted_plots.push(tag.to_string());
+                                }
+                            } else {
+                                plot_count += 1;
+                                cur_plot_type = Some(pt);
+                                if plot_type.is_none() || plot_type.map(|p| p.0) == Some("scatter")
+                                {
+                                    plot_type = Some((pt, unsup));
+                                }
                             }
                         }
                     }
@@ -322,6 +368,21 @@ pub fn parse_ooxml_chart_xml(xml: &str, _theme_slots: &[String]) -> Value {
     }
     if !title.trim().is_empty() {
         out.insert("title".into(), Value::String(title.trim().to_string()));
+    }
+    if !omitted_plots.is_empty() {
+        out.insert(
+            "omittedPlots".into(),
+            Value::Array(omitted_plots.into_iter().map(Value::String).collect()),
+        );
+    }
+    if !omitted_features.is_empty() {
+        out.insert(
+            "omittedFeatures".into(),
+            Value::Array(omitted_features.into_iter().map(Value::String).collect()),
+        );
+    }
+    if let Some(rid) = user_shapes_rid {
+        out.insert("_userShapesRid".into(), Value::String(rid));
     }
     out.insert("series".into(), Value::Array(series_json));
     Value::Object(out)

@@ -12,7 +12,8 @@ export const koMessages: VellumMessages = {
   errors: {
     COOP_COEP_MISSING:
       "PDF WASM 엔진은 SharedArrayBuffer가 필요합니다. 호스트 앱에 COOP(same-origin) 및 COEP(require-corp) 헤더를 설정하세요.",
-    WASM_LOAD_FAILED: "Vellum WASM 엔진을 불러오지 못했습니다.",
+    WASM_LOAD_FAILED:
+      "Vellum WASM 엔진을 불러오지 못했습니다. assetsPath(기본값 /vellum-assets)에 Vellum WASM 에셋(vellum_core.wasm 및 JS 로더)이 배포되어 있는지 확인하세요.",
     FETCH_FAILED: "문서 파일을 가져오지 못했습니다.",
     UNSUPPORTED_FORMAT: "지원하지 않는 문서 형식입니다.",
     INVALID_PASSWORD: "문서 비밀번호가 올바르지 않습니다.",

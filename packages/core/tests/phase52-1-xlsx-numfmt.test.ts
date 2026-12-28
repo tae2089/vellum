@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatXlsxNumber } from "../src/adapters/xlsx/xlsx-format.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 function createStoredZip(entries: Array<{ name: string; content: string }>): Uint8Array {
   const enc = new TextEncoder();

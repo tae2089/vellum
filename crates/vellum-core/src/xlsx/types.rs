@@ -33,7 +33,7 @@ pub struct XlsxParseOptions {
     pub max_shared_strings_chars: Option<usize>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct XlsxBorderSide {
     pub style: String,
@@ -41,7 +41,7 @@ pub struct XlsxBorderSide {
     pub color: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct XlsxCellBorders {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -91,7 +91,7 @@ pub struct XlsxGradientFill {
     pub stops: Vec<XlsxGradientStop>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct XlsxPatternFill {
     #[serde(rename = "type")]
@@ -113,7 +113,7 @@ pub struct XlsxBandStyle {
     pub borders: Option<XlsxCellBorders>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(untagged)]
 pub enum XlsxUnderline {
     Bool(bool),
@@ -314,9 +314,19 @@ pub struct XlsxSheetModel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frozen_pane: Option<XlsxFrozenPane>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub link_only_cells: Option<Vec<String>>,
+    pub link_only_cells: Option<Vec<XlsxCell>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chart_sheet: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_picture: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_cell_images: Option<BTreeMap<String, BTreeMap<String, String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub controls: Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated_cells: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub omitted_cell_count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub images: Option<Vec<serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]

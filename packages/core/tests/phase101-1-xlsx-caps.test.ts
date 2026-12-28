@@ -11,7 +11,6 @@ import {
   XLSX_MAX_TOTAL_CELLS,
   XLSX_MAX_TOTAL_MERGED_CELLS_PER_SHEET,
 } from "../src/adapters/office-limits.js";
-import { tryParseXlsxSheetWithWasm } from "../src/adapters/office-wasm-helpers.js";
 import { XlsxDocumentAdapter } from "../src/adapters/xlsx/xlsx-adapter.js";
 import {
   formatXlsxNumber,
@@ -23,8 +22,7 @@ import {
   createNumFmtScanStats,
   validateXlsxNumFmtCode,
 } from "../src/adapters/xlsx/xlsx-numfmt-limits.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
-import { type OoxmlWasmExports, setOfficeWasmModule } from "../src/worker/office-wasm-bridge.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const enc = new TextEncoder();
 
@@ -435,70 +433,4 @@ describe("Phase 101-1 (#1392): XLSX merge caps, overlap deduplication, and hidde
     expect(multiWb.sheets[1]?.omittedCellCount).toBe(5);
     expect(multiWb.warnings?.some((w) => w.includes("omitted 5 cell(s)"))).toBe(true);
   }, 30_000);
-
-  it("enforces matching merge caps, warnings, and hidden-column accounting on the WASM helper path", () => {
-    const fakePayload = {
-      rows: 2,
-      cols: 2,
-      cells: [
-        { row: 0, col: 0, ref: "A1", value: "secret", rawType: "s" },
-        { row: 0, col: 1, ref: "B1", value: "visible", rawType: "s" },
-      ],
-      merges: [
-        { startRow: 0, startCol: 0, endRow: 0, endCol: 1 },
-        { startRow: 0, startCol: 0, endRow: 0, endCol: 1 },
-      ],
-      truncatedCells: false,
-      omittedCellCount: 0,
-      omittedMergeCount: 1,
-      overlappingMergeCount: 0,
-    };
-    const paddedXml = `<worksheet>${" ".repeat(70_000)}</worksheet>`;
-    const jsonBytes = enc.encode(JSON.stringify(fakePayload));
-    let nextPtr = 16;
-    const mockMod: OoxmlWasmExports = {
-      // biome-ignore lint/style/useNamingConvention: Emscripten runtime export
-      HEAPU8: new Uint8Array(paddedXml.length + jsonBytes.length + 4096),
-      _malloc: (size: number) => {
-        const ptr = nextPtr;
-        nextPtr += size;
-        return ptr;
-      },
-      _free: () => {},
-      // biome-ignore lint/style/useNamingConvention: Emscripten runtime export
-      UTF8ToString: () => JSON.stringify(fakePayload),
-      // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-      _vellum_rs_free_string: () => {},
-      // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-      _vellum_rs_parse_xlsx_sheet_xml: () => 16,
-    };
-    setOfficeWasmModule(mockMod);
-    try {
-      const res = tryParseXlsxSheetWithWasm(
-        "WasmSheet",
-        paddedXml,
-        [],
-        { xfs: [], customFormats: new Map() },
-        false,
-        10,
-        {
-          widths: new Map(),
-          widthRanges: [],
-          hiddenCols: new Set([0]),
-          hiddenRanges: [],
-        },
-      );
-      expect(res).not.toBeNull();
-      // Both hidden-column cell A1 and visible cell B1 count toward usedCells
-      expect(res?.usedCells).toBe(2);
-      expect(res?.sheet.hiddenCells?.size).toBe(1);
-      expect(res?.sheet.cells.size).toBe(1);
-      // Overlap dedup + WASM omission warnings both surface
-      expect(res?.sheet.merges).toHaveLength(1);
-      expect(res?.warnings.some((w) => w.includes("duplicate or overlapping merge"))).toBe(true);
-      expect(res?.warnings.some((w) => w.includes("omitted 1 merge"))).toBe(true);
-    } finally {
-      setOfficeWasmModule(null);
-    }
-  });
 });

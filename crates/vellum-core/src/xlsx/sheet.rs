@@ -1,58 +1,18 @@
 //! Single-pass streaming worksheet XML parser (`xl/worksheets/sheet*.xml`) (#3872, #3873).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::HashMap;
 
-use crate::xlsx::cf::CfState;
-use crate::xlsx::links::{RawHyperlink, parse_raw_hyperlink};
-use crate::xlsx::print::PrintCapture;
-use crate::xlsx::print_apply::apply_print_capture;
+use crate::xlsx::links::parse_raw_hyperlink;
 use crate::xlsx::shared_strings::ParsedSharedStrings;
-use crate::xlsx::sheet_cell::{CellAcc, CellPart, commit_cell};
+use crate::xlsx::sheet_cell::{CellPart, commit_cell};
 pub use crate::xlsx::sheet_cell::{ParsedSheetResult, SheetParseBudgets};
-use crate::xlsx::sheet_meta::{
-    ColMetaState, apply_no_row_fit, apply_row_attrs, apply_sheet_format_pr, apply_sheet_view_attrs,
-    apply_zero_height_default, attach_col_meta,
-};
-use crate::xlsx::sparkline::SparklineState;
+use crate::xlsx::sheet_finalize::{SheetAcc, finalize_sheet_acc};
+use crate::xlsx::sheet_meta::{apply_row_attrs, apply_sheet_format_pr, apply_sheet_view_attrs};
 use crate::xlsx::styles::ParsedStyles;
-use crate::xlsx::types::{XlsxBandStyle, XlsxCell, XlsxParseError, XlsxSheetModel};
-use crate::xlsx_merge_caps::{
-    XLSX_MAX_MERGE_SPAN_CELLS, XLSX_MAX_TOTAL_MERGED_CELLS_PER_SHEET, filter_and_cap_merges,
-    parse_merge_ref,
-};
-use crate::xlsx_stream::{XLSX_MAX_COLS, XLSX_MAX_MERGES_PER_SHEET, XLSX_MAX_ROWS, parse_cell_ref};
-use crate::xlsx_stream_types::XlsxStreamMerge;
+use crate::xlsx::types::{XlsxParseError, XlsxSheetModel};
+use crate::xlsx_merge_caps::parse_merge_ref;
+use crate::xlsx_stream::{XLSX_MAX_COLS, XLSX_MAX_ROWS, parse_cell_ref};
 use crate::xml_stream::{XmlStreamTokenizer, XmlToken, find_attr, local_name};
-
-#[derive(Default)]
-#[allow(clippy::struct_excessive_bools)]
-struct SheetAcc {
-    col_meta: ColMetaState,
-    cf: CfState,
-    print: PrintCapture,
-    sparklines: SparklineState,
-    raw_links: Vec<RawHyperlink>,
-    table_part_rids: Vec<String>,
-    drawing_rids: Vec<String>,
-    hidden_rows: BTreeSet<u32>,
-    stored_rows: BTreeSet<u32>,
-    custom_height_rows: BTreeSet<u32>,
-    row_heights: BTreeMap<String, u32>,
-    row_styles: BTreeMap<String, XlsxBandStyle>,
-    hidden_cells: BTreeMap<String, XlsxCell>,
-    raw_merges: Vec<XlsxStreamMerge>,
-    zero_height_default: bool,
-    in_row: bool,
-    row_hidden: bool,
-    current_row: u32,
-    next_row: u32,
-    next_col: u32,
-    max_row: u32,
-    max_col: u32,
-    has_visible_cell: bool,
-    cell_acc: CellAcc,
-    entity_budget: usize,
-}
 
 struct SheetParseState<'a> {
     name: &'a str,
@@ -136,6 +96,7 @@ impl<'a> SheetParseState<'a> {
         )
     }
 
+    #[allow(clippy::too_many_lines)]
     fn handle_start(
         &mut self,
         full_name: &str,
@@ -174,6 +135,27 @@ impl<'a> SheetParseState<'a> {
         }
         match ln {
             "chartsheet" => self.sheet.chart_sheet = Some(true),
+            "picture" if self.acc.picture_rid.is_none() => {
+                self.acc.picture_rid = find_attr(attrs, "r:id")
+                    .or_else(|| find_attr(attrs, "id"))
+                    .map(str::to_string);
+            }
+            "legacyDrawing" if self.acc.legacy_drawing_rid.is_none() => {
+                self.acc.legacy_drawing_rid = find_attr(attrs, "r:id")
+                    .or_else(|| find_attr(attrs, "id"))
+                    .map(str::to_string);
+            }
+            "legacyDrawingHF" if self.acc.legacy_hf_rid.is_none() => {
+                self.acc.legacy_hf_rid = find_attr(attrs, "r:id")
+                    .or_else(|| find_attr(attrs, "id"))
+                    .map(str::to_string);
+            }
+            "control" => {
+                if let Some(id) = find_attr(attrs, "r:id").or_else(|| find_attr(attrs, "id")) {
+                    let name = find_attr(attrs, "name").unwrap_or("").to_string();
+                    self.acc.control_refs.push((name, id.to_string()));
+                }
+            }
             "drawing" => {
                 if let Some(id) = find_attr(attrs, "r:id").or_else(|| find_attr(attrs, "id")) {
                     self.acc.drawing_rids.push(id.to_string());
@@ -189,24 +171,56 @@ impl<'a> SheetParseState<'a> {
             "row" => self.handle_row_start(attrs, self_closing)?,
             "c" if self.acc.in_row && !self.acc.row_hidden => {
                 if budgets.remaining_cells == 0 {
+                    self.acc.omitted_cells += 1;
                     return Ok(());
                 }
                 self.acc
                     .cell_acc
                     .begin(attrs, self.acc.current_row, self.acc.next_col)?;
+                if let Some(vm) = find_attr(attrs, "vm").and_then(|s| s.parse::<usize>().ok()) {
+                    self.acc
+                        .cell_vms
+                        .push((self.acc.cell_acc.row, self.acc.cell_acc.col, vm));
+                }
                 self.acc.next_col = self.acc.cell_acc.col + 1;
                 if self_closing {
                     self.finish_and_commit_cell(budgets)?;
                 }
             }
-            "v" if self.acc.cell_acc.active && !self_closing => {
-                self.acc.cell_acc.has_val_tag = true;
-                self.acc.cell_acc.part = CellPart::Value;
+            "v" if self.acc.cell_acc.active => {
+                if !self_closing {
+                    self.acc.cell_acc.has_val_tag = true;
+                    self.acc.cell_acc.part = CellPart::Value;
+                }
             }
             "f" if self.acc.cell_acc.active => {
                 self.acc.cell_acc.has_formula = true;
                 if !self_closing {
                     self.acc.cell_acc.part = CellPart::Formula;
+                }
+            }
+            "r" if self.acc.cell_acc.active
+                && self.acc.cell_acc.raw_type == "inlineStr"
+                && !self_closing =>
+            {
+                self.acc.cell_acc.in_inline_r = true;
+                self.acc.cell_acc.cur_inline_run = Some(crate::xlsx::types::XlsxTextRun::default());
+            }
+            "rPr" if self.acc.cell_acc.in_inline_r && !self_closing => {
+                self.acc.cell_acc.in_inline_rpr = true;
+            }
+            "b" | "i" | "u" | "strike" | "sz" | "color" | "rFont" | "vertAlign"
+                if self.acc.cell_acc.in_inline_rpr =>
+            {
+                if let Some(run) = self.acc.cell_acc.cur_inline_run.as_mut() {
+                    crate::xlsx::shared_strings::apply_run_prop(
+                        run,
+                        ln,
+                        attrs,
+                        &self.styles.theme_slots,
+                        &self.styles.indexed_colors,
+                        &mut self.acc.entity_budget,
+                    );
                 }
             }
             "rPh" if self.acc.cell_acc.active && !self_closing => self.acc.cell_acc.rph_depth += 1,
@@ -217,11 +231,16 @@ impl<'a> SheetParseState<'a> {
                 self.acc.cell_acc.part = CellPart::InlineText;
             }
             "mergeCell" => {
-                if let Some(ref_attr) = find_attr(attrs, "ref")
-                    && let Some(m) =
+                if let Some(ref_attr) = find_attr(attrs, "ref") {
+                    if let Some(m) =
                         parse_merge_ref(ref_attr, XLSX_MAX_ROWS, XLSX_MAX_COLS, parse_cell_ref)
-                {
-                    self.acc.raw_merges.push(m);
+                    {
+                        self.acc.raw_merges.push(m);
+                    } else if ref_attr.contains(':') {
+                        return Err(XlsxParseError::document_open_failed(format!(
+                            "XLSX merge range \"{ref_attr}\" exceeds Excel row/column limits."
+                        )));
+                    }
                 }
             }
             "hyperlink" => {
@@ -232,6 +251,11 @@ impl<'a> SheetParseState<'a> {
             "tablePart" => {
                 if let Some(id) = find_attr(attrs, "r:id").or_else(|| find_attr(attrs, "id")) {
                     self.acc.table_part_rids.push(id.to_string());
+                }
+            }
+            "pivotTablePart" => {
+                if let Some(id) = find_attr(attrs, "r:id").or_else(|| find_attr(attrs, "id")) {
+                    self.acc.pivot_part_rids.push(id.to_string());
                 }
             }
             "pane" | "rowBreaks" | "colBreaks" | "brk" | "pageSetUpPr" | "pageSetup"
@@ -263,6 +287,18 @@ impl<'a> SheetParseState<'a> {
                     self.acc.cell_acc.active = false;
                 }
                 "c" if self.acc.cell_acc.active => self.finish_and_commit_cell(budgets)?,
+                "r" if self.acc.cell_acc.in_inline_r => {
+                    self.acc.cell_acc.in_inline_r = false;
+                    self.acc.cell_acc.in_inline_rpr = false;
+                    if let Some(run) = self.acc.cell_acc.cur_inline_run.take()
+                        && !run.text.is_empty()
+                    {
+                        self.acc.cell_acc.inline_runs.push(run);
+                    }
+                }
+                "rPr" if self.acc.cell_acc.in_inline_rpr => {
+                    self.acc.cell_acc.in_inline_rpr = false;
+                }
                 "rPh" if self.acc.cell_acc.rph_depth > 0 => self.acc.cell_acc.rph_depth -= 1,
                 "v" | "f" | "t" if self.acc.cell_acc.active => {
                     self.acc.cell_acc.part = CellPart::None;
@@ -303,56 +339,14 @@ impl<'a> SheetParseState<'a> {
             .push_text(t, is_cdata, &mut self.acc.entity_budget)
     }
 
-    fn finalize(mut self) -> ParsedSheetResult {
-        let mut a = self.acc;
-        let hidden_col_count = a.col_meta.finalize_hidden_ranges();
-        let merge_res = filter_and_cap_merges(
-            a.raw_merges,
-            XLSX_MAX_MERGES_PER_SHEET,
-            XLSX_MAX_TOTAL_MERGED_CELLS_PER_SHEET,
-            XLSX_MAX_MERGE_SPAN_CELLS,
-        );
-        for m in &merge_res.merges {
-            a.max_row = a.max_row.max(m.end_row);
-            a.max_col = a.max_col.max(m.end_col);
-            a.has_visible_cell = true;
-        }
-        self.sheet.rows = u32::from(a.has_visible_cell) * (a.max_row + 1);
-        self.sheet.cols = u32::from(a.has_visible_cell) * (a.max_col + 1);
-        if a.zero_height_default {
-            apply_zero_height_default(self.sheet.rows, &a.stored_rows, &mut a.hidden_rows);
-        }
-        apply_no_row_fit(&mut self.sheet, &a.custom_height_rows);
-
-        let s = &mut self.sheet;
-        s.merges = merge_res.merges;
-        attach_col_meta(s, a.col_meta);
-        s.row_heights = (!a.row_heights.is_empty()).then_some(a.row_heights);
-        s.hidden_rows =
-            (!a.hidden_rows.is_empty()).then(|| a.hidden_rows.iter().copied().collect());
-        s.row_styles = (!a.row_styles.is_empty()).then_some(a.row_styles);
-        s.hidden_cells = (!a.hidden_cells.is_empty()).then_some(a.hidden_cells);
-        let cf_rules = a.cf.finalize();
-        s.conditional_rules = (!cf_rules.is_empty()).then_some(cf_rules);
-        if !self.styles.dxfs.is_empty() {
-            s.dxfs = Some(self.styles.dxfs.clone());
-            s.date1904 = Some(self.date1904);
-        }
-        let sparklines = a.sparklines.finalize();
-        for sp in &sparklines {
-            s.rows = s.rows.max(sp.row + 1);
-            s.cols = s.cols.max(sp.col + 1);
-        }
-        apply_print_capture(&a.print, s, self.defined_names, &self.styles.theme_slots);
-        ParsedSheetResult {
-            hidden_row_count: a.hidden_rows.len(),
-            hidden_col_count,
-            sheet: self.sheet,
-            raw_links: a.raw_links,
-            table_part_rids: a.table_part_rids,
-            drawing_rids: a.drawing_rids,
-            sparklines,
-        }
+    fn finalize(self) -> ParsedSheetResult {
+        finalize_sheet_acc(
+            self.sheet,
+            self.acc,
+            self.styles,
+            self.defined_names,
+            self.date1904,
+        )
     }
 }
 

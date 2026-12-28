@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
+pub use crate::xlsx::links_resolve::resolve_workbook_internal_links;
 use crate::xlsx::types::{XlsxCell, XlsxSheetModel, XlsxUnderline};
-use crate::xlsx::types_extra::XlsxCellRef;
 use crate::xlsx::zip::normalize_zip_path;
 use crate::xlsx_stream::{col_index_to_letters, parse_cell_ref};
 use crate::xml_stream::{
@@ -12,7 +12,6 @@ use crate::xml_stream::{
 };
 
 const LINK_COLOR: &str = "#2563eb";
-const MAX_NAME_HOPS: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct SheetRel {
@@ -183,13 +182,44 @@ fn style_as_link(cell: &mut XlsxCell) {
     }
 }
 
+fn apply_link_to_cell(
+    cell: &mut XlsxCell,
+    url: Option<&str>,
+    location: Option<&str>,
+    tooltip: Option<&str>,
+) -> bool {
+    if let Some(u) = url {
+        let frag = location
+            .map(|l| l.trim().trim_start_matches('#'))
+            .filter(|l| !l.is_empty());
+        let final_url = match frag {
+            Some(f) => format!("{}#{f}", u.split('#').next().unwrap_or(u)),
+            None => u.to_string(),
+        };
+        cell.hyperlink = Some(final_url);
+    } else if let Some(loc) = location {
+        cell.hyperlink_location = Some(loc.to_string());
+    } else {
+        return false;
+    }
+    if let Some(tip) = tooltip {
+        let trimmed: String = tip.trim().chars().take(1024).collect();
+        if !trimmed.is_empty() {
+            cell.hyperlink_tooltip = Some(trimmed);
+        }
+    }
+    style_as_link(cell);
+    true
+}
+
 #[allow(clippy::implicit_hasher)]
 pub fn apply_sheet_hyperlinks(
     sheet: &mut XlsxSheetModel,
     raw_links: &[RawHyperlink],
     rels: &HashMap<String, SheetRel>,
 ) {
-    let mut link_only = Vec::new();
+    let mut blank_links: std::collections::BTreeMap<String, XlsxCell> =
+        std::collections::BTreeMap::new();
     for link in raw_links {
         let url = link
             .r_id
@@ -201,8 +231,7 @@ pub fn apply_sheet_hyperlinks(
             .location
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
+            .filter(|s| !s.is_empty());
         if url.is_none() && location.is_none() {
             continue;
         }
@@ -216,49 +245,33 @@ pub fn apply_sheet_hyperlinks(
         for row in r0..=r1 {
             for col in c0..=c1 {
                 let key = format!("{row}:{col}");
-                if !sheet.cells.contains_key(&key) {
-                    let display = link
-                        .display
-                        .as_deref()
-                        .or(url.as_deref())
-                        .or(location.as_deref())
-                        .unwrap_or("");
-                    if display.is_empty() {
-                        continue;
-                    }
-                    sheet.cells.insert(
-                        key.clone(),
-                        XlsxCell {
-                            row,
-                            col,
-                            cell_ref: format!("{}{}", col_index_to_letters(col), row + 1),
-                            value: display.to_string(),
-                            raw_type: "s".to_string(),
-                            ..Default::default()
-                        },
-                    );
-                    link_only.push(key.clone());
-                    sheet.rows = sheet.rows.max(row + 1);
-                    sheet.cols = sheet.cols.max(col + 1);
-                }
                 if let Some(cell) = sheet.cells.get_mut(&key) {
-                    if let Some(u) = &url {
-                        cell.hyperlink = Some(u.clone());
-                    } else if let Some(loc) = &location {
-                        cell.hyperlink_location = Some(loc.clone());
+                    apply_link_to_cell(cell, url.as_deref(), location, link.tooltip.as_deref());
+                } else if let Some(cell) = blank_links.get_mut(&key) {
+                    apply_link_to_cell(cell, url.as_deref(), location, link.tooltip.as_deref());
+                } else if blank_links.len() < 10_000 {
+                    let mut cell = XlsxCell {
+                        row,
+                        col,
+                        cell_ref: format!("{}{}", col_index_to_letters(col), row + 1),
+                        value: String::new(),
+                        raw_type: "str".to_string(),
+                        ..Default::default()
+                    };
+                    if apply_link_to_cell(
+                        &mut cell,
+                        url.as_deref(),
+                        location,
+                        link.tooltip.as_deref(),
+                    ) {
+                        blank_links.insert(key, cell);
                     }
-                    if let Some(tip) = &link.tooltip
-                        && !tip.is_empty()
-                    {
-                        cell.hyperlink_tooltip = Some(tip.clone());
-                    }
-                    style_as_link(cell);
                 }
             }
         }
     }
-    if !link_only.is_empty() {
-        sheet.link_only_cells = Some(link_only);
+    if !blank_links.is_empty() {
+        sheet.link_only_cells = Some(blank_links.into_values().collect());
     }
 
     for cell in sheet.cells.values_mut() {
@@ -284,99 +297,5 @@ pub fn apply_sheet_hyperlinks(
             cell.value = label.unwrap_or(raw_target);
         }
         style_as_link(cell);
-    }
-}
-
-fn parse_direct_range_ref(text: &str) -> Option<(Option<String>, u32, u32)> {
-    let s = text.trim();
-    let (sheet, cell_part) = if let Some(rest) = s.strip_prefix('\'') {
-        let mut name = String::new();
-        let mut chars = rest.chars().peekable();
-        let mut closed = false;
-        while let Some(c) = chars.next() {
-            if c == '\'' {
-                if chars.peek() == Some(&'\'') {
-                    chars.next();
-                    name.push('\'');
-                } else {
-                    closed = true;
-                    break;
-                }
-            } else {
-                name.push(c);
-            }
-        }
-        if !closed || chars.next() != Some('!') {
-            return None;
-        }
-        let rest_str: String = chars.collect();
-        (Some(name), rest_str)
-    } else if let Some((sh, rest)) = s.split_once('!') {
-        (Some(sh.to_string()), rest.to_string())
-    } else {
-        (None, s.to_string())
-    };
-    let first = cell_part.split(':').next()?;
-    let cleaned: String = first.chars().filter(|&c| c != '$').collect();
-    let (row, col) = try_parse_cell_ref(&cleaned)?;
-    Some((sheet, row, col))
-}
-
-fn resolve_internal_location(
-    raw_loc: &str,
-    current_sheet: &str,
-    defined_names: &HashMap<String, String>,
-) -> Option<(Option<String>, u32, u32)> {
-    let mut text = raw_loc.trim().trim_start_matches('#').to_string();
-    for _ in 0..MAX_NAME_HOPS {
-        if let Some(res) = parse_direct_range_ref(&text) {
-            return Some(res);
-        }
-        let (scope, name) = if let Some((sh, nm)) = text.split_once('!') {
-            (
-                sh.trim().trim_matches('\'').replace("''", "'"),
-                nm.trim().to_string(),
-            )
-        } else {
-            (current_sheet.to_string(), text.clone())
-        };
-        let next = defined_names
-            .get(&format!("{scope}!{name}").to_ascii_lowercase())
-            .or_else(|| defined_names.get(&format!("!{name}").to_ascii_lowercase()))?;
-        text.clone_from(next);
-    }
-    None
-}
-
-#[allow(clippy::implicit_hasher)]
-pub fn resolve_workbook_internal_links(
-    sheets: &mut [XlsxSheetModel],
-    defined_names: &HashMap<String, String>,
-) {
-    let sheet_index: HashMap<String, usize> = sheets
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.name.to_ascii_lowercase(), i))
-        .collect();
-    for (idx, sh) in sheets.iter_mut().enumerate() {
-        let cur_name = sh.name.clone();
-        for cell in sh.cells.values_mut() {
-            let Some(loc) = cell.hyperlink_location.as_deref() else {
-                continue;
-            };
-            let Some((target_sheet, row, col)) =
-                resolve_internal_location(loc, &cur_name, defined_names)
-            else {
-                continue;
-            };
-            let target_idx = match target_sheet {
-                Some(ref name) => sheet_index.get(&name.to_ascii_lowercase()).copied(),
-                None => Some(idx),
-            };
-            if let Some(ti) = target_idx {
-                cell.hyperlink_sheet_index = Some(ti);
-                cell.hyperlink_cell = Some(XlsxCellRef { row, col });
-            }
-        }
     }
 }

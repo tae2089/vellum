@@ -38,6 +38,7 @@ interface NodeWorkerThreadsModule {
   // biome-ignore lint/style/useNamingConvention: Node worker_threads export
   Worker: new (
     url: URL,
+    options?: { execArgv?: string[] },
   ) => NodeWorkerInstance;
   parentPort: NodeMessagePort | null;
 }
@@ -101,13 +102,33 @@ function resolveNodeOfficeWorkerEntryUrl(): URL {
   throw new VellumError("OFFICE_WORKER_FAILED", "Could not resolve Node Office Worker entry.");
 }
 
+function sanitizedWorkerExecArgv(): string[] | undefined {
+  const proc = (globalThis as { process?: { execArgv?: string[] } }).process;
+  const argv = proc?.execArgv;
+  if (!argv?.some((arg) => arg === "--input-type" || arg.startsWith("--input-type="))) {
+    return undefined;
+  }
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg || arg.startsWith("--input-type=")) continue;
+    if (arg === "--input-type") {
+      i += 1;
+      continue;
+    }
+    out.push(arg);
+  }
+  return out;
+}
+
 export function createNodeOfficeWorker(): OfficeWorkerHandle {
   const threads = getNodeBuiltin<NodeWorkerThreadsModule>("node:worker_threads");
   if (!threads) {
     throw new VellumError("OFFICE_WORKER_FAILED", "Node worker_threads is unavailable.");
   }
   const url = resolveNodeOfficeWorkerEntryUrl();
-  const worker = new threads.Worker(url);
+  const execArgv = sanitizedWorkerExecArgv();
+  const worker = new threads.Worker(url, execArgv ? { execArgv } : undefined);
   let active = true;
   return {
     postMessage(message, transfer) {

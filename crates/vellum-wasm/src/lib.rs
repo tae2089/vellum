@@ -23,7 +23,6 @@ pub use binary_ffi::*;
 pub use compute_ffi::*;
 pub use office_ffi::{
     vellum_rs_parse_docx_stream_xml, vellum_rs_parse_office_xml, vellum_rs_parse_pptx_slide_xml,
-    vellum_rs_parse_xlsx_shared_strings_xml, vellum_rs_parse_xlsx_sheet_xml,
 };
 pub use search_ffi::{
     vellum_rs_index_clear, vellum_rs_index_create, vellum_rs_index_destroy,

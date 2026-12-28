@@ -185,13 +185,13 @@ fn parses_cf_x14_tables_and_print_settings_ignoring_custom_views() {
     assert_eq!(rules[0].rule_type, "cellIs");
     assert_eq!(rules[0].dxf_id, Some(0));
     let bar_det = rules[1].details.as_ref().expect("dataBar details");
-    assert_eq!(bar_det.extended, Some(true));
     assert_eq!(bar_det.colors, vec!["#1d4ed8".to_string()]);
     assert_eq!(
         bar_det
             .bar
             .as_ref()
-            .and_then(|b| b.negative_fill.as_deref()),
+            .and_then(|b| b.extended.as_ref())
+            .and_then(|e| e.negative_color.as_deref()),
         Some("#ef4444")
     );
 
@@ -216,14 +216,11 @@ fn parses_cf_x14_tables_and_print_settings_ignoring_custom_views() {
         Some(&serde_json::json!({"width": 1, "height": 0}))
     );
     assert!(sh.print_settings.contains_key("headerFooter"));
-    assert_eq!(
-        sh.frozen_pane
-            .map(|f| (f.rows, f.cols, f.top_row, f.left_col)),
-        Some((1, 1, 1, 1))
-    );
+    assert_eq!(sh.frozen_pane.map(|f| (f.rows, f.columns)), Some((1, 1)));
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn parses_hyperlinks_formula_links_comments_and_threaded_warning() {
     let wb_xml = r#"<?xml version="1.0"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -321,17 +318,20 @@ fn parses_hyperlinks_formula_links_comments_and_threaded_warning() {
         Some("https://example.org/spec")
     );
 
-    // Blank link-only cell D1
-    assert_eq!(sh.cells["0:3"].value, "Blank Link");
+    // Blank link-only cell D1 (kept in link_only_cells, not in data cells)
+    assert!(!sh.cells.contains_key("0:3"));
+    let blank = sh.link_only_cells.as_deref().expect("link_only_cells");
+    assert_eq!(blank.len(), 1);
+    assert_eq!((blank[0].row, blank[0].col), (0, 3));
     assert_eq!(
-        sh.link_only_cells.as_deref(),
-        Some(&["0:3".to_string()][..])
+        blank[0].hyperlink.as_deref(),
+        Some("https://example.org/docs")
     );
 
     // Threaded comments warning
     assert!(
         wb.warnings
             .as_ref()
-            .is_some_and(|w| w.iter().any(|s| s.contains("Threaded comments")))
+            .is_some_and(|w| w.iter().any(|s| s.contains("threaded comments")))
     );
 }

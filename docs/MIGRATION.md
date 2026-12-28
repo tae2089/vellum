@@ -392,3 +392,13 @@ Shared drawing streams are decoded once and replayed in page order with each pag
 `convertPdfColorSpace(bytes, "grayscale")` now converts CMYK fills and strokes, 8-bit CMYK images, and Separation colors with a type 2 tint function and a DeviceGray, DeviceRGB or DeviceCMYK alternate. Inline 8-bit RGB and CMYK images can use raw samples, ASCIIHexDecode or FlateDecode. CMYK uses a subtractive approximation. Check a print proof when tone matching matters.
 
 Read `warnings` and `unconvertedCount` before reporting success. Unsupported spaces such as Indexed, other tint functions, explicit image decode tables and color-key masks retain their original color data. If an inline image boundary is uncertain or shared streams require conflicting edits, the affected drawing streams stay intact. Counts describe reported items and changed operators or images. They do not count visible regions or certify that the file is monochrome.
+
+## XLSX Rust WASM-only Cutover (#3875)
+
+XLSX parsing now runs exclusively through the Rust WASM (`VXW1`) binary path inside the dedicated Office Worker (Chrome, Safari/WebKit, Firefox) and Node `worker_threads`. The TypeScript XLSX parser and the 64 KiB XML routing fallback have been removed.
+
+### Breaking changes
+
+- **Required runtime assets for XLSX**: Deploy `vellum_core.wasm` and `vellum_core.mjs` under your configured `assetsPath` (defaults to `/vellum-assets`). When WASM assets cannot be loaded, opening an `.xlsx` file fails explicitly with `VellumError("WASM_LOAD_FAILED")` instead of silently falling back to a JS parser.
+- **Removed legacy XLSX streaming exports**: `parseXlsxSharedStringsWithWasm`, `parseXlsxSheetWithWasm`, `WasmXlsxStreamCell`, `WasmXlsxStreamSheet`, and the raw C FFI symbols `_vellum_rs_parse_xlsx_shared_strings_xml` / `_vellum_rs_parse_xlsx_sheet_xml` have been removed. Use `XlsxDocumentAdapter` / `VellumEngine.openDocument()` (or `parseXlsxWorkbookFromWasm` in internal Worker contexts) instead.
+- **Self-hosting checklist**: Run `pnpm build:wasm` (or `pnpm build:wasm:docker`) and copy `packages/core/assets/wasm/vellum_core.{wasm,mjs}` into `<public-root>/vellum-assets/wasm/` (see [SELF_HOSTING.md](./SELF_HOSTING.md)).

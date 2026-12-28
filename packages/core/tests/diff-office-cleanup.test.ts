@@ -9,7 +9,7 @@ import {
 import {
   type OoxmlWasmExports,
   parseDocxStreamWithWasm,
-  parseXlsxSheetWithWasm,
+  parseXlsxWorkbookWithWasm,
 } from "../src/worker/office-wasm-bridge.js";
 
 type Bridge = BinaryWasmExtraExports & OoxmlWasmExports;
@@ -102,9 +102,12 @@ function fixture(failAt = 0) {
       expect([read(title), read(xml)]).toEqual(["문서", "<body/>"]);
       return writeJson(doc);
     },
-    _vellum_rs_parse_xlsx_sheet_xml(xml, shared, maxCells) {
-      expect([read(xml), JSON.parse(read(shared)), maxCells]).toEqual(["<sheet/>", ["한글"], 10]);
-      return writeJson(sheet);
+    _vellum_rs_parse_xlsx_workbook(bytesPtr, bytesLen, namePtr) {
+      expect([heap.subarray(bytesPtr, bytesPtr + bytesLen), read(namePtr)]).toEqual([
+        archive,
+        "book.xlsx",
+      ]);
+      return writeJson({ ok: true, workbook: sheet });
     },
     _vellum_rs_inflate_raw(ptr, len, cap, lengthPtr) {
       expect([heap.subarray(ptr, ptr + len), cap]).toEqual([archive, 64]);
@@ -164,9 +167,9 @@ const operations = [
     count: 2,
   },
   {
-    name: "XLSX sheet",
-    run: (mod: Bridge) => parseXlsxSheetWithWasm("<sheet/>", ["한글"], 10, mod),
-    expected: sheet,
+    name: "XLSX workbook",
+    run: (mod: Bridge) => parseXlsxWorkbookWithWasm(archive, "book.xlsx", undefined, mod),
+    expected: { ok: true, workbook: sheet },
     output: [outputPtr],
     count: 2,
   },
@@ -201,18 +204,21 @@ describe("diff and Office temporary WASM buffers (#1406)", () => {
     );
   }
 
-  it("releases the sheet XML if serializing the shared strings fails", () => {
+  it("releases workbook bytes if serializing options fails", () => {
     const { mod, verify } = fixture();
-    const shared = Object.assign(["한글"], {
+    const badOpts = {
       toJSON() {
         throw new Error("Serialization failed");
       },
-    });
-    expect(() => parseXlsxSheetWithWasm("<sheet/>", shared, 10, mod)).toThrow(
+    } as unknown as Parameters<typeof parseXlsxWorkbookWithWasm>[2];
+    expect(() => parseXlsxWorkbookWithWasm(archive, "book.xlsx", badOpts, mod)).toThrow(
       "Serialization failed",
     );
-    verify(1);
-    expect(parseXlsxSheetWithWasm("<sheet/>", ["한글"], 10, mod)).toEqual(sheet);
+    verify(2);
+    expect(parseXlsxWorkbookWithWasm(archive, "book.xlsx", undefined, mod)).toEqual({
+      ok: true,
+      workbook: sheet,
+    });
     verify(2, [outputPtr]);
   });
 

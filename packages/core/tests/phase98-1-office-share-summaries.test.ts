@@ -11,11 +11,11 @@ import {
   inspectPptxNotesXml,
   summarizePptxSpeakerNotes,
 } from "../src/adapters/pptx/pptx-share-summary.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
 import {
   formatXlsxFormulaReviewMessage,
   summarizeXlsxFormulaReview,
 } from "../src/adapters/xlsx/xlsx-share-summary.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const enc = new TextEncoder();
 

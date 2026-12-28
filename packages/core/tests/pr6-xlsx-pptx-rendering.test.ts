@@ -6,8 +6,8 @@ import { buildPptxSlideSpans } from "../src/adapters/pptx/pptx-renderer.js";
 import { layoutPptxTextBoxLines } from "../src/adapters/pptx/pptx-wrap.js";
 import { buildConditionalFillMap } from "../src/adapters/xlsx/xlsx-cf-eval.js";
 import { formatXlsxNumber } from "../src/adapters/xlsx/xlsx-numfmt.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
 import type { XlsxSheet } from "../src/adapters/xlsx/xlsx-types.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 

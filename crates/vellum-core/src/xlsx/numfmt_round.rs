@@ -1,5 +1,56 @@
 //! Built-in Excel numFmt table, General number formatter, and half-up decimal rounding (#3872).
 
+/// Validates an Excel number format code against the length (255) and per-section
+/// integer (32) / fractional (32) digit caps (#1388).
+#[must_use]
+pub fn is_valid_numfmt_code(code: &str) -> bool {
+    if code.encode_utf16().count() > 255 {
+        return false;
+    }
+    let bytes = code.as_bytes();
+    let mut i = 0usize;
+    let mut int_d = 0usize;
+    let mut frac_d = 0usize;
+    let mut seen_dot = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i = code[i + 1..].find('"').map_or(bytes.len(), |r| i + r + 2);
+            }
+            b'[' => {
+                i = code[i + 1..].find(']').map_or(bytes.len(), |r| i + r + 2);
+            }
+            b'\\' | b'_' | b'*' => i = (i + 2).min(bytes.len()),
+            b';' => {
+                int_d = 0;
+                frac_d = 0;
+                seen_dot = false;
+                i += 1;
+            }
+            b'.' => {
+                seen_dot = true;
+                i += 1;
+            }
+            b'0' | b'#' | b'?' => {
+                if seen_dot {
+                    frac_d += 1;
+                    if frac_d > 32 {
+                        return false;
+                    }
+                } else {
+                    int_d += 1;
+                    if int_d > 32 {
+                        return false;
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    true
+}
+
 #[must_use]
 pub fn builtin_numfmt(id: u32) -> Option<&'static str> {
     match id {

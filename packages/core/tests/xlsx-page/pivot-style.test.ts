@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseXlsxArchive } from "../../src/adapters/xlsx/xlsx-parser.js";
+import { parseXlsxArchive } from ".././xlsx-test-parse.js";
 import {
   customPivotWorkbook,
   pivotBodyWorkbook,

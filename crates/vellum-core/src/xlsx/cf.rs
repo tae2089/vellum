@@ -65,30 +65,11 @@ pub(crate) fn parse_bar_attrs(attrs: &str) -> XlsxCfBarDetails {
         .filter(|v| v.is_finite())
         .map_or(90.0, |v| v.clamp(0.0, 100.0));
     let hide_value = is_falsy(find_attr(attrs, "showValue"));
-    let solid = is_falsy(find_attr(attrs, "gradient")).then_some(true);
-    let axis_position = match find_attr(attrs, "axisPosition")
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("midpoint") => Some("midpoint".to_string()),
-        Some("none") => Some("none".to_string()),
-        _ => None,
-    };
-    let direction = match find_attr(attrs, "direction")
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("righttoleft") => Some("rightToLeft".to_string()),
-        _ => None,
-    };
     XlsxCfBarDetails {
         min_length,
         max_length,
         hide_value,
-        solid,
-        axis_position,
-        direction,
-        ..Default::default()
+        extended: None,
     }
 }
 
@@ -258,7 +239,6 @@ impl CfState {
                     thresholds: acc.cfvos,
                     colors: acc.resolved_colors,
                     bar: None,
-                    extended: None,
                 },
             );
             XlsxConditionalRule {
@@ -287,7 +267,6 @@ impl CfState {
                     thresholds: acc.cfvos,
                     colors: acc.resolved_colors,
                     bar: acc.bar,
-                    extended: None,
                 }),
                 ..Default::default()
             }

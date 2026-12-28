@@ -697,7 +697,31 @@ describe("Phase 98-5 #1160: WASM bridge active path verification", () => {
       // biome-ignore lint/style/useNamingConvention: Rust C ABI export
       _vellum_rs_parse_pptx_slide_xml: pptxSpy,
       // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-      _vellum_rs_parse_xlsx_sheet_xml: xlsxSpy,
+      _vellum_rs_parse_xlsx_workbook: () => {
+        xlsxSpy();
+        return heap.writeStr(
+          JSON.stringify({
+            ok: true,
+            workbook: {
+              title: "a",
+              sheets: [
+                {
+                  name: "S1",
+                  rows: 1,
+                  cols: 1,
+                  cells: {
+                    "0:0": { row: 0, col: 0, ref: "A1", value: "wasm-ok", rawType: "s" },
+                  },
+                  merges: [],
+                  colWidths: {},
+                  printSettings: {},
+                },
+              ],
+              hiddenSummary: { hiddenSheets: [], hiddenRowCount: 0, hiddenColCount: 0 },
+            },
+          }),
+        );
+      },
     };
 
     // Unregistered -> pure TS fallback

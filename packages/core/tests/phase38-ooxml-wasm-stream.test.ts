@@ -5,8 +5,7 @@ import {
   type OoxmlWasmExports,
   parseDocxStreamWithWasm,
   parsePptxSlideWithWasm,
-  parseXlsxSharedStringsWithWasm,
-  parseXlsxSheetWithWasm,
+  parseXlsxWorkbookWithWasm,
   runOoxmlWithWasmFallback,
   setOfficeWasmModule,
   shouldUseOoxmlWasm,
@@ -45,27 +44,19 @@ function createMockWasmModule(overrides?: Partial<OoxmlWasmExports>): OoxmlWasmE
       freed.push(ptr);
     },
     // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-    _vellum_rs_parse_xlsx_shared_strings_xml: (xmlPtr: number) => {
-      const xml = mod.UTF8ToString(xmlPtr);
-      const ptr = cursor;
-      cursor += 16;
-      allocs.set(ptr, JSON.stringify(["합계", xml.length > 0 ? "OK" : "EMPTY"]));
-      return ptr;
-    },
-    // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-    _vellum_rs_parse_xlsx_sheet_xml: (_xmlPtr: number, ssPtr: number, maxCells: number) => {
-      const ss = JSON.parse(mod.UTF8ToString(ssPtr)) as string[];
+    _vellum_rs_parse_xlsx_workbook: (_bytesPtr: number, _bytesLen: number, namePtr: number) => {
+      const name = mod.UTF8ToString(namePtr);
       const ptr = cursor;
       cursor += 16;
       allocs.set(
         ptr,
         JSON.stringify({
-          rows: 1,
-          cols: 1,
-          cells: [{ row: 0, col: 0, ref: "A1", value: ss[0] ?? "", rawType: "s" }],
-          merges: [],
-          truncatedCells: maxCells === 0,
-          omittedCellCount: 0,
+          ok: true,
+          workbook: {
+            title: name,
+            sheets: [],
+            hiddenSummary: { hiddenSheets: [], hiddenRowCount: 0, hiddenColCount: 0 },
+          },
         }),
       );
       return ptr;
@@ -147,7 +138,7 @@ describe("Phase 38: Office Worker ↔ vellum_core.wasm OOXML bridge", () => {
     }
   });
 
-  it("roundtrips XLSX sharedStrings, sheet, DOCX stream, and PPTX slide through checkedMalloc", () => {
+  it("roundtrips XLSX workbook, DOCX stream, and PPTX slide through checkedMalloc", () => {
     const freeSpy = vi.fn();
     const freeStrSpy = vi.fn();
     const base = createMockWasmModule();
@@ -163,11 +154,8 @@ describe("Phase 38: Office Worker ↔ vellum_core.wasm OOXML bridge", () => {
       },
     });
 
-    const ss = parseXlsxSharedStringsWithWasm("<sst><si><t>합계</t></si></sst>", mod);
-    expect(ss).toEqual(["합계", "OK"]);
-
-    const sheet = parseXlsxSheetWithWasm("<worksheet/>", ss ?? [], 100, mod);
-    expect(sheet?.cells[0]?.value).toBe("합계");
+    const wb = parseXlsxWorkbookWithWasm(new Uint8Array([80, 75]), "book.xlsx", undefined, mod);
+    expect(wb?.ok).toBe(true);
 
     const doc = parseDocxStreamWithWasm("spec.docx", "<w:document/>", mod);
     expect(doc?.title).toBe("spec.docx");
@@ -177,8 +165,8 @@ describe("Phase 38: Office Worker ↔ vellum_core.wasm OOXML bridge", () => {
     expect(slide?.slideIndex).toBe(2);
     expect(slide?.textBoxes[0]?.paragraphs).toEqual(["제목"]);
 
-    expect(freeSpy).toHaveBeenCalledTimes(6);
-    expect(freeStrSpy).toHaveBeenCalledTimes(4);
+    expect(freeSpy).toHaveBeenCalledTimes(5);
+    expect(freeStrSpy).toHaveBeenCalledTimes(3);
   });
 
   it("falls back safely to TS parser when WASM returns null or throws or malloc fails", () => {
@@ -186,27 +174,25 @@ describe("Phase 38: Office Worker ↔ vellum_core.wasm OOXML bridge", () => {
 
     const nullMod = createMockWasmModule({
       // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-      _vellum_rs_parse_xlsx_shared_strings_xml: () => 0,
+      _vellum_rs_parse_pptx_slide_xml: () => 0,
     });
     const nullRes = runOoxmlWithWasmFallback(
       large,
-      (m) => parseXlsxSharedStringsWithWasm(large, m),
-      () => ["fallback"],
+      (m) => parsePptxSlideWithWasm(0, large, m),
+      () => ({ slideIndex: 0, textBoxes: [], tables: [], images: [] }),
       { module: nullMod },
     );
     expect(nullRes.source).toBe("ts-fallback");
-    expect(nullRes.data).toEqual(["fallback"]);
     expect(nullRes.error).toContain("null");
 
     const oomMod = createMockWasmModule({ _malloc: () => 0 });
     const oomRes = runOoxmlWithWasmFallback(
       large,
-      (m) => parseXlsxSharedStringsWithWasm(large, m),
-      () => ["oom-fallback"],
+      (m) => parsePptxSlideWithWasm(0, large, m),
+      () => ({ slideIndex: 0, textBoxes: [], tables: [], images: [] }),
       { module: oomMod },
     );
     expect(oomRes.source).toBe("ts-fallback");
-    expect(oomRes.data).toEqual(["oom-fallback"]);
     expect(oomRes.error).toContain("allocation failed");
   });
 });

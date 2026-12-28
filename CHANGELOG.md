@@ -4,6 +4,14 @@ All notable changes to **Vellum** will be documented in this file.
 
 ## [Unreleased]
 
+### Breaking changes
+
+- **XLSX Rust WASM-only cutover (`#3875`)**: XLSX parsing now runs exclusively in Rust WASM (`VXW1` binary protocol inside the dedicated Office Worker across Chromium, Safari/WebKit, Firefox, and Node `worker_threads`). The legacy TypeScript XLSX parser (`xlsx-parser.ts`, `xlsx-charts.ts`, `xlsx-rows.ts`), the 64 KiB routing threshold, and the legacy streaming exports (`parseXlsxSharedStringsWithWasm`, `parseXlsxSheetWithWasm`, `WasmXlsxStreamCell`, `WasmXlsxStreamSheet`, `_vellum_rs_parse_xlsx_shared_strings_xml`, `_vellum_rs_parse_xlsx_sheet_xml`) have been removed. Deploy `vellum_core.wasm` and `vellum_core.mjs` under `assetsPath` (default `/vellum-assets`); missing WASM assets fail explicitly with `VellumError("WASM_LOAD_FAILED")`. See [docs/MIGRATION.md](docs/MIGRATION.md#xlsx-rust-wasm-only-cutover-3875).
+
+### Performance
+
+- **XLSX `VXW1` Rust parser (`#3872`–`#3875`)**: 20,000-cell DEFLATE XLSX median parse dropped from `83.70 ms` (pre-cutover hybrid WASM) to **`39.25 ms`** (**`2.13×` faster**, `46.9%` of baseline) with `12.7%` decode overhead and `vellum_core.wasm` at **`1.41 MiB`** (`1,480,627` bytes `<= 1.5 MiB`).
+
 ## [0.3.0] - 2026-12-27
 
 ### Breaking changes

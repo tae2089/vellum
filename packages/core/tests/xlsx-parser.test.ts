@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  colIndexToLetters,
-  parseCellRef,
-  parseXlsxArchive,
-} from "../src/adapters/xlsx/xlsx-parser.js";
+import { colIndexToLetters, parseCellRef, parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const encoder = new TextEncoder();
 

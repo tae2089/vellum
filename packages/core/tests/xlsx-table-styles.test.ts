@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
 import type { XlsxCell } from "../src/adapters/xlsx/xlsx-types.js";
 import { buildXlsxWithTables } from "./helpers/xlsx-package.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
 

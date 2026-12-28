@@ -6,7 +6,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
 import { XlsxDocumentAdapter } from "../src/adapters/xlsx/xlsx-adapter.js";
-import * as xlsxParser from "../src/adapters/xlsx/xlsx-parser.js";
 import { getOfficeWasmModule } from "../src/worker/office-wasm-bridge.js";
 import {
   parseXlsxOffThread,
@@ -73,7 +72,6 @@ describe.skipIf(!HAS_DIST)("Node worker_threads Office Worker for XLSX (#3870)",
   it.skipIf(!HAS_WASM)(
     "parses XLSX inside worker_threads via local filesystem assetsPath without loading WASM on the calling thread",
     async () => {
-      const localParserSpy = vi.spyOn(xlsxParser, "parseXlsxArchive");
       const bytes = makeLargeXlsx(900);
       const assetIntegrity = {
         "vellum_core.wasm": sha256File(resolve(WASM_DIR, "vellum_core.wasm")),
@@ -87,7 +85,6 @@ describe.skipIf(!HAS_DIST)("Node worker_threads Office Worker for XLSX (#3870)",
       });
 
       expect(getOfficeWasmModule()).toBeNull();
-      expect(localParserSpy).not.toHaveBeenCalled();
       expect(wb.sheets).toHaveLength(1);
       expect(wb.sheets[0]?.name).toBe("NodeWasm");
       expect(wb.sheets[0]?.cells.get("0:0")?.value).toBe("HeaderLabel");

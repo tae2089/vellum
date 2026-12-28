@@ -199,11 +199,16 @@ pub fn apply_sheet_format_pr(sheet: &mut XlsxSheetModel, attrs: &str) -> bool {
 }
 
 pub fn apply_no_row_fit(sheet: &mut XlsxSheetModel, custom_rows: &BTreeSet<u32>) {
-    if custom_rows.is_empty() {
+    let merged: BTreeSet<(u32, u32)> = sheet
+        .merges
+        .iter()
+        .map(|m| (m.start_row, m.start_col))
+        .collect();
+    if custom_rows.is_empty() && merged.is_empty() {
         return;
     }
     for cell in sheet.cells.values_mut() {
-        if custom_rows.contains(&cell.row) {
+        if custom_rows.contains(&cell.row) || merged.contains(&(cell.row, cell.col)) {
             cell.no_row_fit = Some(true);
         }
     }

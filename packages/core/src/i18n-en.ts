@@ -12,7 +12,8 @@ export const enMessages: VellumMessages = {
   errors: {
     COOP_COEP_MISSING:
       "Vellum PDF WASM engine requires SharedArrayBuffer. Serve the page with COOP (same-origin) and COEP (require-corp) headers.",
-    WASM_LOAD_FAILED: "Failed to load Vellum WASM engine.",
+    WASM_LOAD_FAILED:
+      "Failed to load Vellum WASM engine. Verify that the Vellum WASM assets (vellum_core.wasm and its JS loader) are served under assetsPath (default: /vellum-assets).",
     FETCH_FAILED: "Failed to fetch document.",
     UNSUPPORTED_FORMAT: "Unsupported document format.",
     INVALID_PASSWORD: "Invalid document password.",

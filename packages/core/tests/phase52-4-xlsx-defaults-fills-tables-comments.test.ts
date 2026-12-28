@@ -3,8 +3,8 @@ import { XlsxDocumentAdapter } from "../src/adapters/xlsx/xlsx-adapter.js";
 import { drawXlsxGridCells } from "../src/adapters/xlsx/xlsx-cell-draw.js";
 import { parseXlsxStyles } from "../src/adapters/xlsx/xlsx-format.js";
 import { computeXlsxOverflowWidth } from "../src/adapters/xlsx/xlsx-overlays.js";
-import { parseXlsxArchive } from "../src/adapters/xlsx/xlsx-parser.js";
 import { computeXlsxGridLayout } from "../src/adapters/xlsx/xlsx-renderer.js";
+import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 function createStoredZip(entries: Array<{ name: string; content: string }>): Uint8Array {
   const enc = new TextEncoder();

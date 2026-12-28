@@ -40,9 +40,11 @@ configured file fails the open with `WASM_LOAD_FAILED`. Opening a replacement
 does not discard the active document on failure.
 
 Office waits for required verification before dispatching the first document.
-On WebKit or a host without Workers, the bounded JavaScript parser checks the
-requested files without instantiating WASM. With no Office digest configured,
-optional warm-up and JavaScript fallback remain available. Use
+The dedicated Office Worker runs on Chromium, WebKit (Safari), Firefox, and Node
+`worker_threads`. XLSX parsing executes exclusively in Rust WASM (`vellum_core.wasm`)
+with no JavaScript parser fallback — missing or unverified WASM assets fail with
+`WASM_LOAD_FAILED`. For DOCX and PPTX without a configured Office digest, optional
+warm-up and JavaScript fallback remain available on hosts without Workers. Use
 `allowedAssetOrigins` to permit a specific HTTPS asset origin. Preloading only
 warms the cache. A successful preload does not verify a later document load.
 

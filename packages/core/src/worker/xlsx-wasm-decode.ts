@@ -49,13 +49,13 @@ interface BinErrMeta {
 export type DecodedXlsxEnvelope =
   { ok: true; workbook: Record<string, unknown> } | { ok: false; code: string; message: string };
 
-function decodeSingleCell(
+function decodeCellAt(
   view: DataView,
   pos: number,
   pool: string,
   styles: Array<Record<string, unknown>>,
   runsTable: Array<Array<Record<string, unknown>>>,
-): [string, Record<string, unknown>] {
+): Record<string, unknown> {
   const row = view.getUint32(pos, true);
   const col = view.getUint32(pos + 4, true);
   const flags = view.getUint32(pos + 8, true);
@@ -83,7 +83,7 @@ function decodeSingleCell(
   if ((flags & (1 << 8)) !== 0 && ssIdx >= 0) cell.sharedStringIndex = ssIdx;
   if ((flags & (1 << 9)) !== 0 && fLen > 0) cell.formula = pool.slice(fOff, fOff + fLen);
   if ((flags & (1 << 11)) !== 0 && runsIdx >= 0) cell.runs = runsTable[runsIdx];
-  return [`${row}:${col}`, cell];
+  return cell;
 }
 
 function decodeCellBatch(
@@ -93,22 +93,42 @@ function decodeCellBatch(
   pool: string,
   styles: Array<Record<string, unknown>>,
   runsTable: Array<Array<Record<string, unknown>>>,
-): { cells: Record<string, Record<string, unknown>>; nextOffset: number } {
-  const cells: Record<string, Record<string, unknown>> = {};
+  useMaps: boolean,
+): {
+  cells: Record<string, Record<string, unknown>> | Map<string, Record<string, unknown>>;
+  nextOffset: number;
+} {
   let pos = offset;
+  if (useMaps) {
+    const cells = new Map<string, Record<string, unknown>>();
+    for (let i = 0; i < count; i++) {
+      const cell = decodeCellAt(view, pos, pool, styles, runsTable);
+      cells.set(`${cell.row}:${cell.col}`, cell);
+      pos += 48;
+    }
+    return { cells, nextOffset: pos };
+  }
+  const cells: Record<string, Record<string, unknown>> = {};
   for (let i = 0; i < count; i++) {
-    const [key, cell] = decodeSingleCell(view, pos, pool, styles, runsTable);
-    cells[key] = cell;
+    const cell = decodeCellAt(view, pos, pool, styles, runsTable);
+    cells[`${cell.row}:${cell.col}`] = cell;
     pos += 48;
   }
   return { cells, nextOffset: pos };
 }
 
 function applyCellExtras(
-  cells: Record<string, Record<string, unknown>>,
+  cells: Record<string, Record<string, unknown>> | Map<string, Record<string, unknown>>,
   cellExtras: Record<string, Record<string, unknown>> | undefined,
 ): void {
   if (!cellExtras) return;
+  if (cells instanceof Map) {
+    for (const [key, extra] of Object.entries(cellExtras)) {
+      const cell = cells.get(key);
+      if (cell) Object.assign(cell, extra);
+    }
+    return;
+  }
   for (const [key, extra] of Object.entries(cellExtras)) {
     const cell = cells[key];
     if (cell) Object.assign(cell, extra);
@@ -136,7 +156,10 @@ function decodeMediaMap(
  * Decodes a `VXW1` binary frame produced by `_vellum_rs_parse_xlsx_workbook_bin` directly
  * from a Uint8Array slice (typically a view into WASM linear memory).
  */
-export function decodeXlsxWorkbookBinary(bytes: Uint8Array): DecodedXlsxEnvelope | null {
+export function decodeXlsxWorkbookBinary(
+  bytes: Uint8Array,
+  useMaps = false,
+): DecodedXlsxEnvelope | null {
   if (bytes.byteLength < 12) return null;
   if (bytes[0] !== 0x56 || bytes[1] !== 0x58 || bytes[2] !== 0x57 || bytes[3] !== 0x31) {
     return null;
@@ -162,12 +185,28 @@ export function decodeXlsxWorkbookBinary(bytes: Uint8Array): DecodedXlsxEnvelope
   const sheets: Array<Record<string, unknown>> = [];
   for (const shMeta of meta.sheets) {
     const { visibleCellCount, hiddenCellCount, cellExtras, ...rest } = shMeta;
-    const vis = decodeCellBatch(view, cursor, visibleCellCount, pool, meta.styles, meta.runsTable);
+    const vis = decodeCellBatch(
+      view,
+      cursor,
+      visibleCellCount,
+      pool,
+      meta.styles,
+      meta.runsTable,
+      useMaps,
+    );
     cursor = vis.nextOffset;
     applyCellExtras(vis.cells, cellExtras);
     const sheetObj: Record<string, unknown> = { ...rest, cells: vis.cells };
     if (hiddenCellCount > 0) {
-      const hid = decodeCellBatch(view, cursor, hiddenCellCount, pool, meta.styles, meta.runsTable);
+      const hid = decodeCellBatch(
+        view,
+        cursor,
+        hiddenCellCount,
+        pool,
+        meta.styles,
+        meta.runsTable,
+        useMaps,
+      );
       cursor = hid.nextOffset;
       sheetObj.hiddenCells = hid.cells;
     }

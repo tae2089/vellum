@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { parseXlsxArchive } from "../../src/adapters/xlsx/xlsx-parser.js";
 import { parseShapeStyle, positionShapeRuns } from "../../src/adapters/xlsx/xlsx-shape.js";
+import { parseXlsxArchive } from ".././xlsx-test-parse.js";
 import { inheritedFallbackText, listText, shapeBulletsWorkbook } from "./shape-bullets-fixture.js";
 
 test("worksheet shape numbering continues from saved start and linked image reserves its own space #3403", async () => {
