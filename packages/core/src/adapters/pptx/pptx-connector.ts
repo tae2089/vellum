@@ -1,4 +1,5 @@
 import { applyLineDash, resolveLinearGradientFill } from "./pptx-geometry.js";
+import { drawLineMarker } from "./pptx-shape/line-marker.js";
 import type { PptxConnector } from "./pptx-types.js";
 
 type Point = readonly [number, number];
@@ -116,27 +117,6 @@ function traceCurvedConnector(ctx: CanvasRenderingContext2D, pts: readonly Point
   }
 }
 
-function drawArrowHead(
-  ctx: CanvasRenderingContext2D,
-  tipX: number,
-  tipY: number,
-  angle: number,
-  size: number,
-  color: string,
-): void {
-  ctx.save();
-  ctx.translate(tipX, tipY);
-  ctx.rotate(angle);
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(-size, -size * 0.5);
-  ctx.lineTo(-size, size * 0.5);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
 /** Draws straight, bent (`bentConnector2..5`), or curved (`curvedConnector2..5`) connectors with tangent-aligned arrowheads (#1673). */
 export function drawConnectorPath(ctx: CanvasRenderingContext2D, conn: PptxConnector): void {
   const pts = buildConnectorPoints(conn);
@@ -162,13 +142,26 @@ export function drawConnectorPath(ctx: CanvasRenderingContext2D, conn: PptxConne
   }
   ctx.stroke();
   ctx.restore();
-  const arrowSz = Math.max(6, conn.strokeWidth * 3.2);
   if (conn.tailEnd) {
-    const tailAng = computeConnectorEndAngle(pts, true);
-    drawArrowHead(ctx, last[0], last[1], tailAng, arrowSz, conn.strokeColor);
+    drawLineMarker(
+      ctx,
+      last,
+      computeConnectorEndAngle(pts, true),
+      conn.tailEnd,
+      conn.tailEndSize,
+      conn.strokeWidth,
+      conn.strokeColor,
+    );
   }
   if (conn.headEnd) {
-    const headAng = computeConnectorEndAngle(pts, false);
-    drawArrowHead(ctx, first[0], first[1], headAng, arrowSz, conn.strokeColor);
+    drawLineMarker(
+      ctx,
+      first,
+      computeConnectorEndAngle(pts, false),
+      conn.headEnd,
+      conn.headEndSize,
+      conn.strokeWidth,
+      conn.strokeColor,
+    );
   }
 }
