@@ -45,9 +45,11 @@ export function parseTableFloatProps(tblPr: string): DocxTableFloatProps | undef
   const bottomFromTextPt = parseTwipsAttrOpt(p.header, "w:bottomFromText");
   const spec = getXmlAttr(p.header, "w:tblpXSpec");
   const xSpec = X_SPECS.find((value) => value === spec);
+  const overlap = matchTagBlocks(tblPr, "w:tblOverlap")[0]?.header ?? "";
   return {
     xPt,
     yPt,
+    ...(getXmlAttr(overlap, "w:val") === "never" ? { noOverlap: true } : {}),
     ...(xSpec ? { xSpec } : {}),
     ...(horzAnchor ? { horzAnchor } : {}),
     ...(vertAnchor ? { vertAnchor } : {}),

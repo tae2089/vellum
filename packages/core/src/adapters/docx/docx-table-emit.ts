@@ -54,6 +54,8 @@ export interface TableLayoutCallbacks {
   tableIndex?: number;
   startX: number;
   getStartX?: () => number;
+  /** Areas already taken by floating tables and frames on the current page. */
+  floatRects?: () => FloatTableRect[];
   contentWidth: number;
   marginTop: number;
   bottomLimit: number;
@@ -269,7 +271,8 @@ function emitRowCell(
   );
   if (aligned) alignedOwners.set(layoutCell, aligned);
   pushWithNested(c, layoutCell, cb, 0, y - top);
-  if (!opts.isRepeatedHeader) cb.recordLines(positionedLines);
+  // Repeats are recorded too, marked, so that their links stay clickable (#2943).
+  cb.recordLines(positionedLines);
   emitCellMedia(c.media, top, colShift, cb);
   if (c.vMerge === "restart") {
     activeVMerge.set(c.colStart, layoutCell);

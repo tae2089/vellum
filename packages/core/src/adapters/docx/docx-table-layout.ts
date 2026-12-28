@@ -15,7 +15,7 @@ import {
   type PositionedCellMedia,
   type TableLayoutCallbacks,
 } from "./docx-table-emit.js";
-import { buildFloatTableRect, floatOriginX } from "./docx-table-float.js";
+import { buildFloatTableRect, clearOfFloats, floatOriginX } from "./docx-table-float.js";
 import type { DocxCellMargins, DocxTable } from "./docx-types.js";
 
 export type { TableLayoutCallbacks } from "./docx-table-emit.js";
@@ -239,8 +239,10 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
     const f = table.floating;
     const anchorY =
       f.vertAnchor === "page" ? 0 : f.vertAnchor === "text" ? cb.getY() : cb.marginTop;
-    const originY = anchorY + f.yPt;
     const totalH = rows.reduce((s, r) => s + r.rowHeight, 0);
+    const size = { x: baseStartX, width: tableWidth, height: totalH };
+    const taken = f.noOverlap ? (cb.floatRects?.() ?? []) : [];
+    const originY = clearOfFloats(anchorY + f.yPt, size, taken);
     const floatRect = buildFloatTableRect(baseStartX, originY, tableWidth, totalH, f);
     let cy = originY;
     for (const row of rows) {
