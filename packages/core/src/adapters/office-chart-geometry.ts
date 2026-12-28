@@ -277,7 +277,7 @@ export function computePieGeometry(chart: OoxmlChart, plot: PlotRect): ChartPieG
   const cy = plot.y + plot.h / 2;
   const radius = Math.max(8, Math.min(plot.w, plot.h) / 2 - 4);
   const slices: ChartPieSlice[] = [];
-  let angle = -Math.PI / 2;
+  let angle = ((chart.firstSliceAngle ?? 0) * Math.PI) / 180 - Math.PI / 2;
   for (let i = 0; i < values.length; i++) {
     const value = values[i] ?? 0;
     const sliceAngle = (value / total) * Math.PI * 2;
