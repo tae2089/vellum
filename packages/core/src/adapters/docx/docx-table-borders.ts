@@ -95,6 +95,8 @@ export function resolveCellEffectiveBorders(params: {
   colStart: number;
   colEnd: number;
   totalCols: number;
+  /** Top and bottom edges a row exception sets, over the table's (#2762). */
+  rowEdges?: RawTableBorders;
 }): DocxTableBorders | undefined {
   const { tcBorders, tblBorders, hasTblBordersTag, hasTcBordersTag } = params;
   if (!hasTblBordersTag && !hasTcBordersTag) return undefined;
@@ -103,8 +105,8 @@ export function resolveCellEffectiveBorders(params: {
   const tblLeft = params.colStart === 0 ? tblBorders?.left : tblBorders?.insideV;
   const tblRight = params.colEnd >= params.totalCols ? tblBorders?.right : tblBorders?.insideV;
   const borders: DocxTableBorders = {};
-  const top = tcBorders?.top ?? tblTop;
-  const bottom = tcBorders?.bottom ?? tblBot;
+  const top = tcBorders?.top ?? params.rowEdges?.top ?? tblTop;
+  const bottom = tcBorders?.bottom ?? params.rowEdges?.bottom ?? tblBot;
   const left = tcBorders?.left ?? tblLeft;
   const right = tcBorders?.right ?? tblRight;
   if (tcBorders?.diagonalDown) borders.diagonalDown = tcBorders.diagonalDown;

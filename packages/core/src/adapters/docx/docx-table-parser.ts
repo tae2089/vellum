@@ -6,6 +6,7 @@ import { directProperty, horizontalCells } from "./docx-horizontal-merge.js";
 import { parseVMerge } from "./docx-notes.js";
 import { isVisibleRow } from "./docx-row-visibility.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
+import { type RowProperties, rowProperties } from "./docx-table/row-exception.js";
 import {
   cellParagraphStyle,
   cellRegion,
@@ -16,7 +17,6 @@ import {
   firstVisibleBorderSummary,
   parseCellTextDirection,
   parseRawTableBorders,
-  type RawTableBorders,
   rawToDocxTableBorders,
   resolveCellEffectiveBorders,
 } from "./docx-table-borders.js";
@@ -143,14 +143,11 @@ function parseTableHeaderFlag(trPr: string): boolean {
   return readToggle(trPr, "w:tblHeader") ?? false;
 }
 
-interface TableParseCtx {
+interface TableParseCtx extends RowProperties {
   parseNested: (xml: string) => DocxTable;
-  margins?: DocxTableCell["margins"];
   parseBlocks: (pXml: string, cellStyleOverride?: Partial<DocxStyleDef>) => DocxBlock[];
   tblStyle: DocxTableStyleDef | undefined;
   tblBorderLegacy: { borderColor?: string; borderSizePt?: number };
-  rawTblBorders: RawTableBorders | undefined;
-  hasTblBordersTag: boolean;
   lastRowIdx: number;
   totalCols: number;
 }
@@ -169,6 +166,7 @@ function resolveCellBorderFields(
     tblBorders: tctx.rawTblBorders,
     hasTblBordersTag: tctx.hasTblBordersTag,
     hasTcBordersTag: Boolean(tcBordersBlock),
+    rowEdges: tctx.rowEdges,
     rowIdx,
     lastRowIdx: tctx.lastRowIdx,
     colStart,
@@ -221,7 +219,7 @@ function parseTableCell(
   tctx: TableParseCtx,
 ): DocxTableCell {
   const tcPr = directProperty(tcXml, "w:tcPr", "w:tbl");
-  const shading = cellShading(tcPr, region?.shading ?? tctx.tblStyle?.shading);
+  const shading = cellShading(tcPr, tctx.shading ?? region?.shading ?? tctx.tblStyle?.shading);
   const { borders, borderColor, borderSizePt } = resolveCellBorderFields(
     tcPr,
     rowIdx,
@@ -299,7 +297,8 @@ function collectParsedRows(
     const height = parseRowHeight(trPr);
     const gridBefore = parseGridBefore(trPr);
     const isTblHeader = parseTableHeaderFlag(trPr);
-    const cells = parseTableRow(tr.body, r, gridBefore, look, tctx);
+    const rowCtx = rowProperties(trBlocks, r, tctx);
+    const cells = parseTableRow(tr.body, r, gridBefore, look, rowCtx);
     if (cells.length === 0) continue;
     rows.push(cells);
     rowHeights.push(height);
