@@ -144,6 +144,7 @@ export interface DocxLayoutPage {
   /** Vertical lines between text columns (`w:cols w:sep`). */
   columnRules?: Array<{ x: number; top: number; bottom: number }>;
   frameRects?: Array<{
+    outline?: import("./docx-page/float-segments.js").Outline;
     x: number;
     y: number;
     width: number;

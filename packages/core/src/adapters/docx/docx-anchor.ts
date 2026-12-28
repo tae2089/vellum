@@ -11,6 +11,8 @@ export interface DocxAnchor {
   /** `wp:positionV`; without it the object stays level with its paragraph. */
   vertical?: { relative: string; align?: string; offset: number };
   wrap: "square" | "none" | "topBottom";
+  /** `wp:wrapPolygon` of a tight or through wrap, as fractions of the object (#3413). */
+  outline?: Array<[number, number]>;
   wrapText?: WrapSide;
   behind: boolean;
   left: number;
@@ -41,6 +43,7 @@ export function parseAnchor(xml: string): DocxAnchor | undefined {
         ? "topBottom"
         : "square",
     ...wrapSide(anchor.body),
+    ...wrapOutline(anchor.body),
     behind: /^(?:1|true|on)$/.test(getXmlAttr(anchor.header, "behindDoc") ?? ""),
     left: points(getXmlAttr(anchor.header, "distL"), 10),
     right: points(getXmlAttr(anchor.header, "distR"), 10),
@@ -58,6 +61,23 @@ function verticalPosition(anchor: string): DocxAnchor["vertical"] {
     ...(align ? { align } : {}),
     offset: points(matchTagBlocks(position.body, "wp:posOffset")[0]?.body),
   };
+}
+
+/** Polygon coordinates run from 0 to this across the object. */
+const OUTLINE_SPAN = 21600;
+
+function wrapOutline(anchor: string): { outline?: Array<[number, number]> } {
+  const polygon =
+    /<wp:wrap(?:Tight|Through)\b[\s\S]*?<wp:wrapPolygon\b[\s\S]*?<\/wp:wrapPolygon>/.exec(
+      anchor,
+    )?.[0];
+  const points = [...(polygon ?? "").matchAll(/<wp:(?:start|lineTo)\b[^>]*>/g)].map(
+    ([tag]): [number, number] => [
+      Number(getXmlAttr(tag, "x")) / OUTLINE_SPAN || 0,
+      Number(getXmlAttr(tag, "y")) / OUTLINE_SPAN || 0,
+    ],
+  );
+  return points.length > 2 ? { outline: points } : {};
 }
 
 function wrapSide(anchor: string): { wrapText?: WrapSide } {
@@ -182,6 +202,18 @@ export function anchoredBox(
     width: a?.wrap === "topBottom" ? frame.columnWidth : width + left + right,
     height: height + top + bottom,
     ...(a?.wrap === "square" && a.wrapText ? { side: a.wrapText } : {}),
+    ...(a?.outline
+      ? {
+          outline: {
+            points: a.outline.map(([fx, fy]): [number, number] => [
+              x + fx * width,
+              y + fy * height,
+            ]),
+            left,
+            right,
+          },
+        }
+      : {}),
   });
   return { x, y };
 }
