@@ -20,7 +20,7 @@
     "test:release": "node scripts/check-matrix.mjs --full",
     "test:matrix": "node scripts/check-matrix.mjs",
     "test:e2e": "playwright test",
-    "lint:ts": "biome check .",
+    "lint:ts": "biome check --diagnostic-level=warn .",
     "format:ts": "biome check --write .",
     "lint:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings",
     "lint:custom": "node scripts/custom-lint.mjs",
