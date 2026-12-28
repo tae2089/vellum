@@ -20,6 +20,8 @@ export interface TextboxContent {
   paragraphs: DocxParagraph[];
   insets: { left: number; top: number; right: number; bottom: number };
   anchor: "t" | "ctr" | "b";
+  /** `a:spAutoFit`: the shape is as tall as its text. */
+  autoFit?: boolean;
   /** The XML of this box's own tables, in order, and what the body parser made of it (#2596). */
   tableXml: string[];
   tables?: DocxTable[];
@@ -100,6 +102,7 @@ export function parseTextbox(wsp: string, color?: string): TextboxContent | unde
       bottom: inset("bIns", 45720),
     },
     anchor: anchor === "ctr" || anchor === "b" ? anchor : "t",
+    ...(wsp.includes("<a:spAutoFit") ? { autoFit: true } : {}),
   };
 }
 
@@ -130,6 +133,16 @@ function placeTable(
   return y;
 }
 
+/** The height an auto-fit box needs for its paragraphs, so the flow can make room for it. */
+export function autoFitHeight({ paragraphs, insets }: TextboxContent, width: number): number {
+  const inner = Math.max(1, width - insets.left - insets.right);
+  return paragraphs.reduce((sum, block) => {
+    if (block.runs[0]?.text.startsWith(TABLE_MARK)) return sum;
+    const laid = layoutParagraphIntoLines(block, 0, 0, inner);
+    return sum + block.spaceBefore + laid.totalHeight + block.spaceAfter;
+  }, insets.top + insets.bottom);
+}
+
 function textboxContent(page: DocxLayoutPage, shape: LayoutShape, textbox: TextboxContent) {
   const { paragraphs, insets, anchor, tables = [] } = textbox;
   const x = shape.x + insets.left;
@@ -149,6 +162,8 @@ function textboxContent(page: DocxLayoutPage, shape: LayoutShape, textbox: Textb
     lines.push(...laid.lines);
     y += laid.totalHeight + block.spaceAfter;
   }
+  // Tables are only known now: the box still grows to show them.
+  if (textbox.autoFit) shape.height = Math.max(shape.height, y + insets.bottom - shape.y);
   const free = shape.y + shape.height - insets.bottom - y;
   const shift = anchor === "ctr" ? free / 2 : anchor === "b" ? free : 0;
   for (const line of [...lines, ...cells.flatMap((cell) => cell.lines)]) line.y += shift;

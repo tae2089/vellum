@@ -5,7 +5,7 @@ import { shapeProperties } from "./docx-drawing-shape.js";
 import { notePieces } from "./docx-page/note-text.js";
 import { shapeColors } from "./docx-page/shape-colors.js";
 import { groupMembers } from "./docx-page/shape-group.js";
-import { parseTextbox } from "./docx-page/textbox.js";
+import { autoFitHeight, parseTextbox } from "./docx-page/textbox.js";
 import { stripBalancedXmlTags } from "./docx-run-parser.js";
 import type {
   DocxChartBlock,
@@ -245,6 +245,8 @@ export function extractShapeFromRun(runXml: string): DocxShapeBlock | null {
     ...(text ? { text } : {}),
   };
   const textbox = parseTextbox(wsp.body, textColor);
+  if (textbox?.autoFit)
+    block.heightPt = Math.max(block.heightPt, autoFitHeight(textbox, block.widthPt));
   if (spPr.includes("schemeClr") || wsp.body.includes("<wps:style"))
     Object.assign(block, { themeSource: { spPr, wsp: wsp.body } });
   return Object.assign(block, anchor ? { anchor } : {}, textbox ? { textbox } : {});
