@@ -43,6 +43,8 @@ export interface LayoutLine {
 }
 
 export interface LayoutCell {
+  /** `w:shd` pattern drawn over the fill (#3368). */
+  shadingPattern?: { pattern: string; color: string };
   x: number;
   y: number;
   width: number;
@@ -117,6 +119,8 @@ export interface LayoutChart {
 }
 
 export interface LayoutParagraphBox {
+  /** `w:shd` pattern drawn over the fill (#3368). */
+  shadingPattern?: { pattern: string; color: string };
   joinsPrevious?: boolean;
   x: number;
   y: number;
