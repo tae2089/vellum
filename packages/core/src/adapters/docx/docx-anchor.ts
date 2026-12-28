@@ -135,7 +135,8 @@ function coversText(
   page: DocxLayoutPage,
   box: { x: number; y: number; width: number; height: number },
 ): boolean {
-  return page.lines.some(
+  const lines = [...page.lines, ...page.cells.flatMap((cell) => cell.lines)];
+  return lines.some(
     (line) =>
       line.y < box.y + box.height &&
       line.y + line.height > box.y &&
