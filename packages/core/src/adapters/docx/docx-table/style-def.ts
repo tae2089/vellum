@@ -3,6 +3,7 @@ import type { AutoSpaceFlags } from "./flow-flags.js";
 import type { ParagraphBorderPatch } from "./paragraph-box.js";
 import type { DocxRelativeParaProps } from "./relative-style-props.js";
 import type { DocxRunEffects } from "./run-effects.js";
+import type { ShadingPattern } from "./shading-pattern-props.js";
 
 export interface DocxStyleDef extends DocxRunEffects, AutoSpaceFlags, DocxRelativeParaProps {
   textAlignment?: "top" | "center" | "bottom" | "baseline" | "auto";
@@ -47,6 +48,8 @@ export interface DocxStyleDef extends DocxRunEffects, AutoSpaceFlags, DocxRelati
   suppressLineNumbers?: boolean;
   tabs?: DocxTabStop[];
   paraShading?: string;
+  /** `null` removes an inherited pattern (#3368). */
+  paraShadingPattern?: ShadingPattern | null;
   paraBorders?: ParagraphBorderPatch;
   numId?: string;
   ilvl?: number;

@@ -148,6 +148,7 @@ function buildPendingCell(
     startX,
     spanW,
     shading: cell.shading,
+    ...(cell.shadingPattern ? { shadingPattern: cell.shadingPattern } : {}),
     ...(cell.borderColor ? { borderColor: cell.borderColor } : {}),
     ...(cell.borderSizePt !== undefined ? { borderSizePt: cell.borderSizePt } : {}),
     ...(cell.borders !== undefined ? { borders: cell.borders } : {}),

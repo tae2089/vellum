@@ -12,6 +12,7 @@ import {
 import { parseComplexScriptProps } from "./docx-table/complex-script.js";
 import { parseBorderPatch } from "./docx-table/paragraph-box.js";
 import { parseRelativeParaProps } from "./docx-table/relative-style-props.js";
+import { parseShadingPattern } from "./docx-table/shading-pattern-props.js";
 import { tableStyleFill } from "./docx-table/style-shading.js";
 import type { DocxTablePart } from "./docx-table/style-types.js";
 import { parseTabPatch } from "./docx-table/tab-stops.js";
@@ -101,6 +102,7 @@ function parseParaStyleProps(pPr: string): Partial<DocxStyleDef> {
     : null;
   const ilvlNum = numPr ? parseIntAttr(numPr, "w:ilvl", "w:val") : Number.NaN;
   const paraShading = parseShadingFill(pPr);
+  const paraShadingPattern = parseShadingPattern(pPr);
   const paraBorders = parseBorderPatch(pPr);
   const lineSpacing = parseLineSpacing(pPr);
   const tabs = parseTabPatch(pPr);
@@ -114,6 +116,7 @@ function parseParaStyleProps(pPr: string): Partial<DocxStyleDef> {
     ...parseParaIndents(pPr),
     ...parseRelativeParaProps(pPr),
     ...(paraShading !== undefined ? { paraShading } : {}),
+    ...(paraShadingPattern !== undefined ? { paraShadingPattern } : {}),
     ...(paraBorders ? { paraBorders } : {}),
     ...(numId ? { numId } : {}),
     ...(Number.isFinite(ilvlNum) && ilvlNum >= 0 ? { ilvl: ilvlNum } : {}),

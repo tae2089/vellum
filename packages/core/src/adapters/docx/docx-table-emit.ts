@@ -6,6 +6,7 @@ import type {
   LayoutShape,
 } from "./docx-layout.js";
 import type { LayoutClip } from "./docx-layout-types.js";
+import type { ShadingPattern } from "./docx-table/shading-pattern-props.js";
 import type { FloatTableRect } from "./docx-table-float.js";
 import type {
   DocxCellMediaBlock,
@@ -31,6 +32,7 @@ export interface PendingCell {
   startX: number;
   spanW: number;
   shading?: string;
+  shadingPattern?: ShadingPattern;
   borderColor?: string;
   borderSizePt?: number;
   borders?: DocxTableBorders;
@@ -106,6 +108,7 @@ export function buildLayoutCell(
     width: c.spanW,
     height,
     shading: c.shading,
+    ...(c.shadingPattern ? { shadingPattern: c.shadingPattern } : {}),
     ...(c.borderColor ? { borderColor: c.borderColor } : {}),
     ...(c.borderSizePt !== undefined ? { borderSizePt: c.borderSizePt } : {}),
     ...(c.borders !== undefined ? { borders: c.borders } : {}),

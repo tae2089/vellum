@@ -4,6 +4,7 @@ import { type AutoSpaceFlags, parseParaFlowFlags } from "./docx-table/flow-flags
 import { parseBorderPatch, resolveBorders } from "./docx-table/paragraph-box.js";
 import { parseRunEffects } from "./docx-table/run-effects.js";
 import { splitScriptFonts } from "./docx-table/script-fonts.js";
+import { parseShadingPattern } from "./docx-table/shading-pattern-props.js";
 import type {
   DocxBorderEdge,
   DocxImageBlock,
@@ -319,6 +320,7 @@ export function parseParagraphBoxProps(
   indentLeft: number;
   indentRight?: number;
   shading?: string;
+  shadingPattern?: DocxParagraph["shadingPattern"];
   borders?: DocxParagraphBorders;
   lineSpacing?: DocxLineSpacing;
   dropCap?: { lines: number };
@@ -339,6 +341,8 @@ export function parseParagraphBoxProps(
       ? eRaw / 20
       : styleDef.indentRight;
   const shading = parseShadingFill(pPrXml) ?? styleDef.paraShading;
+  const direct = parseShadingPattern(pPrXml);
+  const shadingPattern = direct === undefined ? styleDef.paraShadingPattern : direct;
   const borders = resolveBorders(styleDef.paraBorders, parseBorderPatch(pPrXml));
   const lineSpacing = parseLineSpacing(pPrXml) ?? styleDef.lineSpacing;
   const dropCap = parseDropCap(pPrXml);
@@ -350,6 +354,7 @@ export function parseParagraphBoxProps(
     indentLeft,
     ...(indentRight ? { indentRight } : {}),
     ...(shading ? { shading } : {}),
+    ...(shadingPattern ? { shadingPattern } : {}),
     ...(borders ? { borders } : {}),
     ...(lineSpacing ? { lineSpacing } : {}),
     ...(dropCap ? { dropCap } : {}),

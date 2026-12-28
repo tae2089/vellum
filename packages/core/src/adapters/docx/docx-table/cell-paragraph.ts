@@ -15,8 +15,8 @@ function paragraphBox(
   area: { x: number; y: number; width: number; height: number },
   lines: LayoutLine[],
 ): LayoutCell | undefined {
-  const { shading, borders } = paragraph;
-  if (!shading && !borders) return;
+  const { shading, shadingPattern, borders } = paragraph;
+  if (!shading && !shadingPattern && !borders) return;
   const indent = paragraph.indentLeft;
   const sides = Object.entries({
     top: side(borders?.top),
@@ -30,6 +30,7 @@ function paragraphBox(
     width: Math.max(1, area.width - indent - (paragraph.indentRight ?? 0)),
     height: area.height,
     ...(shading ? { shading } : {}),
+    ...(shadingPattern ? { shadingPattern } : {}),
     borders: Object.fromEntries(sides),
     lines: [...lines],
   };
