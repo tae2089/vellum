@@ -12,6 +12,8 @@ export interface ParagraphFieldFrame {
   instr: string;
   inResult: boolean;
   href?: string;
+  /** Text from `w:ffData`, shown only when the field saved no result (#2634). */
+  fallback?: string;
 }
 
 const VML_SYMBOL_MAP: Record<string, string> = {
@@ -138,6 +140,11 @@ function pushNoteReferenceRun(
   });
 }
 
+function newFieldFrame(body = ""): ParagraphFieldFrame {
+  const fallback = extractLegacyFormFieldText(body);
+  return { instr: "", inResult: false, ...(fallback ? { fallback } : {}) };
+}
+
 function handleFldCharToken(
   attrs: string,
   body: string | undefined,
@@ -150,9 +157,7 @@ function handleFldCharToken(
 ): void {
   const fldType = getXmlAttr(attrs, "w:fldCharType")?.toLowerCase();
   if (fldType === "begin") {
-    fieldState?.push({ instr: "", inResult: false });
-    const ffText = body ? extractLegacyFormFieldText(body) : "";
-    if (ffText) textParts.push(ffText);
+    fieldState?.push(newFieldFrame(body));
   } else if (fldType === "separate") {
     const top = fieldState?.at(-1);
     if (top) {
@@ -161,15 +166,21 @@ function handleFldCharToken(
       top.href = rawHref && budget ? budget.internHyperlink(rawHref) : rawHref;
     }
   } else if (fldType === "end") {
-    appendRunText(
-      textParts,
-      style,
-      hyperlink ?? activeFieldHyperlink(fieldState),
-      getCurrentRuns(),
-      budget,
-    );
+    const frame = fieldState?.at(-1);
+    const href = hyperlink ?? activeFieldHyperlink(fieldState);
+    appendRunText(textParts, style, href, getCurrentRuns(), budget);
+    if (frame?.fallback) appendRunText([frame.fallback], style, href, getCurrentRuns(), budget);
     fieldState?.pop();
   }
+}
+
+/** Keeps the characters a field shows; a saved result replaces the form settings. */
+function pushSimpleText(text: string, textParts: string[], fieldState?: ParagraphFieldFrame[]) {
+  // Before its separator a field holds only its instruction, nested results included (#2629).
+  if (fieldState?.some((frame) => !frame.inResult)) return;
+  const field = fieldState?.at(-1);
+  if (field && text) field.fallback = undefined;
+  textParts.push(text);
 }
 
 function toSimpleInlineText(tag: string | undefined, attrs: string, body?: string): string | null {
@@ -228,9 +239,7 @@ function handleInlineRunMatch(
   }
   const simple = toSimpleInlineText(tag, attrs, body);
   if (simple !== null) {
-    // Before its separator a field holds only its instruction, nested results included (#2629).
-    if (fieldState?.some((frame) => !frame.inResult)) return;
-    textParts.push(simple);
+    pushSimpleText(simple, textParts, fieldState);
     return;
   }
   const effLink = hyperlink ?? activeFieldHyperlink(fieldState);
