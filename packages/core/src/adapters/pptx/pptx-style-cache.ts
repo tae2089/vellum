@@ -2,25 +2,18 @@ import { VellumError } from "../../errors.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import type { ZipEntryMeta, ZipReadBudget } from "../office-zip.js";
 import { readZipEntryText } from "../office-zip.js";
-import { mergeBulletStyleProps, parseBulletStyleProps } from "./pptx-bullet-utils.js";
-import { emuToPt, findEntry } from "./pptx-helpers.js";
+import { mergeBulletStyleProps } from "./pptx-bullet-utils.js";
+import { findEntry } from "./pptx-helpers.js";
 import { parsePptxRels } from "./pptx-links.js";
-import { parseParaSpacing } from "./pptx-text/para-layout.js";
+import { parseLstStyle } from "./pptx-text/level-style.js";
 import {
   buildPptxTextStyleCascade,
   type PptxLevelStyle,
   type PptxLevelStyleMap,
   type PptxTextStyleCascade,
-  parseXmlBool,
   resolveInheritedLevelStyle,
 } from "./pptx-text-styles.js";
-import {
-  type PptxThemeColors,
-  parseSlideBackgroundRich,
-  parseThemeColors,
-  resolveDrawingColor,
-} from "./pptx-theme.js";
-import type { PptxParagraph } from "./pptx-types.js";
+import { type PptxThemeColors, parseSlideBackgroundRich, parseThemeColors } from "./pptx-theme.js";
 
 /** Default maximum total shapes allowed across an entire PPTX document (#1728). */
 export const PPTX_MAX_SHAPES = 20_000;
@@ -79,51 +72,6 @@ export function consumeShapeBudget(budget: PptxShapeBudget | undefined, delta = 
   }
 }
 
-function parseAlignAttr(val: string | null): PptxParagraph["align"] | undefined {
-  if (val === "dist") return "distributed";
-  if (val === "ctr") return "center";
-  if (val === "r") return "right";
-  if (val === "l") return "left";
-  if (val === "just" || val === "justLow") return "justify";
-  return undefined;
-}
-
-function applyDefRPr(out: PptxLevelStyle, body: string, theme: PptxThemeColors): void {
-  const defRPr = matchTagBlocks(body, "a:defRPr")[0];
-  if (!defRPr) return;
-  const sz = Number.parseInt(getXmlAttr(defRPr.header, "sz") ?? "0", 10);
-  if (sz > 0) out.fontSize = sz / 100;
-  const bold = parseXmlBool(getXmlAttr(defRPr.header, "b"));
-  if (bold !== undefined) out.bold = bold;
-  const italic = parseXmlBool(getXmlAttr(defRPr.header, "i"));
-  if (italic !== undefined) out.italic = italic;
-  const fill = matchTagBlocks(defRPr.body, "a:solidFill")[0];
-  const color = fill ? resolveDrawingColor(fill.body, theme) : null;
-  if (color) out.color = color;
-}
-
-function parseSingleLevelStyle(
-  header: string,
-  body: string,
-  theme: PptxThemeColors,
-): PptxLevelStyle {
-  const out: PptxLevelStyle = {
-    ...parseBulletStyleProps(body, theme),
-    ...parseParaSpacing(body),
-  };
-  const align = parseAlignAttr(getXmlAttr(header, "algn"));
-  if (align) out.align = align;
-  const marL = emuToPt(getXmlAttr(header, "marL"), -1);
-  if (marL >= 0) out.marginLeft = marL;
-  const marR = emuToPt(getXmlAttr(header, "marR"), -1);
-  if (marR >= 0) out.marginRight = marR;
-  const indentRaw = getXmlAttr(header, "indent");
-  const indentNum = indentRaw !== null ? Number.parseInt(indentRaw, 10) : Number.NaN;
-  if (Number.isFinite(indentNum)) out.indent = indentNum / 12700;
-  applyDefRPr(out, body, theme);
-  return out;
-}
-
 /** Parses a shape's `<a:lstStyle>` XML once into a level-keyed style map (#1728). */
 export function parseShapeLstStyle(
   xml: string,
@@ -131,15 +79,7 @@ export function parseShapeLstStyle(
   stats?: PptxParseStats,
 ): PptxLevelStyleMap {
   if (stats) stats.shapeLstStyleParses += 1;
-  const map: PptxLevelStyleMap = new Map();
-  if (!xml) return map;
-  const defPPr = matchTagBlocks(xml, "a:defPPr")[0];
-  if (defPPr) map.set(-1, parseSingleLevelStyle(defPPr.header, defPPr.body, theme));
-  for (let lvl = 1; lvl <= 9; lvl++) {
-    const blk = matchTagBlocks(xml, `a:lvl${lvl}pPr`)[0];
-    if (blk) map.set(lvl - 1, parseSingleLevelStyle(blk.header, blk.body, theme));
-  }
-  return map;
+  return parseLstStyle(xml, theme);
 }
 
 function mergeLevelStyle(base: PptxLevelStyle, override: PptxLevelStyle): PptxLevelStyle {
