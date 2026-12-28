@@ -16,8 +16,8 @@ PDF를 열어 쪽을 그리고, 확대·회전·쪽 이동을 하며 잘못된 �
 
 문서에서 글자를 찾아 강조하고, 글자를 선택해 복사한다
 
-- Files: ["packages/ui/src/controllers/search-controller.ts","packages/ui/src/components/text-layer.ts","packages/core/src/adapters/office-search.ts"]
-- Evidence: ["tests/hosts/split-search.spec.ts","tests/hosts/office-table-copy.spec.ts","packages/ui/tests/search-controller.test.ts"]
+- Files: ["packages/ui/src/controllers/search-controller.ts","packages/ui/src/components/text-layer.ts","packages/core/src/adapters/office-search.ts","packages/core/src/adapters/xlsx/xlsx-text-search.ts"]
+- Evidence: ["tests/hosts/split-search.spec.ts","tests/hosts/office-table-copy.spec.ts","packages/ui/tests/search-controller.test.ts","tests/hosts/xlsx-page/office-search.spec.ts","tests/hosts/docx-page/header-search-separators.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->
 
@@ -82,8 +82,8 @@ PDF 양식을 채우고 저장하며 새 양식 칸을 만든다
 
 Word 문서의 문단·표·목록·그림·각주·머리글을 쪽으로 나눠 그린다
 
-- Files: ["packages/core/src/adapters/docx/docx-adapter.ts","packages/core/src/adapters/docx/docx-parser.ts","packages/core/src/adapters/docx/docx-layout.ts","packages/core/src/adapters/docx/docx-renderer.ts"]
-- Evidence: ["tests/hosts/docx-paragraph-borders.spec.ts","tests/hosts/docx-table-spacing.spec.ts","tests/hosts/docx-note-flow.spec.ts","packages/core/tests/docx-parser.test.ts"]
+- Files: ["packages/core/src/adapters/docx/docx-adapter.ts","packages/core/src/adapters/docx/docx-parser.ts","packages/core/src/adapters/docx/docx-layout.ts","packages/core/src/adapters/docx/docx-renderer.ts","packages/core/src/adapters/docx/docx-table-layout.ts","packages/core/src/adapters/docx/docx-page/header-footer-lines.ts","packages/core/src/adapters/docx/docx-anchor.ts","packages/core/src/adapters/docx/docx-page/textbox.ts","packages/core/src/adapters/docx/docx-table/split-row.ts","packages/core/src/adapters/office-xml-normalize.ts"]
+- Evidence: ["tests/hosts/docx-paragraph-borders.spec.ts","tests/hosts/docx-table-spacing.spec.ts","tests/hosts/docx-note-flow.spec.ts","packages/core/tests/docx-parser.test.ts","tests/hosts/docx-para/numbering.spec.ts","tests/hosts/docx-table/band-rows.spec.ts","tests/hosts/docx-page/page-number-format.spec.ts","tests/hosts/docx-page/header-anchor.spec.ts","tests/hosts/docx-page/header-table-wrap.spec.ts","tests/hosts/docx-page/textbox-table.spec.ts","tests/hosts/docx-table/nested-tall-split.spec.ts","tests/hosts/docx-table/exact-clip.spec.ts","tests/hosts/docx-para/auto-script-spacing.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->
 
@@ -93,8 +93,8 @@ Word 문서의 문단·표·목록·그림·각주·머리글을 쪽으로 나�
 
 Excel 시트의 셀 서식·표시 형식·도형·링크를 그린다
 
-- Files: ["packages/core/src/adapters/xlsx/xlsx-adapter.ts","packages/core/src/adapters/xlsx/xlsx-parser.ts","packages/core/src/adapters/xlsx/xlsx-renderer.ts"]
-- Evidence: ["tests/hosts/xlsx-cell-text.spec.ts","tests/hosts/xlsx-table-style.spec.ts","packages/core/tests/xlsx-parser.test.ts"]
+- Files: ["packages/core/src/adapters/xlsx/xlsx-adapter.ts","packages/core/src/adapters/xlsx/xlsx-parser.ts","packages/core/src/adapters/xlsx/xlsx-renderer.ts","packages/core/src/adapters/xlsx/xlsx-drawings.ts","packages/core/src/adapters/xlsx/xlsx-page/pivot-tables.ts"]
+- Evidence: ["tests/hosts/xlsx-cell-text.spec.ts","tests/hosts/xlsx-table-style.spec.ts","packages/core/tests/xlsx-parser.test.ts","tests/hosts/xlsx-cell/general-fit.spec.ts","tests/hosts/xlsx-page/pivot-style.spec.ts","tests/hosts/xlsx-page/smart-art.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->
 
@@ -104,8 +104,8 @@ Excel 시트의 셀 서식·표시 형식·도형·링크를 그린다
 
 PowerPoint 슬라이드의 글·도형·표·그림을 그린다
 
-- Files: ["packages/core/src/adapters/pptx/pptx-adapter.ts","packages/core/src/adapters/pptx/pptx-parser.ts","packages/core/src/adapters/pptx/pptx-renderer.ts"]
-- Evidence: ["tests/hosts/slide-text-layout.spec.ts","tests/hosts/pptx-table-paint.spec.ts","packages/core/tests/pptx-adapter.test.ts"]
+- Files: ["packages/core/src/adapters/pptx/pptx-adapter.ts","packages/core/src/adapters/pptx/pptx-parser.ts","packages/core/src/adapters/pptx/pptx-renderer.ts","packages/core/src/adapters/pptx/pptx-shape/custom-table-style.ts","packages/core/src/adapters/pptx/pptx-text/paragraph-lines.ts","packages/core/src/adapters/pptx/pptx-shape/placeholder-paint.ts","packages/core/src/adapters/pptx/pptx-text/shadowed-shape.ts"]
+- Evidence: ["tests/hosts/slide-text-layout.spec.ts","tests/hosts/pptx-table-paint.spec.ts","packages/core/tests/pptx-adapter.test.ts","tests/hosts/pptx-text/run-booleans.spec.ts","tests/hosts/pptx-shape/linear-rgb.spec.ts","tests/hosts/pptx-text/upright-clip.spec.ts","tests/hosts/pptx-text/shared-jump-links.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->
 
@@ -115,8 +115,8 @@ PowerPoint 슬라이드의 글·도형·표·그림을 그린다
 
 PPTX·XLSX·DOCX의 막대·꺾은선·원형 차트를 축과 범례와 함께 그린다
 
-- Files: ["packages/core/src/adapters/office-chart-parser.ts","packages/core/src/adapters/office-chart-render.ts"]
-- Evidence: ["packages/core/tests/phase101-3-office-charts.test.ts","packages/core/tests/phase101-4-office-charts-polish.test.ts"]
+- Files: ["packages/core/src/adapters/office-chart-parser.ts","packages/core/src/adapters/office-chart-render.ts","packages/core/src/adapters/office-chart-axes.ts","packages/core/src/adapters/office-chart/axis-crossing.ts","packages/core/src/adapters/office-chart/plot-support.ts"]
+- Evidence: ["packages/core/tests/phase101-3-office-charts.test.ts","packages/core/tests/phase101-4-office-charts-polish.test.ts","tests/hosts/chart/axis-crossing.spec.ts","tests/hosts/chart/value-axis-ticks.spec.ts","tests/hosts/chart/line-clipping.spec.ts","tests/hosts/chart/horizontal-line-combo.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->
 
@@ -148,8 +148,8 @@ TIFF 등 이미지, EML·MSG 메일, DXF, DICOM, glTF·IFC 파일을 연다
 
 문서의 고른 쪽을 주석과 함께 인쇄하고 너무 크면 미리 안내한다
 
-- Files: ["packages/ui/src/controllers/print-controller.ts","packages/ui/src/controllers/print-renderer.ts"]
-- Evidence: ["packages/ui/tests/print-controller.test.ts","tests/e2e/annotation-print-size.spec.ts"]
+- Files: ["packages/ui/src/controllers/print-controller.ts","packages/ui/src/controllers/print-renderer.ts","packages/core/src/adapters/xlsx/xlsx-page/print-pagination.ts","packages/ui/src/controllers/print-plan.ts"]
+- Evidence: ["packages/ui/tests/print-controller.test.ts","tests/e2e/annotation-print-size.spec.ts","packages/core/tests/xlsx-page/print-pagination.test.ts","packages/core/tests/xlsx-page/print-budget.test.ts"]
 - Removed: false
 <!-- /omh:feature -->
 
