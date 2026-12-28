@@ -4,6 +4,7 @@ import { parseCustomGeom } from "./pptx-custom-geom.js";
 import { emuToPt } from "./pptx-helpers.js";
 import { parseDashStyle } from "./pptx-shape/line-dash.js";
 import { type PictureTile, parseBlipFillTile } from "./pptx-shape/picture-tile.js";
+import { parseStrokeGeometry, type StrokeGeometry } from "./pptx-shape/stroke-geometry.js";
 import {
   type PptxThemeColors,
   parseBlipFillImagePath,
@@ -293,6 +294,7 @@ export function parseShapeFillStroke(
   rels?: ReadonlyMap<string, string>,
   groupFill?: GroupFillContext | null,
 ): GroupFillContext & {
+  strokeGeometry?: StrokeGeometry;
   strokeColor?: string;
   strokeGradient?: PptxGradientFill;
   doubleStroke?: boolean;
@@ -356,6 +358,7 @@ function shapeStroke(
 
   const strokeGradient = ln && !hasExplicitLnNoFill ? parseGradientFill(ln.body, theme) : null;
   const doubleStroke = ln && getXmlAttr(ln.header, "cmpd") === "dbl";
+  const strokeGeometry = ln ? parseStrokeGeometry(ln.header, ln.body) : undefined;
   const strokeColor =
     strokeGradient?.stops[0]?.color ??
     (ln ? extractSolidFillColor(ln.body, theme) : undefined) ??
@@ -366,6 +369,7 @@ function shapeStroke(
     ...(strokeColor ? { strokeColor, strokeWidth: lnW > 0 ? Math.max(0.5, lnW) : 1 } : {}),
     ...(strokeGradient ? { strokeGradient } : {}),
     ...(doubleStroke ? { doubleStroke: true } : {}),
+    ...(strokeGeometry ? { strokeGeometry } : {}),
     ...(dashStyle ? { dashStyle } : {}),
   };
 }
