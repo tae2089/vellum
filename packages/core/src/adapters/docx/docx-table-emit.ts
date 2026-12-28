@@ -6,6 +6,7 @@ import type {
   LayoutShape,
 } from "./docx-layout.js";
 import type { LayoutClip } from "./docx-layout-types.js";
+import { VERTICAL_CELL_PAD } from "./docx-page/vertical-cell.js";
 import type { ShadingPattern } from "./docx-table/shading-pattern-props.js";
 import type { FloatTableRect } from "./docx-table-float.js";
 import type {
@@ -39,6 +40,8 @@ export interface PendingCell {
   textDirection?: DocxTextDirection;
   vMerge?: "restart" | "continue";
   vAlign?: "center" | "bottom";
+  /** `w:vAlign` of a vertical cell: the share of the free width before its columns (#3438). */
+  acrossShare?: number;
   /** Exact-height row whose text runs past it. */
   clipContent?: boolean;
   clipHeight?: number;
@@ -93,6 +96,14 @@ export interface EmitRowOpts {
   onPageBreak?: () => void;
 }
 
+/** How far the columns of a vertical cell move across it. */
+function acrossShift(c: PendingCell): number {
+  if (!c.acrossShare || !c.lines.length) return 0;
+  const first = c.lines[0]?.y ?? 0;
+  const used = Math.max(...c.lines.map((line) => line.y - first + line.height));
+  return Math.max(0, c.spanW - VERTICAL_CELL_PAD * 2 - used) * c.acrossShare;
+}
+
 export function buildLayoutCell(
   c: PendingCell,
   y: number,
@@ -113,6 +124,7 @@ export function buildLayoutCell(
     ...(c.borderSizePt !== undefined ? { borderSizePt: c.borderSizePt } : {}),
     ...(c.borders !== undefined ? { borders: c.borders } : {}),
     ...(c.textDirection ? { textDirection: c.textDirection } : {}),
+    ...(acrossShift(c) > 0 ? { acrossShift: acrossShift(c) } : {}),
     ...(floatRect ? { floatRect } : {}),
     ...(isRepeatedHeader ? { isRepeatedHeader: true } : {}),
     ...(c.clipContent ? { clipContent: true } : {}),
