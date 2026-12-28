@@ -222,6 +222,24 @@ function drawRunBox(
   }
 }
 
+function drawGlow(
+  ctx: CanvasRenderingContext2D,
+  glow: NonNullable<LayoutLine["runs"][number]["style"]["glow"]>,
+  draw: (x: number, y: number) => void,
+): void {
+  if (glow.radiusPt <= 0) return;
+  const { a, b, c, d } = ctx.getTransform();
+  const scale = Math.max(Math.hypot(a, b), Math.hypot(c, d));
+  ctx.save();
+  ctx.shadowColor = glow.color;
+  // Canvas shadow blur is in device coordinates, unlike the text position.
+  ctx.shadowBlur = Math.min(128, glow.radiusPt * scale);
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+  draw(0, 0);
+  ctx.restore();
+}
+
 /** Draws run text supporting `charScalePct`, `charSpacingPt`, `outline`, `textBorder`, and `emphasisMark` (#1583, #1708). */
 export function drawRunTextAndMarks(
   ctx: CanvasRenderingContext2D,
@@ -240,7 +258,7 @@ export function drawRunTextAndMarks(
   const display = getRunDisplayText(run.text, style);
   const scaleX = style.charScalePct && style.charScalePct > 0 ? style.charScalePct / 100 : 1;
   const spacing = style.charSpacingPt ?? 0;
-  const fillCol = isLink ? "#2563eb" : style.color;
+  const fillCol = style.textFillColor ?? (isLink ? "#2563eb" : style.color);
   drawRunBox(ctx, run, rx, ry, effSize);
   ctx.fillStyle = fillCol;
   ctx.strokeStyle = fillCol;
@@ -260,6 +278,7 @@ export function drawRunTextAndMarks(
     if (style.emboss || style.imprint)
       ctx.fillStyle = ctx.strokeStyle = style.highlight ?? style.shading ?? "#e5e7eb";
   }
+  if (style.glow) drawGlow(ctx, style.glow, draw);
   draw(0, 0);
   drawEmphasisMarks(ctx, display, rx, ry, effSize, style);
 }
