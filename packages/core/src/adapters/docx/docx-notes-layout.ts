@@ -204,9 +204,11 @@ function buildFootnotePagePlans(pages: DocxLayoutPage[], footnotes: DocxFootnote
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i];
     if (!page) continue;
+    // Body lines and table cells are scanned separately, so restore document order (#2631).
     const refs = collectPageFootnoteIds(page)
       .map((id) => fnById.get(id))
-      .filter((n): n is DocxFootnote => Boolean(n));
+      .filter((n): n is DocxFootnote => Boolean(n))
+      .sort((a, b) => footnotes.indexOf(a) - footnotes.indexOf(b));
     for (const r of refs) placedIds.add(r.id);
     if (refs.length > 0) plans.push({ pageIdx: i, notes: refs });
   }
