@@ -52,6 +52,8 @@ export interface LayoutCell {
   borderSizePt?: number;
   borders?: DocxTableBorders;
   textDirection?: DocxTextDirection;
+  /** Vertical text moved this far the way its lines stack, for `w:vAlign` (#3438). */
+  acrossShift?: number;
   /** Vertical text that turns East Asian characters too (`vert` of a text box). */
   sideways?: boolean;
   floatRect?: { x: number; y: number; width: number; height: number };

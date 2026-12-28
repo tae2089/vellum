@@ -9,13 +9,17 @@ export const VERTICAL_CELL_PAD = 6;
 
 /** Where the text of a vertical cell starts and which quarter turn it takes. */
 export function verticalFrame(cell: LayoutCell): { x: number; y: number; turn: 1 | -1 } {
-  if (cell.textDirection === "btLr")
-    return { x: cell.x + VERTICAL_CELL_PAD, y: cell.y + cell.height - VERTICAL_CELL_PAD, turn: -1 };
+  // Lines stack rightwards in `btLr` cells and leftwards in the others.
+  const shift = cell.acrossShift ?? 0;
+  if (cell.textDirection === "btLr") {
+    const x = cell.x + VERTICAL_CELL_PAD + shift;
+    return { x, y: cell.y + cell.height - VERTICAL_CELL_PAD, turn: -1 };
+  }
   const inset =
     cell.textDirection === "tbRl"
       ? cell.width - VERTICAL_CELL_PAD
       : VERTICAL_CELL_PAD + (cell.lines[0]?.height ?? 14);
-  return { x: cell.x + inset, y: cell.y + VERTICAL_CELL_PAD, turn: 1 };
+  return { x: cell.x + inset - shift, y: cell.y + VERTICAL_CELL_PAD, turn: 1 };
 }
 
 /** The spans one cell line added to its page. */
