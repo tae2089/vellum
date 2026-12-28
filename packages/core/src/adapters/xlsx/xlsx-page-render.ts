@@ -186,7 +186,9 @@ export async function renderXlsxSheetToCanvas(
     resolveCanvasRenderSize(width, height, options.scale, dpr, rotation, "XLSX"),
   );
   if (renderSize.warning) onWarning?.(documentWarnings.xlsxCanvasClamped);
-  if (printPage) reportPageArea(options, canvas, printPage, layout, renderSize.effectiveScale);
+  if (printPage && !sheet.chartSheet) {
+    reportPageArea(options, canvas, printPage, layout, renderSize.effectiveScale);
+  }
 
   const ctx = canvas.getContext("2d");
   if (!ctx) {
@@ -231,7 +233,11 @@ export async function renderXlsxSheetToCanvas(
     drawSheetShapes(ctx, part, grid, fontStack);
     drawSheetControls(ctx, part, grid, fontStack);
   };
-  if (printPage) drawPrintPage(ctx, sheet, printPage, fontStack, drawPart);
+  if (sheet.chartSheet) {
+    const { w, h } = printPage?.contentArea ?? { w: width, h: height };
+    const k = printPage?.contentScale ?? 1;
+    drawSheetCharts(ctx, sheet, layout, { x: 0, y: 0, width: w / k, height: h / k });
+  } else if (printPage) drawPrintPage(ctx, sheet, printPage, fontStack, drawPart);
   else drawScreenPage(ctx, sheet, layout, fontStack, renderSize.clamped, drawPart);
   ctx.restore();
 }

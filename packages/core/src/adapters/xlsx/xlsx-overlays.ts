@@ -2,7 +2,12 @@ import type { PageLink, TextSpan } from "../../types.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
-import { type PictureStyle, paintPicture, pictureLinkBounds } from "../office-picture.js";
+import {
+  type PictureBounds,
+  type PictureStyle,
+  paintPicture,
+  pictureLinkBounds,
+} from "../office-picture.js";
 import { registerSearchWidths, runOffsets } from "../office-search-widths.js";
 import { getPptxSpanMeasurer, transformPptxLineRect } from "../pptx/pptx-text-render.js";
 import { buildConditionalFillMap, type XlsxConditionalStyle } from "./xlsx-cf-eval.js";
@@ -149,9 +154,11 @@ export function drawSheetCharts(
   ctx: CanvasRenderingContext2D,
   sheet: XlsxSheet,
   layout: XlsxGridLayout,
+  chartSheetFrame?: PictureBounds,
 ): void {
-  for (const item of sheet.charts ?? []) {
-    const bounds = resolveAnchorBounds(item, layout, 120, 80);
+  const charts = sheet.charts ?? [];
+  for (const item of chartSheetFrame ? charts.slice(0, 1) : charts) {
+    const bounds = chartSheetFrame ?? resolveAnchorBounds(item, layout, 120, 80);
     if (!bounds) continue;
     if (item.chart) {
       renderOoxmlChartToCanvas(ctx, item.chart, bounds);

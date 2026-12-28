@@ -54,7 +54,7 @@ function sheetPaper(sheet: XlsxSheet, contentWidth: number, requestedScale: numb
   const [, portraitWidth] = marginAxis(short, margins?.left, margins?.right);
   const landscape = orientation
     ? orientation === "landscape"
-    : contentWidth * requestedScale > portraitWidth;
+    : Boolean(sheet.chartSheet) || contentWidth * requestedScale > portraitWidth;
   const width = landscape ? long : short;
   const height = landscape ? short : long;
   const [x, w] = marginAxis(width, margins?.left, margins?.right);

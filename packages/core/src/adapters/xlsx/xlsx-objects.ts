@@ -227,6 +227,9 @@ export async function applyWorkbookSheetExtras(
   budget: ZipReadBudget,
   wbXml = "",
 ): Promise<void> {
+  if (sheetXml.includes("chartsheet") && matchTagBlocks(sheetXml, "chartsheet").length > 0) {
+    sheet.chartSheet = true;
+  }
   await applyWorkbookSheetTables(bytes, entries, sheetPath, sheetXml, sheet, themeSlots, budget);
   await applyWorkbookSheetComments(bytes, entries, sheetPath, sheet, warnings, budget);
   applyConditionalRuleDetails(sheetXml, sheet, themeSlots, warnings);
