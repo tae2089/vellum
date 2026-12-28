@@ -1,6 +1,7 @@
 import type { AnnotationColor, AnnotationPoint, AnnotationRect } from "../annotation-types.js";
 import type { PageInfo } from "../types.js";
 import { pdfRectToNormalized } from "./pdfium-coords.js";
+import { keptStampRect, STAMP_RECT_KEY } from "./pdfium-stamp-rect.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { withWasmBuffers } from "./wasm-memory.js";
 
@@ -91,11 +92,19 @@ export function readAnnotRect(
     const rectPtr = malloc(16, "annot read rect");
     if (!pdfium._FPDFAnnot_GetRect(annot, rectPtr)) return null;
     const base = rectPtr >> 2;
-    const left = pdfium.HEAPF32[base] ?? 0;
-    const bottom = pdfium.HEAPF32[base + 1] ?? 0;
-    const right = pdfium.HEAPF32[base + 2] ?? 0;
-    const top = pdfium.HEAPF32[base + 3] ?? 0;
+    let left = pdfium.HEAPF32[base] ?? 0;
+    let bottom = pdfium.HEAPF32[base + 1] ?? 0;
+    let right = pdfium.HEAPF32[base + 2] ?? 0;
+    let top = pdfium.HEAPF32[base + 3] ?? 0;
     if (![left, bottom, right, top].every(Number.isFinite)) return null;
+    // A tilted stamp's `/Rect` also holds its corners; the box itself is kept beside it (#3754).
+    const kept = keptStampRect(readAnnotString(pdfium, annot, STAMP_RECT_KEY), [
+      Math.min(left, right),
+      Math.min(bottom, top),
+      Math.max(left, right),
+      Math.max(bottom, top),
+    ]);
+    if (kept) [left, bottom, right, top] = kept;
     const norm = pdfRectToNormalized(pdfium, page, left, top, right, bottom, pageInfo);
     return { x: norm.left, y: norm.top, width: norm.width, height: norm.height };
   });

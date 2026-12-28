@@ -3,6 +3,7 @@ import type { Annotation, AnnotationStatus } from "../annotation-types.js";
 import { formatClassicXref, parseRewriteObjects } from "../pdf-classic-xref.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 import type { ExtendedAnnotPdfiumModule } from "./pdfium-annot-objects.js";
+import { type PdfRectNumbers, STAMP_RECT_KEY, tiltedBounds } from "./pdfium-stamp-rect.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { withWasmBuffers } from "./wasm-memory.js";
 
@@ -35,6 +36,24 @@ function statusToPdfState(status: AnnotationStatus): string {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
+/** Room in `/Rect` for the tilted stamp's corners; the box itself is kept for reopening. */
+function widenForTilt(pdfium: ExtendedAnnotPdfiumModule, annot: number): void {
+  withWasmBuffers(pdfium, ({ malloc }) => {
+    const ptr = malloc(16, "stamp rect");
+    if (!pdfium._FPDFAnnot_GetRect(annot, ptr)) return;
+    // FS_RECTF is left, top, right, bottom.
+    const [left = 0, top = 0, right = 0, bottom = 0] = pdfium.HEAPF32.slice(
+      ptr >> 2,
+      (ptr >> 2) + 4,
+    );
+    const box: PdfRectNumbers = [left, bottom, right, top];
+    const [l, b, r, t] = tiltedBounds(box);
+    pdfium.HEAPF32.set([l, t, r, b], ptr >> 2);
+    if (pdfium._FPDFAnnot_SetRect(annot, ptr))
+      setAnnotString(pdfium, annot, STAMP_RECT_KEY, box.map((v) => v.toFixed(3)).join(" "));
+  });
+}
+
 /**
  * Writes ISO-standard annotation metadata (`/NM`, `/T`, `/CreationDate`, `/M`,
  * `/StateModel`, `/State`) via PDFium so exported PDFs preserve author (incl. Korean),
@@ -54,6 +73,12 @@ export function writeAnnotationMetadata(
     setAnnotString(pdfium, annot, "VellumRotation", String(kind.rotationDeg));
   }
   if (kind.type === "freeText") setAnnotString(pdfium, annot, "VellumType", "FreeText");
+  if (
+    kind.type === "stamp" &&
+    !kind.imageDataUrl &&
+    /^[\x20-\x7e]*\S[\x20-\x7e]*$/.test(kind.label)
+  )
+    widenForTilt(pdfium, annot);
   if (kind.type === "signature" && isSafeAnnotationImageDataUrl(kind.imageDataUrl)) {
     setAnnotString(pdfium, annot, "VellumType", "Signature");
     setAnnotString(pdfium, annot, "VellumImage", kind.imageDataUrl);

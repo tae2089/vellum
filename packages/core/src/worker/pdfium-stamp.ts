@@ -3,11 +3,11 @@ import { VellumError } from "../errors.js";
 import type { PageInfo } from "../types.js";
 import { createAnnotTextObject, type VisualAnnotPdfiumModule } from "./pdfium-annot-visuals.js";
 import { displayFrame, textBounds } from "./pdfium-display-frame.js";
+import { STAMP_TILT } from "./pdfium-stamp-rect.js";
 
 // At 100% zoom the overlay uses 1 CSS px per PDF point.
 const FONT_SIZE = 13;
 const TRACKING = FONT_SIZE * 0.08;
-const TILT = (6 * Math.PI) / 180;
 
 function stampError() {
   return new VellumError("PAGE_OPERATION_FAILED", "Failed to flatten the PDF stamp.");
@@ -21,14 +21,12 @@ export function appendFlattenedStamp(
   pageInfo: PageInfo,
   annotation: Annotation,
   objects: number[],
-  target: "page" | "annotation" = "page",
 ): void {
   const { kind, color } = annotation;
   if (kind.type !== "stamp" || !pdfium._FPDFPageObj_Transform) throw stampError();
   const frame = displayFrame(pdfium, page, pageInfo, annotation.rect);
   const { width, height, cx, cy } = frame;
-  // An annotation's appearance is cut at its rectangle, which the tilted corners would leave.
-  const angle = Math.atan2(frame.sin, frame.cos) + (target === "page" ? TILT : 0);
+  const angle = Math.atan2(frame.sin, frame.cos) + STAMP_TILT;
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
   const stroke = Math.min(2.5, width / 6, height / 6);

@@ -369,8 +369,8 @@ export function createAnnotationPageObjects(
       appendFlattenedText(pdfium, docHandle, page, pageInfo, annotation, objects);
     });
   }
-  // A saved stamp looks like a flattened one, and like the stamp on screen, upright in the
-  // saved file so that its appearance stays inside the annotation's rectangle (#3556).
+  // A saved stamp looks like a flattened one, and like the stamp on screen. Its annotation's
+  // rectangle is widened to hold the tilted corners (#3556, #3754).
   if (
     kind.type === "stamp" &&
     !kind.imageDataUrl &&
@@ -378,7 +378,7 @@ export function createAnnotationPageObjects(
     !isNonAsciiText(kind.label)
   ) {
     return collectPageObjects(pdfium, (objects) =>
-      appendFlattenedStamp(pdfium, docHandle, page, pageInfo, annotation, objects, target),
+      appendFlattenedStamp(pdfium, docHandle, page, pageInfo, annotation, objects),
     );
   }
   const markup = createMarkupPageObjects(pdfium, page, pageInfo, annotation);
