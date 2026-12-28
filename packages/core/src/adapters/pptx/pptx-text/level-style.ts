@@ -2,6 +2,7 @@ import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
 import { type PptxBulletStyleProps, parseBulletStyleProps } from "../pptx-bullet-utils.js";
 import { findDirectXmlChildren, parsePptxRunFonts } from "../pptx-font-utils.js";
 import { emuToPt } from "../pptx-helpers.js";
+import { type RunPaint, readRunPaint } from "../pptx-run-paint.js";
 import { parsePptxTabStops } from "../pptx-text-layout.js";
 import { type PptxThemeColors, resolveDrawingColor } from "../pptx-theme.js";
 import type { PptxParagraph, PptxTabStop } from "../pptx-types.js";
@@ -12,6 +13,13 @@ export interface PptxLevelStyle extends PptxBulletStyleProps, PptxParaSpacing {
   bold?: boolean;
   italic?: boolean;
   color?: string;
+  underline?: boolean;
+  strike?: boolean;
+  capAll?: boolean;
+  baseline?: number;
+  /** `a:defRPr/@spc` in points, before autofit scaling. */
+  letterSpacingPt?: number;
+  paint?: RunPaint;
   fontFamily?: string;
   eastAsiaFont?: string;
   csFont?: string;
@@ -41,6 +49,24 @@ export function parseXmlBool(val: string | null): boolean | undefined {
   return undefined;
 }
 
+/** The `a:rPr`/`a:defRPr` attributes that runs and list levels read alike; absent ones are omitted. */
+export function parseRunDecor(header: string) {
+  const u = getXmlAttr(header, "u");
+  const strike = getXmlAttr(header, "strike");
+  const cap = getXmlAttr(header, "cap");
+  const baseline = Number.parseInt(getXmlAttr(header, "baseline") ?? "", 10);
+  const spc = Number.parseInt(getXmlAttr(header, "spc") ?? "", 10);
+  return {
+    ...(u ? { underline: u !== "none" } : {}),
+    ...(strike ? { strike: strike !== "noStrike" } : {}),
+    ...(cap ? { capAll: cap.toLowerCase() === "all" } : {}),
+    ...(Number.isFinite(baseline) ? { baseline } : {}),
+    ...(Number.isFinite(spc) ? { letterSpacingPt: spc / 100 } : {}),
+  };
+}
+
+const PAINT_FILLS = new Set(["a:solidFill", "a:gradFill", "a:noFill", "a:ln", "a:uFill"]);
+
 function applyDefRPr(out: PptxLevelStyle, body: string, theme: PptxThemeColors): void {
   const defRPr = matchTagBlocks(body, "a:defRPr")[0];
   if (!defRPr) return;
@@ -50,7 +76,14 @@ function applyDefRPr(out: PptxLevelStyle, body: string, theme: PptxThemeColors):
   if (bold !== undefined) out.bold = bold;
   const italic = parseXmlBool(getXmlAttr(defRPr.header, "i"));
   if (italic !== undefined) out.italic = italic;
-  const fill = findDirectXmlChildren(defRPr.body).find((c) => c.tag === "a:solidFill");
+  Object.assign(out, parseRunDecor(defRPr.header));
+  const children = findDirectXmlChildren(defRPr.body);
+  // The key is set even when empty so this level replaces an inherited gradient or outline.
+  const paints = children.some((c) => PAINT_FILLS.has(c.tag));
+  if (paints || getXmlAttr(defRPr.header, "u") || getXmlAttr(defRPr.header, "cap")) {
+    out.paint = readRunPaint(defRPr.header, defRPr.body, theme).paint;
+  }
+  const fill = children.find((c) => c.tag === "a:solidFill");
   const color = fill ? resolveDrawingColor(fill.body, theme) : null;
   if (color) out.color = color;
   const fonts = parsePptxRunFonts(defRPr.body, theme);

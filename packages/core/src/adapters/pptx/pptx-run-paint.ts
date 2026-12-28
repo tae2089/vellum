@@ -38,6 +38,21 @@ export function readRunPaint(
   return Object.keys(paint).length ? { paint } : {};
 }
 
+/** The run's own paint over the list level's; its own fill replaces an inherited gradient. */
+export function inheritRunPaint(
+  own: RunPaint | undefined,
+  inherited: RunPaint | undefined,
+  hasOwnColor: boolean,
+): Pick<PptxRun, "paint"> {
+  const base = { ...inherited };
+  if (hasOwnColor || own?.gradient || own?.noFill) {
+    delete base.gradient;
+    delete base.noFill;
+  }
+  const paint = { ...base, ...own };
+  return Object.keys(paint).length ? { paint } : {};
+}
+
 export function appendRunText(runs: PptxRun[], style: Omit<PptxRun, "text">, text: string) {
   if (!text) return;
   if (!style.paint?.smallCaps) {
