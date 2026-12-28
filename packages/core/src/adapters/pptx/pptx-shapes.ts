@@ -158,12 +158,13 @@ function pickBoxLayoutMeta(
 ) {
   const anchor = ownBodyPr.anchor ?? layoutPh?.anchor;
   const insets = ownBodyPr.insets ?? layoutPh?.insets;
+  const vert = ownBodyPr.vert ?? layoutPh?.vert;
   const isTitle = phRef?.type === "title" || phRef?.type === "ctrTitle";
   return {
     ...(anchor ? { anchor } : {}),
     ...(insets ? { insets } : {}),
     ...(ownBodyPr.noWrap ? { noWrap: true } : {}),
-    ...(ownBodyPr.vert ? { vert: ownBodyPr.vert } : {}),
+    ...(vert ? { vert } : {}),
     bodyText: ownBodyPr.bodyText ?? layoutPh?.bodyText,
     ...(ownBodyPr.numCol ? { numCol: ownBodyPr.numCol } : {}),
     ...(ownBodyPr.fontScale !== undefined ? { fontScale: ownBodyPr.fontScale } : {}),
