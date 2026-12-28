@@ -86,19 +86,16 @@ function markerInk(para: PptxParagraph, measure: PptxTextMeasurer): number {
 
 /**
  * Horizontal position of the first line and of the lines below it, and how far left of the
- * first line its marker sits. Without `indent` a marker hangs just before the text.
+ * first line its marker sits.
  */
 function paragraphEdges(para: PptxParagraph, innerX: number, measure: PptxTextMeasurer) {
   const margin = Math.max(0, para.marginLeft ?? 0);
   const start = Math.max(0, margin + (para.indent ?? 0));
   if (!para.listMarker) return { first: innerX + start, rest: innerX + margin, markerGap: 0 };
   const offset = measurePptxBulletOffset(para, measure);
-  if (para.indent === undefined) {
-    const left = innerX + Math.max(margin, offset);
-    return { first: left, rest: left, markerGap: offset };
-  }
+  // `indent` is 0 unless written (#3453), so the marker sits at `marL` and the text follows it.
   const first =
-    para.indent < 0 ? Math.max(margin, start + markerInk(para, measure)) : start + offset;
+    (para.indent ?? 0) < 0 ? Math.max(margin, start + markerInk(para, measure)) : start + offset;
   return { first: innerX + first, rest: innerX + margin, markerGap: first - start };
 }
 
