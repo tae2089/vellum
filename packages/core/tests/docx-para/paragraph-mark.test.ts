@@ -24,7 +24,7 @@ test("#2842 uses the current paragraph mark font size for empty paragraphs", asy
   expect(sizes).toEqual([36, 2, 11, 11, 11]);
 });
 
-test("#2837 only fully hidden list items stop consuming numbers", async () => {
+test("#2837 hidden or deleted list items do not consume an extra number", async () => {
   const row = (mark: string, runs = "") =>
     `<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:rPr>${mark}</w:rPr></w:pPr>${runs}</w:p>`;
   const visible = "<w:r><w:t>Visible</w:t></w:r>";
@@ -42,10 +42,10 @@ test("#2837 only fully hidden list items stop consuming numbers", async () => {
     ].join(""),
     '<w:numbering><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"/></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>',
   );
-  // The visible item with a hidden paragraph mark still consumes 3, but #2768 hides its label.
-  expect(
-    parsed.blocks.flatMap((block) => (block.kind === "paragraph" ? (block.listMarker ?? []) : [])),
-  ).toEqual(["1.", "2.", "4.", "5."]);
+  // #2659 merges the visible text with the following numbered paragraph, without losing it.
+  const paragraphs = parsed.blocks.filter((block) => block.kind === "paragraph");
+  expect(paragraphs.flatMap((block) => block.listMarker ?? [])).toEqual(["1.", "2.", "3.", "4."]);
+  expect(paragraphs[2]?.runs.map((run) => run.text).join("")).toBe("Visible");
 });
 
 test("#2828 final-body parsing accepts tracked paragraph-mark deletions", async () => {
@@ -118,4 +118,24 @@ test("#2601 preserves logical text and stamps the nearest direction override acr
   ]);
   expect(runs[0]?.style.directionOverride?.group).toBe(runs[1]?.style.directionOverride?.group);
   expect(runs[2]?.style.directionOverride?.group).not.toBe(runs[0]?.style.directionOverride?.group);
+});
+
+test("#2659 a hidden paragraph mark joins the next paragraph, but a false mark and table boundary do not", async () => {
+  const row = (text: string, markup = "") =>
+    `<w:p>${markup}<w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+  const hidden = "<w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr>";
+  const visible = '<w:pPr><w:rPr><w:vanish w:val="0"/></w:rPr></w:pPr>';
+  const doc = await parseBody(
+    row("Left ", hidden) +
+      row("middle ", hidden) +
+      row("right", visible) +
+      row("Before table", hidden) +
+      `<w:tbl><w:tr><w:tc>${row("Cell")}</w:tc></w:tr></w:tbl>` +
+      row("After table"),
+  );
+  expect(
+    doc.blocks.map((block) =>
+      block.kind === "paragraph" ? block.runs.map((run) => run.text).join("") : block.kind,
+    ),
+  ).toEqual(["Left middle right", "Before table", "table", "After table"]);
 });
