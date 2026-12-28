@@ -19,6 +19,7 @@ export interface PptxLaidOutLine {
   align?: PptxTextBox["paragraphs"][number]["align"];
   justifyTargetWidth?: number;
   marginRight?: number;
+  fontAlign?: string;
   listMarker?: string;
   bulletColor?: string;
   bulletFontSize?: number;

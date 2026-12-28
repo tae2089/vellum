@@ -270,7 +270,8 @@ export function drawPptxBoxTextLines(
       }
       if (line.hasTabs) runX = line.x + run.x;
       const draw = box.vert === "eaVert" ? drawEastAsianRun : drawSingleRun;
-      runX += draw(ctx, run, runX, lineBaselineY, fontStack, extraPerGap);
+      const baseline = lineBaselineY + fontAlignShift(line.fontAlign, lineMaxFont, run.fontSize);
+      runX += draw(ctx, run, runX, baseline, fontStack, extraPerGap);
     }
   }
   ctx.restore();
@@ -310,6 +311,17 @@ function drawEastAsianRun(
     at += width;
   }
   return at - x;
+}
+
+/**
+ * How far a run's baseline moves from the line's for `fontAlgn`, taking an ascent of 0.72 and a
+ * descent of 0.21 of the font size.
+ */
+export function fontAlignShift(align: string | undefined, lineSize: number, size: number): number {
+  const spare = lineSize - size;
+  if (align === "t") return -spare * 0.72;
+  if (align === "ctr") return (-spare * (0.72 - 0.21)) / 2;
+  return align === "b" ? spare * 0.21 : 0;
 }
 
 function drawPositionedGlyph(

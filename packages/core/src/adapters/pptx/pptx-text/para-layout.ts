@@ -4,7 +4,7 @@ import type { PptxLevelStyle } from "../pptx-text-styles.js";
 import type { PptxParagraph } from "../pptx-types.js";
 
 /** A parsed paragraph with the layout values only the text layout reads. */
-export type PptxFlowParagraph = PptxParagraph & { marginRight?: number };
+export type PptxFlowParagraph = PptxParagraph & { marginRight?: number; fontAlign?: string };
 
 /** A spacing as written: points, or a fraction of the font size or line. */
 export interface PptxSpacing {
@@ -80,6 +80,11 @@ function parseIntAttrOrUndefined(header: string | undefined, attr: string): numb
   return Number.isFinite(n) ? n / 12700 : undefined;
 }
 
+function resolveFontAlign(pPr: { header: string } | undefined, inherited: PptxLevelStyle) {
+  const fontAlign = (pPr && getXmlAttr(pPr.header, "fontAlgn")) ?? inherited.fontAlign;
+  return fontAlign ? { fontAlign } : {};
+}
+
 function resolveTabProps(
   pPr: { header: string; body: string } | undefined,
   inherited: PptxLevelStyle,
@@ -104,6 +109,7 @@ export function resolveParaLayoutProps(
     marginLeft: parseIntAttrOrUndefined(pPr?.header, "marL") ?? inherited.marginLeft ?? lvl * 18,
     indent: parseIntAttrOrUndefined(pPr?.header, "indent") ?? inherited.indent,
     spacing: {
+      ...resolveFontAlign(pPr, inherited),
       ...(marginRight > 0 ? { marginRight } : {}),
       ...resolveSpacingProps({ ...inherited, ...parseParaSpacing(pPr?.body ?? "") }, refFontSize),
       ...resolveTabProps(pPr, inherited),
