@@ -336,6 +336,8 @@ export interface DocxTableStyleRegion {
 export interface DocxTableStyleDef {
   id: string;
   basedOn?: string;
+  /** What a paragraph style chain sets itself, without document defaults (default style if null). */
+  paragraphStyle?: (styleId: string | null) => DocxStyleDef | undefined;
   shading?: string;
   borderColor?: string;
   borderSizePt?: number;

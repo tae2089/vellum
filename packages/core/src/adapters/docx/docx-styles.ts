@@ -261,6 +261,19 @@ function collectRawStyles(xml: string): {
   };
 }
 
+/** Lets table styles rank themselves below the paragraph style of each cell paragraph (#2777). */
+function withParagraphStyles(
+  tableStyles: Map<string, DocxTableStyleDef>,
+  raw: ReadonlyMap<string, DocxStyleDef>,
+  maxDepth: number,
+  defaultId: string | undefined,
+): Map<string, DocxTableStyleDef> {
+  if (tableStyles.size === 0) return tableStyles;
+  const own = resolveStyleMap(raw, { headingLevel: null }, maxDepth, []);
+  const paragraphStyle = (id: string | null) => own.get(id ?? defaultId ?? "");
+  return new Map(Array.from(tableStyles, ([id, def]) => [id, { ...def, paragraphStyle }]));
+}
+
 /** Parses `word/styles.xml` including `w:docDefaults`, `w:default`, iterative capped `w:basedOn`, and `w:type="table"` styles (#1397, #1596). */
 export function parseStylesWithDefaults(
   xml: string,
@@ -277,18 +290,15 @@ export function parseStylesWithDefaults(
 
   const { raw, tableStyles, defaultParagraphStyleId } = collectRawStyles(xml);
   const warnings = options.warnings ?? [];
-  const styles = resolveStyleMap(
-    raw,
-    docDefaults,
-    options.maxDepth ?? DOCX_MAX_STYLE_DEPTH,
-    warnings,
-  );
+  const maxDepth = options.maxDepth ?? DOCX_MAX_STYLE_DEPTH;
+  const styles = resolveStyleMap(raw, docDefaults, maxDepth, warnings);
   return {
     styles,
-    tableStyles: resolveTableStyleMap(
-      tableStyles,
-      options.maxDepth ?? DOCX_MAX_STYLE_DEPTH,
-      warnings,
+    tableStyles: withParagraphStyles(
+      resolveTableStyleMap(tableStyles, maxDepth, warnings),
+      raw,
+      maxDepth,
+      defaultParagraphStyleId,
     ),
     docDefaults,
     ...(defaultParagraphStyleId ? { defaultParagraphStyleId } : {}),
