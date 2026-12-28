@@ -11,6 +11,10 @@ test("#2592 DOCX footnotes keep their lines and table cells", async ({ page: p }
   const found = await spans(p);
   const at = (text: string) => found.find((s) => s.text.includes(text))?.y ?? 0;
   expect(at("second start")).toBeGreaterThan(at("first end"));
-  expect(at("left | right")).toBeGreaterThan(at("second start"));
+  // The cells of the table stand side by side on one row (#3418).
+  expect(at("left")).toBeGreaterThan(at("second start"));
+  expect(at("right")).toBeCloseTo(at("left"), 0);
+  const x = (text: string) => found.find((s) => s.text === text)?.x ?? 0;
+  expect(x("right")).toBeGreaterThan(x("left"));
   await captureTable(p, info, 2592);
 });
