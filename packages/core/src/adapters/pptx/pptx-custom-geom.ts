@@ -1,6 +1,7 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
-import type { PptxCustomGeom, PptxCustomPath, PptxPathCommand } from "./pptx-types.js";
+import { tonePptxColor } from "./pptx-color-utils.js";
+import type { PptxCustomGeom, PptxCustomPath, PptxPathCommand, PptxTextBox } from "./pptx-types.js";
 
 const PATH_CMD_TAGS = [
   "a:moveTo",
@@ -188,6 +189,42 @@ function traceArcTo(
 }
 
 /** Traces a single `PptxCustomPath` scaled to `(x, y, width, height)` onto `ctx`. */
+const pathTones = new Map([
+  ["darken", -0.4],
+  ["darkenLess", -0.2],
+  ["lighten", 0.4],
+  ["lightenLess", 0.2],
+]);
+
+/** Derive only the current path's paint, leaving sibling paths and the outline unchanged. */
+export function applyPptxPathFill(box: PptxTextBox, fill?: string): PptxTextBox {
+  const amount = fill ? pathTones.get(fill) : undefined;
+  if (amount === undefined) return box;
+  const tone = (color: string) => tonePptxColor(color, amount);
+  const { fillColor, fillGradient, fillPattern } = box;
+  return {
+    ...box,
+    ...(fillColor ? { fillColor: tone(fillColor) } : {}),
+    ...(fillGradient
+      ? {
+          fillGradient: {
+            ...fillGradient,
+            stops: fillGradient.stops.map((stop) => ({ ...stop, color: tone(stop.color) })),
+          },
+        }
+      : {}),
+    ...(fillPattern
+      ? {
+          fillPattern: {
+            ...fillPattern,
+            bgColor: tone(fillPattern.bgColor),
+            fgColor: tone(fillPattern.fgColor),
+          },
+        }
+      : {}),
+  };
+}
+
 export function traceCustomPath(
   ctx: CanvasRenderingContext2D,
   path: PptxCustomPath,

@@ -295,6 +295,7 @@ export function applyLineDash(
   ctx.setLineDash(pattern.map((v) => v * scale));
 }
 
+export { applyPptxPathFill } from "./pptx-custom-geom.js";
 export { drawImageWithSrcRect } from "./pptx-shape/picture-paint.js";
 export { paintTiledPicture } from "./pptx-shape/picture-tile.js";
 export { withPptxStrokeGeometry } from "./pptx-shape/stroke-geometry.js";
