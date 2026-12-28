@@ -1,6 +1,7 @@
 import { contrastRuns } from "./docx-table/auto-contrast.js";
 import { parseFrame } from "./docx-table/frame-props.js";
 import { parseBorderPatch, resolveBorders } from "./docx-table/paragraph-box.js";
+import { splitScriptFonts } from "./docx-table/script-fonts.js";
 import type {
   DocxBorderEdge,
   DocxLineSpacing,
@@ -307,7 +308,7 @@ export function createParagraphFromMeta(
   return {
     ...rest,
     kind: "paragraph",
-    runs: contrastRuns(runs, meta.shading),
+    runs: contrastRuns(splitScriptFonts(runs), meta.shading),
     headingLevel: isFirst ? headingLevel : null,
     spaceBefore: isFirst ? spaceBefore : 0,
     ...(isFirst && firstLineIndent !== 0 ? { firstLineIndent } : {}),

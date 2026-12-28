@@ -25,6 +25,7 @@ export interface DocxStyleDef {
   textBorder?: DocxBorderEdge | null;
   color?: string;
   fontFamily?: string;
+  eastAsiaFontFamily?: string;
   vertAlign?: "superscript" | "subscript";
   caps?: boolean;
   smallCaps?: boolean;
