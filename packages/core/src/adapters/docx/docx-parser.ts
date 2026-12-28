@@ -320,7 +320,9 @@ export async function parseDocxArchive(
     budget,
     ctx.warnings,
   );
-  const bodyXml = applyDocxFinalParagraphView(stripPreviousFormatting(expandedBody), ctx);
+  const finalParagraphView = (xml: string) =>
+    applyDocxFinalParagraphView(stripPreviousFormatting(xml), ctx);
+  const bodyXml = finalParagraphView(expandedBody);
   const lastSect = matchTagBlocks(bodyXml, "w:sectPr").at(-1);
   const sectSetup = parseSectPrElement(lastSect?.body ?? "");
   const wasmReady = await waitForOfficeWasmReady();
@@ -356,7 +358,7 @@ export async function parseDocxArchive(
     firstSetup?.headers ?? loadHf("w:headerReference"),
     firstSetup?.footers ?? loadHf("w:footerReference"),
   ]);
-  const parts = buildOptionalDocxParts(footnotesXml, endnotesXml, warnings);
+  const parts = buildOptionalDocxParts(footnotesXml, endnotesXml, warnings, finalParagraphView);
   labelDocxNotes(blocks, firstPageSetup, parts);
   const pageBackground = resolvePageBackground(docXml, settingsXml);
   contrastPage(blocks, pageBackground);
