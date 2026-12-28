@@ -1,6 +1,7 @@
 import type { NormalizedRect } from "../../../types.js";
 import type { DocxLayoutPage, LayoutLine } from "../docx-layout-types.js";
 import { isSafeExternalUrl } from "../docx-link-target.js";
+import { getEffectiveFontSize } from "../docx-metrics.js";
 import type { ParagraphSegment } from "../docx-run-parser.js";
 import type { PositionedRun } from "../docx-wrap.js";
 
@@ -35,11 +36,14 @@ export function positionedRunRect(
   run: PositionedRun,
   textOffset: number,
 ): NormalizedRect {
+  const font = getEffectiveFontSize(run.style);
+  const top = line.baseline === undefined ? textOffset : line.baseline - font * 0.85;
+  const height = line.baseline === undefined ? line.height - textOffset : font * 1.05;
   return {
     left: (line.x + run.x) / page.width,
-    top: (line.y + textOffset) / page.height,
+    top: (line.y + top) / page.height,
     width: Math.max(0.002, run.width / page.width),
-    height: Math.max(1, line.height - textOffset) / page.height,
+    height: Math.max(1, height) / page.height,
   };
 }
 
