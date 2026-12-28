@@ -95,6 +95,7 @@ export async function renderEnginePageTiles(
     signal: overrides?.signal,
     print: overrides?.print,
     hideOverlayText: overrides?.hideOverlayText,
+    locale: overrides?.locale,
   };
   if (viewport && adapter.renderPageTiles) {
     return adapter.renderPageTiles(pageIndex, canvas, viewport, opts);

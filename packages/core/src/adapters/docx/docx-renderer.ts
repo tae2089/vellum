@@ -254,6 +254,7 @@ function drawPageLayers(
   page: DocxLayoutPage,
   paint: PaintPicture,
   fontOptions?: DocxFontRenderOptions,
+  locale?: RenderOptions["locale"],
 ): void {
   drawParagraphBoxes(
     ctx,
@@ -270,7 +271,7 @@ function drawPageLayers(
   for (const ch of page.charts ?? []) {
     const { x, y, width, height } = ch;
     drawClipped(ctx, ch.clip, () =>
-      renderOoxmlChartToCanvas(ctx, ch.chart, { x, y, width, height }),
+      renderOoxmlChartToCanvas(ctx, ch.chart, { x, y, width, height }, locale),
     );
   }
 }
@@ -357,7 +358,8 @@ export async function renderDocxPageToCanvas(
   drawParagraphBoxes(ctx, page.paraBoxes?.filter(isHeaderBox));
   drawHeaderFooter(ctx, page, doc, totalPages, fontOptions);
   drawImages("behind");
-  drawPageLayers(ctx, page, (img) => paintImage(ctx, batch, img), fontOptions);
+  const paint: PaintPicture = (img) => paintImage(ctx, batch, img);
+  drawPageLayers(ctx, page, paint, fontOptions, options.locale);
   drawLineNumbers(ctx, page, doc.pageSetup);
 
   if (page.footnoteDividerY !== undefined) {

@@ -1,4 +1,4 @@
-import type { DocumentInfo, PageInfo, Rotation, VellumEngine } from "@vellum/core";
+import type { DocumentInfo, PageInfo, RenderOptions, Rotation, VellumEngine } from "@vellum/core";
 import { drawAnnotationsOnCanvas } from "./print-annotations.js";
 import type { PrintPartialReason, PrintProgressEvent } from "./print-types.js";
 import { isWorksheetComment } from "./worksheet-comment.js";
@@ -235,6 +235,7 @@ async function renderSinglePrintPage(args: {
   maxTotalPixels: number;
   isActive: () => boolean;
   signal?: AbortSignal;
+  locale?: RenderOptions["locale"];
 }): Promise<
   | { status: "ok"; image: EncodedPrintImage }
   | { status: "budget-capped" | "cancelled" | "aborted-doc-changed" }
@@ -249,6 +250,7 @@ async function renderSinglePrintPage(args: {
     devicePixelRatio: 1,
     // Printing composites the annotations itself when they are included.
     hideOverlayText: includeAnnotations,
+    locale: args.locale,
     print: {
       ...(args.sourcePageIndex === undefined ? {} : { printPageIndex: pageIdx }),
       onPageArea: (reported) => {
@@ -306,6 +308,8 @@ export async function renderPrintPages(args: {
   includeAnnotations: boolean;
   maxTotalPixels: number;
   printPages?: DocumentInfo["printPages"];
+  /** The viewer's language, for text drawn into pages such as chart notices (#3386). */
+  locale?: RenderOptions["locale"];
   isActive: () => boolean;
   signal?: AbortSignal;
   onProgress?: (progress: PrintProgressEvent) => void;
@@ -358,6 +362,7 @@ export async function renderPrintPages(args: {
         maxTotalPixels,
         isActive,
         signal,
+        locale: args.locale,
       });
       if (step.status === "budget-capped") {
         budgetCapped = true;

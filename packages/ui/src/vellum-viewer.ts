@@ -38,6 +38,7 @@ import {
   handleViewerConnected,
   handleViewerDisconnected,
   subscribeViewerState,
+  syncViewerLocale,
 } from "./controllers/viewer-connect.js";
 import { renderViewerElement } from "./controllers/viewer-element-render.js";
 import { buildKeyDownContext, wireViewerElement } from "./controllers/viewer-host-actions.js";
@@ -160,6 +161,7 @@ export class VellumViewerElement extends ViewerApi {
       setScrollSync,
       setupObserver: (f) => this.setupObserver(f),
     });
+    syncViewerLocale(this, changed, renderer, () => this.triggerRerender());
     // Lit replaces the canvas nodes when the Pages tab or sidebar is remounted.
     if (
       this.viewerState?.document &&
