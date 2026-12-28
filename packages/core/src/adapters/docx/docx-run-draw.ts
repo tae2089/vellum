@@ -6,6 +6,7 @@ import { isAtomicDocxRun, paintEastAsianBox } from "./docx-para/east-asian-layou
 import { strokeDocxRunBorder } from "./docx-para/edge-stroke.js";
 import { docxShadingFill } from "./docx-para/shading-pattern.js";
 import { smallCapsSpans } from "./docx-para/small-caps.js";
+import { textGradientPaint } from "./docx-table/text-gradient.js";
 
 const UNDERLINE_DASH_MAP = new Map<string, number[]>([
   ["dotted", [1.5, 2]],
@@ -299,7 +300,10 @@ export function drawRunTextAndMarks(
   }
   const display = getRunDisplayText(run.text, style);
   const paint = runInkPainter(ctx, run, display, effSize);
-  const fillCol = style.textFillColor ?? (isLink ? "#2563eb" : style.color);
+  const fillCol =
+    textGradientPaint(ctx, style.textGradient, rx, ry, run.width, effSize) ??
+    style.textFillColor ??
+    (isLink ? "#2563eb" : style.color);
   drawRunBox(ctx, run, rx, ry, effSize);
   ctx.fillStyle = fillCol;
   ctx.strokeStyle = fillCol;
