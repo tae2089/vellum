@@ -358,7 +358,7 @@ export function parseParagraphBoxProps(
   const dropCap = parseDropCap(pPrXml);
   return {
     indentLeft,
-    ...(indentRight && indentRight > 0 ? { indentRight } : {}),
+    ...(indentRight ? { indentRight } : {}),
     ...(shading ? { shading } : {}),
     ...(borders ? { borders } : {}),
     ...(lineSpacing ? { lineSpacing } : {}),
