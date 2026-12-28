@@ -272,6 +272,8 @@ export interface XlsxPrintSettings {
 
 export interface XlsxSheet {
   name: string;
+  /** Dedicated chartsheet, without a cell grid. */
+  chartSheet?: boolean;
   rows: number;
   cols: number;
   cells: Map<string, XlsxCell>;

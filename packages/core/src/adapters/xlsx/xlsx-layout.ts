@@ -371,7 +371,7 @@ export function attachDrawnObjectsToSheet(
   );
   if (charts.length > 0) {
     sheet.charts = charts;
-    expandBounds(sheet, charts);
+    if (!sheet.chartSheet) expandBounds(sheet, charts);
   }
   if (images.length > 0) {
     sheet.images = images;
