@@ -8,6 +8,8 @@ export const documentWarnings = {
     "Some PPTX shape effects such as shadows, glow, reflection or soft edges are not displayed.",
   pptxAutoNum: "Some PPTX list number formats are not supported and are shown as Arabic numbers.",
   pptxPreset: "Some PPTX shapes use unsupported presets and are shown as rectangles.",
+  pptxUnsupportedMedia:
+    "This presentation contains video or audio that cannot be played in the viewer.",
   officeNoVisiblePages: "This Office document has no visible pages to display or print.",
   xlsxConnector: "Sheet contains an unsupported connector drawing object.",
   xlsxSheetBackground: "A worksheet background picture could not be displayed.",
