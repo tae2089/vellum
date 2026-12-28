@@ -1,7 +1,7 @@
 import type { VellumLocale } from "../i18n.js";
 import { resolveValueCrossing, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
 import { reserveAxisTickPadding } from "./office-chart/axis-title-padding.js";
-import { drawChartFrame, styleChartText } from "./office-chart/chart-frame.js";
+import { drawChartFrame, drawChartPlotFrame, styleChartText } from "./office-chart/chart-frame.js";
 import { chartExtrasSpace, drawChartExtras } from "./office-chart/extras/index.js";
 import {
   drawHorizontalChartLineOverlay,
@@ -369,6 +369,7 @@ export function renderOoxmlChartToCanvas(
     ctx.rect(bounds.x, bounds.y, bounds.width, bounds.height);
     ctx.clip();
   }
+  if (plan) drawChartPlotFrame(ctx, chart, plot);
   drawChartTitle(ctx, bounds, titleLayout);
 
   if (chart.type === "unsupported")

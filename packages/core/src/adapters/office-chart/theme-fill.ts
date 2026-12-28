@@ -6,7 +6,11 @@ import { resolveChartFrameTheme, resolveChartPointOutlineTheme } from "./chart-f
 import { resolveChartTextTheme } from "./chart-text-appearance.js";
 import { resolveChartExtrasTheme } from "./extras/index.js";
 import { resolveChartUpDownTheme } from "./plots/up-down-bars.js";
-import { builtInChartPalette, builtInChartSurface } from "./series-styles.js";
+import {
+  builtInChartPalette,
+  builtInChartSurface,
+  builtInPlotBackground,
+} from "./series-styles.js";
 
 type SeriesPaint = Pick<OoxmlChartSeries, "color" | "schemeColor" | "schemeColorXml" | "noFill">;
 
@@ -116,6 +120,9 @@ export function resolveChartTheme(
   if (
     !chart.styleId &&
     !chart.frame?.gradientXml &&
+    !chart.frame?.fillSchemeXml &&
+    !chart.plotFrame?.gradientXml &&
+    !chart.plotFrame?.fillSchemeXml &&
     !chart.series.some(
       (series) => series.schemeColor !== undefined || series.varyColors || series.pointOutlines,
     )
@@ -125,10 +132,14 @@ export function resolveChartTheme(
     ? builtInChartPalette(chart.styleId, chart.series.length, theme)
     : [];
   const accents = Array.from({ length: 6 }, (_, i) => theme.get(`accent${i + 1}`));
+  const plotBackground = chart.styleId ? builtInPlotBackground(chart.styleId, theme) : undefined;
   return {
     ...chart,
-    ...(chart.styleId ? { styleSurface: builtInChartSurface(chart.styleId, theme) } : {}),
-    ...(chart.frame?.gradientXml ? { frame: resolveChartFrameTheme(chart.frame, theme) } : {}),
+    ...(chart.styleId
+      ? { styleSurface: { ...builtInChartSurface(chart.styleId, theme), plotBackground } }
+      : {}),
+    ...(chart.frame ? { frame: resolveChartFrameTheme(chart.frame, theme) } : {}),
+    ...(chart.plotFrame ? { plotFrame: resolveChartFrameTheme(chart.plotFrame, theme) } : {}),
     series: chart.series.map((series, index) => {
       const color = resolveSeriesSchemeColor(series, theme);
       const styleColor = seriesPalette[index];

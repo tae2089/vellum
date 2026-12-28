@@ -335,7 +335,8 @@ function describeChartPlots(plotArea: string, plots: ReturnType<typeof matchBala
 export function parseOoxmlChartXml(xml: string): OoxmlChart {
   const titleSource = readChartTitle(xml);
   const title = titleSource.text;
-  const plotArea = extractFirstTagBody(xml, "c:plotArea") ?? xml;
+  const plotAreaXml = extractFirstTagBody(xml, "c:plotArea");
+  const plotArea = plotAreaXml ?? xml;
   const { supported: plots, omitted } = selectSupportedChartPlots(
     matchBalancedTags(plotArea, CHART_PLOT_TAGS),
   );
@@ -377,7 +378,7 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
       ...legendMeta,
       ...extras,
       ...(plotLayout ? { plotLayout } : {}),
-      ...parseChartAppearance(xml, plots[0]),
+      ...parseChartAppearance(xml, plots[0], plotAreaXml),
       ...axesMeta,
       ...resolveChartTitle(titleSource, parsed.series),
       series: parsed.series,
