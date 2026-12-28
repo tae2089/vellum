@@ -4,7 +4,7 @@ import type { PptxRichTableCell } from "./pptx-table-cell.js";
 import { drawEastAsianRun } from "./pptx-text/east-asian-run.js";
 import { countCodePoints } from "./pptx-text-layout.js";
 import type { PptxSlide, PptxTextBox } from "./pptx-types.js";
-import { textRotation, verticalTurn } from "./pptx-word-art.js";
+import { textLayoutBox, textRotation, verticalTurn } from "./pptx-word-art.js";
 import {
   estimatePptxTextWidth,
   layoutPptxTextBoxLines,
@@ -243,7 +243,8 @@ export function drawPptxBoxTextLines(
   const turn = verticalTurn(box.vert) + (box.bodyText?.rotation ?? 0);
   const vertAngle = (turn * Math.PI) / 180;
   ctx.save();
-  if (box.bodyText?.clip) clipVertically(ctx, box);
+  // Upright text in a turned shape is laid out in the shape as it looks, so clip to that.
+  if (box.bodyText?.clip) clipVertically(ctx, textLayoutBox(box));
   if (vertAngle !== 0) {
     const cx = box.x + box.width / 2;
     const cy = box.y + box.height / 2;
