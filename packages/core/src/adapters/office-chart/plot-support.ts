@@ -21,13 +21,20 @@ export function selectSupportedChartPlots(plots: Plots): { supported: Plots; omi
   return { supported: kept, omitted };
 }
 
-export function unsupportedChartFeatures(plotArea: string, plots: Plots): string[] {
+export function unsupportedChartFeatures(xml: string, plotArea: string, plots: Plots): string[] {
   const features: string[] = [];
   if (plots.some(({ body }) => /<c:trendline(?:\s|\/?>)/.test(body))) features.push("trendline");
   if (plots.some(({ body }) => /<c:upDownBars(?:\s|\/?>)/.test(body)))
     features.push("up/down bars");
   if (matchBalancedTags(plotArea, ["c:dTable"])[0]) features.push("data table");
   if (plots.some(({ body }) => /<c:errBars(?:\s|\/?>)/.test(body))) features.push("error bars");
+  const chartDrawing = matchBalancedTags(xml, [
+    "c:userShapes",
+    "c:chart",
+    "c:plotArea",
+    "c:extLst",
+  ]).some(({ tag }) => tag === "c:userShapes");
+  if (chartDrawing) features.push("user shapes");
   return features;
 }
 

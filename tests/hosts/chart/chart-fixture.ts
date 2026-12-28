@@ -16,11 +16,13 @@ export async function openChart(
   height = 300,
   chartExtras = "",
   spaceExtras = "",
+  parts: Record<string, Uint8Array> = {},
 ) {
   return openSlide(
     p,
     `<p:graphicFrame><p:xfrm><a:off x="508000" y="508000"/><a:ext cx="${width * 12700}" cy="${height * 12700}"/></p:xfrm><a:graphic><a:graphicData><c:chart r:id="rIdChart"/></a:graphicData></a:graphic></p:graphicFrame>`,
     {
+      ...parts,
       "ppt/slides/_rels/slide1.xml.rels": new TextEncoder().encode(
         '<Relationships><Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>',
       ),

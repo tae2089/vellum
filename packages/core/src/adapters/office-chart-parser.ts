@@ -314,7 +314,7 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
     const parsed = parsePlotsInArea(plots, secondaryValAxIds);
     const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds);
     const legendMeta = parseLegendMeta(xml);
-    const omittedFeatures = unsupportedChartFeatures(plotArea, plots);
+    const omittedFeatures = unsupportedChartFeatures(xml, plotArea, plots);
     return applyDefaultChartStyle({
       type: first.type,
       ...(omitted.length ? { omittedPlots: omitted } : {}),
