@@ -1,4 +1,10 @@
-import { DEFAULT_RUN_STYLE, type DocxRun } from "../docx-types.js";
+import {
+  DEFAULT_RUN_STYLE,
+  type DocxBlock,
+  type DocxParagraph,
+  type DocxRun,
+  type DocxRunStyle,
+} from "../docx-types.js";
 
 const LIGHT_TEXT = "#ffffff";
 
@@ -18,4 +24,47 @@ export function contrastRuns(runs: DocxRun[], background: string | undefined): D
     if (run.style.color !== DEFAULT_RUN_STYLE.color || !behind || !isDark(behind)) return run;
     return { ...run, style: { ...run.style, color: LIGHT_TEXT } };
   });
+}
+
+/** How a number without run properties is drawn: plain, at the size of its text. */
+function plainMarker(runs: DocxRun[]): DocxRunStyle {
+  const fontSize = runs[0]?.style.fontSize ?? DEFAULT_RUN_STYLE.fontSize;
+  return { ...DEFAULT_RUN_STYLE, fontFamily: "sans-serif", fontSize };
+}
+
+type Listed = Pick<DocxParagraph, "runs" | "listMarker" | "listMarkerStyle">;
+
+/** The runs and the list number of one paragraph on `background` (#3442). */
+export function contrastParagraph<T extends Listed>(
+  paragraph: T,
+  background: string | undefined,
+): T {
+  const { listMarker, listMarkerStyle, runs } = paragraph;
+  const style = listMarkerStyle ?? (listMarker ? plainMarker(runs) : undefined);
+  const [marker] = style ? contrastRuns([{ text: "", style }], background) : [];
+  return {
+    ...paragraph,
+    runs: contrastRuns(runs, background),
+    ...(marker && marker.style !== style ? { listMarkerStyle: marker.style } : {}),
+  };
+}
+
+/**
+ * Text that lies straight on a dark page is light too (#3442). A paragraph or cell
+ * with a fill of its own hides the page, and was settled when it was parsed.
+ */
+export function contrastPage(blocks: readonly DocxBlock[], background: string | undefined): void {
+  for (const block of blocks) {
+    if (block.kind === "paragraph" && !block.shading)
+      Object.assign(block, contrastParagraph(block, background));
+    if (block.kind !== "table") continue;
+    for (const cell of block.rows.flat()) {
+      if (cell.shading) continue;
+      contrastPage(cell.paragraphs, background);
+      contrastPage(
+        (cell.nestedTables ?? []).map((nested) => nested.table),
+        background,
+      );
+    }
+  }
 }
