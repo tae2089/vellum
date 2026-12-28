@@ -58,6 +58,8 @@ export interface LayoutImage {
 }
 
 export interface LayoutShape extends ShapeProperties {
+  /** Painted under the text (`behindDoc`). */
+  behind?: boolean;
   shapeType: string;
   x: number;
   y: number;

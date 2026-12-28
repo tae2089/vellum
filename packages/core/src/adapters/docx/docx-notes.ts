@@ -195,8 +195,10 @@ function extractShapeText(wspBody: string): string | undefined {
   return text || undefined;
 }
 
-function readExtentPt(wspBody: string, runXml: string): { widthPt: number; heightPt: number } {
-  const ext = matchTagBlocks(wspBody, "a:ext")[0] ?? matchTagBlocks(runXml, "wp:extent")[0];
+function readExtentPt(spPr: string, runXml: string): { widthPt: number; heightPt: number } {
+  // Only the transform has a size; `a:ext` elements inside `a:extLst` are extensions.
+  const xfrm = matchTagBlocks(spPr, "a:xfrm")[0]?.body ?? "";
+  const ext = matchTagBlocks(xfrm, "a:ext")[0] ?? matchTagBlocks(runXml, "wp:extent")[0];
   const cx = Number.parseInt(ext ? (getXmlAttr(ext.header, "cx") ?? "0") : "0", 10);
   const cy = Number.parseInt(ext ? (getXmlAttr(ext.header, "cy") ?? "0") : "0", 10);
   return {
@@ -210,17 +212,18 @@ export function extractShapeFromRun(runXml: string): DocxShapeBlock | null {
   if (!wsp) return null;
   const prst = matchTagBlocks(wsp.body, "a:prstGeom")[0];
   const rawType = prst ? (getXmlAttr(prst.header, "prst") ?? "rect") : "rect";
-  const { widthPt, heightPt } = readExtentPt(wsp.body, runXml);
   const rawSpPr = matchTagBlocks(wsp.body, "wps:spPr")[0]?.body ?? wsp.body;
   // Extensions such as `a14:hiddenFill` keep colors Office does not paint (#2593).
   const spPr = stripBalancedXmlTags(rawSpPr, matchTagBlocks(rawSpPr, "a:extLst"));
+  const { widthPt, heightPt } = readExtentPt(spPr, runXml);
   const line = matchTagBlocks(spPr, "a:ln")[0];
   const ln = line?.body ?? "";
   const fill = normalizeShapeHex(line ? spPr.replace(line.full, "") : spPr, "a:solidFill");
   const stroke = normalizeShapeHex(ln, "a:solidFill");
   const text = extractShapeText(wsp.body);
 
-  return {
+  const anchor = parseAnchor(runXml);
+  const block: DocxShapeBlock = {
     kind: "shape",
     shapeType: rawType,
     ...shapeProperties(spPr, wsp.body),
@@ -230,4 +233,5 @@ export function extractShapeFromRun(runXml: string): DocxShapeBlock | null {
     ...(stroke ? { stroke } : {}),
     ...(text ? { text } : {}),
   };
+  return anchor ? Object.assign(block, { anchor }) : block;
 }

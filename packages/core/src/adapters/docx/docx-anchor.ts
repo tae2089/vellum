@@ -1,6 +1,6 @@
-import type { DocxLayoutPage, LayoutImage } from "./docx-layout-types.js";
+import type { DocxLayoutPage } from "./docx-layout-types.js";
 import type { WrapSide } from "./docx-page/float-segments.js";
-import type { DocxBlock, DocxImageBlock } from "./docx-types.js";
+import type { DocxBlock } from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks } from "./docx-xml.js";
 
 export interface DocxAnchor {
@@ -70,7 +70,9 @@ export function orderAnchors(blocks: DocxBlock[], extras: DocxBlock[]) {
   const before: DocxBlock[] = [],
     after: DocxBlock[] = [];
   for (const block of extras) {
-    if (block.kind === "image" && block.floating) before.push(block);
+    const floating =
+      (block.kind === "image" && block.floating) || (block.kind === "shape" && "anchor" in block);
+    if (floating) before.push(block);
     else after.push(block);
   }
   return [...before, ...blocks, ...after];
@@ -128,19 +130,18 @@ function verticalPlace(a: DocxAnchor | undefined, frame: Frame, height: number):
   return start + (position.align ? 0 : position.offset);
 }
 
-export function anchoredImage(
-  img: DocxImageBlock,
+/** Places a floating object and reserves the space text must keep clear of it. */
+export function anchoredBox(
+  a: DocxAnchor | undefined,
   frame: Frame,
   columnLeft: number,
   width: number,
   height: number,
-): LayoutImage {
-  const a = img.anchor;
+): { x: number; y: number } {
   const [start, span] = horizontalSpan(frame, a?.relative ?? "column", columnLeft);
   const x = start + horizontalOffset(a, span - width, onLeftPage(frame));
   const y = verticalPlace(a, frame, height);
-  const image: LayoutImage = { ...img, x, y, width, height, behindDoc: a?.behind };
-  if (a?.wrap === "none") return image;
+  if (a?.wrap === "none") return { x, y };
   const top = a?.top ?? 0,
     bottom = a?.bottom ?? 6;
   const left = a?.left ?? 10,
@@ -153,7 +154,7 @@ export function anchoredImage(
     height: height + top + bottom,
     ...(a?.wrap === "square" && a.wrapText ? { side: a.wrapText } : {}),
   });
-  return image;
+  return { x, y };
 }
 
 function horizontalOffset(a: DocxAnchor | undefined, free: number, leftPage: boolean) {

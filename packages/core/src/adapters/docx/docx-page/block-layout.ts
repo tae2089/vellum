@@ -1,4 +1,4 @@
-import { anchoredImage } from "../docx-anchor.js";
+import { anchoredBox, type DocxAnchor } from "../docx-anchor.js";
 import { columnLeft } from "../docx-columns.js";
 import type { LayoutState } from "../docx-layout.js";
 import { pushDocxChartBlock } from "../docx-layout-extras.js";
@@ -6,6 +6,8 @@ import type { DocxChartBlock, DocxImageBlock, DocxShapeBlock } from "../docx-typ
 import { toAlignedOffset } from "../docx-wrap.js";
 
 type Advance = (st: LayoutState) => void;
+/** `extractShapeFromRun` adds the anchor of a floating shape. */
+export type AnchoredShape = DocxShapeBlock & { anchor?: DocxAnchor };
 
 export function layoutImageBlock(st: LayoutState, img: DocxImageBlock, advance: Advance): void {
   const scale = Math.min(1, st.columnWidth / img.widthPt);
@@ -22,7 +24,8 @@ export function layoutImageBlock(st: LayoutState, img: DocxImageBlock, advance: 
   )
     advance(st);
   if (img.floating) {
-    st.current.images.push(anchoredImage(img, st, columnLeft(st), width, height));
+    const at = anchoredBox(img.anchor, st, columnLeft(st), width, height);
+    st.current.images.push({ ...img, ...at, width, height, behindDoc: img.anchor?.behind });
     return;
   }
   const x = columnLeft(st) + toAlignedOffset(img.align ?? "left", st.columnWidth, width);
@@ -46,7 +49,13 @@ export function layoutChartBlock(st: LayoutState, blk: DocxChartBlock, advance: 
   );
 }
 
-export function layoutShapeBlock(st: LayoutState, shape: DocxShapeBlock, advance: Advance): void {
+export function layoutShapeBlock(st: LayoutState, shape: AnchoredShape, advance: Advance): void {
+  if (shape.anchor) {
+    const { widthPt: width, heightPt: height, anchor } = shape;
+    const at = anchoredBox(anchor, st, columnLeft(st), width, height);
+    st.current.shapes.push({ ...shape, ...at, width, height, behind: anchor.behind });
+    return;
+  }
   const scale = shape.widthPt > st.columnWidth ? st.columnWidth / shape.widthPt : 1;
   const drawW = shape.widthPt * scale;
   const drawH = shape.heightPt * scale;
