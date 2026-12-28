@@ -6,10 +6,12 @@ type Plots = ReturnType<typeof matchBalancedTags>;
 /** Keep the compatible plot family; report anything that would otherwise silently drop. */
 export function selectSupportedChartPlots(plots: Plots): { supported: Plots; omitted: string[] } {
   if (plots.length < 2) return { supported: plots, omitted: [] };
-  const allowArea = !plots.some(isHorizontalBarPlot);
+  const allowExtraPlot = !plots.some(isHorizontalBarPlot);
   const cartesian = plots.filter(
     ({ tag }) =>
-      tag === "c:barChart" || tag === "c:lineChart" || (allowArea && tag === "c:areaChart"),
+      tag === "c:barChart" ||
+      tag === "c:lineChart" ||
+      (allowExtraPlot && (tag === "c:areaChart" || tag === "c:scatterChart")),
   );
   const kept = cartesian.length
     ? cartesian
