@@ -12,12 +12,35 @@ export interface CategoryLabelLayout {
   mode: "horizontal" | "wrapped" | "rotated";
   wrappedLines?: Array<[string, string] | null>;
   autoStride?: number;
+  rotation?: number;
   maxRotatedHeight: number;
   maxRotatedLen: number;
 }
 
 const ROTATE_RAD = (38 * Math.PI) / 180;
 export const AXIS_LABEL_FONT_SIZE = 9;
+
+function explicitRotationLayout(
+  labels: string[],
+  maxW: number,
+  slotWidth: number,
+  rotation: number,
+  stride?: number,
+): CategoryLabelLayout {
+  const maxRotatedLen = Math.min(82, Math.max(42, maxW));
+  const sine = Math.abs(Math.sin(rotation));
+  const cosine = Math.abs(Math.cos(rotation));
+  const projectedWidth = maxRotatedLen * cosine + AXIS_LABEL_FONT_SIZE * sine;
+  const autoStride = Math.ceil((projectedWidth + 4) / Math.max(0.1, slotWidth));
+  return {
+    labels,
+    mode: "rotated",
+    rotation,
+    maxRotatedLen,
+    maxRotatedHeight: Math.ceil(maxRotatedLen * sine + AXIS_LABEL_FONT_SIZE * cosine) + 10,
+    ...(stride === undefined && autoStride > 1 ? { autoStride } : {}),
+  };
+}
 
 /** Plans non-overlapping horizontal, 2-line wrapped, or rotated category label rendering (#1601, #1602). */
 export function planCategoryLabelLayout(
@@ -27,6 +50,7 @@ export function planCategoryLabelLayout(
   date1904: boolean,
   ctx?: CanvasRenderingContext2D,
   specifiedStride?: number,
+  rotation?: number,
 ): CategoryLabelLayout {
   const stride = specifiedStride ?? 1;
   const labels = cats.map((raw, i) =>
@@ -39,7 +63,8 @@ export function planCategoryLabelLayout(
   const maxAllowed = Math.max(12, slotW - 4);
   const widths = labels.map((l) => estimateTextWidth(l, AXIS_LABEL_FONT_SIZE, ctx));
   const maxW = Math.max(0, ...widths);
-  if (maxW <= maxAllowed) {
+  if (rotation) return explicitRotationLayout(labels, maxW, slotW, rotation, specifiedStride);
+  if (rotation === 0 || maxW <= maxAllowed) {
     const autoStride = Math.ceil((maxW + 4) / Math.max(0.1, slotW));
     return {
       labels,
@@ -97,6 +122,7 @@ function drawRotatedCategoryLabels(
   midCategory: boolean,
   specifiedStride: number | undefined,
   reversed: boolean,
+  rotation: number,
 ): void {
   const step = plot.w / labels.length;
   const stride = specifiedStride ?? (step < 14 ? Math.ceil(14 / Math.max(1, step)) : 1);
@@ -105,8 +131,8 @@ function drawRotatedCategoryLabels(
     const text = truncateWithEllipsis(labels[i] ?? "", maxRotatedLen, AXIS_LABEL_FONT_SIZE, ctx);
     ctx.save();
     ctx.translate(cx, plot.y + plot.h + 6);
-    ctx.rotate(-ROTATE_RAD);
-    ctx.textAlign = "right";
+    ctx.rotate(rotation);
+    ctx.textAlign = rotation > 0 ? "left" : "right";
     ctx.textBaseline = "middle";
     ctx.fillText(text, 0, 0);
     ctx.restore();
@@ -140,8 +166,9 @@ export function drawVerticalCategoryLabels(
       labels,
       maxRotatedLen,
       midCategory,
-      specifiedStride,
+      specifiedStride ?? layout.autoStride,
       reversed,
+      layout.rotation ?? -ROTATE_RAD,
     );
     return;
   }

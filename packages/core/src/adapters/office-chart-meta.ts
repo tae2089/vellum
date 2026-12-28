@@ -123,6 +123,15 @@ function parseValueAxisTicks(
   };
 }
 
+function parseTickLabelRotation(body: string): Pick<OoxmlChartAxis, "tickLabelRotation"> {
+  const textProps = matchBalancedTags(body, ["c:txPr"])[0]?.body ?? "";
+  const raw = /<a:bodyPr\b[^>]*\brot\s*=\s*["']([+-]?\d+)["']/.exec(textProps)?.[1];
+  const rotation = Number(raw);
+  return Math.abs(rotation) <= 5400000
+    ? { tickLabelRotation: (rotation * Math.PI) / 10800000 }
+    : {};
+}
+
 function parseSingleAxis(body: string): OoxmlChartAxis {
   const scaling = matchBalancedTags(body, ["c:scaling"])[0]?.body ?? "";
   const orientation = /<c:orientation\b[^>]*\bval\s*=\s*["'](minMax|maxMin)["']/.exec(scaling)?.[1];
@@ -145,6 +154,7 @@ function parseSingleAxis(body: string): OoxmlChartAxis {
     ...parseAxisCrossing(body),
     ...parseCrossBetween(body),
     ...parseTickLabelSkip(body),
+    ...parseTickLabelRotation(body),
     ...parseLogBase(scaling),
     ...parseValueAxisTicks(body),
     ...(parseBoolTagVal(body, "c:delete") === true ? { deleted: true } : {}),
@@ -171,6 +181,7 @@ function hasAxisMeta(ax: OoxmlChartAxis | undefined): ax is OoxmlChartAxis {
         ax.crossBetween !== undefined ||
         ax.deleted !== undefined ||
         ax.tickLblSkip !== undefined ||
+        ax.tickLabelRotation !== undefined ||
         ax.logBase !== undefined ||
         ax.majorUnit !== undefined ||
         ax.majorGridlines !== undefined ||
