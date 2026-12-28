@@ -1,6 +1,11 @@
 import { VellumError } from "../errors.js";
 import { scriptWorker } from "../script-worker.js";
 import type { EngineOptions } from "../types.js";
+import {
+  canUseNodeOfficeWorker,
+  createNodeOfficeWorker,
+  type OfficeWorkerHandle,
+} from "./office-node-worker.js";
 import type { OfficeWorkerRequest, OfficeWorkerResponse } from "./office-worker.js";
 
 const TIMEOUT_MS = 15_000;
@@ -32,10 +37,37 @@ export function setOfficeWorkerIdleTimeout(timeoutMs: number): void {
   shared?.scheduleIdleShutdown();
 }
 
+function unrefTimer(timer: Timer): void {
+  if (typeof timer === "object" && timer !== null && "unref" in timer) {
+    (timer as { unref?: () => void }).unref?.();
+  }
+}
+
+function wrapBrowserWorker(raw: Worker): OfficeWorkerHandle {
+  return {
+    postMessage(message, transfer) {
+      if (transfer) raw.postMessage(message, transfer);
+      else raw.postMessage(message);
+    },
+    terminate() {
+      raw.onmessage = raw.onerror = raw.onmessageerror = null;
+      raw.terminate();
+    },
+    setHandlers(handlers) {
+      if (!handlers) {
+        raw.onmessage = raw.onerror = raw.onmessageerror = null;
+        return;
+      }
+      raw.onmessage = (event: MessageEvent<OfficeWorkerResponse>) => handlers.onMessage(event.data);
+      raw.onerror = raw.onmessageerror = handlers.onError;
+    },
+  };
+}
+
 // Each session owns one asset policy. Queue on the host so the only document
 // sent to a failed Worker is the active one. No transferred task is replayed.
 class OfficeSession {
-  private worker: Worker | null = null;
+  private worker: OfficeWorkerHandle | null = null;
   private startup?: Timer;
   private warmup?: { id: number; timer: Timer };
   private active?: { id: number; timer: Timer; task: Task };
@@ -63,8 +95,10 @@ class OfficeSession {
     this.idleTimer = undefined;
     if (this.active || this.startup !== undefined || this.warmup || this.queue.length) return;
     if (shared !== this) return this.stop();
+    this.worker?.unref?.();
     if (idleTimeoutMs === 0) return;
     this.idleTimer = setTimeout(() => this.stop(), idleTimeoutMs);
+    unrefTimer(this.idleTimer);
   }
 
   enqueue(task: Task) {
@@ -75,26 +109,37 @@ class OfficeSession {
   }
 
   private start() {
-    let worker: Worker;
+    let worker: OfficeWorkerHandle;
     try {
-      const Worker = scriptWorker(this.assets.trustedTypesPolicy);
-      worker = new Worker(new URL("./office-worker.js", import.meta.url), { type: "module" });
+      if (typeof Worker !== "undefined") {
+        const WorkerCtor = scriptWorker(this.assets.trustedTypesPolicy);
+        worker = wrapBrowserWorker(
+          new WorkerCtor(new URL("./office-worker.js", import.meta.url), { type: "module" }),
+        );
+      } else if (canUseNodeOfficeWorker()) {
+        worker = createNodeOfficeWorker();
+      } else {
+        this.startupFailed();
+        return;
+      }
     } catch {
       this.startupFailed();
       return;
     }
     this.worker = worker;
     this.startup = setTimeout(() => this.startupFailed(), TIMEOUT_MS);
-    worker.onmessage = (event: MessageEvent<OfficeWorkerResponse>) => {
-      if (worker === this.worker) this.reply(event.data);
-    };
-    worker.onerror = worker.onmessageerror = () => {
-      if (worker !== this.worker) return;
-      if (this.startup !== undefined || this.awaitingVerification) return this.startupFailed();
-      this.interrupt(
-        new VellumError("OFFICE_WORKER_FAILED", "Office Worker stopped during processing."),
-      );
-    };
+    worker.setHandlers({
+      onMessage: (data) => {
+        if (worker === this.worker) this.reply(data);
+      },
+      onError: () => {
+        if (worker !== this.worker) return;
+        if (this.startup !== undefined || this.awaitingVerification) return this.startupFailed();
+        this.interrupt(
+          new VellumError("OFFICE_WORKER_FAILED", "Office Worker stopped during processing."),
+        );
+      },
+    });
   }
 
   private startupFailed() {
@@ -126,14 +171,14 @@ class OfficeSession {
     this.idleTimer = this.startup = this.warmup = this.active = undefined;
     this.retireAfterTask = false;
     if (this.worker) {
-      this.worker.onmessage = this.worker.onerror = this.worker.onmessageerror = null;
+      this.worker.setHandlers(null);
       this.worker.terminate();
       this.worker = null;
     }
     if (shared === this && !this.queue.length) shared = null;
   }
 
-  private warmUp(worker: Worker) {
+  private warmUp(worker: OfficeWorkerHandle) {
     const { wasmBaseUrl, assetIntegrity } = this.assets;
     if (!wasmBaseUrl) {
       if (assetIntegrity) this.startupFailed();
@@ -194,6 +239,7 @@ class OfficeSession {
     const worker = this.worker;
     const task = this.queue.shift();
     if (!task) return;
+    worker.ref?.();
     const id = nextId++;
     const timer = setTimeout(() => {
       if (this.active?.id !== id) return;

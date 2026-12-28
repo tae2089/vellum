@@ -204,11 +204,16 @@ describe("Batch 2 regression tests (#281, #294, #295, #298, #309, #310, #314)", 
       ]);
 
     let resolveFirstFont: (() => void) | undefined;
+    let markFirstFontStarted: (() => void) | undefined;
+    const firstFontStarted = new Promise<void>((res) => {
+      markFirstFontStarted = res;
+    });
     let callCount = 0;
     const fontLoader = {
       loadFontsForDocument: vi.fn(() => {
         callCount += 1;
         if (callCount === 1) {
+          markFirstFontStarted?.();
           return new Promise((res) => {
             resolveFirstFont = () => res({ familyMap: new Map(), loadedFamilies: [] });
           });
@@ -223,7 +228,7 @@ describe("Batch 2 regression tests (#281, #294, #295, #298, #309, #310, #314)", 
       { customFontUrl: "/fonts" },
     );
     const load1Assert = expect(load1).rejects.toThrow(/superseded/i);
-    await new Promise((r) => setTimeout(r, 10));
+    await firstFontStarted;
     await adapter.load(
       { bytes: makeXlsx("222"), fileName: "222.xlsx", mimeType: "" },
       { customFontUrl: "/fonts" },

@@ -9,10 +9,12 @@ import {
 } from "../document-diff.js";
 import { toVellumError, VellumError, type VellumErrorCode } from "../errors.js";
 import { type BinaryWasmExports, setBinaryWasmModule } from "./binary-wasm-bridge.js";
+import { getNodeParentPort, loadNodeVellumCoreModule } from "./office-node-worker.js";
 import {
   type OoxmlWasmExports,
   registerOfficeWasmInit,
   setOfficeWasmModule,
+  waitForOfficeWasmReady,
 } from "./office-wasm-bridge.js";
 import { type AssetIntegrityMap, loadVellumCoreModule } from "./pdfium-loader.js";
 import { acceptScriptPolicy } from "./script-approval.js";
@@ -54,14 +56,21 @@ interface WorkerGlobalLike {
   postMessage: (message: OfficeWorkerResponse, transfer?: Transferable[]) => void;
 }
 
-const workerSelf = self as unknown as WorkerGlobalLike;
+type PostOfficeMessage = (message: OfficeWorkerResponse, transfer?: Transferable[]) => void;
 
-workerSelf.onmessage = async (event: MessageEvent<OfficeWorkerRequest>) => {
-  if (acceptScriptPolicy(event)) return;
-  const req = event.data;
+function loadOfficeWasm(wasmBaseUrl: string, assetIntegrity?: AssetIntegrityMap) {
+  return /^file:\/\//i.test(wasmBaseUrl)
+    ? loadNodeVellumCoreModule(wasmBaseUrl, assetIntegrity)
+    : loadVellumCoreModule(wasmBaseUrl, assetIntegrity);
+}
+
+async function handleOfficeRequest(
+  req: OfficeWorkerRequest,
+  postMessage: PostOfficeMessage,
+): Promise<void> {
   try {
     if (req.kind === "init-wasm") {
-      const initPromise = loadVellumCoreModule(req.wasmBaseUrl, req.assetIntegrity).then(
+      const initPromise = loadOfficeWasm(req.wasmBaseUrl, req.assetIntegrity).then(
         (mod) => {
           setOfficeWasmModule(mod as unknown as OoxmlWasmExports);
           setBinaryWasmModule(mod as unknown as BinaryWasmExports);
@@ -78,7 +87,7 @@ workerSelf.onmessage = async (event: MessageEvent<OfficeWorkerRequest>) => {
       if (!loaded && req.assetIntegrity) {
         throw new VellumError("WASM_LOAD_FAILED", "Office asset verification failed.");
       }
-      workerSelf.postMessage({ id: req.id, ok: true, kind: "init-wasm", loaded });
+      postMessage({ id: req.id, ok: true, kind: "init-wasm", loaded });
       return;
     }
     if (req.kind === "diff-rgba") {
@@ -89,21 +98,19 @@ workerSelf.onmessage = async (event: MessageEvent<OfficeWorkerRequest>) => {
         req.height,
         req.options,
       );
-      workerSelf.postMessage({ id: req.id, ok: true, kind: "diff-rgba", result }, [
-        result.heatmap.buffer,
-      ]);
+      postMessage({ id: req.id, ok: true, kind: "diff-rgba", result }, [result.heatmap.buffer]);
       return;
     }
     const bytes = new Uint8Array(req.bytes);
     if (req.kind === "docx") {
       const result = await parseDocxArchive(bytes, req.fileName);
-      workerSelf.postMessage({ id: req.id, ok: true, kind: "docx", result });
+      postMessage({ id: req.id, ok: true, kind: "docx", result });
       return;
     }
     if (req.kind === "docx-layout") {
       const parsed = await parseDocxArchive(bytes, req.fileName);
       const { pages, outline } = layoutDocxDocument(parsed);
-      workerSelf.postMessage({
+      postMessage({
         id: req.id,
         ok: true,
         kind: "docx-layout",
@@ -113,21 +120,41 @@ workerSelf.onmessage = async (event: MessageEvent<OfficeWorkerRequest>) => {
     }
     if (req.kind === "pptx") {
       const result = await parsePptxArchive(bytes, req.fileName);
-      workerSelf.postMessage({ id: req.id, ok: true, kind: "pptx", result });
+      postMessage({ id: req.id, ok: true, kind: "pptx", result });
       return;
     }
+    await waitForOfficeWasmReady();
     const result = await parseXlsxArchive(bytes, req.fileName);
-    workerSelf.postMessage({ id: req.id, ok: true, kind: "xlsx", result });
+    postMessage({ id: req.id, ok: true, kind: "xlsx", result });
   } catch (err) {
     const vellumErr = toVellumError(err);
-    workerSelf.postMessage({
+    postMessage({
       id: req.id,
       ok: false,
       code: vellumErr.code,
       message: vellumErr.message,
     });
   }
-};
+}
 
-// No document is transferred until the module and its dependencies have loaded.
-workerSelf.postMessage({ kind: "ready" });
+if (typeof self !== "undefined") {
+  const workerSelf = self as unknown as WorkerGlobalLike;
+  const post: PostOfficeMessage = (msg, transfer) =>
+    transfer ? workerSelf.postMessage(msg, transfer) : workerSelf.postMessage(msg);
+  workerSelf.onmessage = async (event: MessageEvent<OfficeWorkerRequest>) => {
+    if (acceptScriptPolicy(event)) return;
+    await handleOfficeRequest(event.data, post);
+  };
+  // No document is transferred until the module and its dependencies have loaded.
+  workerSelf.postMessage({ kind: "ready" });
+} else {
+  const port = getNodeParentPort();
+  if (port) {
+    const post: PostOfficeMessage = (msg, transfer) =>
+      transfer ? port.postMessage(msg, transfer) : port.postMessage(msg);
+    port.on("message", (req) => {
+      void handleOfficeRequest(req, post);
+    });
+    port.postMessage({ kind: "ready" });
+  }
+}
