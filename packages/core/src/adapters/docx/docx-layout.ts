@@ -24,6 +24,7 @@ import { layoutChartBlock, layoutImageBlock, layoutShapeBlock } from "./docx-pag
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
 import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
 import { emitLaidLines, type Fragment } from "./docx-page/line-flow.js";
+import { layoutTextboxes } from "./docx-page/textbox.js";
 import { indexPageFields } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
 import { resolveParaFloatBand } from "./docx-table-float.js";
@@ -346,6 +347,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     addPictureLinks(st.pages[i]);
     st.pages[i].fullText = st.textBuffers[i].join("");
   }
+  layoutTextboxes(st.pages);
   indexPageFields(st.pages, doc);
   addHeaderFooterText(st.pages, doc, st.linkCounter);
   resolveBookmarks(st.pages);

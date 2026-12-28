@@ -2,6 +2,7 @@ import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { parsePictureStyle } from "../office-picture.js";
 import { parseAnchor } from "./docx-anchor.js";
 import { shapeProperties } from "./docx-drawing-shape.js";
+import { parseTextbox } from "./docx-page/textbox.js";
 import { stripBalancedXmlTags } from "./docx-run-parser.js";
 import type {
   DocxChartBlock,
@@ -234,5 +235,6 @@ export function extractShapeFromRun(runXml: string): DocxShapeBlock | null {
     ...(stroke ? { stroke } : {}),
     ...(text ? { text } : {}),
   };
-  return anchor ? Object.assign(block, { anchor }) : block;
+  const textbox = parseTextbox(wsp.body);
+  return Object.assign(block, anchor ? { anchor } : {}, textbox ? { textbox } : {});
 }
