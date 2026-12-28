@@ -50,6 +50,18 @@ describe("PPTX outline shadow of a filled shape #2749", () => {
     ]);
   });
 
+  it("clips each overlapping path on its own #3488", async () => {
+    const path = {
+      w: 10,
+      h: 10,
+      fill: "norm",
+      stroke: false,
+      commands: [{ type: "moveTo", x: 0, y: 0 }, { type: "lnTo", x: 10, y: 10 }, { type: "close" }],
+    };
+    const calls = await paint({ fillColor: "#ffffff", customGeom: { paths: [path, path] } });
+    expect(calls.filter((call) => call === "clip evenodd")).toHaveLength(2);
+  });
+
   it("stays as it was on a shape without a fill", async () => {
     expect(await paint({})).toEqual(["stroke+shadow"]);
   });

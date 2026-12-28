@@ -2,9 +2,12 @@ import { traceCustomPath } from "../pptx-custom-geom.js";
 import { drawPresetShapePath, withPptxShapeShadow } from "../pptx-geometry.js";
 import type { PptxTextBox } from "../pptx-types.js";
 
+/** How far aside, in points, a shape is painted so that only its shadow reaches the slide. */
+const ASIDE = 1e4;
+
 /**
- * A filled shape casts one shadow from behind it. Its fill and outline are painted one by one, so
- * the shadowed pass keeps outside the outline and the shape is then painted again without it.
+ * A filled shape casts one shadow from behind it. The shadow is painted first, without the shape
+ * and only outside its fill; the shape is then painted once, so a translucent line stays even.
  */
 export function paintShadowedShape(
   ctx: CanvasRenderingContext2D,
@@ -24,11 +27,22 @@ export function paintShadowedShape(
   }
   ctx.save();
   clipOutsideOutline(ctx, box);
-  withPptxShapeShadow(ctx, box, draw);
+  withPptxShapeShadow(ctx, box, () => paintShadowOnly(ctx, draw));
   ctx.restore();
   draw();
 }
 
+function paintShadowOnly(ctx: CanvasRenderingContext2D, draw: () => void): void {
+  // Shadow offsets are in device pixels, so the step aside is undone through the transform.
+  const { a, b } = ctx.getTransform?.() ?? { a: 1, b: 0 };
+  ctx.shadowOffsetX += a * ASIDE;
+  ctx.shadowOffsetY += b * ASIDE;
+  ctx.translate(-ASIDE, 0);
+  draw();
+  ctx.translate(ASIDE, 0);
+}
+
+/** Clips to the outside of every filled path, one by one, so that overlaps stay outside too. */
 function clipOutsideOutline(ctx: CanvasRenderingContext2D, box: PptxTextBox): void {
   // The outline helpers start a path of their own; here they have to add to the surrounding one.
   const outline = new Proxy(ctx, {
@@ -39,14 +53,18 @@ function clipOutsideOutline(ctx: CanvasRenderingContext2D, box: PptxTextBox): vo
     },
     set: (target, key, value) => Reflect.set(target, key, value),
   });
-  ctx.beginPath();
-  ctx.rect(-1e5, -1e5, 2e5, 2e5);
-  if (box.customGeom) {
-    for (const path of box.customGeom.paths) {
-      if (path.fill !== "none") traceCustomPath(outline, path, box.x, box.y, box.width, box.height);
-    }
-  } else {
-    drawPresetShapePath(outline, box);
+  const clipOutside = (trace: () => void) => {
+    ctx.beginPath();
+    ctx.rect(-1e5, -1e5, 2e5, 2e5);
+    trace();
+    ctx.clip("evenodd");
+  };
+  if (!box.customGeom) {
+    clipOutside(() => drawPresetShapePath(outline, box));
+    return;
   }
-  ctx.clip("evenodd");
+  for (const path of box.customGeom.paths) {
+    if (path.fill === "none") continue;
+    clipOutside(() => traceCustomPath(outline, path, box.x, box.y, box.width, box.height));
+  }
 }
