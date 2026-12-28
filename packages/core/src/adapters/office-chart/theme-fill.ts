@@ -1,6 +1,7 @@
 import { extractSolidFillHex } from "../office-chart-format.js";
 import type { OoxmlChart, OoxmlChartSeries } from "../office-chart-parser.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
+import { builtInChartPalette } from "./series-styles.js";
 
 type SeriesPaint = Pick<OoxmlChartSeries, "color" | "schemeColor" | "noFill">;
 
@@ -59,22 +60,53 @@ export function parseChartNegativeFill(xml: string): Pick<OoxmlChartSeries, "neg
   return { negativeFillColor: color ?? "#ffffff" };
 }
 
+function chartPointPalette(
+  chart: OoxmlChart,
+  series: OoxmlChartSeries,
+  theme: ReadonlyMap<string, string>,
+  accents: readonly (string | undefined)[],
+): readonly (string | undefined)[] | undefined {
+  if (chart.styleId && (chart.type === "pie" || series.varyColors)) {
+    return builtInChartPalette(
+      chart.styleId,
+      Math.max(series.values.length, series.categories.length),
+      theme,
+    );
+  }
+  return series.varyColors ? accents : undefined;
+}
+
+const EMPTY_CHART_THEME = new Map<string, string>();
+
+export function applyDefaultChartStyle(chart: OoxmlChart): OoxmlChart {
+  return chart.styleId ? resolveChartTheme(chart, EMPTY_CHART_THEME) : chart;
+}
+
 /** Resolves series scheme colors in the owning slide/workbook, without mutating shared chart parts. */
 export function resolveChartTheme(
   chart: OoxmlChart,
   theme: ReadonlyMap<string, string>,
 ): OoxmlChart {
-  if (!chart.series.some((series) => series.schemeColor !== undefined || series.varyColors))
+  if (
+    !chart.styleId &&
+    !chart.series.some((series) => series.schemeColor !== undefined || series.varyColors)
+  )
     return chart;
-  const pointPalette = Array.from({ length: 6 }, (_, i) => theme.get(`accent${i + 1}`));
+  const seriesPalette = chart.styleId
+    ? builtInChartPalette(chart.styleId, chart.series.length, theme)
+    : [];
+  const accents = Array.from({ length: 6 }, (_, i) => theme.get(`accent${i + 1}`));
   return {
     ...chart,
-    series: chart.series.map((series) => {
+    series: chart.series.map((series, index) => {
       const color = series.schemeColor ? theme.get(series.schemeColor) : undefined;
+      const styleColor = seriesPalette[index];
+      const pointPalette = chartPointPalette(chart, series, theme, accents);
       return {
         ...series,
         ...(color ? { color } : {}),
-        ...(series.varyColors ? { pointPalette } : {}),
+        ...(styleColor ? { styleColor } : {}),
+        ...(pointPalette ? { pointPalette } : {}),
       };
     }),
   };

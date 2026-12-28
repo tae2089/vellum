@@ -1,0 +1,46 @@
+import { CHART_PALETTE } from "../office-chart-legend.js";
+import { linearToSrgb, srgbToLinear } from "../pptx/pptx-shape/linear-color.js";
+
+function toneChartColor(rgb: string, amount: number): string {
+  if (!/^#[0-9a-f]{6}$/i.test(rgb)) return rgb;
+  const strength = Math.abs(amount);
+  const channels = [1, 3, 5].map((start) => {
+    const sample = Number.parseInt(rgb.slice(start, start + 2), 16) / 255;
+    const converted = srgbToLinear(sample) * (1 - strength) + (amount > 0 ? strength : 0);
+    return Math.round(linearToSrgb(converted) * 255)
+      .toString(16)
+      .padStart(2, "0");
+  });
+  return `#${channels.join("")}`;
+}
+
+function schemeAccent(index: number, theme: ReadonlyMap<string, string>): string {
+  const slot = index % CHART_PALETTE.length;
+  return theme.get(`accent${slot + 1}`) ?? CHART_PALETTE[slot] ?? "#2563eb";
+}
+
+/** Office's legacy built-in styles repeat six groups of eight colored palettes. */
+export function builtInChartPalette(
+  style: number,
+  count: number,
+  theme: ReadonlyMap<string, string>,
+): string[] {
+  const family = (style - 1) % 8;
+  if (family === 0 || style === 42) {
+    const base = theme.get("dk1") ?? "#000000";
+    const tones =
+      style >= 41 ? [0.05, 0.55, 0.78, 0.15, 0.7, 0.3] : [0.885, 0.55, 0.78, 0.925, 0.7, 0.3];
+    return Array.from({ length: count }, (_, i) =>
+      toneChartColor(base, tones[i % tones.length] ?? 0),
+    );
+  }
+  const multi = family === 1;
+  const patternLength = multi ? 6 : 1;
+  const cycles = Math.ceil(count / patternLength);
+  return Array.from({ length: count }, (_, i) => {
+    const base = schemeAccent(multi ? i : family - 2, theme);
+    const cycle = Math.floor(i / patternLength);
+    const tone = (1.4 * (cycle + 1)) / (cycles + 1) - 0.7;
+    return toneChartColor(base, tone);
+  });
+}

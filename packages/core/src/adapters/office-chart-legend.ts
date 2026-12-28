@@ -22,14 +22,17 @@ export interface ChartLegendItem {
 
 /** Resolves the fill or stroke color for a cartesian series, honoring explicit `<c:spPr>` colors. */
 export function resolveSeriesColor(series: OoxmlChartSeries | undefined, index: number): string {
-  return series?.color ?? CHART_PALETTE[index % CHART_PALETTE.length] ?? "#2563eb";
+  return (
+    series?.color ?? series?.styleColor ?? CHART_PALETTE[index % CHART_PALETTE.length] ?? "#2563eb"
+  );
 }
 
 /** Resolves the fill color for a pie slice or bar point, honoring explicit `<c:dPt>` colors. */
 export function resolvePointColor(series: OoxmlChartSeries | undefined, index: number): string {
+  const palette = series?.pointPalette;
   return (
     series?.pointColors?.[index] ??
-    series?.pointPalette?.[index % CHART_PALETTE.length] ??
+    palette?.[index % palette.length] ??
     CHART_PALETTE[index % CHART_PALETTE.length] ??
     "#2563eb"
   );

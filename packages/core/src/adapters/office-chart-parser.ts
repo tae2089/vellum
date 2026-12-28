@@ -7,7 +7,11 @@ import {
   parseChartDataLabels,
 } from "./office-chart/data-labels.js";
 import { parseSeriesOrdering, sortOrderedSeries } from "./office-chart/series-order.js";
-import { parseChartNegativeFill, parseChartSeriesPaint } from "./office-chart/theme-fill.js";
+import {
+  applyDefaultChartStyle,
+  parseChartNegativeFill,
+  parseChartSeriesPaint,
+} from "./office-chart/theme-fill.js";
 import {
   extractFormatCode,
   parseChartAppearance,
@@ -291,7 +295,7 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
     const parsed = parsePlotsInArea(plots, secondaryValAxIds);
     const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds);
     const legendMeta = parseLegendMeta(xml);
-    return {
+    return applyDefaultChartStyle({
       type: first.type,
       ...(first.unsupported ? { unsupportedType: first.unsupported } : {}),
       ...(parsed.barDir ? { barDir: parsed.barDir } : {}),
@@ -302,7 +306,7 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
       ...axesMeta,
       ...resolveChartTitle(titleSource, parsed.series),
       series: parsed.series,
-    };
+    });
   } catch (err) {
     if (err instanceof ChartLimitError) {
       return {
