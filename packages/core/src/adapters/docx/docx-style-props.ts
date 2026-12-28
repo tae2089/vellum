@@ -1,3 +1,4 @@
+import { fontLineRatio, spacedLineHeight } from "./docx-para/font-line-height.js";
 import { docDefaultsOf } from "./docx-style-resolve.js";
 import { contrastParagraph } from "./docx-table/auto-contrast.js";
 import { type AutoSpaceFlags, parseParaFlowFlags } from "./docx-table/flow-flags.js";
@@ -226,13 +227,13 @@ export function parseLineSpacing(pPrXml: string): DocxLineSpacing | undefined {
   return { line: lineRaw, rule };
 }
 
-/** Computes line height in points respecting `auto`, `exact`, and `atLeast` rules (#1216). */
-export function computeDocxLineHeight(maxFont: number, lineSpacing?: DocxLineSpacing): number {
-  const base = maxFont * 1.45;
-  if (!lineSpacing) return base;
-  if (lineSpacing.rule === "exact") return Math.max(6, lineSpacing.line / 20);
-  if (lineSpacing.rule === "atLeast") return Math.max(base, lineSpacing.line / 20);
-  return base * (lineSpacing.line / 240);
+/** Height in points of a line of one font (#1216, #3722). */
+export function computeDocxLineHeight(
+  fontSize: number,
+  lineSpacing?: DocxLineSpacing,
+  fontFamily?: string,
+): number {
+  return spacedLineHeight(fontSize * fontLineRatio(fontFamily), lineSpacing);
 }
 
 export { parseParaFlowFlags };
@@ -276,6 +277,7 @@ export interface ParagraphMeta extends AutoSpaceFlags {
   borders?: DocxParagraph["borders"];
   pageBreakBefore?: boolean;
   defaultFontSize: number;
+  defaultFontFamily?: string;
   listMarker?: string;
   listSuffix?: "nothing" | "space" | "tab";
 }

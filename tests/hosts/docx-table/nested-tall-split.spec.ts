@@ -8,7 +8,7 @@ test("DOCX nested cell taller than a page continues on the next #2926", async ({
   page: p,
 }, info) => {
   const lines = Array.from(
-    { length: 60 },
+    { length: 90 },
     (_, i) => `<w:p><w:r><w:t>inner ${i + 1}</w:t></w:r></w:p>`,
   ).join("");
   const inner = table(
@@ -20,7 +20,7 @@ test("DOCX nested cell taller than a page continues on the next #2926", async ({
     p,
     table(`<w:tr><w:tc>${inner}${cell("").slice(14, -7)}</w:tc></w:tr>`, "", [3000]),
   );
-  // Sixty 16pt lines take two pages, not one page each.
+  // Ninety 11.5pt lines take two pages, not one page each.
   await expect(button(p, "Page 2")).toBeVisible();
   await expect(button(p, "Page 3")).toHaveCount(0);
   await button(p, "Page 2").click();

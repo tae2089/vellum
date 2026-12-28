@@ -1,11 +1,12 @@
 import { graphemes } from "../../graphemes.js";
 import { inlineHeight } from "./docx-inline.js";
-import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
+import { estimateTextWidth } from "./docx-metrics.js";
 import { scriptGapAfter, trimTrailingScriptGap } from "./docx-para/auto-script-spacing.js";
 import { eastAsianBoxHeight, isAtomicDocxRun } from "./docx-para/east-asian-layout.js";
+import { spacedLineHeight, textLineHeight } from "./docx-para/font-line-height.js";
 import { groupOfficeLineUnits } from "./docx-para/office-line-break.js";
+import { breaksAnywhere, fitsByTightening, joinsWord } from "./docx-para/wrap-rules.js";
 import { rubyExtra } from "./docx-ruby.js";
-import { computeDocxLineHeight } from "./docx-style-props.js";
 import type { DocxAlign, DocxLineSpacing, DocxRun, DocxRunStyle } from "./docx-types.js";
 
 export { estimateTextWidth };
@@ -33,7 +34,7 @@ export function toAlignedOffset(align: DocxAlign, contentWidth: number, lineWidt
 }
 
 /** Splits run text into line-breakable tokens: newlines, whitespace, CJK chars, and hyphen-split words. */
-function tokenizeWrapText(text: string): string[] {
+function tokenizeWrapText(text: string, wordWrap: boolean): string[] {
   const tokens: string[] = [];
   let word = "";
   const flushWord = () => {
@@ -48,7 +49,7 @@ function tokenizeWrapText(text: string): string[] {
       tokens.push(ch === "\r\n" ? "\n" : ch);
       continue;
     }
-    if (isCjkCodePoint(ch.codePointAt(0) ?? 32)) {
+    if (breaksAnywhere(ch.codePointAt(0) ?? 32, wordWrap)) {
       flushWord();
       tokens.push(ch);
       continue;
@@ -71,24 +72,39 @@ interface WrapLineState {
   }[];
   curRuns: PositionedRun[];
   curX: number;
-  curMaxFont: number;
   firstMax: number;
   restMax: number;
   curJoinBefore: "\n" | " " | "";
-  trailingBreakFont?: number;
+  /** The run of a manual break, which sets the height of an empty line after it. */
+  trailingBreak?: DocxRun;
   trailingSpaces: { count: number; width: number };
   lineSpacing?: DocxLineSpacing;
   kinsoku: boolean;
   wordWrap: boolean;
+  justified: boolean;
 }
 
 function currentSafeMax(st: WrapLineState): number {
   return st.lines.length === 0 ? st.firstMax : st.restMax;
 }
 
-function flushWrapLine(st: WrapLineState, explicitBreak = false, emptyFont?: number): void {
-  if (st.curRuns.length === 0 && emptyFont === undefined) return;
-  const font = st.curRuns.length > 0 ? st.curMaxFont : (emptyFont ?? st.curMaxFont);
+/** Whether text of this width goes on the current line, by narrowing its spaces if need be. */
+function fitsLine(st: WrapLineState, width: number): boolean {
+  const over = st.curX + width - currentSafeMax(st);
+  if (over <= 0) return true;
+  if (!st.justified || !st.trailingSpaces.count) return false;
+  const spaces = { count: 0, width: 0 };
+  for (const { text, style } of st.curRuns) {
+    const count = text.split(" ").length - 1;
+    spaces.count += count;
+    if (count) spaces.width += count * estimateTextWidth(" ", style);
+  }
+  return fitsByTightening(over, spaces, st.trailingSpaces.width + width - over);
+}
+
+function flushWrapLine(st: WrapLineState, explicitBreak = false, breakRun?: DocxRun): void {
+  if (st.curRuns.length === 0 && !breakRun) return;
+  const sized = st.curRuns.length || !breakRun ? st.curRuns : [breakRun];
   st.lines.push({
     runs: st.curRuns,
     width: trimTrailingScriptGap(st.curRuns, st.curX),
@@ -99,7 +115,7 @@ function flushWrapLine(st: WrapLineState, explicitBreak = false, emptyFont?: num
           inlineHeight(r),
           st.lineSpacing?.rule === "exact" ? 0 : eastAsianBoxHeight(r.text, r.style),
         ),
-      computeDocxLineHeight(font, st.lineSpacing) + rubyExtra(st.curRuns),
+      spacedLineHeight(textLineHeight(sized), st.lineSpacing) + rubyExtra(st.curRuns),
     ),
     joinBefore: st.curJoinBefore,
     ...(explicitBreak ? { explicitBreak: true } : {}),
@@ -108,7 +124,6 @@ function flushWrapLine(st: WrapLineState, explicitBreak = false, emptyFont?: num
   st.trailingSpaces = { count: 0, width: 0 };
   st.curRuns = [];
   st.curX = 0;
-  st.curMaxFont = 0;
   st.curJoinBefore = explicitBreak ? "\n" : "";
 }
 
@@ -124,7 +139,7 @@ function trackTrailingSpace(st: WrapLineState, text: string, width: number, run:
 
 function appendRunFragment(st: WrapLineState, text: string, width: number, run: DocxRun): void {
   if (!text) return;
-  st.trailingBreakFont = undefined;
+  st.trailingBreak = undefined;
   trackTrailingSpace(st, text, width, run);
   const gap = scriptGapAfter(run, text);
   const last = st.curRuns.at(-1);
@@ -157,7 +172,6 @@ function appendRunFragment(st: WrapLineState, text: string, width: number, run: 
     });
   }
   st.curX += width + gap;
-  st.curMaxFont = Math.max(st.curMaxFont, run.style.fontSize);
 }
 
 interface WrapToken {
@@ -183,7 +197,7 @@ function measureWrapGroup(tokens: WrapToken[]) {
 }
 
 function appendMeasuredGroup(st: WrapLineState, group: ReturnType<typeof measureWrapGroup>): void {
-  if (st.curX + group.width > currentSafeMax(st) && st.curRuns.length) flushWrapLine(st);
+  if (!fitsLine(st, group.width) && st.curRuns.length) flushWrapLine(st);
   for (const { text, run, advance } of group.measured) appendRunFragment(st, text, advance, run);
 }
 
@@ -199,8 +213,8 @@ function breakOversizedGroup(st: WrapLineState, tokens: WrapToken[]): void {
 
 function processWrapToken(st: WrapLineState, token: string, run: DocxRun): void {
   if (token === "\n") {
-    flushWrapLine(st, true, run.style.fontSize);
-    st.trailingBreakFont = run.style.fontSize;
+    flushWrapLine(st, true, run);
+    st.trailingBreak = run;
     return;
   }
   const tokenW = estimateTextWidth(token, run.style);
@@ -214,7 +228,8 @@ function processWrapToken(st: WrapLineState, token: string, run: DocxRun): void 
     breakOversizedGroup(st, [{ text: token, run }]);
     return;
   }
-  if (st.curX + tokenW > safeMax && st.curRuns.length > 0) {
+  const fits = token === " " ? st.curX + tokenW <= safeMax : fitsLine(st, tokenW);
+  if (!fits && st.curRuns.length > 0) {
     flushWrapLine(st);
     if (token === " ") {
       st.curJoinBefore = " ";
@@ -238,13 +253,13 @@ function fitRun(run: DocxRun): DocxRun {
   return { ...run, style };
 }
 
-function* wrapTokens(runs: DocxRun[]): Iterable<WrapToken> {
+function* wrapTokens(runs: DocxRun[], wordWrap: boolean): Iterable<WrapToken> {
   for (const source of runs) {
     const run = fitRun(source);
     if (run.style.inline || run.style.ruby) yield { text: run.text, run };
     else if (isAtomicDocxRun(run.style)) {
       for (const text of run.text.split(/([\n\t])/u)) if (text) yield { text, run };
-    } else for (const text of tokenizeWrapText(run.text)) yield { text, run };
+    } else for (const text of tokenizeWrapText(run.text, wordWrap)) yield { text, run };
   }
 }
 
@@ -270,9 +285,32 @@ function processWrapGroup(st: WrapLineState, tokens: WrapToken[]): void {
     breakOversizedGroup(st, tokens);
     return;
   }
-  if (st.curX + group.width > currentSafeMax(st) && st.curRuns.length) flushWrapLine(st);
+  if (!fitsLine(st, group.width) && st.curRuns.length) flushWrapLine(st);
   if (group.width > currentSafeMax(st)) breakOversizedGroup(st, tokens);
   else appendMeasuredGroup(st, group);
+}
+
+/** A word may change its format halfway; it is still one word to wrap. */
+function* joinSplitWords(groups: Iterable<WrapToken[]>, wordWrap: boolean): Iterable<WrapToken[]> {
+  let held: WrapToken[] = [];
+  for (const group of groups) {
+    const last = held.at(-1);
+    const [first] = group;
+    const inside =
+      last &&
+      first &&
+      last.run !== first.run &&
+      !last.run.style.ruby &&
+      !first.run.style.ruby &&
+      joinsWord(lineEdgeText(last), lineEdgeText(first), wordWrap);
+    if (inside) {
+      held = [...held, ...group];
+      continue;
+    }
+    if (held.length) yield held;
+    held = group;
+  }
+  if (held.length) yield held;
 }
 
 export function wrapRuns(
@@ -282,6 +320,7 @@ export function wrapRuns(
   lineSpacing?: DocxLineSpacing,
   kinsoku = true,
   wordWrap = true,
+  justified = false,
 ): {
   runs: PositionedRun[];
   width: number;
@@ -294,20 +333,23 @@ export function wrapRuns(
     lines: [],
     curRuns: [],
     curX: 0,
-    curMaxFont: 0,
     firstMax: Math.max(40, firstLineMaxWidth),
     restMax: Math.max(40, maxWidth),
     curJoinBefore: "\n",
     trailingSpaces: { count: 0, width: 0 },
     kinsoku,
     wordWrap,
+    justified,
     ...(lineSpacing ? { lineSpacing } : {}),
   };
 
-  for (const group of groupOfficeLineUnits(wrapTokens(runs), lineEdgeText, kinsoku)) {
+  for (const group of joinSplitWords(
+    groupOfficeLineUnits(wrapTokens(runs, wordWrap), lineEdgeText, kinsoku),
+    wordWrap,
+  )) {
     processWrapGroup(st, group);
   }
   // A terminal manual break starts a line for the paragraph mark, even without text.
-  flushWrapLine(st, true, st.trailingBreakFont);
+  flushWrapLine(st, true, st.trailingBreak);
   return st.lines;
 }

@@ -37,7 +37,7 @@ test("#3366 #3728 embeds picture bullets and reserves a styled fallback for deco
     height: 12,
   });
   expect(page?.images[0]).toMatchObject({
-    pictureBulletFallback: { color: "#111827", fontSize: 11 },
+    pictureBulletFallback: { color: "#111827", fontSize: 10 },
   });
   expect(page?.images[0]?.x).toBeLessThan(page?.lines[0]?.x ?? 0);
   expect(page?.lines.map(({ listMarker }) => listMarker)).toEqual([undefined, "•", "•", "•"]);

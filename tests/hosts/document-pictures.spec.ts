@@ -13,7 +13,10 @@ test("DOCX applies picture transforms, crop, outline, grayscale and opacity #243
     picture("", "", "<a:grayscl/>"),
     picture("", "", '<a:alphaModFix amt="30000"/>'),
   ]
-    .map((pic) => `<w:p><w:r>${inlineDrawing(pic)}</w:r></w:p>`)
+    .map(
+      (pic) =>
+        `<w:p><w:pPr><w:spacing w:after="160"/></w:pPr><w:r>${inlineDrawing(pic)}</w:r></w:p>`,
+    )
     .join("");
   await p.locator("#file-picker").setInputFiles(await drawingDocument(p, xml));
   const canvas = p.locator(".page-slot canvas").first();

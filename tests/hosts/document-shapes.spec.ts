@@ -30,7 +30,7 @@ test("DOCX preset shapes, rotation, gradients, centered and vertical labels #243
     shape("rect", "", "HH"),
     shape("rect", "", "HHH", true),
   ]
-    .map((s) => `<w:p><w:r>${s}</w:r></w:p>`)
+    .map((s) => `<w:p><w:pPr><w:spacing w:after="120"/></w:pPr><w:r>${s}</w:r></w:p>`)
     .join("");
   const rels =
     '<Relationship Id="link" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" TargetMode="External" Target="https://example.org/origin"/>';
@@ -49,7 +49,7 @@ test("DOCX preset shapes, rotation, gradients, centered and vertical labels #243
           scale = el.width / rect.width,
           pt = el.width / (11906 / 20);
         const pixels = ctx.getImageData(0, 0, el.width, el.height).data;
-        // Each 54pt drawing is a paragraph with the default 6pt after it (#2862).
+        // Each 54pt drawing is a paragraph with 6pt after it (#2862).
         const sample = (n: number, x: number, y: number) => {
           const px = Math.floor((box.x - rect.x + box.width / 2) * scale + (x - 27) * pt),
             py = Math.floor((box.y - rect.y + box.height / 2) * scale + (60 * n + y - 27) * pt);

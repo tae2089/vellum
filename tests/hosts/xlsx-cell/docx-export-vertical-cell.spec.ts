@@ -70,7 +70,7 @@ test("#2195 an exported PDF shows and finds the text of a vertical cell", async 
     .locator("#file-picker")
     .setInputFiles({ name: "a.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf) });
   await expect(button(p, "Page 1")).toBeVisible();
-  await expect.poll(() => ink(p)).toBeGreaterThan(50);
+  await expect.poll(() => ink(p)).toBeGreaterThan(40);
   await captureSheet(p, info, 2195);
   await expect(p.locator(".text-layer").first()).toContainText("세로");
   await expect(p.locator(".text-layer").first()).toContainText("AB");

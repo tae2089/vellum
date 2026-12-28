@@ -31,7 +31,7 @@ describe("#2594 auto-fit boxes inside a group", () => {
   it("make the group take the room, without resizing the other members", async () => {
     for (const content of [paragraphs, `${table}${text("under")}`]) {
       const { bottom, other, after } = await lay(content);
-      expect(bottom).toBeGreaterThan(54 + 80);
+      expect(bottom).toBeGreaterThan(54 + 70);
       expect(after).toBeGreaterThanOrEqual(bottom);
       expect(other).toEqual([50, 30]);
     }

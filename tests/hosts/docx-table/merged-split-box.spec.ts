@@ -8,7 +8,7 @@ test("DOCX a merge taller than a page keeps its box to the last row #3432", asyn
   const tc = (text: string, props = "") => `<w:tc><w:tcPr>${props}</w:tcPr>${text}</w:tc>`;
   const restart = '<w:vMerge w:val="restart"/><w:shd w:fill="FFFF00"/>';
   const rest = `<w:tr>${tc("<w:p/>", "<w:vMerge/>")}${tc(paragraph)}</w:tr>`;
-  const rows = `<w:tr>${tc(paragraph.repeat(60), restart)}${tc(paragraph)}</w:tr>${rest.repeat(12)}`;
+  const rows = `<w:tr>${tc(paragraph.repeat(90), restart)}${tc(paragraph)}</w:tr>${rest.repeat(12)}`;
   await openDocx(
     p,
     `<w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>${rows}</w:tbl>`,
@@ -19,6 +19,6 @@ test("DOCX a merge taller than a page keeps its box to the last row #3432", asyn
   const yellow = async (y: number) =>
     (await countColors(canvas, { x: 120, y, width: 60, height: 10 })).yellow;
   await expect.poll(() => yellow(60)).toBeGreaterThan(200);
-  const below = await countColors(canvas, { x: 120, y: 290, width: 60, height: 100 });
+  const below = await countColors(canvas, { x: 120, y: 370, width: 60, height: 80 });
   expect(below.yellow).toBeGreaterThan(200);
 });

@@ -55,7 +55,7 @@ test("DOCX cell text has similar space above and below it #2848", async ({ page:
       single(text("표 글자")) +
       single(text("HHHH", '<w:sz w:val="12"/>')) +
       single(text("HHHH", "", margins)) +
-      single(text("HHHH"), '<w:trPr><w:trHeight w:val="320" w:hRule="exact"/></w:trPr>'),
+      single(text("HHHH"), '<w:trPr><w:trHeight w:val="240" w:hRule="exact"/></w:trPr>'),
   );
   await captureTable(p, info, 2848);
   const gaps = await glyphGaps(canvas);
@@ -86,8 +86,8 @@ test("DOCX search highlight and link stay on the moved cell text #2848", async (
   if (!page || !box) throw Error("Nothing to measure");
   const scale = page.width / 595;
   const [top, bottom] = [(box.y - page.y) / scale, (box.y + box.height - page.y) / scale];
-  // The one-line row runs from 54pt to about 70pt: the highlight stays inside it.
-  expect(top).toBeGreaterThan(55);
+  // The one-line row runs from 54pt to about 66pt: the highlight stays inside it.
+  expect(top).toBeGreaterThan(54);
   expect(top).toBeLessThan(59);
   expect(bottom).toBeLessThan(72);
 });

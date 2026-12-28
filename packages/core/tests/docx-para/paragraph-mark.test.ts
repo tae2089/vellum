@@ -22,7 +22,7 @@ test("#2842 uses the current paragraph mark font size for empty paragraphs", asy
   const sizes = parsed.blocks.flatMap((block) =>
     block.kind === "paragraph" ? [block.defaultFontSize] : [],
   );
-  expect(sizes).toEqual([36, 2, 11, 11, 11]);
+  expect(sizes).toEqual([36, 2, 10, 10, 10]);
 });
 
 test("#2837 hidden or deleted list items do not consume an extra number", async () => {
@@ -139,7 +139,7 @@ test("#2671 parses current DOCX paragraph and run properties, not revisions", as
   expect(block).toMatchObject({
     align: "left",
     indentLeft: 0,
-    runs: [{ style: { bold: true, fontSize: 11 } }],
+    runs: [{ style: { bold: true, fontSize: 10 } }],
   });
   expect(block?.kind === "paragraph" && block.pageBreakBefore).not.toBe(true);
 });

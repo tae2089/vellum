@@ -7,7 +7,7 @@ import {
   type RawTableBorders,
 } from "../docx-table-borders.js";
 import type { DocxCellMargins } from "../docx-types.js";
-import { getXmlAttr, matchTagBlocks, parseAlign } from "../docx-xml.js";
+import { getXmlAttr, matchTagBlocks, parseAlign, resolveToggle } from "../docx-xml.js";
 import { parseTableIndentPt } from "./table-props.js";
 
 export interface RowProperties {
@@ -28,14 +28,17 @@ function exceptionBorders(xml: string): RawTableBorders | undefined {
 }
 
 /** Where a row stands when its `w:tblPrEx` says so (#3436). */
-export function rowPlacement(row: { body: string }) {
+export function rowPlacement(row: { body: string }, trPr = "") {
   const xml = exceptionXml(row);
   const jc = matchTagBlocks(xml, "w:jc")[0]?.header ?? "";
   const align = parseAlign(getXmlAttr(jc, "w:val"));
   const indentPt = parseTableIndentPt(xml);
   const cellSpacing = parseCellSpacing(xml);
+  const cantSplit = resolveToggle(trPr, "w:cantSplit") || undefined;
   const settings =
-    indentPt === undefined && cellSpacing === undefined ? undefined : { indentPt, cellSpacing };
+    indentPt === undefined && cellSpacing === undefined && !cantSplit
+      ? undefined
+      : { indentPt, cellSpacing, ...(cantSplit ? { cantSplit } : {}) };
   return { align, settings };
 }
 

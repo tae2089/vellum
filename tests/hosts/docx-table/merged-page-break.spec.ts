@@ -9,7 +9,7 @@ test("DOCX merged cell keeps its fill on the next page #2725", async ({ page: p 
     `<w:tr>${cell("", `${merge}<w:shd w:fill="FF0000"/>`)}${cell("row")}</w:tr>`;
   await openDocx(
     p,
-    table(row('<w:vMerge w:val="restart"/>') + row("<w:vMerge/>").repeat(59), "", [2000, 2000]),
+    table(row('<w:vMerge w:val="restart"/>') + row("<w:vMerge/>").repeat(89), "", [2000, 2000]),
   );
   await button(p, "Page 2").click();
   const second = p.locator(".viewport canvas").nth(1);

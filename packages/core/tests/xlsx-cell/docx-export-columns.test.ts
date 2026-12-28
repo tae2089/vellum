@@ -7,7 +7,7 @@ const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
 async function exported(sectPr: string) {
   const lines = Array.from(
-    { length: 80 },
+    { length: 140 },
     (_, i) => `<w:p><w:r><w:t>line ${i + 1}</w:t></w:r></w:p>`,
   ).join("");
   const files = {

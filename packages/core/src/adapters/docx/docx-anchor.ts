@@ -207,6 +207,13 @@ function wrapRect(
   };
 }
 
+/** Whether a drawing is placed on its own instead of in the text. */
+export function isFloating(block: DocxBlock): boolean {
+  return Boolean(
+    (block as { anchor?: DocxAnchor }).anchor || (block as { floating?: boolean }).floating,
+  );
+}
+
 /** Places a floating object and reserves the space text must keep clear of it. */
 export function anchoredBox(
   a: DocxAnchor | undefined,

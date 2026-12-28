@@ -7,7 +7,7 @@ test("#2855 DOCX border spacing keeps the next paragraphs clear", async ({ page:
   const boxed = `<w:p><w:pPr><w:pBdr><w:top ${edge}/><w:bottom ${edge}/></w:pBdr></w:pPr><w:r><w:t>boxed</w:t></w:r></w:p>`;
   await openTable(p, `${paragraph("above")}${boxed}${paragraph("below")}`);
   const [above, inside, below] = await spans(p);
-  expect((inside?.y ?? 0) - (above?.y ?? 0)).toBeGreaterThan(35);
-  expect((below?.y ?? 0) - (inside?.y ?? 0)).toBeGreaterThan(35);
+  expect((inside?.y ?? 0) - (above?.y ?? 0)).toBeGreaterThan(31);
+  expect((below?.y ?? 0) - (inside?.y ?? 0)).toBeGreaterThan(31);
   await captureTable(p, info, 2855);
 });

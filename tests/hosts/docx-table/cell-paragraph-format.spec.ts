@@ -11,13 +11,13 @@ test("DOCX cell paragraphs keep spacing, shading and borders #2597", async ({ pa
     table(`<w:tr>${boxed}${cell("", '<w:shd w:fill="0000FF"/>')}</w:tr>`, "", [3000, 3000]),
   );
   await captureTable(p, info, 2597);
-  // 20pt before and after a 16pt line: the row runs from 54pt to 110pt.
-  const fill = await countColors(canvas, { x: 70, y: 76, width: 100, height: 12 });
+  // 20pt before and after an 11.5pt line: the row runs from 54pt to 106pt.
+  const fill = await countColors(canvas, { x: 70, y: 75, width: 100, height: 9 });
   expect(fill.green).toBeGreaterThan(600);
   const above = await countColors(canvas, { x: 70, y: 57, width: 100, height: 12 });
   expect(above.green).toBe(0);
-  const edge = await countColors(canvas, { x: 70, y: 86, width: 100, height: 8 });
+  const edge = await countColors(canvas, { x: 70, y: 83, width: 100, height: 8 });
   expect(edge.red).toBeGreaterThan(100);
-  const row = await countColors(canvas, { x: 250, y: 92, width: 80, height: 14 });
+  const row = await countColors(canvas, { x: 250, y: 90, width: 80, height: 14 });
   expect(row.blue).toBeGreaterThan(800);
 });

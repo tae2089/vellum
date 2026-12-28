@@ -6,7 +6,7 @@ import { openOfficeArchive } from "../office-parse-limits.js";
 import { tryParseDocxStreamWithWasm } from "../office-wasm-helpers.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
-import { orderAnchors } from "./docx-anchor.js";
+import { isFloating, orderAnchors } from "./docx-anchor.js";
 import { noteBookmark, parseLinkedRuns } from "./docx-bookmarks.js";
 import { applySectionHeadersFooters, readDocxHeaderFooterSet } from "./docx-header-footer.js";
 import { parseRunContent } from "./docx-inline.js";
@@ -18,6 +18,8 @@ import {
   parseNumbering,
   resolveDocxListMarker,
 } from "./docx-numbering.js";
+import { headerBlockReader } from "./docx-page/header/read-blocks.js";
+import { stampParagraphMedia } from "./docx-page/paragraph-media.js";
 import { markBidiOverrideRuns, readBidiOverride } from "./docx-para/bidi-override.js";
 import { applyDocxFinalParagraphView } from "./docx-para/hidden-marks.js";
 import { parseWithLinkTooltip } from "./docx-para/link-tooltip.js";
@@ -25,7 +27,7 @@ import { numberingPictureBullets } from "./docx-para/numbering-pictures.js";
 import { isSuppressedParagraphMark } from "./docx-para/paragraph-mark.js";
 import { buildParagraphMeta } from "./docx-para/paragraph-meta.js";
 import { stripPreviousFormatting } from "./docx-para/property-revisions.js";
-import { paragraphAutoSpace } from "./docx-para/relative-spacing.js";
+import { LEGACY_AUTO_SPACE_PT, paragraphAutoSpace } from "./docx-para/relative-spacing.js";
 import { readDefaultTabStop } from "./docx-position-tabs.js";
 import { rubyRunXml } from "./docx-ruby.js";
 import { createDocxRunBudget, type DocxRunBudget } from "./docx-run-limits.js";
@@ -46,7 +48,7 @@ import {
   resolveDocxMainPartPath,
   resolvePageBackground,
 } from "./docx-sections.js";
-import { mergeRunCharStyle, type ParagraphMeta } from "./docx-style-props.js";
+import { mergeRunCharStyle } from "./docx-style-props.js";
 import { parseStylesWithDefaults } from "./docx-styles.js";
 import { contrastPage } from "./docx-table/auto-contrast.js";
 import { applyDocxTheme } from "./docx-table/theme.js";
@@ -167,22 +169,6 @@ function collectParagraphRuns(pXml: string, ctx: ParseContext, styleDef: DocxSty
   return { segments: contentSegments, preBreakExtras, postBreakExtras };
 }
 
-function stampParagraphMedia(
-  blocks: DocxBlock[],
-  meta: ParagraphMeta,
-  inCell: boolean,
-): DocxBlock[] {
-  return blocks.map((block) => {
-    if (block.kind !== "chart" && block.kind !== "shape" && block.kind !== "image") return block;
-    if (block.kind === "image" && block.floating) return block;
-    return {
-      ...block,
-      ...(meta.align !== "left" && block.kind !== "shape" ? { align: meta.align } : {}),
-      ...(inCell ? { indentPt: meta.indentLeft, indentRightPt: meta.indentRight } : {}),
-    };
-  });
-}
-
 function parseParagraphBlocks(
   pXml: string,
   ctx: ParseContext,
@@ -211,7 +197,9 @@ function parseParagraphBlocks(
     if (marker && hideListMarker) meta.firstLineIndent = Math.max(0, meta.firstLineIndent);
     else meta.listMarker = marker;
   }
-  const blocks = buildParagraphBlocksFromSegments(segments, meta, hasExtras);
+  // Drawings that float leave the line of their paragraph in place (#3722).
+  const inFlow = [...preBreakExtras, ...postBreakExtras].some((block) => !isFloating(block));
+  const blocks = buildParagraphBlocksFromSegments(segments, meta, inFlow);
   const i = blocks.findIndex((b) => b.kind === "pageBreak");
   const pre = stampParagraphMedia(preBreakExtras, meta, inCell);
   const post = stampParagraphMedia(postBreakExtras, meta, inCell);
@@ -348,7 +336,31 @@ export async function parseDocxArchive(
         (attrs) => noteBookmark(ctx, attrs),
       );
   const { blocks, firstPageSetup, sections } = parsedBody;
-  await applySectionHeadersFooters(sections, bytes, byName, settingsXml, rels, budget);
+  const readHeaderBlocks = headerBlockReader(
+    firstPageSetup,
+    (xml) => finalParagraphView(applyDocxTheme(xml, themeXml)),
+    (partRels) => {
+      const own = {
+        ...ctx,
+        rels: partRels,
+        listCounters: createDocxNumberingState(),
+        warnings: [],
+      };
+      return {
+        paragraph: (pXml) => parseParagraphBlocks(pXml, own),
+        table: (tblXml, countNested) => parseTable(tblXml, own, countNested),
+      };
+    },
+  );
+  await applySectionHeadersFooters(
+    sections,
+    bytes,
+    byName,
+    settingsXml,
+    rels,
+    budget,
+    readHeaderBlocks,
+  );
   const imagePaths = collectDocxImagePaths(blocks);
   const warnings = [...ctx.warnings, ...collectUnrenderableMediaWarnings(imagePaths, media)];
   const loadHf = (tag: "w:headerReference" | "w:footerReference") =>
@@ -364,6 +376,7 @@ export async function parseDocxArchive(
   contrastPage(blocks, pageBackground);
   return {
     title: fileName || "DOCX Document",
+    addParagraphSpacing: ctx.autoParagraphSpacePt === LEGACY_AUTO_SPACE_PT,
     pageSetup: firstPageSetup,
     ...(pageBackground ? { pageBackground } : {}),
     blocks,

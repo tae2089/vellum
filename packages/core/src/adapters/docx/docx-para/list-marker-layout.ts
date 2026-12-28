@@ -17,7 +17,11 @@ export function listMarkerFields(para: DocxParagraph, index: number, offset: num
 export function sizeFirstListLine(first: { height: number } | undefined, para: DocxParagraph) {
   if (!first || !para.listMarker) return;
   const font = para.listMarkerStyle?.fontSize;
-  if (font) first.height = Math.max(first.height, computeDocxLineHeight(font, para.lineSpacing));
+  if (font)
+    first.height = Math.max(
+      first.height,
+      computeDocxLineHeight(font, para.lineSpacing, para.listMarkerStyle?.fontFamily),
+    );
   const image = para.listMarkerImage;
   if (image && para.lineSpacing?.rule !== "exact") {
     first.height = Math.max(

@@ -52,7 +52,13 @@ describe("DOCX cell paragraphs read like body paragraphs (#3422)", () => {
       "a.docx",
     );
     const cell = (doc.blocks[0] as DocxTable).rows[0]?.[0];
-    expect(cell?.media).toMatchObject([{ kind: "image", widthPt: 40, heightPt: 30 }]);
+    // It stands in the line of text, like Word draws it (#3722).
+    expect(cell?.media).toBeUndefined();
+    expect(cell?.paragraphs[0]?.runs[0]?.style.inline).toMatchObject({
+      kind: "image",
+      widthPt: 40,
+      heightPt: 30,
+    });
   });
 
   it("keeps the colour of an equation", async () => {

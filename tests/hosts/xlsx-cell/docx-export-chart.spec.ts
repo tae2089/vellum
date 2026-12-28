@@ -72,7 +72,7 @@ test("#3472 an exported PDF keeps the order of horizontal bars", async ({ page: 
 
 test("#3472 an exported PDF clips a line at its axis range", async ({ page: p }) => {
   const plot = `<c:lineChart>${series([3, 2, 1], "FF0080", ["a", "b", "c"])}</c:lineChart>${axes}<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/><c:max val="2"/><c:min val="1"/></c:scaling></c:valAx>`;
-  await openExport(p, chartDocx(plot, 6));
+  await openExport(p, chartDocx(plot, 12));
   const inked = async (from: number, to: number) => {
     const { found, unit } = await rows(p);
     return found.slice(from * unit, to * unit).reduce((sum, n) => sum + n, 0);

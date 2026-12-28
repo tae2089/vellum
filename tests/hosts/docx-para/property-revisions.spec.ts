@@ -22,7 +22,7 @@ test("DOCX displays current formatting rather than tracked previous formatting #
   const reference = paint.find(({ text }) => text === "Left reference");
   const actual = paint.find(({ text }) => text === "Current bold text");
   expect(reference).toBeDefined();
-  expect(actual?.font).toMatch(/(?:700|bold).*11px/);
+  expect(actual?.font).toMatch(/(?:700|bold).*10px/);
   expect(actual?.color).not.toBe("#ff0000");
   expect(Math.abs((actual?.x ?? 0) - (reference?.x ?? 0))).toBeLessThan(2);
   expect(paint.some(({ text }) => text === "First cell")).toBe(true);

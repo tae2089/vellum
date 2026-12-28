@@ -2,6 +2,7 @@ import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../offi
 import { resolveWordPath } from "./docx-notes.js";
 import { markDocGrid } from "./docx-page/doc-grid.js";
 import { offGridMark } from "./docx-page/header/grid.js";
+import type { HeaderBlocks } from "./docx-page/header/measured-height.js";
 import { CELL_TAB } from "./docx-page/header/table-mark.js";
 import { CELL_BREAK, HEADER_MARK, markHeaderContent } from "./docx-page/header-rich.js";
 import { inheritHeaderStyles } from "./docx-page/header-style.js";
@@ -15,7 +16,7 @@ import { formatPageNumber } from "./docx-page/page-number-format.js";
 import { themeShapes } from "./docx-page/shape-colors.js";
 import { stripAlternateContentFallbacks } from "./docx-run-parser.js";
 import { moveGutterToTop } from "./docx-table/gutter.js";
-import type { DocxAlign, DocxPageSetup, DocxRelationship } from "./docx-types.js";
+import type { DocxAlign, DocxBlock, DocxPageSetup, DocxRelationship } from "./docx-types.js";
 import {
   getXmlAttr,
   matchTagBlocks,
@@ -42,6 +43,8 @@ export interface DocxHeaderFooterSet {
   /** Tab stops per line of each text above (#2510). */
   tabs?: Partial<Record<"default" | "first" | "even", HeaderTab[][]>>;
   watermark?: DocxWatermark;
+  /** The content as body blocks, to measure its height like Word does (#3722). */
+  blocks?: HeaderBlocks;
   /** Some pictures, tables, borders or formatting of these parts are not shown (#2511). */
   omitted?: boolean;
 }
@@ -50,8 +53,15 @@ interface HeaderFooterEntry {
   text: string;
   align: DocxAlign;
   tabs?: HeaderTab[][];
+  blocks?: DocxBlock[];
   omitted?: boolean;
 }
+
+/** Reads the content of a header or footer part into body blocks. */
+export type ReadHeaderBlocks = (
+  xml: string,
+  rels: Map<string, DocxRelationship> | undefined,
+) => DocxBlock[];
 
 /** Shapes, text boxes and embedded objects still have no place in a header. */
 function dropsContent(xml: string): boolean {
@@ -196,6 +206,15 @@ function mergeTabs(byType: Record<string, HeaderFooterEntry>, previous?: DocxHea
   return tabs.default || tabs.first || tabs.even ? tabs : undefined;
 }
 
+function mergeBlocks(byType: Record<string, HeaderFooterEntry>, previous?: DocxHeaderFooterSet) {
+  const blocks = { ...previous?.blocks };
+  for (const type of ["default", "first", "even"] as const) {
+    const own = byType[type]?.blocks;
+    if (own) blocks[type] = own;
+  }
+  return Object.keys(blocks).length ? blocks : undefined;
+}
+
 function omittedFlag(
   byType: Record<string, HeaderFooterEntry>,
   previous?: DocxHeaderFooterSet,
@@ -222,6 +241,7 @@ function mergeHeaderFooterSet(
   const effWatermark = watermark ?? previous?.watermark;
   const tabs = mergeTabs(byType, previous);
   const lost = omittedFlag(byType, previous);
+  const blocks = mergeBlocks(byType, previous);
   return {
     defaultText: defEntry ? defEntry.text : (previous?.defaultText ?? ""),
     ...(defaultAlign ? { defaultAlign } : {}),
@@ -232,6 +252,7 @@ function mergeHeaderFooterSet(
     ...(hasTitlePg ? { differentFirstPage: true } : {}),
     ...(hasEvenOdd ? { differentOddEven: true } : {}),
     ...(tabs ? { tabs } : {}),
+    ...(blocks ? { blocks } : {}),
     ...lost,
     ...(effWatermark ? { watermark: effWatermark } : {}),
   };
@@ -254,6 +275,16 @@ function partRelsName(part: string): string {
   return part.toLowerCase().replace(/([^/]*)$/, "_rels/$1.rels");
 }
 
+function headerEntry(
+  xml: string,
+  stylesXml: string | undefined,
+  rels: Map<string, DocxRelationship> | undefined,
+  readBlocks: ReadHeaderBlocks | undefined,
+): HeaderFooterEntry {
+  const entry = extractHeaderFooterEntry(xml, stylesXml, rels);
+  return readBlocks && xml ? { ...entry, blocks: readBlocks(xml, rels) } : entry;
+}
+
 /** Parses `w:headerReference` / `w:footerReference` for a single `w:sectPr`, inheriting from `previous`. */
 export async function readSectionHeaderFooterSet(
   bytes: Uint8Array,
@@ -264,6 +295,7 @@ export async function readSectionHeaderFooterSet(
   refTag: "w:headerReference" | "w:footerReference",
   budget: ZipReadBudget,
   previous?: DocxHeaderFooterSet,
+  readBlocks?: ReadHeaderBlocks,
 ): Promise<DocxHeaderFooterSet> {
   const byType: Record<string, HeaderFooterEntry> = {};
   const styles = byName.get("word/styles.xml");
@@ -280,7 +312,7 @@ export async function readSectionHeaderFooterSet(
     if (styles && xml) stylesXml ??= await readStyles(bytes, styles, budget);
     const links = entry && byName.get(partRelsName(entry.name));
     const partRels = links && parseRelationships(await readZipEntryText(bytes, links, { budget }));
-    if (!(rawType in byType)) byType[rawType] = extractHeaderFooterEntry(xml, stylesXml, partRels);
+    byType[rawType] ??= headerEntry(xml, stylesXml, partRels, readBlocks);
     if (!watermark && refTag === "w:headerReference") watermark = extractHeaderWatermark(xml);
   }
   return mergeHeaderFooterSet(
@@ -313,6 +345,7 @@ export async function applySectionHeadersFooters(
   settingsXml: string,
   rels: Map<string, DocxRelationship>,
   budget: ZipReadBudget,
+  readBlocks?: ReadHeaderBlocks,
 ): Promise<void> {
   const setups = sections.map((sec) => sec.pageSetup);
   markMirrorMargins(settingsXml, setups);
@@ -337,6 +370,7 @@ export async function applySectionHeadersFooters(
         "w:headerReference",
         budget,
         prevH,
+        readBlocks,
       ),
       readSectionHeaderFooterSet(
         bytes,
@@ -347,6 +381,7 @@ export async function applySectionHeadersFooters(
         "w:footerReference",
         budget,
         prevF,
+        readBlocks,
       ),
     ]);
     sec.pageSetup.headers = h;

@@ -53,6 +53,8 @@ export interface PendingCell {
 }
 
 export interface PendingRow {
+  /** The row must not be continued on another page (`w:cantSplit`, exact heights). */
+  whole?: boolean;
   gap?: number;
   rowHeight: number;
   /** `w:trHeight`, the least height the row may have. */
@@ -71,6 +73,10 @@ export interface TableLayoutCallbacks {
   mirroredPage?: () => boolean;
   /** The section being laid out, whose grid cells may follow (#3427). */
   pageSetup?: () => DocxPageSetup;
+  /** How far a table may reach past the text before it leaves the page. */
+  overhang?: () => number;
+  /** The document adds the spaces between two paragraphs instead of keeping the larger. */
+  addSpacing?: boolean;
   /** Areas already taken by floating tables and frames on the current page. */
   floatRects?: () => FloatTableRect[];
   contentWidth: number;

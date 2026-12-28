@@ -24,6 +24,7 @@ export interface DocxStyleDef extends DocxRunEffects, AutoSpaceFlags, DocxRelati
   imprint?: boolean;
   shadow?: boolean;
   charSpacingPt?: number;
+  kernFromPt?: number;
   charScalePct?: number;
   positionPt?: number;
   /** `null` removes an inherited border. */
@@ -42,6 +43,8 @@ export interface DocxStyleDef extends DocxRunEffects, AutoSpaceFlags, DocxRelati
   spaceAfter?: number;
   lineSpacing?: DocxLineSpacing;
   pageBreakBefore?: boolean;
+  wordWrap?: boolean;
+  widowControl?: boolean;
   keepNext?: boolean;
   keepLines?: boolean;
   contextualSpacing?: boolean;

@@ -25,11 +25,11 @@ test("DOCX cell keeps a picture between its paragraphs #2598", async ({ page: p 
   const red = (y: number, height: number) => countColors(canvas, { x: 58, y, width: 70, height });
   await expect.poll(async () => (await red(54, 120)).red).toBeGreaterThan(1500);
   await captureTable(p, info, 2598);
-  // "first" takes 54..70pt; the 30pt picture follows it directly.
-  expect((await red(72, 26)).red).toBeGreaterThan(1500);
+  // "first" takes 54..66pt; the 30pt picture follows it directly.
+  expect((await red(67, 27)).red).toBeGreaterThan(1500);
   const text = (await inkLines(canvas)).filter(
     (line) => line.count > 10 && line.bottom - line.top > 4,
   );
   expect(text).toHaveLength(3);
-  expect(text[1].top).toBeGreaterThan(100);
+  expect(text[1].top).toBeGreaterThan(94);
 });

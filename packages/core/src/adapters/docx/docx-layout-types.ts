@@ -14,6 +14,8 @@ import type {
 import type { PositionedRun } from "./docx-wrap.js";
 
 export interface LayoutLine {
+  /** Where a table cell's line stands in its paragraph, for page breaks (#3722). */
+  paragraphLine?: { index: number; count: number; widowControl?: boolean };
   /** The picture bullet that stands in for the list marker of this line (#3366). */
   listMarkerImage?: DocxImageBlock;
   /** Left edge of the text column, where the line number is drawn from. */

@@ -10,12 +10,12 @@ const summary = (rPr: string) => {
 describe("DOCX complex-script run properties (#2600)", () => {
   it("takes szCs, bCs and iCs for right-to-left runs", () => {
     expect(summary('<w:rtl/><w:szCs w:val="48"/><w:bCs/><w:iCs/>')).toEqual([24, true, true]);
-    expect(summary('<w:rtl/><w:sz w:val="48"/><w:b/><w:i/>')).toEqual([11, false, false]);
+    expect(summary('<w:rtl/><w:sz w:val="48"/><w:b/><w:i/>')).toEqual([10, false, false]);
     expect(summary('<w:cs/><w:szCs w:val="48"/>')).toEqual([24, false, false]);
   });
 
   it("ignores them for other runs", () => {
-    expect(summary('<w:rtl w:val="0"/><w:szCs w:val="48"/><w:bCs/>')).toEqual([11, false, false]);
+    expect(summary('<w:rtl w:val="0"/><w:szCs w:val="48"/><w:bCs/>')).toEqual([10, false, false]);
   });
 
   it("reads them from styles", () => {

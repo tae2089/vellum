@@ -3,7 +3,6 @@ import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { justifyPositionedRuns } from "./docx-metrics.js";
 import { addAutoScriptSpacing } from "./docx-para/auto-script-spacing.js";
 import { positionDirectionalRuns } from "./docx-para/bidi-override.js";
-import { keepNextGroupHeight, paragraphSpacing } from "./docx-para/keep-next.js";
 import {
   alignLineText,
   applyLineBaseline,
@@ -28,7 +27,6 @@ import { layoutTabbedParagraphLines } from "./docx-tab-wrap.js";
 import { clipInline } from "./docx-table/exact-clip.js";
 import {
   DEFAULT_RUN_STYLE,
-  type DocxBlock,
   type DocxChartBlock,
   type DocxFootnote,
   type DocxPageSetup,
@@ -79,36 +77,6 @@ export function pushLineArtifacts(
     addRunLink(page, run, rect, linkCounter);
   }
   return `${sep}${parts.join("")}`;
-}
-/** Resolves contextual spacing suppression and keep-lines/keep-next overflow requirement (#1699, #1700). */
-export function resolveParaFlowMetrics(
-  block: DocxParagraph,
-  prevBlock: DocxBlock | undefined,
-  nextBlock: DocxBlock | undefined,
-  origX: number,
-  curY: number,
-  effWidth: number,
-  following?: readonly DocxBlock[],
-  maxGroupHeight = Infinity,
-): { effBefore: number; effAfter: number; needKeepHeight: number } {
-  const effBefore = paragraphSpacing(block, prevBlock, "before");
-  const effAfter = paragraphSpacing(block, nextBlock, "after");
-  if (!block.keepNext && !block.keepLines) return { effBefore, effAfter, needKeepHeight: 0 };
-  const ownHeight = layoutParagraphIntoLines(block, origX, curY, effWidth).totalHeight;
-  const next = block.keepNext && nextBlock ? (following ?? [nextBlock]) : [];
-  const needKeepHeight = next.length
-    ? keepNextGroupHeight(
-        block,
-        next,
-        effWidth,
-        ownHeight,
-        maxGroupHeight,
-        layoutParagraphIntoLines,
-      )
-    : block.keepLines
-      ? ownHeight
-      : 0;
-  return { effBefore, effAfter, needKeepHeight };
 }
 
 export { pushParagraphBox } from "./docx-paragraph-borders.js";
@@ -210,8 +178,10 @@ function buildDocxLayoutLine(
     ? entry.runs
     : justifyPositionedRuns(entry.runs, alignedWidth, availW, para.align, isLast, trailing?.count);
   const width =
-    (para.align === "justify" && !isLast) || para.align === "distribute"
-      ? Math.max(alignedWidth, availW)
+    (para.align === "justify" && (!isLast || runs !== entry.runs)) || para.align === "distribute"
+      ? runs === entry.runs
+        ? Math.max(alignedWidth, availW)
+        : availW
       : alignedWidth;
   const line: LayoutLine = {
     x: x + lineIndent + offset,
@@ -240,7 +210,11 @@ export function layoutParagraphIntoLines(
   const sourceRuns = addAutoScriptSpacing(splitSmallCapsRuns(para.runs), para);
   const { bars, tabs, runs } = positionTabs({ ...para, runs: sourceRuns }, maxWidth);
   if (para.runs.length === 0 && !para.listMarker) {
-    const emptyHeight = computeDocxLineHeight(para.defaultFontSize ?? 11, para.lineSpacing);
+    const emptyHeight = computeDocxLineHeight(
+      para.defaultFontSize ?? 11,
+      para.lineSpacing,
+      para.defaultFontFamily,
+    );
     return {
       lines: [
         { x, y, width: 0, height: emptyHeight, align: para.align, runs: [], barOffsets: bars },
@@ -267,14 +241,22 @@ export function layoutParagraphIntoLines(
   );
   const wrapped =
     tabbed ??
-    wrapRuns(sourceRuns, restWidth, firstWidth, para.lineSpacing, para.kinsoku, para.wordWrap);
+    wrapRuns(
+      sourceRuns,
+      restWidth,
+      firstWidth,
+      para.lineSpacing,
+      para.kinsoku,
+      para.wordWrap,
+      para.align === "justify",
+    );
   if (wrapped.length === 0 && para.listMarker) {
     const fontSize = para.defaultFontSize ?? DEFAULT_RUN_STYLE.fontSize;
     wrapped.push({
       // The paragraph mark supplies a baseline and font size without adding selectable text.
       runs: [{ text: "", x: 0, width: 0, style: { ...DEFAULT_RUN_STYLE, fontSize } }],
       width: 0,
-      height: computeDocxLineHeight(fontSize, para.lineSpacing),
+      height: computeDocxLineHeight(fontSize, para.lineSpacing, para.defaultFontFamily),
     });
   }
   sizeFirstListLine(wrapped[0], para);
@@ -395,3 +377,5 @@ export function pushDocxChartBlock(
   }
   return drawH + 8;
 }
+
+export { resolveParaFlowMetrics } from "./docx-para/flow-metrics.js";

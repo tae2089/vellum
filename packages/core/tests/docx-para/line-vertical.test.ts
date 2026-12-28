@@ -44,7 +44,7 @@ test("#2587 raised and lowered runs reserve height and have different selection 
     40,
     300,
   );
-  expect(result.totalHeight).toBeCloseTo(11 * 1.45 + 36);
+  expect(result.totalHeight).toBeCloseTo(10 * 1.15 + 36);
   const line = result.lines[0];
   expect(line).toBeDefined();
   if (!line) return;
@@ -55,9 +55,9 @@ test("#2587 raised and lowered runs reserve height and have different selection 
 });
 
 test.each([
-  ["top", -21.25],
-  ["center", -8.125],
-  ["bottom", 5],
+  ["top", -22.1],
+  ["center", -8.45],
+  ["bottom", 5.2],
 ] as const)("#2614 aligns smaller runs at %s", (textAlignment, shift) => {
   const result = layoutParagraphIntoLines(
     {

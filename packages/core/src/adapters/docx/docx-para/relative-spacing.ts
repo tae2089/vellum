@@ -4,10 +4,13 @@ import type { DocxLineSpacing, DocxStyleDef } from "../docx-types.js";
 import { getXmlAttr, matchTagBlocks, parseMeasure, resolveToggle } from "../docx-xml.js";
 import { relativePoints } from "./indent.js";
 
+/** The legacy spacing; documents using it also add the spaces between two paragraphs. */
+export const LEGACY_AUTO_SPACE_PT = 5;
+
 /** Word print-layout automatic paragraph spacing is 14pt, or 5pt in legacy compatibility mode. */
 export function paragraphAutoSpace(settings: string): number {
   const compat = matchTagBlocks(settings, "w:compat")[0]?.body ?? "";
-  return resolveToggle(compat, "w:doNotUseHTMLParagraphAutoSpacing") ? 5 : 14;
+  return resolveToggle(compat, "w:doNotUseHTMLParagraphAutoSpacing") ? LEGACY_AUTO_SPACE_PT : 14;
 }
 
 export function resolveParagraphSpacing(
@@ -39,7 +42,7 @@ export function resolveParagraphSpacing(
   const after = space("after", inherited.spaceAfter);
   return {
     spaceBefore: space("before", inherited.spaceBefore) ?? 0,
-    spaceAfter: after ?? 6,
+    spaceAfter: after ?? 0,
     defaultSpaceAfter: after === undefined ? true : undefined,
   };
 }

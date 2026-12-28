@@ -18,6 +18,6 @@ test("DOCX text over a white box on a black page stays dark #3442", async ({ pag
   await expect.poll(async () => (await inside()).white).toBeGreaterThan(500);
   expect((await inside()).dark).toBeGreaterThan(20);
   // Below the box, on the black page itself, the text stays white.
-  const below = await countColors(canvas, { x: 56, y: 170, width: 100, height: 120 });
+  const below = await countColors(canvas, { x: 56, y: 155, width: 100, height: 120 });
   expect(below.white).toBeGreaterThan(20);
 });

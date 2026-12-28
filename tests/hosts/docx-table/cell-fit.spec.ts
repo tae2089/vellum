@@ -24,8 +24,8 @@ test("DOCX noWrap and tcFitText cells keep their text on one line #2479", async 
       for (let i = 0; i < px.length; i += 4) if (px[i] < 170) edge = Math.max(edge, (i / 4) % w);
       return edge / scale;
     }, top);
-  // One 16pt row each, then the empty paragraph: rows start at 54pt and about 92pt.
+  // One 11.5pt row each, then the empty paragraph: rows start at 54pt and about 77pt.
   expect(await right(56)).toBeGreaterThan(100);
   expect(await right(56)).toBeLessThan(130);
-  expect(await right(94)).toBeGreaterThan(160);
+  expect(await right(78)).toBeGreaterThan(160);
 });

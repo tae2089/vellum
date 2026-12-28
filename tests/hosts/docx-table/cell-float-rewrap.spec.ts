@@ -21,9 +21,9 @@ test("DOCX a cell paragraph takes the whole width again below a picture #3447", 
       { name: "word/media/red.png", data: redPng() },
     ],
   );
-  const dark = async (y: number) =>
-    (await countColors(canvas, { x: 200, y, width: 50, height: 40 })).dark;
+  const dark = async (y: number, height = 40) =>
+    (await countColors(canvas, { x: 200, y, width: 50, height })).dark;
   // Right of x=200 is under the picture at the top, and text again below it.
   await expect.poll(() => dark(100)).toBeGreaterThan(30);
-  expect(await dark(55)).toBe(0);
+  expect(await dark(55, 25)).toBe(0);
 });

@@ -1,18 +1,24 @@
-import { resolveHeaderFooterEntryForPage } from "../docx-header-footer.js";
+import {
+  type DocxHeaderFooterSet,
+  resolveHeaderFooterEntryForPage,
+} from "../docx-header-footer.js";
 import type { DocxLayoutPage } from "../docx-layout-types.js";
 import type { DocxPageSetup, DocxParsedDocument } from "../docx-types.js";
 import { reservePicture } from "./header/floating.js";
-import { headerFooterHeight, headerPictures } from "./header-footer-lines.js";
+import { headerBlocksHeight, headerKind } from "./header/measured-height.js";
+import { headerFooterHeight, headerPictures, shownHeaderHeight } from "./header-footer-lines.js";
 
 export const HEADER_FOOTER_LINE_HEIGHT = 12;
 
+/** Word's distance of a header or footer from the page edge when the section states none. */
+const DEFAULT_DISTANCE = 36;
+
 export function headerTop(setup: DocxPageSetup): number {
-  return Math.max(16, setup.marginTop * 0.4);
+  return setup.headerDistance ?? DEFAULT_DISTANCE;
 }
 
 export function footerTop(pageHeight: number, setup: DocxPageSetup, height: number): number {
-  const last = pageHeight - Math.max(24, setup.marginBottom * 0.5);
-  return last - Math.max(0, height - HEADER_FOOTER_LINE_HEIGHT);
+  return pageHeight - (setup.footerDistance ?? DEFAULT_DISTANCE) - height;
 }
 
 interface FlowState {
@@ -24,32 +30,37 @@ interface FlowState {
   noteSpace: { reserved: number };
 }
 
-function contentTemplate(
-  doc: DocxParsedDocument,
-  page: DocxLayoutPage,
-  side: "headers" | "footers",
-) {
-  const set = page.pageSetup?.[side] ?? doc[side];
+type Side = "headers" | "footers";
+
+function sideOf(doc: DocxParsedDocument, page: DocxLayoutPage, side: Side) {
+  const set: DocxHeaderFooterSet | undefined = page.pageSetup?.[side] ?? doc[side];
   const fallback = (side === "headers" ? doc.headerText : doc.footerText) ?? "";
   const pageNo = page.displayPageNumber ?? page.pageIndex + 1;
+  const sectionPage = page.sectionPageNumber ?? pageNo;
   // The total page count only changes digits, never the number of lines.
-  const { text } = resolveHeaderFooterEntryForPage(
-    set,
-    fallback,
-    pageNo,
-    pageNo,
-    page.sectionPageNumber ?? pageNo,
-  );
-  return text;
+  const { text } = resolveHeaderFooterEntryForPage(set, fallback, pageNo, pageNo, sectionPage);
+  return { text, blocks: set?.blocks?.[headerKind(set, pageNo, sectionPage)] };
+}
+
+/** The room a header or footer takes: what Word lays out, but never less than is drawn. */
+export function sideHeight(
+  doc: DocxParsedDocument,
+  page: DocxLayoutPage,
+  side: Side,
+  setup: DocxPageSetup,
+): number {
+  const { text, blocks } = sideOf(doc, page, side);
+  if (!blocks) return headerFooterHeight(text, setup);
+  const height = headerBlocksHeight(blocks, setup, doc.addParagraphSpacing);
+  return Math.max(height, shownHeaderHeight(text, setup));
 }
 
 /** Moves the body out of the way of a header or footer taller than its margin (#2512). */
 export function reserveHeaderFooter(doc: DocxParsedDocument, st: FlowState): void {
   const page = st.current;
   const setup = page.pageSetup ?? st.pageSetup;
-  const headerText = contentTemplate(doc, page, "headers");
-  const header = headerFooterHeight(headerText, setup);
-  const footer = headerFooterHeight(contentTemplate(doc, page, "footers"), setup);
+  const header = sideHeight(doc, page, "headers", setup);
+  const footer = sideHeight(doc, page, "footers", setup);
   const top = header ? headerTop(setup) + header : 0;
   const bottom = footer ? st.heightPt - footerTop(st.heightPt, setup, footer) : 0;
   // A header cannot take more than half of the page, a footer more than a quarter.
@@ -59,7 +70,7 @@ export function reserveHeaderFooter(doc: DocxParsedDocument, st: FlowState): voi
   page.bodyMargins = moved ? { marginTop, marginBottom } : undefined;
   st.marginTop = marginTop;
   st.bottomLimit = st.heightPt - marginBottom - st.noteSpace.reserved;
-  for (const picture of headerPictures(headerText, setup)) {
+  for (const picture of headerPictures(sideOf(doc, page, "headers").text, setup)) {
     reservePicture(page, setup, headerTop(setup) + picture.y, picture.image, picture.anchor);
   }
 }

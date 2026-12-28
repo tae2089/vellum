@@ -54,8 +54,8 @@ test("DOCX cell margins override only specified table edges and spacing separate
     };
     return { first, dx: gap(blueX), dy: gap(blueY) };
   });
-  expect(Math.abs(data.first[0].x - 74)).toBeLessThan(2);
-  expect(Math.abs(data.first[1].x - 234)).toBeLessThan(2);
+  expect(Math.abs(data.first[0].x - 74)).toBeLessThan(4);
+  expect(Math.abs(data.first[1].x - 234)).toBeLessThan(4);
   expect(Math.abs(data.first[1].y - data.first[0].y - 5)).toBeLessThan(2);
   for (const gap of [data.dx, data.dy]) expect(gap).toBeGreaterThanOrEqual(4);
 });

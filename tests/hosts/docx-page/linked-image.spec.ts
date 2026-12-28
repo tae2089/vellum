@@ -9,7 +9,7 @@ test("#2830 DOCX linked and broken pictures keep their place", async ({ page: p 
   const after = "<w:p><w:r><w:t>After</w:t></w:r></w:p>";
   await openFloats(p, `${picture('r:link="img"')}${picture('r:embed="gone"')}${after}`);
   const below = (await spans(p)).find((s) => s.text === "After");
-  expect(below?.y).toBeGreaterThan(54 + 200);
+  expect(below?.y).toBeGreaterThanOrEqual(54 + 200);
   await expect(p.getByText("Document warnings (2)")).toBeVisible();
   await captureTable(p, info, 2830);
 });

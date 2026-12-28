@@ -17,7 +17,17 @@ function parseTextAlignment(pPrXml: string): DocxParagraph["textAlignment"] {
   return TEXT_ALIGNMENTS.find((name) => name === value);
 }
 
-/** Parses style-inheritable flow flags (`pageBreakBefore`, `keepNext`, `keepLines`, `contextualSpacing`). */
+/** `w:wordWrap` and `w:widowControl`, on by default: only a stated value is kept (#3722). */
+function lineBreaking(pPrXml: string, styleDef?: DocxStyleDef) {
+  const wordWrap = readToggle(pPrXml, "w:wordWrap") ?? styleDef?.wordWrap;
+  const widowControl = readToggle(pPrXml, "w:widowControl") ?? styleDef?.widowControl;
+  return {
+    ...(wordWrap !== undefined ? { wordWrap } : {}),
+    ...(widowControl !== undefined ? { widowControl } : {}),
+  };
+}
+
+/** Parses style-inheritable flow flags (`wordWrap`, `widowControl`, `pageBreakBefore`, `keepNext`, `keepLines`, `contextualSpacing`). */
 export function parseParaFlowFlags(
   pPrXml: string,
   styleDef?: DocxStyleDef,
@@ -29,6 +39,8 @@ export function parseParaFlowFlags(
   suppressLineNumbers?: boolean;
   textAlignment?: DocxParagraph["textAlignment"];
   frame?: DocxParagraph["frame"];
+  wordWrap?: boolean;
+  widowControl?: boolean;
 } & AutoSpaceFlags {
   const textAlignment = parseTextAlignment(pPrXml) ?? styleDef?.textAlignment;
   const sl = readToggle(pPrXml, "w:suppressLineNumbers") ?? styleDef?.suppressLineNumbers;
@@ -43,6 +55,7 @@ export function parseParaFlowFlags(
     // Both values are kept: the default is on, so an explicit false matters (#2548).
     ...(de !== undefined ? { autoSpaceDE: de } : {}),
     ...(dn !== undefined ? { autoSpaceDN: dn } : {}),
+    ...lineBreaking(pPrXml, styleDef),
     ...(frame ? { frame } : {}),
     ...(textAlignment ? { textAlignment } : {}),
     ...(pb ? { pageBreakBefore: true } : {}),

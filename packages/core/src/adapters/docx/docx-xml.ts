@@ -196,6 +196,16 @@ function parseColumns(cols: XmlBlock | undefined): Partial<DocxPageSetup> {
   return { ...separator, columns, columnCount: columns.length };
 }
 
+/** `w:header` and `w:footer`; zero is a distance of its own. */
+function edgeDistances(header: string): Pick<DocxPageSetup, "headerDistance" | "footerDistance"> {
+  const read = (attr: string) => parseMeasure(getXmlAttr(header, attr)) / 20;
+  const [top, bottom] = [read("w:header"), read("w:footer")];
+  return {
+    ...(top >= 0 ? { headerDistance: top } : {}),
+    ...(bottom >= 0 ? { footerDistance: bottom } : {}),
+  };
+}
+
 export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionType?: string } {
   const pgSz = matchTagBlocks(sectBody, "w:pgSz")[0];
   const pgMar = matchTagBlocks(sectBody, "w:pgMar")[0];
@@ -219,6 +229,7 @@ export function parseSectPrElement(sectBody: string): DocxPageSetup & { sectionT
     widthPt,
     heightPt,
     marginTop: twips(pgMar, "w:top", DEFAULT_PAGE_SETUP.marginTop),
+    ...edgeDistances(pgMar?.header ?? ""),
     marginRight: twips(pgMar, "w:right", DEFAULT_PAGE_SETUP.marginRight),
     marginBottom: twips(pgMar, "w:bottom", DEFAULT_PAGE_SETUP.marginBottom),
     // The binding gutter widens the left margin (#2476); `moveGutterToTop` moves it (#3451).

@@ -45,7 +45,8 @@ test("renders rich Korean DOCX with styles, tables, image, outline, links, comme
   const link = viewer.locator(
     '.page-slot[data-page="0"] .link-layer a[href="https://github.com/tae2089/vellum"]',
   );
-  await expect(link).toBeVisible({ timeout: 15_000 });
+  // The link may go on in the next line, where it gets a box of its own.
+  await expect(link.first()).toBeVisible({ timeout: 15_000 });
 
   const commentNote = viewer.locator('.page-slot[data-page="0"] .annot-note').first();
   await expect(commentNote).toBeVisible({ timeout: 15_000 });

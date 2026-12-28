@@ -20,9 +20,9 @@ describe("DOCX header lines on the document grid #3427", () => {
 
   it("keeps the usual height for a paragraph or style off the grid", () => {
     const off = '<w:pPr><w:snapToGrid w:val="0"/></w:pPr>';
-    expect(pitchOf(p("one", off) + p("two", off))).toBe(12);
+    expect(pitchOf(p("one", off) + p("two", off))).toBeCloseTo(9 * 1.15);
     const styled = '<w:pPr><w:pStyle w:val="Header"/></w:pPr>';
     const styles = `<w:styles><w:style w:styleId="Header">${off}</w:style></w:styles>`;
-    expect(pitchOf(p("one", styled) + p("two", styled), styles)).toBe(12);
+    expect(pitchOf(p("one", styled) + p("two", styled), styles)).toBeCloseTo(9 * 1.15);
   });
 });

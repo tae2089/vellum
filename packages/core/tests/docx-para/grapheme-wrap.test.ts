@@ -52,7 +52,7 @@ test("#2887 keeps punctuation with adjacent characters even across styled runs",
     expect(lines.slice(1).every((line) => !/^[)。」]/.test(line))).toBe(true);
     expect(lines.slice(0, -1).every((line) => !/[(「]$/.test(line))).toBe(true);
   }
-  const disabled = wrapRuns(runs, 49, 49, undefined, false);
+  const disabled = wrapRuns(runs, 43, 43, undefined, false, false);
   expect(
     disabled.some(({ runs: parts }, index) => index > 0 && /^[)。」]/.test(parts[0]?.text ?? "")),
   ).toBe(true);

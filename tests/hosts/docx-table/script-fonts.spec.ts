@@ -3,7 +3,7 @@ import { captureTable } from "../docx-table-fixture";
 import { openDocx } from "./docx-open";
 
 const para = (fonts: string) =>
-  `<w:p><w:r><w:rPr>${fonts}</w:rPr><w:t>iiiiiiiiii 123</w:t></w:r></w:p>`;
+  `<w:p><w:pPr><w:spacing w:after="210"/></w:pPr><w:r><w:rPr>${fonts}</w:rPr><w:t>iiiiiiiiii 123</w:t></w:r></w:p>`;
 
 test("DOCX Latin letters use the ascii font, not the East Asian one #2753", async ({
   page: p,

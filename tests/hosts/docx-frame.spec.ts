@@ -4,7 +4,7 @@ import { buildStoredZip } from "../../packages/core/src/adapters/docx/docx-seria
 function framed() {
   const body = Array.from(
     { length: 7 },
-    (_, i) => `<w:p><w:r><w:t>Body${i}</w:t></w:r></w:p>`,
+    (_, i) => `<w:p><w:pPr><w:spacing w:after="210"/></w:pPr><w:r><w:t>Body${i}</w:t></w:r></w:p>`,
   ).join("");
   const xml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
  <w:p><w:pPr><w:framePr w:w="3000" w:h="1320" w:x="1800" w:y="1560" w:hAnchor="page" w:vAnchor="page" w:hSpace="160"/><w:shd w:fill="BBFFBB"/></w:pPr><w:r><w:t>Frame</w:t></w:r></w:p>
