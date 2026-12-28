@@ -17,6 +17,10 @@ import {
   prepareSheetImages,
   resolveAnchorBounds,
 } from "./xlsx-overlays.js";
+import {
+  drawRepeatedFrozenRowHeadings,
+  repeatedFrozenRowsLayout,
+} from "./xlsx-page/frozen-pane.js";
 import { drawXlsxHeaderFooter } from "./xlsx-page/header-footer-draw.js";
 import { prepareHeaderFooterPictures } from "./xlsx-page/header-footer-images.js";
 import type { XlsxPaperLayout, XlsxPrintRows } from "./xlsx-page/print-pagination.js";
@@ -126,7 +130,10 @@ function drawScreenPage(
   const visibleCols = layout.visibleCols;
   const heading = visibleCols ? columnHeadingLayout(layout, visibleCols) : layout;
   drawXlsxSheetHeaders(ctx, sheet, heading, fontStack, XLSX_BANNER_H, clamped, colIndexToLetters);
+  const frozenRows = repeatedFrozenRowsLayout(layout);
+  if (frozenRows) drawRepeatedFrozenRowHeadings(ctx, sheet, frozenRows, fontStack);
   if (visibleCols) clipToColumns(ctx, sheet, layout, visibleCols);
+  if (frozenRows) drawPart(sheet, frozenRows, false);
   drawPart(sheet, layout, true);
 }
 
