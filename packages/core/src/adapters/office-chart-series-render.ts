@@ -1,8 +1,14 @@
+import {
+  type ChartPointLabel,
+  type DataLabelPosition,
+  resolveChartPointLabel,
+} from "./office-chart/data-labels.js";
 import type { PlotRect, ValueRange } from "./office-chart-axes.js";
 import type { BarGeometryOptions } from "./office-chart-bar-geometry.js";
-import { estimateTextWidth, formatChartNumber } from "./office-chart-format.js";
+import { estimateTextWidth } from "./office-chart-format.js";
 import {
   type ChartBarRect,
+  type ChartLinePoint,
   computeBarGroupGeometry,
   computeLineSegments,
   computePieGeometry,
@@ -41,24 +47,49 @@ function drawHorizontalBarLabel(
   ctx.fillText(label, edge + (nearEdge ? -3 : 3), cy);
 }
 
+function drawInsideBarLabel(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  bar: ChartBarRect,
+  horizontal: boolean,
+  position: DataLabelPosition,
+): void {
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  if (!bar.noFill && !isLightHex(bar.color)) ctx.fillStyle = "#ffffff";
+  const category = bar.primaryCoord + bar.barThickness / 2;
+  const middle = (bar.barStart + bar.barEnd) / 2;
+  const inset = Math.min(5, (bar.barEnd - bar.barStart) / 2);
+  const baseAtStart = bar.isPos === horizontal;
+  const before = position === "inBase" ? baseAtStart : !baseAtStart;
+  const value = position === "ctr" ? middle : before ? bar.barStart + inset : bar.barEnd - inset;
+  if (horizontal) {
+    if (position !== "ctr") ctx.textAlign = before ? "left" : "right";
+    ctx.fillText(text, value, category);
+  } else ctx.fillText(text, category, value);
+}
+
 function drawBarDataLabel(
   ctx: CanvasRenderingContext2D,
-  label: string,
+  label: ChartPointLabel,
   bar: ChartBarRect,
   horizontal: boolean,
 ): void {
   ctx.save();
   ctx.fillStyle = "#0f172a";
   ctx.font = "500 8px system-ui, sans-serif";
-  if (horizontal) {
-    drawHorizontalBarLabel(ctx, label, bar);
+  if (label.position === "ctr" || label.position === "inBase" || label.position === "inEnd") {
+    drawInsideBarLabel(ctx, label.text, bar, horizontal, label.position);
+  } else if (horizontal) {
+    drawHorizontalBarLabel(ctx, label.text, bar);
   } else {
     ctx.textAlign = "center";
     const cx = bar.primaryCoord + bar.barThickness / 2;
     const minY = bar.axisStart + 8;
     const maxY = bar.axisStart + bar.axisLen - 3;
     const rawY = bar.isPos ? bar.barStart - 3 : bar.barEnd + 9;
-    ctx.fillText(label, cx, Math.max(minY, Math.min(maxY, rawY)));
+    if (rawY < minY || rawY > maxY) drawInsideBarLabel(ctx, label.text, bar, false, "inEnd");
+    else ctx.fillText(label.text, cx, rawY);
   }
   ctx.restore();
 }
@@ -73,7 +104,7 @@ export function renderBarGroup(
   stacked: boolean,
   percentStacked: boolean,
   valFmt?: string,
-  options?: BarGeometryOptions,
+  options?: BarGeometryOptions & { date1904?: boolean },
 ): void {
   if (items.length === 0) return;
   const { bars } = computeBarGroupGeometry(
@@ -90,12 +121,20 @@ export function renderBarGroup(
       ctx.fillStyle = bar.color;
       ctx.fillRect(bar.x, bar.y, bar.w, bar.h);
     }
-    if (bar.showVal) {
-      const label = formatChartNumber(percentStacked ? bar.normVal : bar.rawVal, valFmt, {
+    const item = items[bar.seriesIndex];
+    if (!item || (!item.series.showVal && !item.series.dataLabels)) continue;
+    const label = resolveChartPointLabel(
+      item.series,
+      bar.categoryIndex,
+      percentStacked ? bar.normVal : bar.rawVal,
+      {
+        fmt: valFmt,
         percentStacked,
-      });
-      drawBarDataLabel(ctx, label, bar, horizontal);
-    }
+        seriesIndex: item.colorIndex,
+        date1904: options?.date1904,
+      },
+    );
+    if (label) drawBarDataLabel(ctx, label, bar, horizontal);
   }
 }
 
@@ -114,8 +153,9 @@ function drawLineMarkers(
 
 function drawLineDataLabels(
   ctx: CanvasRenderingContext2D,
-  points: readonly { x: number; y: number; v: number }[],
+  points: readonly ChartLinePoint[],
   plot: PlotRect,
+  item: IndexedSeries,
   valFmt?: string,
 ): void {
   ctx.save();
@@ -123,14 +163,42 @@ function drawLineDataLabels(
   ctx.font = "500 8px system-ui, sans-serif";
   ctx.textAlign = "center";
   for (const pt of points) {
+    const label = resolveChartPointLabel(item.series, pt.index, pt.v, {
+      fmt: valFmt,
+      seriesIndex: item.colorIndex,
+    });
+    if (!label) continue;
     const aboveY = pt.y - 8;
     const ly =
       aboveY < plot.y + 4
         ? Math.min(plot.y + plot.h - 2, pt.y + 13)
         : Math.min(plot.y + plot.h - 2, aboveY);
-    ctx.fillText(formatChartNumber(pt.v, valFmt), pt.x, ly);
+    ctx.fillText(
+      label.text,
+      pt.x,
+      label.position === "b" ? Math.min(plot.y + plot.h, pt.y + 11) : ly,
+    );
   }
   ctx.restore();
+}
+
+function drawSeriesLinePaths(
+  ctx: CanvasRenderingContext2D,
+  segments: readonly ChartLinePoint[][],
+  color: string,
+): void {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const seg of segments) {
+    for (let i = 0; i < seg.length; i++) {
+      const pt = seg[i];
+      if (!pt) continue;
+      if (i === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    }
+  }
+  ctx.stroke();
 }
 
 /** Strokes a line series with points aligned to category slot centers (#1602), markers, and optional data labels. */
@@ -162,21 +230,11 @@ export function strokeSeriesLine(
     ctx.rect(plot.x, plot.y, plot.w, plot.h);
     ctx.clip();
   }
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  for (const seg of segments) {
-    for (let i = 0; i < seg.length; i++) {
-      const pt = seg[i];
-      if (!pt) continue;
-      if (i === 0) ctx.moveTo(pt.x, pt.y);
-      else ctx.lineTo(pt.x, pt.y);
-    }
-  }
-  ctx.stroke();
+  drawSeriesLinePaths(ctx, segments, color);
   if (clipLine) ctx.restore();
   if (drawMarkers && typeof ctx.arc === "function") drawLineMarkers(ctx, visiblePoints, color);
-  if (item.series.showVal) drawLineDataLabels(ctx, visiblePoints, plot, valFmt);
+  if (item.series.showVal || item.series.dataLabels)
+    drawLineDataLabels(ctx, visiblePoints, plot, item, valFmt);
 }
 
 /** Renders a pie chart honoring per-slice `c:dPt` colors and optional `showVal` slice labels (#1600). */
@@ -186,7 +244,8 @@ export function renderPieSeries(
   plot: PlotRect,
 ): void {
   const geom = computePieGeometry(chart, plot);
-  if (!geom) return;
+  const series = chart.series[0];
+  if (!geom || !series) return;
   const { cx, cy, radius, slices, valueFormatCode } = geom;
   const labelEntries: Array<{ angle: number; label: string; light: boolean }> = [];
   for (const slice of slices) {
@@ -196,12 +255,18 @@ export function renderPieSeries(
     ctx.arc(cx, cy, radius, slice.startAngle, slice.endAngle);
     ctx.closePath();
     ctx.fill();
-    if (slice.showVal && slice.sliceAngle >= 0.18) {
-      labelEntries.push({
-        angle: slice.startAngle + slice.sliceAngle / 2,
-        label: formatChartNumber(slice.rawValue, valueFormatCode),
-        light: slice.light,
+    if (slice.sliceAngle >= 0.18 && (series.showVal || series.dataLabels)) {
+      const label = resolveChartPointLabel(series, slice.index, slice.rawValue, {
+        fmt: valueFormatCode,
+        seriesIndex: 0,
+        date1904: chart.date1904,
       });
+      if (label)
+        labelEntries.push({
+          angle: slice.startAngle + slice.sliceAngle / 2,
+          label: label.text,
+          light: slice.light,
+        });
     }
   }
   if (labelEntries.length > 0) {

@@ -26,6 +26,8 @@ export interface IndexedChartSeries {
 
 export interface ChartBarRect {
   noFill?: boolean;
+  categoryIndex: number;
+  seriesIndex: number;
   x: number;
   y: number;
   w: number;
@@ -44,12 +46,14 @@ export interface ChartBarRect {
 }
 
 export interface ChartLinePoint {
+  index: number;
   x: number;
   y: number;
   v: number;
 }
 
 export interface ChartPieSlice {
+  index: number;
   startAngle: number;
   endAngle: number;
   sliceAngle: number;
@@ -252,6 +256,7 @@ export function computeLineSegments(
       continue;
     }
     current.push({
+      index: i,
       x: categoryPointX(plot, i, slotCount, midCategory, reversed),
       y: valueAxisCoordinate(plot, range, v, false),
       v,
@@ -278,6 +283,7 @@ export function computePieGeometry(chart: OoxmlChart, plot: PlotRect): ChartPieG
     const sliceAngle = (value / total) * Math.PI * 2;
     const color = resolvePointColor(series, i);
     slices.push({
+      index: i,
       startAngle: angle,
       endAngle: angle + sliceAngle,
       sliceAngle,

@@ -1,4 +1,10 @@
 import { decodeXmlEntities } from "../xml-entities.js";
+import type { OoxmlChart, OoxmlChartSeries, OoxmlChartType } from "./office-chart/chart-types.js";
+import {
+  type ChartDataLabels,
+  mergeChartDataLabels,
+  parseChartDataLabels,
+} from "./office-chart/data-labels.js";
 import { parseSeriesOrdering, sortOrderedSeries } from "./office-chart/series-order.js";
 import { parseChartSeriesPaint } from "./office-chart/theme-fill.js";
 import {
@@ -7,7 +13,6 @@ import {
   parseDate1904Flag,
   parseLegendMeta,
   parseSeriesPointColors,
-  parseShowValFlag,
 } from "./office-chart-meta.js";
 import { extractAllTagBodies, matchBalancedTags } from "./office-xml-balance.js";
 
@@ -16,89 +21,12 @@ export const OOXML_CHART_MAX_POINTS = 10_000;
 export const OOXML_CHART_MAX_POINT_INDEX = 10_000;
 export const OOXML_CHART_MAX_TOTAL_POINTS = 50_000;
 
-export type OoxmlChartType = "bar" | "line" | "pie" | "unsupported";
-
-export interface OoxmlChartAxis {
-  /** Explicit axis minimum bound (`c:scaling > c:min`). */
-  min?: number;
-  /** Explicit axis maximum bound (`c:scaling > c:max`). */
-  max?: number;
-  /** Axis title (`c:title`). */
-  title?: string;
-  /** OOXML axis number/date format code (`c:numFmt formatCode="..."`). */
-  numFmt?: string;
-  /** Suppresses axis tick labels without deleting the axis line. */
-  tickLblPos?: "none";
-  /** Axis scaling direction (`c:scaling > c:orientation`). */
-  orientation?: "minMax" | "maxMin";
-  /** Where the perpendicular scale intersects this axis. */
-  crosses?: "autoZero" | "min" | "max";
-  crossesAt?: number;
-  crossBetween?: "between" | "midCat";
-  logBase?: number;
-  majorUnit?: number;
-  majorGridlines?: true;
-  displayUnit?: number;
-  deleted?: true;
-  tickLblSkip?: number;
-  tickLabelRotation?: number;
-}
-
-export interface OoxmlChartSeries {
-  name: string;
-  order?: number;
-  index?: number;
-  categories: string[];
-  values: number[];
-  /** Per-series plot type for combo charts (`c:barChart` + `c:lineChart`) (#1027). */
-  seriesType?: OoxmlChartType;
-  /** Clustered bar plot overlap percentage (`c:overlap`, −100 to 100). */
-  barOverlap?: number;
-  /** Value axis binding (`"primary"` or `"secondary"`) for combo charts (#1599). */
-  axis?: "primary" | "secondary";
-  /** X values for scatter charts when present. */
-  xValues?: number[];
-  /** Explicit series fill/line color (`c:ser > c:spPr`) (#1601). */
-  color?: string;
-  schemeColor?: string;
-  noFill?: true;
-  /** Explicit per-point fill colors (`c:ser > c:dPt`) keyed by point index (#1600). */
-  pointColors?: Record<number, string>;
-  /** Whether data value labels (`c:dLbls > c:showVal`) are enabled (#1600, #1601). */
-  showVal?: boolean;
-  /** Number format code for values (`c:val` cache/literal `c:formatCode`) (#1601). */
-  valueFormatCode?: string;
-  /** Number/date format code for categories (`c:cat` cache/literal `c:formatCode`) (#1601). */
-  categoryFormatCode?: string;
-}
-
-export interface OoxmlChart {
-  type: OoxmlChartType;
-  title?: string;
-  /** Horizontal/vertical bar direction (`bar` or `col`) and grouping (`clustered`, `stacked`, etc.). */
-  barDir?: string;
-  grouping?: string;
-  /** Direct plot type name when `type === "unsupported"` (e.g. `doughnutChart`, `areaChart`, `scatterChart`, `limitExceeded`). */
-  unsupportedType?: string;
-  /** True when at least one series is bound to a secondary value axis (#1599). */
-  hasSecondaryAxis?: boolean;
-  /** False when `<c:chart>` omits `<c:legend>` or sets `<c:delete val="1"/>` (#1602). */
-  showLegend?: boolean;
-  /** Legend position code (`b`, `t`, `l`, `r`, `tr`) when present. */
-  legendPos?: string;
-  deletedLegendEntries?: number[];
-  /** True when workbook/chart uses the 1904 Excel date epoch (`c:date1904`). */
-  date1904?: boolean;
-  /** Parsed category/date axis metadata (#1601). */
-  catAxis?: OoxmlChartAxis;
-  /** Parsed primary value axis metadata (#1601). */
-  valAxis?: OoxmlChartAxis;
-  /** Parsed secondary value axis metadata (#1601). */
-  secondaryValAxis?: OoxmlChartAxis;
-  /** Non-fatal warnings emitted while parsing this chart (e.g. data limit exceeded, #1390). */
-  warnings?: string[];
-  series: OoxmlChartSeries[];
-}
+export type {
+  OoxmlChart,
+  OoxmlChartAxis,
+  OoxmlChartSeries,
+  OoxmlChartType,
+} from "./office-chart/chart-types.js";
 
 class ChartLimitError extends Error {
   constructor(message: string) {
@@ -248,7 +176,7 @@ function parseSingleSeries(
   seriesType: OoxmlChartType,
   budget: ChartParseBudget,
   isSecondary: boolean,
-  plotShowVal: boolean | undefined,
+  plotLabels: ChartDataLabels | undefined,
 ): OoxmlChartSeries {
   const ordering = parseSeriesOrdering(serXml);
   const txBlock = extractFirstTagBody(serXml, "c:tx");
@@ -260,7 +188,7 @@ function parseSingleSeries(
   const xValues = extractNumericPoints(extractFirstTagBody(serXml, "c:xVal"), budget);
   const paint = parseChartSeriesPaint(serXml, seriesType === "line");
   const pointColors = parseSeriesPointColors(serXml, parsePointIndex);
-  const showVal = parseShowValFlag(serXml, false) ?? plotShowVal;
+  const dataLabels = mergeChartDataLabels(plotLabels, parseChartDataLabels(serXml));
   const valueFormatCode = extractFormatCode(yBlock);
   const categoryFormatCode = extractFormatCode(catBlock);
   return {
@@ -273,7 +201,8 @@ function parseSingleSeries(
     ...(xValues.length > 0 ? { xValues } : {}),
     ...paint,
     ...(pointColors ? { pointColors } : {}),
-    ...(showVal === true ? { showVal: true } : {}),
+    ...(dataLabels ? { dataLabels } : {}),
+    ...(dataLabels?.defaults.showVal && !dataLabels.defaults.deleted ? { showVal: true } : {}),
     ...(valueFormatCode ? { valueFormatCode } : {}),
     ...(categoryFormatCode ? { categoryFormatCode } : {}),
   };
@@ -292,9 +221,9 @@ function parseSeriesInBlock(
     );
   }
   budget.seriesCount += serBlocks.length;
-  const plotShowVal = parseShowValFlag(blockXml, true);
+  const plotLabels = parseChartDataLabels(blockXml);
   return serBlocks.map((serXml) =>
-    parseSingleSeries(serXml, seriesType, budget, isSecondary, plotShowVal),
+    parseSingleSeries(serXml, seriesType, budget, isSecondary, plotLabels),
   );
 }
 
