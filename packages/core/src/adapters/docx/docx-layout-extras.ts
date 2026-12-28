@@ -1,6 +1,7 @@
 import { lineTextOffset, placeInline } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { justifyPositionedRuns } from "./docx-metrics.js";
+import { keepNextGroupHeight, paragraphSpacing } from "./docx-para/keep-next.js";
 import {
   addRunLink,
   positionedRunRect,
@@ -70,30 +71,27 @@ export function resolveParaFlowMetrics(
   origX: number,
   curY: number,
   effWidth: number,
+  following?: readonly DocxBlock[],
+  maxGroupHeight = Infinity,
 ): { effBefore: number; effAfter: number; needKeepHeight: number } {
-  const samePrev =
-    Boolean(block.contextualSpacing) &&
-    prevBlock?.kind === "paragraph" &&
-    prevBlock.styleId === block.styleId;
-  const sameNext =
-    Boolean(block.contextualSpacing) &&
-    nextBlock?.kind === "paragraph" &&
-    nextBlock.styleId === block.styleId;
-  const effBefore = samePrev ? 0 : block.spaceBefore;
-  const effAfter = sameNext ? 0 : block.spaceAfter;
-  const laid = layoutParagraphIntoLines(block, origX, curY, effWidth);
-  if (block.keepLines) return { effBefore, effAfter, needKeepHeight: laid.totalHeight };
-  if (block.keepNext && nextBlock?.kind === "paragraph") {
-    const nextFirst =
-      layoutParagraphIntoLines(nextBlock, origX, curY, effWidth).lines[0]?.height ?? 16;
-    const nextBefore = sameNext ? 0 : nextBlock.spaceBefore;
-    return {
-      effBefore,
-      effAfter,
-      needKeepHeight: laid.totalHeight + effAfter + nextBefore + nextFirst,
-    };
-  }
-  return { effBefore, effAfter, needKeepHeight: 0 };
+  const effBefore = paragraphSpacing(block, prevBlock, "before");
+  const effAfter = paragraphSpacing(block, nextBlock, "after");
+  if (!block.keepNext && !block.keepLines) return { effBefore, effAfter, needKeepHeight: 0 };
+  const ownHeight = layoutParagraphIntoLines(block, origX, curY, effWidth).totalHeight;
+  const next = block.keepNext && nextBlock ? (following ?? [nextBlock]) : [];
+  const needKeepHeight = next.length
+    ? keepNextGroupHeight(
+        block,
+        next,
+        effWidth,
+        ownHeight,
+        maxGroupHeight,
+        layoutParagraphIntoLines,
+      )
+    : block.keepLines
+      ? ownHeight
+      : 0;
+  return { effBefore, effAfter, needKeepHeight };
 }
 
 export { pushParagraphBox } from "./docx-paragraph-borders.js";
