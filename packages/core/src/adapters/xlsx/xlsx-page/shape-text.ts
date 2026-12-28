@@ -1,5 +1,6 @@
 import { graphemes } from "../../../graphemes.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
+import { type ShapePictureBullet, shapeBulletReader } from "./shape-bullets.js";
 
 export interface ShapeTextRun {
   text: string;
@@ -7,11 +8,13 @@ export interface ShapeTextRun {
   italic: boolean;
   color?: string;
   fontSize: number;
+  pictureBullet?: ShapePictureBullet;
 }
 
 export interface ShapeTextParagraph {
   runs: ShapeTextRun[];
   align?: string;
+  pictureBullet?: ShapePictureBullet;
 }
 
 export interface ShapeTextBox {
@@ -34,7 +37,11 @@ const normalRun = (text: string): ShapeTextRun => ({
   fontSize: 12,
 });
 
-function parseParagraph(para: string, readRun: (body: string) => ShapeTextRun): ShapeTextParagraph {
+function parseParagraph(
+  para: string,
+  readRun: (body: string) => ShapeTextRun,
+  readBullet: ReturnType<typeof shapeBulletReader>,
+): ShapeTextParagraph {
   const props = matchTagBlocks(para, "a:pPr")[0];
   const first = matchTagBlocks(para, "a:r").map((block) => ({ ...block, lineBreak: false }));
   const breaks = matchTagBlocks(para, "a:br").map((block) => ({ ...block, lineBreak: true }));
@@ -44,13 +51,20 @@ function parseParagraph(para: string, readRun: (body: string) => ShapeTextRun): 
   if (runs.length === 0) runs.push(readRun(para));
   const bullet = matchTagBlocks(props?.body ?? "", "a:buChar")[0];
   const char = bullet && getXmlAttr(bullet.header, "char");
-  if (char) runs.unshift({ ...(runs[0] ?? normalRun("")), text: `${decodeXmlEntities(char)} ` });
-  return { runs, align: props ? (getXmlAttr(props.header, "algn") ?? undefined) : undefined };
+  const { number, picture } = readBullet(props);
+  const marker = char ? decodeXmlEntities(char) : number;
+  if (marker) runs.unshift({ ...(runs[0] ?? normalRun("")), text: `${marker} ` });
+  return {
+    runs,
+    align: props ? (getXmlAttr(props.header, "algn") ?? undefined) : undefined,
+    pictureBullet: picture,
+  };
 }
 
 export function readShapeTextBox(
   body: string,
   readRun: (body: string) => ShapeTextRun,
+  resolvePicture?: (id: string) => string | undefined,
 ): ShapeTextBox {
   const properties = matchTagBlocks(body, "a:bodyPr")[0]?.header ?? "";
   const paras = matchTagBlocks(body, "a:p");
@@ -59,8 +73,11 @@ export function readShapeTextBox(
     const px = raw === null ? NaN : Number(raw) / 9525;
     return Number.isFinite(px) ? Math.max(0, px) : fallback;
   };
+  const readBullet = shapeBulletReader(resolvePicture);
   return {
-    paragraphs: (paras.length ? paras : [{ body }]).map((p) => parseParagraph(p.body, readRun)),
+    paragraphs: (paras.length ? paras : [{ body }]).map((p) =>
+      parseParagraph(p.body, readRun, readBullet),
+    ),
     insets: {
       left: inset("lIns", 9.6),
       right: inset("rIns", 9.6),
@@ -87,6 +104,8 @@ function mergeLineFragments(line: TextLine): void {
     const last = merged.at(-1);
     if (
       last &&
+      !last.pictureBullet &&
+      !piece.pictureBullet &&
       last.offset + last.text.length === piece.offset &&
       last.fontSize === piece.fontSize &&
       last.bold === piece.bold &&
@@ -144,6 +163,17 @@ function writeHorizontalRun(
   }
 }
 
+function pictureMarker(para: ShapeTextParagraph): ShapeTextRun | undefined {
+  if (!para.pictureBullet) return undefined;
+  const first = para.runs.find((run) => run.text && run.text !== "\n") ?? normalRun("");
+  return {
+    ...first,
+    text: "",
+    fontSize: first.fontSize * para.pictureBullet.scale,
+    pictureBullet: para.pictureBullet,
+  };
+}
+
 function horizontalLines(
   paragraphs: ShapeTextParagraph[],
   width: number,
@@ -155,8 +185,10 @@ function horizontalLines(
   for (const para of paragraphs) {
     let line = freshLine(para.align);
     const flush = () => {
-      while (line.fragments.at(-1)?.text.trim() === "") {
+      let last = line.fragments.at(-1);
+      while (last && !last.pictureBullet && !last.text.trim()) {
         line.width -= line.fragments.pop()?.width ?? 0;
+        last = line.fragments.at(-1);
       }
       mergeLineFragments(line);
       lines.push(line);
@@ -177,11 +209,24 @@ function horizontalLines(
         offset += chars;
       },
     };
+    const marker = pictureMarker(para);
+    if (marker) add(marker, "", marker.fontSize * 1.25);
     for (const run of para.runs) writeHorizontalRun(run, wrap ? width : Infinity, measure, out);
     flush();
     offset++;
   }
   return lines;
+}
+
+function firstVerticalColumn(para: ShapeTextParagraph, offset: number): TextLine {
+  const column = freshLine(para.align);
+  const marker = pictureMarker(para);
+  if (marker) {
+    column.fragments.push({ ...marker, width: marker.fontSize, offset });
+    column.width += (marker.fontSize * 4) / 3;
+    column.height = Math.max(column.height, marker.fontSize);
+  }
+  return column;
 }
 
 function verticalColumns(
@@ -193,7 +238,7 @@ function verticalColumns(
   const columns: TextLine[] = [];
   let offset = 0;
   for (const para of paragraphs) {
-    let column = freshLine(para.align);
+    let column = firstVerticalColumn(para, offset);
     const flush = () => {
       columns.push(column);
       column = freshLine(para.align);

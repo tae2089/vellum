@@ -15,9 +15,11 @@ import {
   drawSheetImages,
   drawSheetShapes,
   prepareSheetImages,
+  resolveAnchorBounds,
 } from "./xlsx-overlays.js";
 import { drawXlsxHeaderFooter } from "./xlsx-page/header-footer-draw.js";
 import type { XlsxPaperLayout, XlsxPrintRows } from "./xlsx-page/print-pagination.js";
+import { prepareShapeBulletBitmaps } from "./xlsx-page/shape-bullets.js";
 import { paintSheetBackground, prepareSheetBackground } from "./xlsx-page/sheet-background.js";
 import { columnExtent, type XlsxColumnWindow } from "./xlsx-page-columns.js";
 import { colIndexToLetters } from "./xlsx-parser.js";
@@ -219,6 +221,13 @@ export async function renderXlsxSheetToCanvas(
   const background = options.print
     ? null
     : await prepareSheetBackground(sheet.backgroundPicture, media, bitmapCache, images, onWarning);
+  const bullets = await prepareShapeBulletBitmaps(
+    sheet.shapes,
+    (shape) => Boolean(resolveAnchorBounds(shape, layout, 24, 18)),
+    media,
+    bitmapCache,
+    onWarning,
+  );
   if (OfficeBitmapCache.isDisposed(bitmapCache)) return;
   const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
   const cfMap = getCachedConditionalFillMap(sheet);
@@ -257,7 +266,7 @@ export async function renderXlsxSheetToCanvas(
     drawSheetSparklines(ctx, part, grid);
     drawSheetCharts(ctx, part, grid);
     drawSheetImages(ctx, images);
-    drawSheetShapes(ctx, part, grid, fontStack);
+    drawSheetShapes(ctx, part, grid, fontStack, bullets);
     drawSheetControls(ctx, part, grid, fontStack);
   };
   if (sheet.chartSheet) {

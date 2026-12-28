@@ -376,6 +376,7 @@ export function drawSheetShapes(
   sheet: XlsxSheet,
   layout: XlsxGridLayout,
   fontStack: string,
+  bulletBitmaps?: ReadonlyMap<string, ImageBitmap | null>,
 ): void {
   for (const sh of sheet.shapes ?? []) {
     const bounds = resolveAnchorBounds(sh, layout, 24, 18);
@@ -386,6 +387,7 @@ export function drawSheetShapes(
       bounds,
       fontStack,
       sh.textColor ?? resolveContrastingTextColor(undefined, sh.fill),
+      bulletBitmaps,
     );
   }
 }
