@@ -116,9 +116,13 @@ export function placeBodyText(
     return lines.reduce((h, l) => Math.max(h, l.y + l.height - frame.startY), 0);
 }
 
-/** The frame text is drawn in: flips belong to the shape outline and never mirror glyphs. */
+/**
+ * The frame text is drawn in. Glyphs are never mirrored, but flipping a shape top to bottom
+ * turns its text by half a turn, as PowerPoint does (#2484).
+ */
 export function textFrame(box: PptxTextBox): PptxTextBox {
-  return { ...box, flipH: false, flipV: false };
+  const rot = box.flipV ? ((box.rot ?? 0) + 180) % 360 : box.rot;
+  return { ...box, flipH: false, flipV: false, ...(rot === undefined ? {} : { rot }) };
 }
 
 /** Degrees by which laid-out text is turned about the box center. */
