@@ -38,6 +38,12 @@ function handleFldChar(type: string | null, stack: FieldFrame[], out: string[]):
     if (top.token) out.push(top.token);
   } else if (kind === "end") {
     stack.pop();
+    // A field without a saved result has no `separate` to classify it (#3408). Inside
+    // another field's instruction it stays hidden.
+    if (!top.inResult && stack.every((outer) => outer.inResult)) {
+      const token = classifyFieldInstr(top.instr);
+      if (token) out.push(token);
+    }
   }
 }
 
