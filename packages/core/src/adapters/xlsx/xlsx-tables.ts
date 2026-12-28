@@ -13,8 +13,6 @@ import {
 import type { XlsxCell, XlsxSheet, XlsxTableStyle } from "./xlsx-types.js";
 
 const FALLBACK_STYLE_NAME = "TableStyleMedium2";
-/** Built-in styles start on their second row stripe; custom ones follow their definition. */
-const PRESET_ROW_STRIPE_SHIFT = 1;
 
 interface ActiveTableStyle {
   style: XlsxTableStyle;
@@ -44,7 +42,6 @@ function resolveTableStyle(
         columnStripes: flag("showColumnStripes"),
         firstColumn: flag("showFirstColumn"),
         lastColumn: flag("showLastColumn"),
-        rowStripeShift: custom ? 0 : PRESET_ROW_STRIPE_SHIFT,
       },
     };
   }

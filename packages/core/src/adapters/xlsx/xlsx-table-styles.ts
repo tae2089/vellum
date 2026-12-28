@@ -79,8 +79,6 @@ export interface TableOptions {
   columnStripes: boolean;
   firstColumn: boolean;
   lastColumn: boolean;
-  /** Rows to skip into the stripe cycle before the first data row. */
-  rowStripeShift: number;
 }
 
 interface Area {
@@ -113,11 +111,10 @@ function rowStripeArea(
   row: number,
 ): Area | undefined {
   if (!options.rowStripes) return undefined;
-  const base = region.dataStart - options.rowStripeShift;
+  const base = region.dataStart;
   const span = stripeSpan(style, "Row", which, row - base);
   if (!span) return undefined;
-  const r0 = Math.max(region.dataStart, base + span[0]);
-  return { ...region, r0, r1: Math.min(region.dataEnd, base + span[1]) };
+  return { ...region, r0: base + span[0], r1: Math.min(region.dataEnd, base + span[1]) };
 }
 
 function columnStripeArea(
