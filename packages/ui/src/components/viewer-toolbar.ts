@@ -207,7 +207,7 @@ function renderRightGroup(props: ViewerToolbarProps, show: (id: string) => boole
       }
       ${show("rotate") ? html`<button ?disabled=${!doc} @click=${props.onRotate}>${messages.rotate}</button>` : nothing}
       ${show("search") ? renderSearchToggle(props) : nothing}
-      ${show("print") ? html`<button data-action="print" ?disabled=${!doc || props.permissions?.canPrint === false} @click=${(event: MouseEvent) => props.onPrint(event.currentTarget as HTMLButtonElement)}>${messages.print}</button>` : nothing}
+      ${show("print") ? html`<button data-action="print" ?disabled=${!doc || doc.pageCount === 0 || props.permissions?.canPrint === false} @click=${(event: MouseEvent) => props.onPrint(event.currentTarget as HTMLButtonElement)}>${messages.print}</button>` : nothing}
       ${
         show("theme")
           ? html`<button @click=${props.onToggleTheme}>

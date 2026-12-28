@@ -8,6 +8,13 @@ export const documentWarnings = {
     "Some PPTX shape effects such as shadows, glow, reflection or soft edges are not displayed.",
   pptxAutoNum: "Some PPTX list number formats are not supported and are shown as Arabic numbers.",
   pptxPreset: "Some PPTX shapes use unsupported presets and are shown as rectangles.",
+  officeNoVisiblePages: "This Office document has no visible pages to display or print.",
+  xlsxConnector: "Sheet contains an unsupported connector drawing object.",
+  xlsxSheetBackground: "A worksheet background picture could not be displayed.",
+  xlsxInCellImage:
+    "Some pictures placed in worksheet cells are not supported and are not displayed.",
+  xlsxFrozenPanes:
+    "Frozen panes are not supported. Frozen rows and columns scroll with the rest of the sheet.",
   xlsxCanvasClamped: "XLSX rendering resolution was reduced to stay within the canvas size limit.",
   xlsxHeaderFooter: "XLSX print headers and footers are not supported and will be omitted.",
   omittedPageLinks:
