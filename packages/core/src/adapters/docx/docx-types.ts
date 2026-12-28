@@ -9,6 +9,8 @@ export interface DocxBorderEdge {
   style?: string;
   color: string;
   sizePt: number;
+  /** Gap between a paragraph border and its text (`w:space`, #2855). */
+  spacePt?: number;
 }
 
 export interface DocxParagraphBorders {
