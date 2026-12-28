@@ -145,8 +145,8 @@ test("unspecified XLSX stock stays at printer default and fit-to-page ignores th
     '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><pageSetup orientation="portrait" paperSize="999" scale="10" fitToWidth="1" fitToHeight="1"/>';
   const base = await open(300, '<pageSetup orientation="portrait"/>');
   const { info } = await open(300, fit);
-  expect(info.printPages).toEqual(base.info.printPages);
-  expect(info.printPages?.length).toBeGreaterThan(1);
+  expect(base.info.printPages?.length).toBeGreaterThan(1);
+  expect(info.printPages).toHaveLength(1);
   expect(info.printPages?.[0]?.paperSize).toBeUndefined();
 });
 

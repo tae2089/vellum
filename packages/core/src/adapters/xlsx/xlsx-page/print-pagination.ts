@@ -10,7 +10,7 @@ import {
   XLSX_MAX_ROWS_PER_PAGE,
   type XlsxGridLayout,
 } from "../xlsx-renderer.js";
-import type { XlsxPrintMargins, XlsxSheet } from "../xlsx-types.js";
+import type { XlsxPrintMargins, XlsxPrintSettings, XlsxSheet } from "../xlsx-types.js";
 import type { XlsxPageNumbering } from "./header-footer.js";
 import { xlsxPaperDimensions } from "./print-paper-stock.js";
 
@@ -131,6 +131,54 @@ function columnSlices(
   return slices;
 }
 
+function fitScale(fits: (scale: number) => boolean): number {
+  if (fits(1)) return 1;
+  let low = 0;
+  let high = 1;
+  // Page counts are monotonic with scale; keep the lower (known-to-fit) bound.
+  for (let step = 0; step < 24; step++) {
+    const mid = (low + high) / 2;
+    if (fits(mid)) low = mid;
+    else high = mid;
+  }
+  return low;
+}
+
+function planFittedPages(
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  paper: PaperGeometry,
+  fit: NonNullable<XlsxPrintSettings["fitToPages"]>,
+  rowsAt: (scale: number) => XlsxPrintRows[],
+): XlsxPaperLayout[] | undefined {
+  const width = paper.contentArea.w;
+  const scale = fitScale((k) => {
+    if (fit.height && rowsAt(k).length > fit.height) return false;
+    if (!fit.width) return true;
+    const bands = columnSlices(sheet, layout, width / k, fit.width);
+    return (
+      bands.length > 0 &&
+      bands.every((cols) => measureXlsxPrintWidth(sheet, layout, cols) <= width / k)
+    );
+  });
+  if (scale <= 0) return undefined;
+  const rows = rowsAt(scale);
+  const cols = columnSlices(
+    sheet,
+    layout,
+    width / scale,
+    Math.floor(MAX_TILES_PER_SCREEN_PAGE / rows.length),
+  );
+  if (!cols.length) return undefined;
+  const plans = cols.flatMap((window) => {
+    const contentScale = Math.min(scale, width / measureXlsxPrintWidth(sheet, layout, window));
+    return rows.map((range) => ({ ...paper, contentScale, cols: window, rows: range }));
+  });
+  if (sheet.printSettings?.overThenDown)
+    plans.sort((a, b) => a.rows[0] - b.rows[0] || a.cols[0] - b.cols[0]);
+  return plans;
+}
+
 function planPaperPages(sheet: XlsxSheet, layout: XlsxGridLayout): XlsxPaperLayout[] {
   const width = measureXlsxPrintWidth(sheet, layout);
   const scale = sheet.printSettings?.scale ?? 1;
@@ -139,6 +187,11 @@ function planPaperPages(sheet: XlsxSheet, layout: XlsxGridLayout): XlsxPaperLayo
   const overhead = measureXlsxPrintVerticalOverhead(sheet);
   const titleHeight = titleHeightBefore(sheet, layout);
   const slices = (k: number) => rowSlices(layout, available.h / k - overhead, titleHeight);
+  const fit = sheet.printSettings?.fitToPages;
+  if (fit) {
+    const fitted = planFittedPages(sheet, layout, paper, fit, slices);
+    if (fitted) return fitted;
+  }
   // Extremely large tilings fall back to fit-to-width, keeping the amount of paper metadata bounded.
   if (sheet.printSettings?.scale && width * scale > available.w) {
     const rows = slices(scale);
