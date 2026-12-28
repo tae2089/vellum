@@ -37,6 +37,8 @@ export interface PageInfo {
 export interface PrintPageInfo extends PageInfo {
   /** Index of the corresponding screen page; `pageIndex` indexes the print layout. */
   sourcePageIndex: number;
+  /** Physical paper size, when the layout sets a fixed stock size. */
+  paperSize?: "letter" | "legal" | "a3" | "a4" | "a5" | "jis-b5";
 }
 
 export interface OutlineItem {

@@ -118,6 +118,7 @@ async function printInHiddenIframe(args: {
   images: EncodedPrintImage[];
   title: string;
   explicitPaperOrientation: boolean;
+  paperStocks?: Parameters<typeof buildPrintDocumentHtml>[4];
   isSameDoc: () => boolean;
   options?: PrintDocumentOptions;
 }): Promise<{ status: PrintResultStatus; releasedAssets: number }> {
@@ -145,6 +146,7 @@ async function printInHiddenIframe(args: {
         title,
         images.map((item) => item.orientation),
         args.explicitPaperOrientation,
+        args.paperStocks,
       ),
     );
     frameDoc.close();
@@ -304,6 +306,7 @@ export async function printDocumentHighDpi(
     images: rendered.images,
     title: resolvePrintTitle(doc.title, options),
     explicitPaperOrientation: Boolean(doc.printPages),
+    paperStocks: rendered.images.map(({ pageIndex }) => doc.printPages?.[pageIndex]?.paperSize),
     isSameDoc,
     options,
   });

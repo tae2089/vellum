@@ -25,21 +25,48 @@ function escapeHtml(text: string): string {
     .replaceAll('"', "&quot;");
 }
 
+type PrintStock = NonNullable<DocumentInfo["printPages"]>[number]["paperSize"];
+
+function paperStockSize(
+  stock: PrintStock,
+  orientation: "portrait" | "landscape",
+): string | undefined {
+  switch (stock) {
+    case "letter":
+    case "legal":
+    case "a3":
+    case "a4":
+    case "a5":
+      return `${stock} ${orientation}`;
+    case "jis-b5":
+      return orientation === "portrait" ? "182mm 257mm" : "257mm 182mm";
+    default:
+      return undefined;
+  }
+}
+
 export function buildPrintDocumentHtml(
   imageUrls: string[],
   title: string,
   orientations?: Array<"portrait" | "landscape">,
   explicitPaperOrientation = false,
+  paperStocks?: readonly PrintStock[],
 ): string {
+  const stockRules = new Map<string, string>();
   const pages = imageUrls
     .map((url, idx) => {
-      const orientation =
-        orientations?.[idx] === "landscape"
-          ? " landscape"
-          : explicitPaperOrientation
-            ? " portrait"
-            : "";
-      return `<div class="print-page${orientation}"><img src="${url}" alt="Page ${idx + 1}" /></div>`;
+      const orientation = orientations?.[idx] ?? "portrait";
+      const style =
+        orientation === "landscape" || explicitPaperOrientation ? ` ${orientation}` : "";
+      const stock = paperStocks?.[idx];
+      const size = paperStockSize(stock, orientation);
+      const name = size ? `stock-${stock}-${orientation}` : "";
+      if (name && size)
+        stockRules.set(
+          name,
+          `@page ${name} { size: ${size}; margin: 0; } .print-page.${name} { page: ${name}; }`,
+        );
+      return `<div class="print-page${style}${name ? ` ${name}` : ""}"><img src="${url}" alt="Page ${idx + 1}" /></div>`;
     })
     .join("");
 
@@ -56,6 +83,7 @@ export function buildPrintDocumentHtml(
       .print-page { width: 100vw; height: 100vh; page-break-after: always; break-after: page; break-inside: avoid; display: flex; align-items: center; justify-content: center; overflow: hidden; }
       .print-page.landscape { page: landscape; }
       .print-page.portrait { page: portrait; }
+      ${[...stockRules.values()].join("\n      ")}
       .print-page:last-child { page-break-after: auto; break-after: auto; }
       img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block; }
     </style>

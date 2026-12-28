@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { resolvePrintPageIndices } from "../../../ui/src/controllers/print-plan.js";
+import { buildPrintDocumentHtml } from "../../../ui/src/controllers/print-renderer.js";
 import { XlsxDocumentAdapter } from "../../src/adapters/xlsx/xlsx-adapter.js";
 import type { PrintPageArea } from "../../src/render-options.js";
 import { fixtureWorkbookBytes, visibleCanvas } from "../xlsx-workbook-fixture.js";
@@ -79,4 +80,72 @@ test("XLSX print orientation overrides proportions and ignores saved custom view
   expect(narrow.printPages?.length).toBeGreaterThan(1);
   expect(narrow.printPages?.every((page) => page.width > page.height)).toBe(true);
   expect(wide.printPages?.every((page) => page.width < page.height)).toBe(true);
+});
+
+const printMargins = '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75"/>';
+
+async function printArea(colCount: number, tail: string) {
+  const { adapter, info } = await open(10, tail, colCount);
+  const first = info.printPages?.[0];
+  if (!first) throw new Error("Missing sheet print page");
+  const { canvas } = visibleCanvas();
+  const areas: PrintPageArea[] = [];
+  await adapter.renderPage(first.sourcePageIndex, canvas, {
+    scale: 1,
+    print: { printPageIndex: first.pageIndex, onPageArea: (area) => areas.push(area) },
+  });
+  const area = areas[0];
+  if (!area?.clip) throw new Error("Missing print area");
+  return { area, clip: area.clip, info };
+}
+
+test("XLSX print scale changes content, not paper, and page margins use inches #2950", async () => {
+  const base = await printArea(4, '<pageSetup paperSize="1" orientation="portrait"/>');
+  const settings = `${printMargins}<pageSetup paperSize="1" scale="50" orientation="portrait"/>`;
+  const scaled = await printArea(4, settings);
+  expect(scaled.info.printPages).toEqual(base.info.printPages);
+  const stock = scaled.info.printPages?.[0]?.paperSize;
+  expect(stock).toBe("letter");
+  expect(
+    buildPrintDocumentHtml(["blob:paper"], "data.xlsx", ["portrait"], true, [stock]),
+  ).toContain("@page stock-letter-portrait { size: letter portrait");
+  expect(scaled.area.width / base.area.width).toBeCloseTo(0.5, 5);
+  expect(scaled.clip.x).toBeGreaterThanOrEqual(0.7 * 96);
+  expect(scaled.clip.x).toBeLessThan(0.7 * 96 + 2);
+  expect(scaled.clip.y).toBeGreaterThanOrEqual(0.75 * 96);
+  expect(scaled.clip.y).toBeLessThan(0.75 * 96 + 2);
+  expect(scaled.clip.y + scaled.clip.height).toBeLessThanOrEqual(1056 - 0.75 * 96 + 0.5);
+  const wide = await printArea(20, settings);
+  expect(wide.info.printPages?.length).toBeGreaterThan(1);
+  expect(wide.area.width / wide.info.pages[0].width).toBeCloseTo(0.5, 5);
+});
+
+test.each([
+  [1, "letter", 215.9, 279.4],
+  [5, "legal", 215.9, 355.6],
+  [8, "a3", 297, 420],
+  [9, "a4", 210, 297],
+  [11, "a5", 148, 210],
+  [13, "jis-b5", 182, 257],
+])(
+  "XLSX stock %s controls paper geometry and not screen geometry #2946",
+  async (code, stock, w, h) => {
+    const base = await open(10);
+    const { info } = await open(10, `<pageSetup paperSize="${code}" orientation="landscape"/>`);
+    const page = info.printPages?.[0];
+    expect(info.pages).toEqual(base.info.pages);
+    expect(page?.paperSize).toBe(stock);
+    expect(page?.width).toBeCloseTo((h * 96) / 25.4, 0);
+    expect(page?.height).toBeCloseTo((w * 96) / 25.4, 0);
+  },
+);
+
+test("unspecified XLSX stock stays at printer default and fit-to-page ignores the stored scale #2946", async () => {
+  const fit =
+    '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><pageSetup orientation="portrait" paperSize="999" scale="10" fitToWidth="1" fitToHeight="1"/>';
+  const base = await open(300, '<pageSetup orientation="portrait"/>');
+  const { info } = await open(300, fit);
+  expect(info.printPages).toEqual(base.info.printPages);
+  expect(info.printPages?.length).toBeGreaterThan(1);
+  expect(info.printPages?.[0]?.paperSize).toBeUndefined();
 });

@@ -1,4 +1,8 @@
-import type { XlsxPaperLayout, XlsxPrintRows } from "./xlsx-page/print-pagination.js";
+import type {
+  XlsxPaperLayout,
+  XlsxPrintContentArea,
+  XlsxPrintRows,
+} from "./xlsx-page/print-pagination.js";
 import { columnExtent, type XlsxColumnWindow } from "./xlsx-page-columns.js";
 import {
   computeXlsxGridLayout,
@@ -38,6 +42,7 @@ export interface XlsxPrintPage {
   width: number;
   height: number;
   contentScale: number;
+  contentArea: XlsxPrintContentArea;
   panes: PrintPane[];
   columnHeadings: Heading[];
   rowHeadings: Heading[];
@@ -88,7 +93,7 @@ function rowBand(
   return { from, to, size: bottom - from };
 }
 
-function printedColumns(sheet: XlsxSheet, layout: XlsxGridLayout): XlsxColumnWindow {
+export function getXlsxPrintColumns(sheet: XlsxSheet, layout: XlsxGridLayout): XlsxColumnWindow {
   const count = layout.colWidths.length;
   const [start, end] = layout.visibleCols ?? [0, count];
   const area = sheet.printSettings?.cols;
@@ -131,9 +136,9 @@ function placeColumns(
   layout: XlsxGridLayout,
   headingW: number,
   paperWidth?: number,
+  cols: XlsxColumnWindow = getXlsxPrintColumns(sheet, layout),
 ): PrintColumns {
   const settings = sheet.printSettings;
-  const cols = printedColumns(sheet, layout);
   const titleCols = titlesBefore(settings?.titleCols, cols[0]);
   const [left, right] = columnExtent(layout, cols);
   const [titleLeft, titleRight] = titleCols ? columnExtent(layout, titleCols) : [0, 0];
@@ -165,8 +170,17 @@ function placeColumns(
   return { width, contentWidth, body, cols, titles: titleCols && titles, titleCols };
 }
 
-export function measureXlsxPrintWidth(sheet: XlsxSheet, layout: XlsxGridLayout): number {
-  return placeColumns(sheet, layout, sheet.printSettings?.headings ? HEADING_W : 0).contentWidth;
+export function measureXlsxPrintWidth(
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  cols?: XlsxColumnWindow,
+): number {
+  return placeColumns(sheet, layout, sheet.printSettings?.headings ? HEADING_W : 0, undefined, cols)
+    .contentWidth;
+}
+
+export function measureXlsxPrintVerticalOverhead(sheet: XlsxSheet): number {
+  return EDGE + 24 + (sheet.printSettings?.headings ? HEADING_H : 0);
 }
 
 /**
@@ -226,6 +240,16 @@ function printPanes(
   return panes;
 }
 
+function fitPrintRows(rows: Band, drawPastLastRow: boolean, paper?: XlsxPaperLayout) {
+  const neededHeight = rows.to + rows.size + 24;
+  const height = paper?.height ?? Math.max(595, neededHeight);
+  const availableHeight = paper?.contentArea.h ?? height;
+  const contentScale = paper ? Math.min(paper.contentScale, availableHeight / neededHeight) : 1;
+  // Drawings may reach past the last row, but not past a page break or the print area.
+  if (drawPastLastRow) rows.size = availableHeight / contentScale - rows.to;
+  return { height, contentScale };
+}
+
 /**
  * Lays out a page as the print settings of the file describe it: no title band, headings and
  * gridlines only on request, the columns of the print area, and repeated titles
@@ -241,22 +265,21 @@ export function buildXlsxPrintPage(
   const titleRows = titleRowLayout(sheet, layout, paper?.rows[0] ?? layout.rowStart);
   const titleBand = titleRows ? rowBand(titleRows, top) : null;
   const rows = rowBand(layout, top + (titleBand?.size ?? 0), paper?.rows);
-  const neededHeight = rows.to + rows.size + 24;
-  const height = paper?.height ?? Math.max(595, neededHeight);
-  const contentScale = paper ? Math.min(paper.contentScale, height / neededHeight) : 1;
-  // Drawings may reach past the last row, but not past a page break or the print area.
-  if ((paper?.rows[1] ?? layout.rowEnd) >= sheet.rows) rows.size = height / contentScale - rows.to;
+  const drawPastLastRow = (paper?.rows[1] ?? layout.rowEnd) >= sheet.rows;
+  const { height, contentScale } = fitPrintRows(rows, drawPastLastRow, paper);
 
   const across = placeColumns(
     sheet,
     layout,
     withHeadings ? HEADING_W : 0,
-    paper && paper.width / contentScale,
+    paper && paper.contentArea.w / contentScale,
+    paper?.cols,
   );
   const page: XlsxPrintPage = {
     width: paper?.width ?? across.width,
     height,
     contentScale,
+    contentArea: paper?.contentArea ?? { x: 0, y: 0, w: across.width, h: height },
     panes: printPanes(sheet, layout, across, rows, titleRows, titleBand, paper?.rows),
     columnHeadings: [],
     rowHeadings: [],

@@ -136,8 +136,8 @@ function reportPageArea(
   const turns = ((((options.rotation ?? 0) / 90) % 4) + 4) % 4;
   const project = (x: number, y: number, w: number, h: number): PrintCanvasRect => {
     const k = page.contentScale;
-    let cx = ((x + body.dx + w / 2) * k - page.width / 2) * scale;
-    let cy = ((y + body.dy + h / 2) * k - page.height / 2) * scale;
+    let cx = ((x + body.dx + w / 2) * k + page.contentArea.x - page.width / 2) * scale;
+    let cy = ((y + body.dy + h / 2) * k + page.contentArea.y - page.height / 2) * scale;
     for (let i = 0; i < turns; i++) [cx, cy] = [-cy, cx];
     const [width, height] =
       turns % 2 ? [h * k * scale, w * k * scale] : [w * k * scale, h * k * scale];
@@ -149,9 +149,19 @@ function reportPageArea(
     };
   };
   const area = project(0, 0, layout.width, layout.height);
+  if (!body.rows) {
+    options.print.onPageArea(area);
+    return;
+  }
   const { x, y, w, h } = body.clip;
-  if (body.rows) options.print.onPageArea({ ...area, clip: project(x, y, w, h) });
-  else options.print.onPageArea(area);
+  const left = Math.max(x, -body.dx);
+  const top = Math.max(y, -body.dy);
+  const right = Math.min(x + w, page.contentArea.w / page.contentScale - body.dx);
+  const bottom = Math.min(y + h, page.contentArea.h / page.contentScale - body.dy);
+  options.print.onPageArea({
+    ...area,
+    clip: project(left, top, Math.max(0, right - left), Math.max(0, bottom - top)),
+  });
 }
 
 export async function renderXlsxSheetToCanvas(
@@ -193,7 +203,14 @@ export async function renderXlsxSheetToCanvas(
   ctx.rotate((rotation * Math.PI) / 180);
   ctx.scale(renderSize.effectiveScale, renderSize.effectiveScale);
   ctx.translate(-width / 2, -height / 2);
-  if (printPage) ctx.scale(printPage.contentScale, printPage.contentScale);
+  if (printPage) {
+    const { x, y, w, h } = printPage.contentArea;
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.translate(x, y);
+    ctx.scale(printPage.contentScale, printPage.contentScale);
+  }
 
   const drawPart: DrawPart = (part, grid, drawings, rows) => {
     drawXlsxGridCells(
