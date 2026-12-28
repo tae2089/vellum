@@ -251,6 +251,7 @@ function pushTabFragment(out: PositionedRun[], text: string, x: number, run: Doc
     width: w,
     style: run.style,
     ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
+    ...(run.tooltip ? { tooltip: run.tooltip } : {}),
     ...(run.footnoteRefId ? { footnoteRefId: run.footnoteRefId } : {}),
     ...(run.endnoteRefId ? { endnoteRefId: run.endnoteRefId } : {}),
   });
