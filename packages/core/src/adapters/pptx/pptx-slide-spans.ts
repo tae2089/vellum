@@ -10,7 +10,7 @@ import {
   transformPptxLineRect,
 } from "./pptx-text-render.js";
 import type { PptxSlide, PptxTextBox } from "./pptx-types.js";
-import { textRotation } from "./pptx-word-art.js";
+import { textLayoutBox, textRotation, verticalTurn } from "./pptx-word-art.js";
 import { layoutPptxTextBoxLines, type PptxLaidOutLine } from "./pptx-wrap.js";
 
 function lineSearchOffsets(
@@ -60,6 +60,18 @@ function turnedRects(
       height: r.h / page.height,
     };
   });
+}
+
+/**
+ * A line as far as it can be seen: what `vertOverflow="clip"` hides keeps its text for search,
+ * with an area of no height at the box's edge instead of one over blank slide (#3461).
+ */
+function visibleLine(line: PptxLaidOutLine, box: PptxTextBox): PptxLaidOutLine {
+  if (!box.bodyText?.clip || verticalTurn(box.vert) + (box.bodyText.rotation ?? 0)) return line;
+  const frame = textLayoutBox(box);
+  const within = (y: number) => Math.max(frame.y, Math.min(frame.y + frame.height, y));
+  const y = within(line.y);
+  return { ...line, y, height: within(line.y + line.height) - y };
 }
 
 /** Tells search and the text layer where a text box line is drawn inside its span. */
@@ -123,7 +135,8 @@ export function buildPptxSlideSpans(
   };
 
   for (const box of slide.textBoxes) {
-    for (const line of layoutPptxTextBoxLines(box, measurer)) {
+    for (const laid of layoutPptxTextBoxLines(box, measurer)) {
+      const line = visibleLine(laid, box);
       const width = Math.max(1, paintedLineWidth(line));
       const r = transformPptxLineRect(line.x, line.y, width, line.height, box);
       const span = pushSpan(
