@@ -1,4 +1,4 @@
-import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
+import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
 import type { PlotRect } from "../../office-chart-axes.js";
 import type { ChartCartesianPlan } from "../../office-chart-geometry.js";
 import { matchBalancedTags } from "../../office-xml-balance.js";
@@ -6,13 +6,16 @@ import type { OoxmlChart } from "../chart-types.js";
 import { parseChartLineAppearance } from "../line-appearance.js";
 import { seriesGeometry } from "./series-geometry.js";
 import { type ExtraColor, readExtraColor } from "./theme-color.js";
-import { type TrendModel, trendPoints } from "./trend-fit.js";
+import { type TrendModel, trendPoints, trendSummary } from "./trend-fit.js";
 
 export interface ChartTrendline extends TrendModel {
   /** Categories the line reaches past the last and before the first point. */
   forward: number;
   backward: number;
   stroke?: ExtraColor;
+  name?: string;
+  showEquation?: boolean;
+  showR2?: boolean;
   width?: number;
   dash?: readonly number[];
 }
@@ -29,6 +32,18 @@ function number(xml: string, tag: string, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+const flag = (xml: string, tag: string) => ["1", "true"].includes(value(xml, tag) ?? "");
+
+/** What the trendline's label says: its name, equation and R². */
+function label(body: string): Pick<ChartTrendline, "name" | "showEquation" | "showR2"> {
+  const name = decodeXmlEntities(matchTagBlocks(body, "c:name")[0]?.body ?? "").slice(0, 200);
+  return {
+    ...(name ? { name } : {}),
+    ...(flag(body, "c:dispEq") ? { showEquation: true } : {}),
+    ...(flag(body, "c:dispRSqr") ? { showR2: true } : {}),
+  };
+}
+
 export function parseTrendlines(serXml: string): ChartTrendline[] {
   return matchBalancedTags(serXml, ["c:trendline"]).flatMap(({ body }) => {
     const type = value(body, "c:trendlineType") ?? "linear";
@@ -40,6 +55,7 @@ export function parseTrendlines(serXml: string): ChartTrendline[] {
     const intercept = Number.parseFloat(value(body, "c:intercept") ?? "");
     return {
       type: type as TrendModel["type"],
+      ...label(body),
       order: number(body, "c:order", 2),
       period: number(body, "c:period", 2),
       forward: Math.max(0, number(body, "c:forward", 0)),
@@ -50,6 +66,37 @@ export function parseTrendlines(serXml: string): ChartTrendline[] {
       ...(appearance?.dash ? { dash: appearance.dash } : {}),
     };
   });
+}
+
+const ROW = 11;
+
+/** Writes the label above the end of the line, kept inside the plot. */
+function writeLabel(
+  ctx: CanvasRenderingContext2D,
+  rows: readonly string[],
+  end: readonly [number, number],
+  plot: PlotRect,
+) {
+  if (!rows.length) return;
+  ctx.font = "400 9px system-ui, sans-serif";
+  ctx.fillStyle = "#1f2937";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "top";
+  const height = rows.length * ROW;
+  const x = Math.min(plot.x + plot.w - 2, Math.max(end[0], plot.x + plot.w / 3));
+  const y = Math.max(plot.y + 2, Math.min(end[1] - height - 4, plot.y + plot.h - height));
+  rows.forEach((row, i) => {
+    ctx.fillText(row, x, y + i * ROW);
+  });
+}
+
+function labelRows(trend: ChartTrendline, points: ReadonlyArray<readonly [number, number]>) {
+  const summary = trend.showEquation || trend.showR2 ? trendSummary(trend, points) : undefined;
+  return [
+    ...(trend.name ? [trend.name] : []),
+    ...(summary && trend.showEquation ? [summary.equation] : []),
+    ...(summary && trend.showR2 ? [summary.r2] : []),
+  ];
 }
 
 function strokeTrend(
@@ -104,6 +151,12 @@ export function drawTrendlines(
       ctx.clip();
       strokeTrend(ctx, path, trend, geometry.color);
       ctx.restore();
+      const end = path.at(-1);
+      if (end) {
+        ctx.save();
+        writeLabel(ctx, labelRows(trend, points), end, plot);
+        ctx.restore();
+      }
     }
   }
 }

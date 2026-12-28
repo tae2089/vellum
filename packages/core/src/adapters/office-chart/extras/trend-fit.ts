@@ -57,7 +57,11 @@ function polynomial(points: readonly Point[], order: number, intercept?: number)
   const shifted = points.map(([x, y]) => [x, y - fixed] as const);
   const factors = leastSquares(shifted, powers);
   if (!factors) return undefined;
-  return (x: number) => powers.reduce((sum, p, i) => sum + (factors[i] ?? 0) * x ** p, fixed);
+  const coefficients = Array.from({ length: degree + 1 }, (_, p) =>
+    p === 0 && intercept !== undefined ? fixed : (factors[powers.indexOf(p)] ?? 0),
+  );
+  const at = (x: number) => coefficients.reduce((sum, c, p) => sum + c * x ** p, 0);
+  return { at, coefficients, judged: { points, at } };
 }
 
 /** exp and power are straight lines on a logarithmic value axis; log on a logarithmic x. */
@@ -68,10 +72,53 @@ function logarithmic(points: readonly Point[], type: TrendModel["type"]) {
   const mapped = points.map(([x, y]) => [logX ? Math.log(x) : x, logY ? Math.log(y) : y] as const);
   const line = polynomial(mapped, 1);
   if (!line) return undefined;
-  return (x: number) => {
-    const at = line(logX ? Math.log(x) : x);
-    return logY ? Math.exp(at) : at;
+  const at = (x: number) => {
+    const y = line.at(logX ? Math.log(x) : x);
+    return logY ? Math.exp(y) : y;
   };
+  return { at, coefficients: line.coefficients, judged: { points: mapped, at: line.at } };
+}
+
+const short = (value: number) => String(Number(value.toPrecision(4)));
+const signed = (value: number) => `${value < 0 ? "-" : "+"} ${short(Math.abs(value))}`;
+
+function equationOf(model: TrendModel, c: readonly number[]): string {
+  const [b = 0, a = 0] = c;
+  if (model.type === "exp") return `y = ${short(Math.exp(b))}e^(${short(a)}x)`;
+  if (model.type === "power") return `y = ${short(Math.exp(b))}x^${short(a)}`;
+  if (model.type === "log") return `y = ${short(a)}ln(x) ${signed(b)}`;
+  const names = ["", "x", "x²", "x³", "x⁴", "x⁵", "x⁶"];
+  const terms = c
+    .map((value, p) => ({ value, p }))
+    .reverse()
+    .map(({ value, p }, i) => `${i ? signed(value) : short(value)}${names[p] ?? ""}`);
+  return `y = ${terms.join(" ")}`;
+}
+
+/** 1 minus the unexplained share of the spread; logarithmic fits are judged as fitted. */
+function determination(points: readonly Point[], at: (x: number) => number): number {
+  const mean = points.reduce((sum, [, y]) => sum + y, 0) / points.length;
+  const total = points.reduce((sum, [, y]) => sum + (y - mean) ** 2, 0);
+  const left = points.reduce((sum, [x, y]) => sum + (y - at(x)) ** 2, 0);
+  return total > 0 ? 1 - left / total : 1;
+}
+
+function fit(model: TrendModel, points: readonly Point[]) {
+  if (model.type === "linear" || model.type === "poly")
+    return polynomial(points, model.type === "poly" ? model.order : 1, model.intercept);
+  return logarithmic(points, model.type);
+}
+
+/** The equation and R² of a fitted trendline, as its label shows them (#3730). */
+export function trendSummary(
+  model: TrendModel,
+  points: readonly Point[],
+): { equation: string; r2: string } | undefined {
+  if (points.length < 2 || model.type === "movingAvg") return undefined;
+  const curve = fit(model, points);
+  if (!curve) return undefined;
+  const r2 = determination(curve.judged.points, curve.judged.at);
+  return { equation: equationOf(model, curve.coefficients), r2: `R² = ${short(r2)}` };
 }
 
 /**
@@ -92,10 +139,7 @@ export function trendPoints(
       return [x, window.reduce((sum, [, y]) => sum + y, 0) / size] as const;
     });
   }
-  const curve =
-    model.type === "linear" || model.type === "poly"
-      ? polynomial(points, model.type === "poly" ? model.order : 1, model.intercept)
-      : logarithmic(points, model.type);
+  const curve = fit(model, points)?.at;
   if (!curve) return [];
   const steps = model.type === "linear" ? 1 : 64;
   return Array.from({ length: steps + 1 }, (_, i) => {

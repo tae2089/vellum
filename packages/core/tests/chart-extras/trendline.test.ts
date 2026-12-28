@@ -102,3 +102,33 @@ describe("chart trendlines #3389", () => {
     ).toEqual({});
   });
 });
+
+describe("trendline labels #3730", () => {
+  const points = [
+    [1, 3],
+    [2, 5],
+    [3, 7],
+  ] as const;
+
+  it("reads the name and switches, and writes the equation and R²", async () => {
+    const { parseTrendlines } = await import("../../src/adapters/office-chart/extras/trendline.js");
+    const { trendSummary } = await import("../../src/adapters/office-chart/extras/trend-fit.js");
+    const [trend] = parseTrendlines(
+      '<c:trendline><c:name>추세 &amp; 예측</c:name><c:trendlineType val="linear"/><c:dispEq val="1"/><c:dispRSqr val="1"/></c:trendline>',
+    );
+    expect(trend).toMatchObject({ name: "추세 & 예측", showEquation: true, showR2: true });
+    expect(trendSummary(trend as never, points)).toEqual({
+      equation: "y = 2x + 1",
+      r2: "R² = 1",
+    });
+  });
+
+  it("leaves a plain trendline without a label", async () => {
+    const { parseTrendlines } = await import("../../src/adapters/office-chart/extras/trendline.js");
+    const [trend] = parseTrendlines(
+      '<c:trendline><c:trendlineType val="linear"/><c:dispEq val="0"/></c:trendline>',
+    );
+    expect(trend).not.toHaveProperty("showEquation");
+    expect(trend).not.toHaveProperty("name");
+  });
+});
