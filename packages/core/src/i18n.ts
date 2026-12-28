@@ -14,6 +14,7 @@ import {
   measurementEnUi,
   measurementKoUi,
 } from "./i18n-measurement.js";
+import { type MediaUiMessages, mediaEnUi, mediaKoUi } from "./i18n-media.js";
 import { type MergeUiMessages, mergeEnUi, mergeKoUi } from "./i18n-merge.js";
 import type { SignerWorkflowUiMessages } from "./i18n-signer-workflow.js";
 
@@ -28,6 +29,7 @@ export const enMessages: VellumMessages = {
     ...imageEnUi,
     ...measurementEnUi,
     ...mergeEnUi,
+    ...mediaEnUi,
     ...editsEnUi,
   },
 };
@@ -39,6 +41,7 @@ export const koMessages: VellumMessages = {
     ...imageKoUi,
     ...measurementKoUi,
     ...mergeKoUi,
+    ...mediaKoUi,
     ...editsKoUi,
     documentWarningMessages: {
       ...baseKoMessages.ui.documentWarningMessages,
@@ -46,7 +49,6 @@ export const koMessages: VellumMessages = {
     },
   },
 };
-
 export type VellumLocale = "ko" | "en";
 
 export interface VellumUiMessages
@@ -56,6 +58,7 @@ export interface VellumUiMessages
     ImageUiMessages,
     MeasurementUiMessages,
     MergeUiMessages,
+    MediaUiMessages,
     EditUiMessages {
   hwpEditorTitle?: string;
   hwpBold?: string;
@@ -390,7 +393,6 @@ export function getMessages(
     ui: { ...base.ui, ...overrides.ui },
   };
 }
-
 export function formatErrorMessage(code: VellumErrorCode, locale: VellumLocale = "en"): string {
   const bundle = MESSAGE_BUNDLES[locale] ?? enMessages;
   return bundle.errors[code] ?? bundle.errors.UNKNOWN;
