@@ -336,6 +336,8 @@ export interface DocxTableStyleRegion {
   fontSize?: number;
   borderColor?: string;
   borderSizePt?: number;
+  align?: DocxAlign;
+  vAlign?: "top" | "center" | "bottom";
 }
 
 export interface DocxTableStyleDef {
@@ -346,6 +348,8 @@ export interface DocxTableStyleDef {
   shading?: string;
   borderColor?: string;
   borderSizePt?: number;
+  /** Formatting the style body gives every cell. */
+  whole?: DocxTableStyleRegion;
   firstRow?: DocxTableStyleRegion;
   band1H?: DocxTableStyleRegion;
 }

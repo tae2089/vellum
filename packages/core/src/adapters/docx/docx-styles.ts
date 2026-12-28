@@ -177,6 +177,16 @@ export function parseTableBorderEdge(bordersXml: string): {
   return {};
 }
 
+function parseRegionAlignment(xml: string, tcPr: string): DocxTableStyleRegion {
+  const pPr = matchTagBlocks(xml, "w:pPr")[0]?.body ?? "";
+  const align = parseAlign(getXmlAttr(matchTagBlocks(pPr, "w:jc")[0]?.header ?? "", "w:val"));
+  const vAlign = getXmlAttr(matchTagBlocks(tcPr, "w:vAlign")[0]?.header ?? "", "w:val");
+  return {
+    ...(align ? { align } : {}),
+    ...(vAlign === "top" || vAlign === "center" || vAlign === "bottom" ? { vAlign } : {}),
+  };
+}
+
 function parseTableStyleRegion(xml: string): DocxTableStyleRegion {
   const tcPr = matchTagBlocks(xml, "w:tcPr")[0]?.body ?? "";
   const shd = matchTagBlocks(tcPr, "w:shd")[0];
@@ -187,6 +197,7 @@ function parseTableStyleRegion(xml: string): DocxTableStyleRegion {
   const rPr = matchTagBlocks(xml, "w:rPr")[0]?.body ?? "";
   const runProps = rPr ? parseRunStyleProps(rPr) : {};
   return {
+    ...parseRegionAlignment(xml, tcPr),
     ...(shading ? { shading } : {}),
     ...(runProps.bold !== undefined ? { bold: runProps.bold } : {}),
     ...(runProps.italic !== undefined ? { italic: runProps.italic } : {}),
@@ -199,13 +210,17 @@ function parseTableStyleRegion(xml: string): DocxTableStyleRegion {
 function parseTableStyleBlock(block: XmlBlock): DocxTableStyleDef | null {
   const id = getXmlAttr(block.header, "w:styleId");
   if (!id) return null;
-  const tblPr = matchTagBlocks(block.body, "w:tblPr")[0]?.body ?? "";
+  // The style body without its conditional parts applies to the whole table (#2771).
+  const conditional = matchTagBlocks(block.body, "w:tblStylePr");
+  const ownXml = conditional.reduce((xml, part) => xml.replace(part.full, ""), block.body);
+  const { borderColor: _c, borderSizePt: _s, ...whole } = parseTableStyleRegion(ownXml);
+  const tblPr = matchTagBlocks(ownXml, "w:tblPr")[0]?.body ?? "";
   const shd = matchTagBlocks(tblPr, "w:shd")[0];
   const shading = normalizeHexColor(shd ? getXmlAttr(shd.header, "w:fill") : null) ?? undefined;
   const border = parseTableBorderEdge(matchTagBlocks(tblPr, "w:tblBorders")[0]?.body ?? "");
   let firstRow: DocxTableStyleRegion | undefined;
   let band1H: DocxTableStyleRegion | undefined;
-  for (const pr of matchTagBlocks(block.body, "w:tblStylePr")) {
+  for (const pr of conditional) {
     const type = getXmlAttr(pr.header, "w:type")?.toLowerCase();
     if (type === "firstrow") firstRow = parseTableStyleRegion(pr.body);
     else if (type === "band1horz" || type === "band1h") band1H = parseTableStyleRegion(pr.body);
@@ -216,6 +231,7 @@ function parseTableStyleBlock(block: XmlBlock): DocxTableStyleDef | null {
     ...(basedOn ? { basedOn } : {}),
     ...(shading ? { shading } : {}),
     ...border,
+    ...(Object.keys(whole).length > 0 ? { whole } : {}),
     ...(firstRow ? { firstRow } : {}),
     ...(band1H ? { band1H } : {}),
   };
