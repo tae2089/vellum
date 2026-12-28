@@ -185,6 +185,11 @@ fn parse_annotation_element(
         .get(page_index as usize)
         .copied()
         .unwrap_or((ctx.fallback_w, ctx.fallback_h));
+    // Text-bearing kinds keep their text in `kind`; shapes carry it beside it.
+    let contents = matches!(tag, "square" | "line" | "polyline" | "polygon")
+        .then(|| ctx.read_contents(tag, body))
+        .flatten()
+        .filter(|text| !text.is_empty());
     let mut annot = Annotation {
         id,
         page_index,
@@ -194,6 +199,7 @@ fn parse_annotation_element(
         created_at,
         in_reply_to,
         status,
+        contents,
         kind,
     };
     normalize_annotation_coords(&mut annot, pw, ph);

@@ -170,6 +170,8 @@ pub(crate) fn merge_annotations(
 }
 
 #[derive(Debug, Clone, PartialEq)]
+// Entries are few and bounded; boxing annotations would only add indirection.
+#[allow(clippy::large_enum_variant)]
 pub enum AnnotationCommand {
     Add {
         annotation: Annotation,

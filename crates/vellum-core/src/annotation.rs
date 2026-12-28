@@ -151,6 +151,9 @@ pub struct Annotation {
     pub in_reply_to: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<AnnotationStatus>,
+    /// Review note attached to a shape (`/Contents`, XFDF `<contents>`), #2466.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contents: Option<String>,
     pub kind: AnnotationKind,
 }
 
@@ -165,6 +168,7 @@ impl Annotation {
             created_at: None,
             in_reply_to: None,
             status: None,
+            contents: None,
             kind,
         }
     }

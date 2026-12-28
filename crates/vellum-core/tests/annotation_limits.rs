@@ -22,6 +22,7 @@ fn note(id: usize) -> Annotation {
         created_at: None,
         in_reply_to: None,
         status: None,
+        contents: None,
         kind: AnnotationKind::Note {
             contents: "Test".into(),
         },

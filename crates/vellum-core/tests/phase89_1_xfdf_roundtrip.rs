@@ -278,13 +278,16 @@ fn issue_1545_reports_dropped_contents_on_markup_and_shapes() {
     </xfdf>"#;
     let report = import_xfdf_with_page_sizes(xml, &[(612.0, 792.0)]).expect("import");
     assert_eq!(report.annotations.len(), 6);
-    assert_eq!(report.dropped_contents_count, 5);
+    // Shape notes are kept since #2466; markup and ink notes are still reported.
+    assert_eq!(report.dropped_contents_count, 3);
+    assert_eq!(report.annotations[2].contents.as_deref(), Some("box note"));
+    assert_eq!(report.annotations[3].contents.as_deref(), Some("line note"));
     assert_eq!(
         report
             .warnings
             .iter()
             .filter(|w| w.reason.contains("dropped <contents> text"))
             .count(),
-        5
+        3
     );
 }

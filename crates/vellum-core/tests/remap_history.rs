@@ -20,6 +20,7 @@ fn note_on_page(id: &str, page_index: u32, text: &str) -> Annotation {
         created_at: None,
         in_reply_to: None,
         status: None,
+        contents: None,
         kind: AnnotationKind::Note {
             contents: text.to_string(),
         },

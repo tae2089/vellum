@@ -110,12 +110,7 @@ fn build_freetext_kind(
     Ok((AnnotationKind::FreeText { text, font_size }, style_color))
 }
 
-fn build_square_kind(
-    attrs: &[(String, String)],
-    body: &str,
-    ctx: &mut ImportContext<'_>,
-) -> Result<AnnotationKind, XfdfError> {
-    ctx.check_dropped_contents("square", body);
+fn build_square_kind(attrs: &[(String, String)]) -> Result<AnnotationKind, XfdfError> {
     if attr_value(attrs, "style") == Some("cloudy") {
         return Ok(AnnotationKind::Cloud {
             stroke_width: parse_optional_f32(attrs, "width", 1.5)?,
@@ -148,22 +143,16 @@ pub(crate) fn build_kind(
             };
             Ok((kind, None))
         }
-        "square" => Ok((build_square_kind(attrs, body, ctx)?, None)),
-        "line" => {
-            ctx.check_dropped_contents(tag, body);
-            Ok((build_line_kind(tag, attrs, body, ctx)?, None))
-        }
-        "polygon" | "polyline" => {
-            ctx.check_dropped_contents(tag, body);
-            Ok((
-                AnnotationKind::Polygon {
-                    vertices: parse_vertices(body)?,
-                    stroke_width: parse_optional_f32(attrs, "width", 2.0)?,
-                    closed: tag == "polygon",
-                },
-                None,
-            ))
-        }
+        "square" => Ok((build_square_kind(attrs)?, None)),
+        "line" => Ok((build_line_kind(tag, attrs, body, ctx)?, None)),
+        "polygon" | "polyline" => Ok((
+            AnnotationKind::Polygon {
+                vertices: parse_vertices(body)?,
+                stroke_width: parse_optional_f32(attrs, "width", 2.0)?,
+                closed: tag == "polygon",
+            },
+            None,
+        )),
         "ink" => {
             ctx.check_dropped_contents(tag, body);
             Ok((

@@ -54,6 +54,8 @@ export interface Annotation {
   createdAt: string | null;
   inReplyTo?: string | null;
   status?: AnnotationStatus | null;
+  /** Review note of a shape annotation (square, cloud, arrow, polygon), if it has one. */
+  contents?: string;
   kind: AnnotationKind;
 }
 

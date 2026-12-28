@@ -127,6 +127,18 @@ fn write_stamp_body(out: &mut String, tag: &str, label: &str, image_data_url: Op
     }
 }
 
+/// Adds a shape's note to the element just written, whether it has a body or not (#2466).
+fn add_shape_note(out: &mut String, tag: &str, text: &str) {
+    let end = format!("</{tag}>\n");
+    if out.ends_with(" />\n") {
+        out.truncate(out.len() - " />\n".len());
+        write_contents_body(out, tag, text);
+    } else if out.ends_with(&end) && !out.ends_with(&format!("</contents>{end}")) {
+        out.truncate(out.len() - end.len());
+        let _ = writeln!(out, "<contents>{}</contents></{tag}>", escape_xml(text));
+    }
+}
+
 fn write_contents_body(out: &mut String, tag: &str, text: &str) {
     let _ = writeln!(out, "><contents>{}</contents></{tag}>", escape_xml(text));
 }
@@ -337,6 +349,9 @@ pub fn export_xfdf_with_page_geometry(
             let _ = write!(out, " state=\"{}\"", status_to_xfdf(status));
         }
         write_annotation_body(&mut out, tag, annot.color, &annot.kind, geom);
+        if let Some(text) = annot.contents.as_deref() {
+            add_shape_note(&mut out, tag, text);
+        }
     }
 
     out.push_str("  </annots>\n</xfdf>\n");
