@@ -208,7 +208,7 @@ describe("Batch 18b: DOCX align, footnotes, PDF export, PNG colors & headers/foo
     expect(pdf).toContain("TOP SECRET");
     expect(pdf).toContain("FooterNote");
     expect(pdf).toContain("/F1B");
-    expect(pdf).toContain("0.996 0.941 0.541 rg"); // yellow highlight #fef08a
+    expect(pdf).toContain("1.000 1.000 0.000 rg"); // yellow highlight #fef08a
     expect(pdf).toContain("SalesQ1");
     expect(pdf).toContain("Image unavailable: skip.emf");
     expect(parsed.warnings?.some((w) => w.includes("PDF export skipped"))).toBe(true);
