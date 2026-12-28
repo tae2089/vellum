@@ -1,4 +1,3 @@
-import type { DocxStyleDef } from "./style-def.js";
 import type { DocxTableStyleFormat } from "./style-types.js";
 
 export const TABLE_STYLE_FORMAT_KEYS = [
@@ -17,7 +16,7 @@ export const TABLE_STYLE_FORMAT_KEYS = [
 ] as const satisfies ReadonlyArray<keyof DocxTableStyleFormat>;
 
 /** Only the settings above that `props` states. */
-export function tableStyleFormat(props: Partial<DocxStyleDef>): DocxTableStyleFormat {
+export function tableStyleFormat(props: DocxTableStyleFormat): DocxTableStyleFormat {
   return Object.fromEntries(
     TABLE_STYLE_FORMAT_KEYS.filter((key) => props[key] !== undefined).map((key) => [
       key,

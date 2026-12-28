@@ -210,6 +210,7 @@ function parseRegionAlignment(xml: string, tcPr: string): DocxTableStyleRegion {
 function parseTableStyleRegion(xml: string): DocxTableStyleRegion {
   const tcPr = matchTagBlocks(xml, "w:tcPr")[0]?.body ?? "";
   const shading = tableStyleFill(tcPr);
+  const shadingPattern = parseShadingPattern(tcPr);
   const tcBorders = matchTagBlocks(tcPr, "w:tcBorders")[0]?.body ?? "";
   const tblBorders = matchTagBlocks(xml, "w:tblBorders")[0]?.body ?? "";
   const border = parseTableBorderEdge(tcBorders || tblBorders);
@@ -222,6 +223,7 @@ function parseTableStyleRegion(xml: string): DocxTableStyleRegion {
       ...parseParaIndents(matchTagBlocks(xml, "w:pPr")[0]?.body ?? ""),
     }),
     ...(shading === undefined ? {} : { shading }),
+    ...(shadingPattern === undefined ? {} : { shadingPattern }),
     ...(runProps.bold !== undefined ? { bold: runProps.bold } : {}),
     ...(runProps.italic !== undefined ? { italic: runProps.italic } : {}),
     ...(runProps.color ? { color: runProps.color } : {}),

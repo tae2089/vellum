@@ -1,4 +1,5 @@
 import type { DocxAlign, DocxStyleDef } from "../docx-types.js";
+import type { ShadingPattern } from "./shading-pattern-props.js";
 
 /** Run and indent settings a table style gives its cells (#3434). */
 export type DocxTableStyleFormat = Partial<
@@ -21,6 +22,8 @@ export type DocxTableStyleFormat = Partial<
 
 export interface DocxTableStyleRegion extends DocxTableStyleFormat {
   shading?: string;
+  /** `null` removes the pattern a weaker region gives (#3714). */
+  shadingPattern?: ShadingPattern | null;
   bold?: boolean;
   italic?: boolean;
   color?: string;
