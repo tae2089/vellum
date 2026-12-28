@@ -215,9 +215,23 @@ export class PdfChartCanvas {
     this.path.push(this.rectPath(x, y, w, h));
     this.hasPoint = true;
   }
-  /** Corners stay square: a chart frame's radius is at most 12px. */
-  roundRect(x: number, y: number, w: number, h: number): void {
-    this.rect(x, y, w, h);
+  roundRect(x: number, y: number, w: number, h: number, radius = 0): void {
+    const r = Math.min(radius, Math.abs(w) / 2, Math.abs(h) / 2);
+    if (!Number.isFinite(r) || r <= 0) {
+      this.rect(x, y, w, h);
+      return;
+    }
+    const left = Math.min(x, x + w);
+    const right = Math.max(x, x + w);
+    const top = Math.min(y, y + h);
+    const bottom = Math.max(y, y + h);
+    const quarter = Math.PI / 2;
+    this.moveTo(left + r, top);
+    this.arc(right - r, top + r, r, -quarter, 0);
+    this.arc(right - r, bottom - r, r, 0, quarter);
+    this.arc(left + r, bottom - r, r, quarter, 2 * quarter);
+    this.arc(left + r, top + r, r, 2 * quarter, 3 * quarter);
+    this.closePath();
   }
   /** Clockwise on screen, as every caller draws it. */
   arc(x: number, y: number, r: number, start: number, end: number): void {
