@@ -14,6 +14,8 @@ const STREAM = encoder.encode("stream");
 const END_STREAM = encoder.encode("endstream");
 /** Object streams hold dictionaries only; a file is not searched past this much of them. */
 const MAX_INFLATED_BYTES = 64 * 1024 * 1024;
+/** A larger encrypted file is not copied just to look for `/UserUnit`. */
+const MAX_UNPACK_BYTES = 16 * 1024 * 1024;
 
 /** Documents with a `/UserUnit`; `units` is unset once their pages have been moved. */
 const documents = new WeakMap<PdfiumModule, Map<number, { units?: number[] }>>();
@@ -52,6 +54,11 @@ export function mayHaveUserUnit(bytes: Uint8Array): boolean {
   }
   return false;
 }
+
+const isEncryptedWithObjectStreams = (bytes: Uint8Array) =>
+  bytes.length <= MAX_UNPACK_BYTES &&
+  hasPdfByteToken(bytes, "/Encrypt") &&
+  hasPdfByteToken(bytes, "/ObjStm");
 
 /** `/UserUnit` of each page in order, object streams included. */
 export function readUserUnits(bytes: Uint8Array): number[] {
@@ -92,7 +99,13 @@ export function markUserUnits(
   const handles = documents.get(pdfium) ?? new Map<number, { units?: number[] }>();
   documents.set(pdfium, handles);
   handles.delete(docHandle);
-  if (!bytes || !mayHaveUserUnit(bytes)) return;
+  if (!bytes) return;
+  // The object streams of an encrypted file cannot be searched; PDFium unpacks them into
+  // a copy when the pages are read (#3476).
+  if (!mayHaveUserUnit(bytes)) {
+    if (isEncryptedWithObjectStreams(bytes)) handles.set(docHandle, {});
+    return;
+  }
   const units = unitsOrNone(() => readUserUnits(bytes));
   if (units.some((unit) => unit !== 1)) handles.set(docHandle, { units });
 }

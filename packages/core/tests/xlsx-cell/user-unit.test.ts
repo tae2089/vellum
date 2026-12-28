@@ -7,6 +7,7 @@ import { preparePdfDocument } from "../../src/worker/pdfium-document.js";
 import { deletePdfPage, loadPdfBytesHandle } from "../../src/worker/pdfium-page-ops.js";
 import { readPdfPagesInfo } from "../../src/worker/pdfium-runtime-pages.js";
 import { mayHaveUserUnit, readUserUnits } from "../../src/worker/pdfium-user-unit.js";
+import { encryptedObjectStreamPdf } from "./encrypted-objstm-pdf.js";
 import { HAS_WASM, loadWasm } from "./pdf-annot-helpers.js";
 
 /** Pages of 200×240 units, each with its own `/UserUnit`. */
@@ -110,3 +111,21 @@ function objectStreamPdf(number: number, bodies: readonly string[]) {
   pdf += "trailer\n<< /Root 1 0 R >>\nstartxref\n0\n%%EOF\n";
   return encodeRawLatin1(pdf);
 }
+
+describe.skipIf(!HAS_WASM)("#3476 /UserUnit inside an encrypted object stream", () => {
+  it("is read from a copy PDFium unpacks", async () => {
+    const { pdfium, core } = await loadWasm();
+    const bytes = new Uint8Array(encryptedObjectStreamPdf("/UserUnit 2"));
+    const handle = loadPdfBytesHandle(pdfium, bytes);
+    const { info } = preparePdfDocument(pdfium, handle, "u.pdf", undefined, core, bytes);
+    expect(info.pages.map((p) => [p.width, p.userUnit])).toEqual([[500, 2]]);
+  });
+
+  it("leaves an encrypted file without it at its size", async () => {
+    const { pdfium, core } = await loadWasm();
+    const bytes = new Uint8Array(encryptedObjectStreamPdf(""));
+    const handle = loadPdfBytesHandle(pdfium, bytes);
+    const { info } = preparePdfDocument(pdfium, handle, "u.pdf", undefined, core, bytes);
+    expect(info.pages[0]?.userUnit).toBeUndefined();
+  });
+});
