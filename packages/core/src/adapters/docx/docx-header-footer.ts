@@ -8,6 +8,7 @@ import { markMirrorMargins } from "./docx-page/mirror-margins.js";
 import { markNoteSettings, readNoteLinks } from "./docx-page/note-settings.js";
 import { markPageBorders } from "./docx-page/page-borders.js";
 import { formatPageNumber } from "./docx-page/page-number-format.js";
+import { themeShapes } from "./docx-page/shape-colors.js";
 import { stripAlternateContentFallbacks } from "./docx-run-parser.js";
 import type { DocxAlign, DocxPageSetup, DocxRelationship } from "./docx-types.js";
 import {
@@ -282,7 +283,7 @@ export async function readDocxHeaderFooterSet(
 
 /** Resolves per-section headers and footers with link-to-previous inheritance (#687). */
 export async function applySectionHeadersFooters(
-  sections: Array<{ pageSetup: DocxPageSetup; sectPrXml?: string }>,
+  sections: Array<{ pageSetup: DocxPageSetup; sectPrXml?: string; blocks?: unknown }>,
   bytes: Uint8Array,
   byName: Map<string, ZipEntryMeta>,
   settingsXml: string,
@@ -296,6 +297,8 @@ export async function applySectionHeadersFooters(
   markNoteSettings(settingsXml, sections);
   markPageBorders(sections);
   markDocGrid(sections);
+  const theme = byName.get("word/theme/theme1.xml");
+  if (theme) themeShapes(sections, await readZipEntryText(bytes, theme, { budget }));
   await readNoteLinks(bytes, byName, budget, sections[0]?.pageSetup);
   let prevH: DocxHeaderFooterSet | undefined;
   let prevF: DocxHeaderFooterSet | undefined;

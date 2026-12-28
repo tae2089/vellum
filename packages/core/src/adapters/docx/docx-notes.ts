@@ -245,5 +245,7 @@ export function extractShapeFromRun(runXml: string): DocxShapeBlock | null {
     ...(text ? { text } : {}),
   };
   const textbox = parseTextbox(wsp.body, textColor);
+  if (spPr.includes("schemeClr") || wsp.body.includes("<wps:style"))
+    Object.assign(block, { themeSource: { spPr, wsp: wsp.body } });
   return Object.assign(block, anchor ? { anchor } : {}, textbox ? { textbox } : {});
 }
