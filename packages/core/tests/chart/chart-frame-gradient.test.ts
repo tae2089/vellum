@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { drawChartFrame, readChartFrame } from "../../src/adapters/office-chart/chart-frame.js";
 import { PdfChartCanvas } from "../../src/adapters/office-chart/pdf-canvas.js";
 import { parseOoxmlChartXml } from "../../src/adapters/office-chart-parser.js";
 import { renderOoxmlChartToCanvas } from "../../src/adapters/office-chart-render.js";
@@ -45,6 +46,31 @@ test("#3397 passes chart frame gradient colors and its vertical direction to the
     { offset: 1, color: "#fa5533" },
   ]);
 });
+
+test.each(["circle", "rect"])(
+  "#3750 PDF paints an off-center %s path gradient inside the rounded frame",
+  (path) => {
+    const fill = gradient.replace(
+      /<a:lin[^>]+>/,
+      `<a:path path="${path}"><a:fillToRect l="25000" r="75000" t="60000" b="40000"/></a:path>`,
+    );
+    const frame = readChartFrame(`<c:chartSpace><c:roundedCorners val="1"/>${fill}</c:chartSpace>`);
+    const ops: string[] = [];
+    const canvas = new PdfChartCanvas(ops, 300, (t) => ({ font: "/F1", literal: `(${t})` }));
+    drawChartFrame(
+      canvas as unknown as CanvasRenderingContext2D,
+      { x: 20, y: 30, width: 400, height: 200 },
+      frame,
+    );
+    expect(ops.some((line) => line.endsWith(" W n") && line.includes(" c"))).toBe(true);
+    const fills = ops.filter((line) => line.endsWith(" f"));
+    expect(new Set(fills.map((line) => line.split(" rg ")[0])).size).toBeGreaterThan(20);
+    expect(fills.slice(1).every((line) => line.includes(" c ") === (path === "circle"))).toBe(true);
+    const [, x, y] = / rg ([\d.]+) ([\d.]+) m/.exec(fills.at(-1) ?? "") ?? [];
+    expect(Math.abs(Number(x) - 120)).toBeLessThan(3);
+    expect(Math.abs(Number(y) - 150)).toBeLessThan(3);
+  },
+);
 
 test("#3397 PDF canvas emits a clipped chart gradient with multiple colors", () => {
   const ops: string[] = [];
