@@ -28,12 +28,12 @@ describe("DOCX HTML altChunk formatting (#2492)", () => {
     expect(xml.endsWith("after</w:t></w:r></w:p>")).toBe(true);
   });
 
-  it("closes what the HTML leaves open and ignores nesting it cannot show", () => {
+  it("closes what the HTML leaves open", () => {
     const xml = htmlChunkToWordXml(
       "<table><tr><td><b>x<table><tr><td>inner</td></tr></table></td></tr>",
     );
-    expect(xml.match(/<w:tbl>/g)).toHaveLength(1);
-    expect(xml.match(/<\/w:tbl>/g)).toHaveLength(1);
+    expect(xml.match(/<w:tbl>/g)).toHaveLength(2);
+    expect(xml.match(/<\/w:tbl>/g)).toHaveLength(2);
     expect(texts(xml)).toEqual(["x", "inner"]);
   });
 });
