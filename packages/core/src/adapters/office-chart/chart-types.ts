@@ -1,4 +1,5 @@
 import type { ChartFrame } from "./chart-frame.js";
+import type { ChartConnector } from "./connector-lines.js";
 import type { ChartDataLabels } from "./data-labels.js";
 import type { ChartLineAppearance } from "./line-appearance.js";
 import type { ChartMajorTickMark } from "./major-tick-marks.js";
@@ -53,6 +54,7 @@ export interface OoxmlChartSeries {
   styleColor?: string;
   noFill?: true;
   lineAppearance?: ChartLineAppearance;
+  connector?: ChartConnector;
   negativeFillColor?: string;
   varyColors?: true;
   pointPalette?: readonly (string | undefined)[];
