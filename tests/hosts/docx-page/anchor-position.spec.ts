@@ -46,3 +46,24 @@ test("#2931 DOCX floating pictures follow positionV", async ({ page: p }, info) 
   expect(await red(p, 374, 421)).toBe(true);
   await captureTable(p, info, 2931);
 });
+
+test("#2933 DOCX floating pictures use margin areas and inside/outside", async ({
+  page: p,
+}, info) => {
+  const top = position("V", "paragraph", offset(0));
+  const low = position("V", "paragraph", offset(100));
+  const at = (from: string, value: string, vertical: string) =>
+    anchor(picture, { ...box, horizontal: position("H", from, align(value)), vertical });
+  await open(p, [
+    at("leftMargin", "left", top),
+    at("rightMargin", "right", top),
+    at("page", "inside", low),
+    at("page", "outside", low),
+  ]);
+  await expect.poll(() => red(p, 10, 74)).toBe(true);
+  expect(await red(p, 585, 74)).toBe(true);
+  expect(await red(p, 10, 174)).toBe(true);
+  expect(await red(p, 585, 174)).toBe(true);
+  expect(await red(p, 74, 74)).toBe(false);
+  await captureTable(p, info, 2933);
+});

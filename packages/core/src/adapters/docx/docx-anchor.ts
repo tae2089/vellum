@@ -82,13 +82,31 @@ interface Frame {
   heightPt: number;
   marginLeft: number;
   marginTop: number;
-  pageSetup: { marginBottom: number };
+  pageSetup: { marginRight: number; marginBottom: number };
   contentWidth: number;
   columnWidth: number;
   y: number;
 }
 
 type Span = [start: number, length: number];
+
+/** Word counts pages from 1: odd pages bind on the left. */
+function onLeftPage(frame: Frame): boolean {
+  return (frame.current.displayPageNumber ?? frame.current.pageIndex + 1) % 2 === 0;
+}
+
+function horizontalSpan(frame: Frame, relative: string, columnLeft: number): Span {
+  const right = frame.pageSetup.marginRight;
+  const leftMargin: Span = [0, frame.marginLeft];
+  const rightMargin: Span = [frame.widthPt - right, right];
+  if (relative === "page") return [0, frame.widthPt];
+  if (relative === "margin") return [frame.marginLeft, frame.contentWidth];
+  if (relative === "leftMargin") return leftMargin;
+  if (relative === "rightMargin") return rightMargin;
+  if (relative === "insideMargin") return onLeftPage(frame) ? rightMargin : leftMargin;
+  if (relative === "outsideMargin") return onLeftPage(frame) ? leftMargin : rightMargin;
+  return [columnLeft, frame.columnWidth];
+}
 
 function verticalSpan(frame: Frame, relative: string): Span {
   const { marginTop, heightPt, y } = frame;
@@ -118,11 +136,8 @@ export function anchoredImage(
   height: number,
 ): LayoutImage {
   const a = img.anchor;
-  const page = a?.relative === "page",
-    margin = a?.relative === "margin";
-  const start = page ? 0 : margin ? frame.marginLeft : columnLeft;
-  const span = page ? frame.widthPt : margin ? frame.contentWidth : frame.columnWidth;
-  const x = start + horizontalOffset(a, span - width);
+  const [start, span] = horizontalSpan(frame, a?.relative ?? "column", columnLeft);
+  const x = start + horizontalOffset(a, span - width, onLeftPage(frame));
   const y = verticalPlace(a, frame, height);
   const image: LayoutImage = { ...img, x, y, width, height, behindDoc: a?.behind };
   if (a?.wrap === "none") return image;
@@ -141,9 +156,11 @@ export function anchoredImage(
   return image;
 }
 
-function horizontalOffset(a: DocxAnchor | undefined, free: number) {
+function horizontalOffset(a: DocxAnchor | undefined, free: number, leftPage: boolean) {
   if (a?.align === "offset") return a.offset;
   if (a?.align === "center") return free / 2;
   if (a?.align === "left") return 0;
+  if (a?.align === "inside") return leftPage ? free : 0;
+  if (a?.align === "outside") return leftPage ? 0 : free;
   return free;
 }
