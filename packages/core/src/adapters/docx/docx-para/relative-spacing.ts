@@ -2,7 +2,7 @@ import { computeDocxLineHeight } from "../docx-style-props.js";
 import type { DocxRelativeParaProps } from "../docx-table/relative-style-props.js";
 import type { DocxLineSpacing, DocxStyleDef } from "../docx-types.js";
 import { getXmlAttr, matchTagBlocks, parseMeasure, resolveToggle } from "../docx-xml.js";
-import { relativeLength } from "./indent.js";
+import { relativePoints } from "./indent.js";
 
 /** Word print-layout automatic paragraph spacing is 14pt, or 5pt in legacy compatibility mode. */
 export function paragraphAutoSpace(settings: string): number {
@@ -27,12 +27,12 @@ export function resolveParagraphSpacing(
     const auto =
       direct[`${edge}Autospacing`] ?? (useInheritedAuto && inherited[`${edge}Autospacing`]);
     if (auto) return autoSpace;
-    const lines = relativeLength(lineUnits, lineHeight);
+    const lines = relativePoints(lineUnits, lineHeight);
     if (lines !== undefined) return lines;
     if (Number.isFinite(twips)) return twips / 20;
     return (
       (lineUnits === undefined
-        ? relativeLength(inherited[`${edge}Lines`], lineHeight)
+        ? relativePoints(inherited[`${edge}Lines`], lineHeight)
         : undefined) ?? fallback
     );
   };

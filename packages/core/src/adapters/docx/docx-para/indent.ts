@@ -1,9 +1,29 @@
 import type { DocxRelativeParaProps } from "../docx-table/relative-style-props.js";
 import { getXmlAttr, parseMeasure } from "../docx-xml.js";
 
-export function relativeLength(units: number | undefined, basis: number): number | undefined {
-  // Word writes 0 to switch the unit off, so that the absolute value beside it applies.
+function readRelativeUnits(header: string, attr: string): number | undefined {
+  const value = getXmlAttr(header, attr);
+  return value && /^-?\d+$/.test(value.trim()) ? Number(value) : undefined;
+}
+
+export function relativePoints(units: number | undefined, basis: number): number | undefined {
+  // Word writes 0 to switch the unit off, so the absolute or list value can apply.
   return units && Number.isSafeInteger(units) ? (units * basis) / 100 : undefined;
+}
+
+export function relativeLength(header: string, attr: string, basis: number): number | undefined {
+  return relativePoints(readRelativeUnits(header, attr), basis);
+}
+
+function directIndentFields(header: string): DocxRelativeParaProps {
+  return {
+    indentLeftChars:
+      readRelativeUnits(header, "w:leftChars") ?? readRelativeUnits(header, "w:startChars"),
+    indentRightChars:
+      readRelativeUnits(header, "w:rightChars") ?? readRelativeUnits(header, "w:endChars"),
+    firstLineChars: readRelativeUnits(header, "w:firstLineChars"),
+    hangingChars: readRelativeUnits(header, "w:hangingChars"),
+  };
 }
 
 export function readFirstLineIndent(header: string): number | undefined {
@@ -19,16 +39,16 @@ export function resolveParagraphIndent(
   box: { indentLeft: number; indentRight?: number },
   list: { left?: number; firstLine?: number } | undefined,
   fallbackFirstLine: number,
-  direct: DocxRelativeParaProps,
-  inherited: DocxRelativeParaProps,
+  direct: DocxRelativeParaProps = directIndentFields(header),
+  inherited: DocxRelativeParaProps = {},
 ) {
   const explicitLeft = /w:(?:left|start)\s*=/i.test(header);
   const explicitRight = /w:(?:right|end)\s*=/i.test(header);
-  const left = relativeLength(
+  const left = relativePoints(
     direct.indentLeftChars ?? (explicitLeft ? undefined : inherited.indentLeftChars),
     fontSize,
   );
-  const right = relativeLength(
+  const right = relativePoints(
     direct.indentRightChars ?? (explicitRight ? undefined : inherited.indentRightChars),
     fontSize,
   );
@@ -37,9 +57,9 @@ export function resolveParagraphIndent(
     direct.firstLineChars !== undefined || direct.hangingChars !== undefined || first !== undefined
       ? direct
       : inherited;
-  const hanging = relativeLength(indentSource.hangingChars, fontSize);
+  const hanging = relativePoints(indentSource.hangingChars, fontSize);
   const charFirst =
-    relativeLength(indentSource.firstLineChars, fontSize) ??
+    relativePoints(indentSource.firstLineChars, fontSize) ??
     (hanging === undefined ? undefined : -hanging);
   return {
     indentLeft: left ?? (explicitLeft ? box.indentLeft : (list?.left ?? box.indentLeft)),

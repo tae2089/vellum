@@ -63,6 +63,36 @@ test("DOCX applies automatic space above and below the paragraph #2546", async (
   await captureTable(page, info, 2546);
 });
 
+test("DOCX zero character indents preserve absolute or list positions #3365", async ({ page }) => {
+  const style = '<w:pStyle w:val="Wide"/>';
+  const zero = '<w:ind w:leftChars="0" w:firstLineChars="0"/>';
+  const absolute = '<w:ind w:leftChars="0" w:firstLineChars="0" w:left="720" w:firstLine="360"/>';
+  const list = '<w:numPr><w:numId w:val="1"/></w:numPr>';
+  const joined = [
+    row("Base"),
+    row("Inherited", style),
+    row("Absolute", `${style}${absolute}`),
+    row("List with zero", `${style}${list}${zero}`),
+    row("List reference", list),
+  ].join("");
+  await recordTextPaint(page);
+  await openDocxParts(page, joined, {
+    "word/styles.xml":
+      '<w:styles><w:style w:type="paragraph" w:styleId="Wide"><w:pPr><w:ind w:leftChars="400" w:firstLineChars="200"/></w:pPr></w:style></w:styles>',
+    "word/numbering.xml":
+      '<w:numbering><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>',
+  });
+  const paint = await readTextPaint(page);
+  const x = (label: string) => {
+    const p = paint.find(({ text }) => text === label);
+    expect(p, label).toBeDefined();
+    return p?.x ?? 0;
+  };
+  expect(x("Inherited") - x("Base")).toBeGreaterThan(55);
+  expect(x("Absolute") - x("Base")).toBeCloseTo(54);
+  expect(x("List with zero")).toBeCloseTo(x("List reference"));
+});
+
 test("DOCX paragraph style and direct relative indentation and spacing match #3365", async ({
   page,
 }) => {
