@@ -59,9 +59,14 @@ export function formatValueAxisTick(
   axis: OoxmlChartAxis | undefined,
   percentStacked: boolean,
   fmt: string | undefined,
+  date1904?: boolean,
 ): string {
   const divisor = percentStacked ? 1 : (axis?.displayUnit ?? 1);
-  return formatChartNumber(value / divisor, fmt, { percentStacked, step: step / divisor });
+  return formatChartNumber(value / divisor, fmt, {
+    percentStacked,
+    step: step / divisor,
+    date1904,
+  });
 }
 
 export function drawVerticalValueTicks(
@@ -74,6 +79,7 @@ export function drawVerticalValueTicks(
     axis?: OoxmlChartAxis | undefined;
     percentStacked: boolean;
     fmt?: string | undefined;
+    date1904?: boolean | undefined;
     bounds?: { x: number; width: number } | undefined;
   },
 ): void {
@@ -92,6 +98,7 @@ export function drawVerticalValueTicks(
       options.axis,
       options.percentStacked,
       options.fmt,
+      options.date1904,
     );
     const y = plot.y + (1 - fraction) * plot.h + fraction * 6;
     if (maxWidth === undefined) ctx.fillText(text, x, y);

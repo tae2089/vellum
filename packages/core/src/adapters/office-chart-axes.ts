@@ -278,6 +278,7 @@ export function drawVerticalAxes(
       axis: options?.valueAxis,
       percentStacked,
       fmt: options?.valFmt,
+      date1904: options?.date1904,
       bounds: options?.bounds,
     });
   }
@@ -294,6 +295,7 @@ export function drawVerticalAxes(
       axis: options?.secondaryValueAxis,
       percentStacked: false,
       fmt: options?.secValFmt,
+      date1904: options?.date1904,
       bounds: options?.bounds,
     });
   }
@@ -354,7 +356,14 @@ export function drawHorizontalAxes(
     ctx.textAlign = "center";
     for (const value of ticks.values) {
       ctx.fillText(
-        formatValueAxisTick(value, ticks.step, options?.valueAxis, percentStacked, options?.valFmt),
+        formatValueAxisTick(
+          value,
+          ticks.step,
+          options?.valueAxis,
+          percentStacked,
+          options?.valFmt,
+          options?.date1904,
+        ),
         valueAxisCoordinate(plot, range, value, true),
         valueY + 11,
       );

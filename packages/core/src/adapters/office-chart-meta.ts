@@ -132,6 +132,15 @@ function parseTickLabelRotation(body: string): Pick<OoxmlChartAxis, "tickLabelRo
     : {};
 }
 
+/** Reads a chart number format attribute without interpreting quoted mask characters. */
+export function parseChartNumFmt(body: string): string | undefined {
+  const numFmtAttr = /<c:numFmt\b[^>]*\bformatCode\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(body);
+  const numFmtRaw = numFmtAttr?.[1] ?? numFmtAttr?.[2];
+  return numFmtRaw && numFmtRaw.trim().toLowerCase() !== "general"
+    ? decodeXmlEntities(numFmtRaw.trim())
+    : undefined;
+}
+
 function parseSingleAxis(body: string): OoxmlChartAxis {
   const scaling = matchBalancedTags(body, ["c:scaling"])[0]?.body ?? "";
   const orientation = /<c:orientation\b[^>]*\bval\s*=\s*["'](minMax|maxMin)["']/.exec(scaling)?.[1];
@@ -144,11 +153,7 @@ function parseSingleAxis(body: string): OoxmlChartAxis {
     ? extractAllTagBodies(titleNode.body, "a:t").join("").trim() ||
       extractAllTagBodies(titleNode.body, "c:v").join("").trim()
     : "";
-  const numFmtRaw = /<c:numFmt\b[^>]*\bformatCode\s*=\s*["']([^"']+)["']/i.exec(body)?.[1];
-  const numFmt =
-    numFmtRaw && numFmtRaw.trim().toLowerCase() !== "general"
-      ? decodeXmlEntities(numFmtRaw.trim())
-      : undefined;
+  const numFmt = parseChartNumFmt(body);
   const tickLblPos = /<c:tickLblPos\b[^>]*\bval\s*=\s*["']none["']/.test(body) ? "none" : undefined;
   return {
     ...parseAxisCrossing(body),
