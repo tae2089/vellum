@@ -5,7 +5,12 @@ import { button } from "../edit-fixture";
 const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
 
 /** Opens a synthetic DOCX (with optional `word/styles.xml`) through the file picker. */
-export async function openDocx(p: Page, body: string, styles = "") {
+export async function openDocx(
+  p: Page,
+  body: string,
+  styles = "",
+  extra: Array<{ name: string; data: Uint8Array }> = [],
+) {
   const encode = (xml: string) => new TextEncoder().encode(xml);
   const parts = [
     {
@@ -15,6 +20,7 @@ export async function openDocx(p: Page, body: string, styles = "") {
   ];
   if (styles)
     parts.push({ name: "word/styles.xml", data: encode(`<w:styles ${NS}>${styles}</w:styles>`) });
+  parts.push(...extra);
   await p.goto("/");
   await p.locator("#file-picker").setInputFiles({
     name: "table.docx",

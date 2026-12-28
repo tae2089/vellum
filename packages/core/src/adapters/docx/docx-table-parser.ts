@@ -7,6 +7,7 @@ import { parseVMerge } from "./docx-notes.js";
 import { isVisibleRow } from "./docx-row-visibility.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
 import { contrastRuns } from "./docx-table/auto-contrast.js";
+import { type PlacedCellMedia, placeInParagraph } from "./docx-table/cell-media.js";
 import { type RowProperties, rowProperties } from "./docx-table/row-exception.js";
 import {
   parseGridBefore,
@@ -73,7 +74,7 @@ function collectCellBlocks(
 ) {
   const nestedTables: NonNullable<DocxTableCell["nestedTables"]> = [];
   const paragraphs: DocxParagraph[] = [];
-  const media: DocxCellMediaBlock[] = [];
+  const media: PlacedCellMedia[] = [];
   for (const p of matchBalancedTags(tcXml, ["w:p", "w:tbl"])) {
     if (p.tag === "w:tbl") {
       nestedTables.push({ before: paragraphs.length, table: parseNested(p.full) });
@@ -83,7 +84,7 @@ function collectCellBlocks(
     for (const blk of parseBlocks(p.full, override)) {
       if (blk.kind === "paragraph") {
         paragraphs.push(styledParagraph(blk, format, fill));
-      } else if (isCellMediaBlock(blk)) media.push(blk);
+      } else if (isCellMediaBlock(blk)) media.push(placeInParagraph(blk, p.full, format?.align));
     }
   }
   return { paragraphs, media, nestedTables };
