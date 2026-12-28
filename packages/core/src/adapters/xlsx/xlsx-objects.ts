@@ -247,7 +247,7 @@ export async function applyWorkbookSheetExtras(
   applyConditionalRuleDetails(sheetXml, sheet, themeSlots, warnings);
   parseXlsxSparklines(sheetXml, sheet, themeSlots);
   await applyWorkbookSheetControls(bytes, entries, sheetPath, sheetXml, sheet, warnings, budget);
-  if (wbXml) parseXlsxPrintSettings(wbXml, sheetXml, sheet, warnings);
+  if (wbXml) parseXlsxPrintSettings(wbXml, sheetXml, sheet, warnings, themeSlots);
   if (!warnings.includes(documentWarnings.xlsxFrozenPanes) && hasXlsxFrozenPanes(sheetXml)) {
     warnings.push(documentWarnings.xlsxFrozenPanes);
   }

@@ -90,17 +90,18 @@ export function drawXlsxHeaderFooter(
 ): void {
   const pair = headerFooterPair(saved, numbering);
   const scale = saved.scaleWithDoc ? paper.scale : 1;
+  const now = new Date();
   ctx.save();
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
   if (pair.header) {
     const at = saved.headerMargin * PX_PER_INCH;
-    const sections = parseXlsxHeaderCodes(pair.header, numbering);
+    const sections = parseXlsxHeaderCodes(pair.header, numbering, now, saved.themeSlots);
     drawBlock(ctx, sections, paper, { from: "top", at }, scale, fontStack);
   }
   if (pair.footer) {
     const at = paper.height - saved.footerMargin * PX_PER_INCH;
-    const sections = parseXlsxHeaderCodes(pair.footer, numbering);
+    const sections = parseXlsxHeaderCodes(pair.footer, numbering, now, saved.themeSlots);
     drawBlock(ctx, sections, paper, { from: "bottom", at }, scale, fontStack);
   }
   ctx.restore();

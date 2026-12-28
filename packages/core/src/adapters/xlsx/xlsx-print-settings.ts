@@ -128,9 +128,11 @@ function headerFooterSettings(
   setup: string,
   sheetXml: string,
   warnings: string[],
+  themeSlots: readonly string[],
 ): Partial<XlsxPrintSettings> {
-  const headerFooter = readXlsxHeaderFooter(sheetXml);
-  if (!headerFooter) return {};
+  const saved = readXlsxHeaderFooter(sheetXml);
+  if (!saved) return {};
+  const headerFooter = { ...saved, themeSlots };
   const codes = [headerFooter.odd, headerFooter.even, headerFooter.first].flatMap((pair) => [
     pair?.header ?? "",
     pair?.footer ?? "",
@@ -150,6 +152,7 @@ export function parseXlsxPrintSettings(
   sourceXml: string,
   sheet: XlsxSheet,
   warnings: string[],
+  themeSlots: readonly string[] = [],
 ): void {
   const sheetXml = withoutCustomViews(sourceXml);
   const rowBreaks = manualBreaks(sheetXml, "rowBreaks");
@@ -169,7 +172,7 @@ export function parseXlsxPrintSettings(
   const orientation = getXmlAttr(pageSetup, "orientation");
   const paperSize = xlsxPaperStock(getXmlAttr(pageSetup, "paperSize"));
   const titles = parsePrintAreas(builtInName(names, sheet.name, "_xlnm.print_titles"));
-  const headerFooter = headerFooterSettings(pageSetup, sheetXml, warnings);
+  const headerFooter = headerFooterSettings(pageSetup, sheetXml, warnings, themeSlots);
   sheet.printSettings = {
     ...titleAndOptionSettings(titles, sheetXml),
     ...(headerFooter.headerFooter ? { margins: NORMAL_MARGINS } : {}),
