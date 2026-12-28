@@ -8,9 +8,18 @@ export async function recordTextPaint(p: Page) {
     CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
       if (maxWidth === undefined) paint.call(this, text, x, y);
       else paint.call(this, text, x, y, maxWidth);
-      const point = this.getTransform().transformPoint({ x, y });
+      const transform = this.getTransform();
+      const point = transform.transformPoint({ x, y });
       const color = typeof this.fillStyle === "string" ? this.fillStyle : "";
-      const sample = JSON.stringify({ text, x: point.x, y: point.y, color, font: this.font });
+      const width = this.measureText(text).width * transform.a;
+      const sample = JSON.stringify({
+        text,
+        x: point.x,
+        y: point.y,
+        color,
+        font: this.font,
+        width,
+      });
       this.canvas.dataset.textPaint = `${this.canvas.dataset.textPaint ?? ""}${sample}\n`;
     };
   });
@@ -18,7 +27,7 @@ export async function recordTextPaint(p: Page) {
 
 export async function readTextPaint(
   p: Page,
-): Promise<{ text: string; x: number; y: number; color: string; font: string }[]> {
+): Promise<{ text: string; x: number; y: number; color: string; font: string; width: number }[]> {
   const canvas = p.locator(".viewport canvas[data-text-paint]").first();
   await expect(canvas).toBeVisible();
   return ((await canvas.getAttribute("data-text-paint")) ?? "")

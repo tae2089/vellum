@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 import { layoutParagraphIntoLines } from "../../src/adapters/docx/docx-layout-extras.js";
+import { estimateTextWidth } from "../../src/adapters/docx/docx-metrics.js";
 import { parseNumbering } from "../../src/adapters/docx/docx-numbering.js";
+import { listLineIndents } from "../../src/adapters/docx/docx-para/list-indent-layout.js";
 import { DEFAULT_RUN_STYLE } from "../../src/adapters/docx/docx-types.js";
 
 test.each([
@@ -49,3 +51,25 @@ test.each(["I.", "VIII."])(
     expect(second?.listMarker).toBeUndefined();
   },
 );
+
+test.each([
+  ["right", 1],
+  ["center", 0.5],
+] as const)("#2936 aligns %s marker ink on the hanging anchor", (align, shift) => {
+  for (const listMarker of ["9.", "10."]) {
+    const line = listLineIndents({
+      kind: "paragraph",
+      align: "left",
+      indentLeft: 48,
+      firstLineIndent: -32,
+      spaceBefore: 0,
+      spaceAfter: 0,
+      listMarker,
+      listMarkerAlign: align,
+      runs: [{ text: "Item", style: DEFAULT_RUN_STYLE }],
+    });
+    const width = estimateTextWidth(listMarker, { ...DEFAULT_RUN_STYLE, fontFamily: "sans-serif" });
+    expect(line.firstIndent - line.markerOffset + width * shift).toBeCloseTo(16);
+    expect(line.firstIndent).toBeCloseTo(48);
+  }
+});

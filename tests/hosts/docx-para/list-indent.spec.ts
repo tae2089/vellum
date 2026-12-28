@@ -59,3 +59,30 @@ test("DOCX list markers hang to the left of aligned text and continuation lines 
   }
   await captureTable(page, info, 2839);
 });
+
+test("DOCX aligns different digit-count markers by their right edge or center #2936", async ({
+  page,
+}, info) => {
+  const groups = ["right", "center"].map(
+    (align, i) =>
+      definition(
+        i + 1,
+        `<w:lvl w:ilvl="0"><w:start w:val="9"/><w:lvlJc w:val="${align}"/><w:pPr><w:ind w:left="900" w:hanging="500"/></w:pPr></w:lvl>`,
+      ) + instance(i + 1),
+  );
+  const body = ["Right aligned", "Centered"]
+    .flatMap((label, i) => [9, 10].map((n) => item(i + 1, 0, `${label} item ${n}`)))
+    .join("");
+  await recordTextPaint(page);
+  await openNumbering(page, groups.join(""), body);
+  const markers = (await readTextPaint(page))
+    .filter(({ text }) => /^(9|10)\.$/.test(text))
+    .slice(0, 4);
+  expect(markers.map(({ text }) => text)).toEqual(["9.", "10.", "9.", "10."]);
+  const anchor = (i: number, ratio: number) =>
+    (markers[i]?.x ?? 0) + ratio * (markers[i]?.width ?? 0);
+  expect(Math.abs(anchor(0, 1) - anchor(1, 1))).toBeLessThan(2);
+  expect(Math.abs(anchor(2, 0.5) - anchor(3, 0.5))).toBeLessThan(2);
+  expect((markers[1]?.x ?? 0) - (markers[0]?.x ?? 0)).toBeLessThan(-3);
+  await captureTable(page, info, 2936);
+});
