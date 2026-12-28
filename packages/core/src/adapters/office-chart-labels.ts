@@ -146,7 +146,8 @@ function rotatedLabelLimit(
 function categoryLabelArea(options?: AxisDrawOptions): CategoryLabelArea | undefined {
   const bounds = options?.bounds;
   if (!bounds) return undefined;
-  const bottomInset = (options.hasLegend ? 20 : 3) + (options.catTitle ? 14 : 0);
+  const bottomInset =
+    (options.hasLegend ? 20 : 3) + (options.catTitle ? 14 : 0) + (options.legendExtraBottom ?? 0);
   return {
     x: bounds.x,
     right: bounds.x + bounds.width,

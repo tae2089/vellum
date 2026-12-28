@@ -70,48 +70,94 @@ export function shouldShowLegend(chart: OoxmlChart, items: readonly ChartLegendI
   return chart.type !== "unsupported" && chart.showLegend !== false && items.length > 0;
 }
 
-/**
- * Draws a horizontal legend strip with each swatch vertically aligned to its label center (#1602).
- * Uses CJK-aware width measurement and ellipsis truncation so items never collide or clip.
- */
+const LEGEND_FONT = 9;
+const SWATCH = 7;
+const SWATCH_GAP = 4;
+const ITEM_GAP = 10;
+export const LEGEND_ROW_HEIGHT = 13;
+
+interface LegendRun extends ChartLegendItem {
+  width: number;
+}
+
+interface LegendRow {
+  items: LegendRun[];
+  width: number;
+}
+
+export interface LegendLayout {
+  rows: LegendRow[];
+  extraBottom: number;
+}
+
+function legendRun(ctx: CanvasRenderingContext2D, item: ChartLegendItem, width: number): LegendRun {
+  const textMax = Math.max(0, Math.min(96, width - SWATCH - SWATCH_GAP));
+  const label = truncateWithEllipsis(item.label, textMax, LEGEND_FONT, ctx);
+  return {
+    ...item,
+    label,
+    width: SWATCH + SWATCH_GAP + estimateTextWidth(label, LEGEND_FONT, ctx),
+  };
+}
+
+/** Packs whole legend items left-to-right and wraps rather than truncating the list. */
+export function planChartLegend(
+  ctx: CanvasRenderingContext2D,
+  items: readonly ChartLegendItem[],
+  width: number,
+  maxRows = Infinity,
+): LegendLayout {
+  const rows: LegendRow[] = [];
+  ctx.save();
+  ctx.font = `400 ${LEGEND_FONT}px system-ui, sans-serif`;
+  let row: LegendRow = { items: [], width: 0 };
+  for (const item of items) {
+    const run = legendRun(ctx, item, width);
+    if (row.items.length && row.width + ITEM_GAP + run.width > width) {
+      rows.push(row);
+      row = { items: [], width: 0 };
+    }
+    row.width += run.width + (row.items.length ? ITEM_GAP : 0);
+    row.items.push(run);
+  }
+  if (row.items.length) rows.push(row);
+  if (rows.length > maxRows) {
+    const omitted = rows.splice(Math.max(0, maxRows - 1)).reduce((n, r) => n + r.items.length, 0);
+    const summary = legendRun(ctx, { label: `+${omitted}`, color: "#ffffff", noFill: true }, width);
+    rows.push({ items: [summary], width: summary.width });
+  }
+  ctx.restore();
+  return { rows, extraBottom: Math.max(0, rows.length - 1) * LEGEND_ROW_HEIGHT };
+}
+
+/** Draws planned legend rows, keeping the existing bottom row anchor and swatch alignment. */
 export function drawChartLegend(
   ctx: CanvasRenderingContext2D,
   items: readonly ChartLegendItem[],
   x: number,
   centerY: number,
   maxWidth: number,
+  layout = planChartLegend(ctx, items, maxWidth),
 ): void {
   if (items.length === 0) return;
-  const fontSize = 9;
-  const swatchSize = 7;
-  const swatchGap = 4;
-  const itemGap = 10;
   ctx.save();
-  ctx.font = `400 ${fontSize}px system-ui, sans-serif`;
+  ctx.font = `400 ${LEGEND_FONT}px system-ui, sans-serif`;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
+  let rowY = centerY - layout.extraBottom;
 
-  const widths = items.map(
-    (it) => swatchSize + swatchGap + Math.min(96, estimateTextWidth(it.label, fontSize, ctx)),
-  );
-  const totalWidth =
-    widths.reduce((sum, w) => sum + w, 0) + itemGap * Math.max(0, items.length - 1);
-  let cx = totalWidth < maxWidth ? x + (maxWidth - totalWidth) / 2 : x;
-  const rightLimit = x + maxWidth;
-
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if (!item) continue;
-    const remaining = rightLimit - cx - swatchSize - swatchGap;
-    if (remaining < 14) break;
-    const label = truncateWithEllipsis(item.label, Math.min(96, remaining), fontSize, ctx);
-    if (!item.noFill) {
-      ctx.fillStyle = item.color;
-      ctx.fillRect(cx, centerY - swatchSize / 2, swatchSize, swatchSize);
+  for (const row of layout.rows) {
+    let cx = x + Math.max(0, (maxWidth - row.width) / 2);
+    for (const item of row.items) {
+      if (!item.noFill) {
+        ctx.fillStyle = item.color;
+        ctx.fillRect(cx, rowY - SWATCH / 2, SWATCH, SWATCH);
+      }
+      ctx.fillStyle = "#334155";
+      ctx.fillText(item.label, cx + SWATCH + SWATCH_GAP, rowY);
+      cx += item.width + ITEM_GAP;
     }
-    ctx.fillStyle = "#334155";
-    ctx.fillText(label, cx + swatchSize + swatchGap, centerY);
-    cx += swatchSize + swatchGap + estimateTextWidth(label, fontSize, ctx) + itemGap;
+    rowY += LEGEND_ROW_HEIGHT;
   }
   ctx.restore();
 }

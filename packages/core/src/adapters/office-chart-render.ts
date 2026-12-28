@@ -18,7 +18,15 @@ import {
   resolveUnsupportedChartLabel,
 } from "./office-chart-geometry.js";
 import { reserveRotatedCategoryPadding } from "./office-chart-labels.js";
-import { drawChartLegend, resolveLegendItems, shouldShowLegend } from "./office-chart-legend.js";
+import {
+  type ChartLegendItem,
+  drawChartLegend,
+  LEGEND_ROW_HEIGHT,
+  type LegendLayout,
+  planChartLegend,
+  resolveLegendItems,
+  shouldShowLegend,
+} from "./office-chart-legend.js";
 import type { OoxmlChart, OoxmlChartAxis } from "./office-chart-parser.js";
 import {
   type IndexedSeries,
@@ -52,7 +60,8 @@ function resolvePlotPadding(
   hasSecondary: boolean,
   catFmt?: string,
   plan?: ChartCartesianPlan,
-): { plot: PlotRect; catLayout?: CategoryLabelLayout } {
+  legendItems: readonly ChartLegendItem[] = [],
+): { plot: PlotRect; catLayout?: CategoryLabelLayout; legendLayout?: LegendLayout } {
   const isBoxedPlot = chart.type !== "pie" && chart.type !== "unsupported";
   const horizontal = isHorizontalBar(chart);
   const baseSide = computeChartSidePadding(chart, isBoxedPlot, horizontal, hasSecondary);
@@ -70,15 +79,20 @@ function resolvePlotPadding(
           chart.catAxis?.tickLabelRotation,
         )
       : undefined;
+  const finalSide = reserveRotatedCategoryPadding(catLayout, side, bounds.width);
+  const legendWidth = isBoxedPlot
+    ? bounds.width - finalSide.padLeft - finalSide.padRight
+    : bounds.width - 24;
+  const maxLegendRows = Math.max(1, Math.floor((bounds.height * 0.42) / LEGEND_ROW_HEIGHT));
+  const legendLayout = hasLegend
+    ? planChartLegend(ctx, legendItems, Math.max(20, legendWidth), maxLegendRows)
+    : undefined;
   return {
-    plot: computeChartPlotRect(
-      chart,
-      bounds,
-      hasLegend,
-      hasSecondary,
-      catLayout,
-      reserveRotatedCategoryPadding(catLayout, side, bounds.width),
-    ),
+    ...(legendLayout ? { legendLayout } : {}),
+    plot: computeChartPlotRect(chart, bounds, hasLegend, hasSecondary, catLayout, {
+      ...finalSide,
+      legendExtraBottom: legendLayout?.extraBottom ?? 0,
+    }),
     ...(catLayout ? { catLayout } : {}),
   };
 }
@@ -91,6 +105,7 @@ function buildAxisOptions(
   valFmt: string | undefined,
   secValFmt: string | undefined,
   catLayout: CategoryLabelLayout | undefined,
+  legendExtraBottom: number | undefined,
 ): AxisDrawOptions {
   return {
     ...(catFmt ? { catFmt } : {}),
@@ -110,6 +125,7 @@ function buildAxisOptions(
     ...(chart.secondaryValAxis?.title ? { secValTitle: chart.secondaryValAxis.title } : {}),
     bounds,
     hasLegend,
+    legendExtraBottom,
     ...(catLayout ? { catLayout } : {}),
   };
 }
@@ -150,6 +166,7 @@ function renderCartesianPlot(
   catFmt: string | undefined,
   catLayout: CategoryLabelLayout | undefined,
   plan: ChartCartesianPlan,
+  legendExtraBottom?: number,
 ): void {
   const axisOpts = buildAxisOptions(
     chart,
@@ -159,6 +176,7 @@ function renderCartesianPlot(
     plan.valFmt,
     plan.secValFmt,
     catLayout,
+    legendExtraBottom,
   );
   if (plan.horizontal) {
     drawHorizontalAxes(ctx, cats, plan.primaryRange, plan.percentStacked, plot, axisOpts);
@@ -244,7 +262,7 @@ export function renderOoxmlChartToCanvas(
     chart.type === "pie" || chart.type === "unsupported"
       ? undefined
       : resolveChartCartesianPlan(chart);
-  const { plot, catLayout } = resolvePlotPadding(
+  const { plot, catLayout, legendLayout } = resolvePlotPadding(
     ctx,
     chart,
     cats,
@@ -253,6 +271,7 @@ export function renderOoxmlChartToCanvas(
     hasSecondary,
     catFmt,
     plan,
+    legendItems,
   );
 
   ctx.save();
@@ -272,11 +291,22 @@ export function renderOoxmlChartToCanvas(
   if (chart.type === "unsupported") drawUnsupportedChart(ctx, chart, plot);
   else if (chart.type === "pie") renderPieSeries(ctx, chart, plot);
   else if (plan)
-    renderCartesianPlot(ctx, chart, plot, bounds, hasLegend, cats, catFmt, catLayout, plan);
+    renderCartesianPlot(
+      ctx,
+      chart,
+      plot,
+      bounds,
+      hasLegend,
+      cats,
+      catFmt,
+      catLayout,
+      plan,
+      legendLayout?.extraBottom,
+    );
   if (hasLegend) {
     const lx = chart.type === "pie" ? bounds.x + 12 : plot.x;
     const lw = chart.type === "pie" ? Math.max(20, bounds.width - 24) : plot.w;
-    drawChartLegend(ctx, legendItems, lx, bounds.y + bounds.height - 10, lw);
+    drawChartLegend(ctx, legendItems, lx, bounds.y + bounds.height - 10, lw, legendLayout);
   }
   ctx.restore();
 }
