@@ -1,8 +1,8 @@
 import type { NormalizedRect } from "../../types.js";
 import { lineTextOffset, placeInline } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
-import { isSafeExternalUrl } from "./docx-link-target.js";
 import { justifyPositionedRuns } from "./docx-metrics.js";
+import { addRunLink } from "./docx-para/link-tooltip.js";
 import { listLineIndents } from "./docx-para/list-indent-layout.js";
 import { positionTabs } from "./docx-position-tabs.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
@@ -56,15 +56,7 @@ export function pushLineArtifacts(
     });
     textCursor.value += run.text.length;
     parts.push(run.text);
-    if (run.hyperlink && isSafeExternalUrl(run.hyperlink)) {
-      page.links.push({
-        id: `docx-link-${page.pageIndex}-${linkCounter.value++}`,
-        pageIndex: page.pageIndex,
-        rect,
-        uri: run.hyperlink,
-        destPageIndex: null,
-      });
-    }
+    addRunLink(page, run, rect, linkCounter);
   }
   return `${sep}${parts.join("")}`;
 }

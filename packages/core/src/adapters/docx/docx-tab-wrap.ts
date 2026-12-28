@@ -165,6 +165,7 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
     last.style === run.style &&
     last.bookmarks === run.bookmarks &&
     last.hyperlink === run.hyperlink &&
+    last.tooltip === run.tooltip &&
     last.footnoteRefId === run.footnoteRefId &&
     last.endnoteRefId === run.endnoteRefId
   ) {
@@ -178,6 +179,7 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
       style: run.style,
       ...(run.bookmarks ? { bookmarks: run.bookmarks } : {}),
       ...(run.hyperlink ? { hyperlink: run.hyperlink } : {}),
+      ...(run.tooltip ? { tooltip: run.tooltip } : {}),
       ...(run.footnoteRefId ? { footnoteRefId: run.footnoteRefId } : {}),
       ...(run.endnoteRefId ? { endnoteRefId: run.endnoteRefId } : {}),
     });

@@ -21,6 +21,7 @@ import {
   resolveDocxListSuffix,
 } from "./docx-numbering.js";
 import { readFirstLineIndent } from "./docx-para/indent.js";
+import { parseWithLinkTooltip } from "./docx-para/link-tooltip.js";
 import { isSuppressedParagraphMark, paragraphMarkFontSize } from "./docx-para/paragraph-mark.js";
 import { rubyRunXml } from "./docx-ruby.js";
 import { createDocxRunBudget, type DocxRunBudget } from "./docx-run-limits.js";
@@ -146,16 +147,18 @@ function collectParagraphRuns(pXml: string, ctx: ParseContext, styleDef: DocxSty
   const postBreakExtras: DocxBlock[] = [];
   const fieldState: ParagraphFieldFrame[] = [];
   const cleanP = stripHiddenRevisionBlocks(stripAlternateContentFallbacks(pXml));
-  const parseSlice = (slice: string, href?: string) =>
-    parseRunItems(
-      slice,
-      ctx,
-      styleDef,
-      href,
-      segments,
-      preBreakExtras,
-      postBreakExtras,
-      fieldState,
+  const parseSlice = (slice: string, href?: string, tooltip?: string) =>
+    parseWithLinkTooltip(segments, href, tooltip, () =>
+      parseRunItems(
+        slice,
+        ctx,
+        styleDef,
+        href,
+        segments,
+        preBreakExtras,
+        postBreakExtras,
+        fieldState,
+      ),
     );
   parseLinkedRuns(cleanP, ctx, segments, parseSlice);
   // Parsing a leading page break may create an empty run segment before it.

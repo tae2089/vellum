@@ -1,0 +1,47 @@
+import type { NormalizedRect } from "../../../types.js";
+import type { DocxLayoutPage } from "../docx-layout-types.js";
+import { isSafeExternalUrl } from "../docx-link-target.js";
+import type { ParagraphSegment } from "../docx-run-parser.js";
+import type { PositionedRun } from "../docx-wrap.js";
+
+/** Marks only the new runs created by this hyperlink slice, including page-split text. */
+export function parseWithLinkTooltip(
+  segments: ParagraphSegment[],
+  href: string | undefined,
+  tooltip: string | undefined,
+  parse: () => void,
+): void {
+  if (!href || !tooltip) {
+    parse();
+    return;
+  }
+  const from = Math.max(0, segments.length - 1);
+  const previous = segments[from];
+  const existingRuns = previous?.kind === "runs" ? previous.runs.length : 0;
+  parse();
+  for (let i = from; i < segments.length; i++) {
+    const segment = segments[i];
+    if (segment?.kind !== "runs") continue;
+    for (let j = i === from ? existingRuns : 0; j < segment.runs.length; j++) {
+      const run = segment.runs[j];
+      if (run?.hyperlink === href) run.tooltip = tooltip;
+    }
+  }
+}
+
+export function addRunLink(
+  page: DocxLayoutPage,
+  run: PositionedRun,
+  rect: NormalizedRect,
+  linkCounter: { value: number },
+): void {
+  if (!run.hyperlink || !isSafeExternalUrl(run.hyperlink)) return;
+  page.links.push({
+    id: `docx-link-${page.pageIndex}-${linkCounter.value++}`,
+    pageIndex: page.pageIndex,
+    rect,
+    uri: run.hyperlink,
+    ...(run.tooltip ? { tooltip: run.tooltip } : {}),
+    destPageIndex: null,
+  });
+}
