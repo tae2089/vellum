@@ -5,6 +5,7 @@ import { applyConditionalRuleDetails } from "./xlsx-cf-rules.js";
 import { applyWorkbookSheetComments } from "./xlsx-comments.js";
 import { formulaResultWarnings } from "./xlsx-formula-warnings.js";
 import { parseSheetRels } from "./xlsx-links.js";
+import { readSheetBackground } from "./xlsx-page/sheet-background.js";
 import { parseXlsxPrintSettings } from "./xlsx-print-settings.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
 import { hasXlsxFrozenPanes } from "./xlsx-sheet-meta.js";
@@ -230,6 +231,14 @@ export async function applyWorkbookSheetExtras(
   if (sheetXml.includes("chartsheet") && matchTagBlocks(sheetXml, "chartsheet").length > 0) {
     sheet.chartSheet = true;
   }
+  sheet.backgroundPicture = await readSheetBackground(
+    bytes,
+    entries,
+    sheetPath,
+    sheetXml,
+    warnings,
+    budget,
+  );
   await applyWorkbookSheetTables(bytes, entries, sheetPath, sheetXml, sheet, themeSlots, budget);
   await applyWorkbookSheetComments(bytes, entries, sheetPath, sheet, warnings, budget);
   applyConditionalRuleDetails(sheetXml, sheet, themeSlots, warnings);
