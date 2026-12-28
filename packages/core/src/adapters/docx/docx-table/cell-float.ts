@@ -4,6 +4,16 @@ import { mediaBox, type PlacedCellMedia } from "./cell-media.js";
 
 export type FloatingCellMedia = PlacedCellMedia & { anchor: DocxAnchor };
 
+/**
+ * Where a drawing anchored to the page or its margin stands on any page (#3711); the
+ * cell's own flow does not move it.
+ */
+export function pageAnchoredY({ vertical }: DocxAnchor, marginTop: number): number | undefined {
+  if (!vertical || vertical.align) return;
+  if (vertical.relative === "page" || vertical.relative === "topMargin") return vertical.offset;
+  if (vertical.relative === "margin") return marginTop + vertical.offset;
+}
+
 /** A drawing with `wp:anchor`, which takes no room of its own in the cell's flow. */
 export function isFloatingMedia(block: PlacedCellMedia): block is FloatingCellMedia {
   if (block.kind === "image") return Boolean(block.floating && block.anchor);
@@ -61,6 +71,8 @@ export function cellFloats(left: number, width: number): CellFloats {
       const share = anchor.align === "center" ? 0.5 : anchor.align === "right" ? 1 : 0;
       const dx = anchor.align === "offset" ? anchor.offset : room * share;
       const x = left + Math.max(0, Math.min(room, dx));
+      // One placed by the page takes no room here and nothing wraps around it.
+      if (pageAnchoredY(anchor, 0) !== undefined) return { x, y, width: w, height: 0, textTop: y };
       const top = Math.max(0, y + drop(anchor));
       const end = top + h + anchor.bottom;
       bottom = Math.max(bottom, top + h);
@@ -91,7 +103,9 @@ export function placeCellMedia(
     if ((block.before ?? (floating ? 0 : at.last)) !== at.index) continue;
     if (floating) {
       const placed = floats.add(block, top);
-      const { width, height } = placed;
+      const { width } = placed;
+      // Its own height, also where it takes none of the cell's.
+      const height = placed.height || (block.heightPt * width) / block.widthPt;
       media.push({ block, relX: placed.x, relY: placed.y, width, height });
       top = placed.textTop;
       continue;
