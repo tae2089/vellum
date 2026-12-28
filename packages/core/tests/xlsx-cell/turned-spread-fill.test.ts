@@ -47,3 +47,23 @@ describe("#3478 turned and stacked cells", () => {
     expect(laid('textRotation="45"', "General", text, inline).spin?.y).toBeGreaterThan(60);
   });
 });
+
+describe("#3756 distributed text in turned cells", () => {
+  const span = (alignment: string) => {
+    const pieces =
+      laid(alignment, "General", "<is><t>가나다</t></is>", inline).lines[0]?.pieces ?? [];
+    const last = pieces.at(-1);
+    return (last ? last.x + last.w : 0) - (pieces[0]?.x ?? 0);
+  };
+
+  it("spreads along a 45 degree line", () => {
+    expect(span('textRotation="45" horizontal="distributed"')).toBeGreaterThan(80);
+    expect(span('textRotation="45"')).toBeLessThan(40);
+  });
+
+  it("spreads along a quarter turned line for either distributed alignment", () => {
+    expect(span('textRotation="90" vertical="distributed"')).toBeGreaterThan(60);
+    expect(span('textRotation="90" horizontal="distributed"')).toBeGreaterThan(60);
+    expect(span('textRotation="90"')).toBeLessThan(40);
+  });
+});
