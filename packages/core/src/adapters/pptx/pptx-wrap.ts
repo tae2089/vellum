@@ -3,7 +3,7 @@ import { estimatePptxTextWidth, wrapPptxRuns } from "./pptx-text/wrap-runs.js";
 import type { PptxPositionedRun, PptxTextMeasurer } from "./pptx-text-layout.js";
 import { distributeLinesIntoColumns, resolveTextBoxFrame } from "./pptx-text-styles.js";
 import type { PptxTextBox } from "./pptx-types.js";
-import { placeBodyText } from "./pptx-word-art.js";
+import { placeBodyText, textLayoutBox } from "./pptx-word-art.js";
 
 export type { PptxPositionedRun, PptxTextMeasurer };
 export { estimatePptxTextWidth };
@@ -31,9 +31,10 @@ export interface PptxLaidOutLine {
 
 /** Lays out all paragraphs inside a PPTX text box with real font measurement, spacing, columns, vertical text & alignment (#669, #1574, #1588, #1612). */
 export function layoutPptxTextBoxLines(
-  box: PptxTextBox,
+  shape: PptxTextBox,
   measure: PptxTextMeasurer = estimatePptxTextWidth,
 ): PptxLaidOutLine[] {
+  const box = textLayoutBox(shape);
   const f = resolveTextBoxFrame(box);
   const out: PptxLaidOutLine[] = [];
   let cursorY = f.startY;
