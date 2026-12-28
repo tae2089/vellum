@@ -17,12 +17,12 @@ import {
 } from "./pptx-bullet-utils.js";
 import { parsePptxRunLink } from "./pptx-links.js";
 import { appendRunText, readRunPaint } from "./pptx-run-paint.js";
+import { resolveParaLayoutProps } from "./pptx-text/para-layout.js";
 import {
   buildInheritedRunStyle,
   extractPptxMathText,
   mergeRunFontsWithFallback,
   parseLetterSpacingPt,
-  parsePptxTabStops,
   resolveInlineMathAlternateContent,
   resolveRunColorNoHighlight,
 } from "./pptx-text-layout.js";
@@ -146,72 +146,6 @@ function resolveFieldOrRunText(
   const header = full.slice(0, full.indexOf(">"));
   const fldType = (getXmlAttr(header, "type") ?? "").toLowerCase();
   return fldType === "slidenum" ? String(slideNumber) : raw;
-}
-
-function parseSpacingValue(
-  pPrBody: string,
-  tag: string,
-  refFontSize: number,
-): { pts?: number; pct?: number } {
-  const blk = matchTagBlocks(pPrBody, tag)[0];
-  if (!blk) return {};
-  const ptsBlk = matchTagBlocks(blk.body, "a:spcPts")[0];
-  if (ptsBlk) {
-    const val = Number.parseInt(getXmlAttr(ptsBlk.header, "val") ?? "", 10);
-    if (Number.isFinite(val)) return { pts: val / 100 };
-  }
-  const pctBlk = matchTagBlocks(blk.body, "a:spcPct")[0];
-  if (pctBlk) {
-    const val = Number.parseInt(getXmlAttr(pctBlk.header, "val") ?? "", 10);
-    if (Number.isFinite(val)) return { pct: val / 100000, pts: (val / 100000) * refFontSize };
-  }
-  return {};
-}
-
-function parseParaAlign(
-  pPr: { header: string } | undefined,
-  fallback: PptxParagraph["align"] | undefined,
-): PptxParagraph["align"] {
-  const algn = pPr ? getXmlAttr(pPr.header, "algn") : null;
-  if (algn === "dist") return "distributed";
-  if (algn === "ctr") return "center";
-  if (algn === "r") return "right";
-  if (algn === "just" || algn === "justLow") return "justify";
-  if (algn === "l") return "left";
-  return fallback ?? "left";
-}
-
-function parseIntAttrOrUndefined(header: string | undefined, attr: string): number | undefined {
-  if (!header) return undefined;
-  const n = Number.parseInt(getXmlAttr(header, attr) ?? "", 10);
-  return Number.isFinite(n) ? n / 12700 : undefined;
-}
-
-function resolveParaLayoutProps(
-  pPr: { header: string; body: string } | undefined,
-  lvl: number,
-  inherited: PptxLevelStyle,
-  refFontSize: number,
-) {
-  const lnSpc = pPr ? parseSpacingValue(pPr.body, "a:lnSpc", refFontSize) : {};
-  const spcBef = pPr ? parseSpacingValue(pPr.body, "a:spcBef", refFontSize) : {};
-  const spcAft = pPr ? parseSpacingValue(pPr.body, "a:spcAft", refFontSize) : {};
-  const tabStops = (pPr ? parsePptxTabStops(pPr.body) : undefined) ?? inherited.tabStops;
-  const rawDefTabSz = parseIntAttrOrUndefined(pPr?.header, "defTabSz") ?? inherited.defTabSz;
-  const defTabSz = rawDefTabSz !== undefined && rawDefTabSz > 0 ? rawDefTabSz : undefined;
-  return {
-    align: parseParaAlign(pPr, inherited.align),
-    marginLeft: parseIntAttrOrUndefined(pPr?.header, "marL") ?? inherited.marginLeft ?? lvl * 18,
-    indent: parseIntAttrOrUndefined(pPr?.header, "indent") ?? inherited.indent,
-    spacing: {
-      ...(lnSpc.pct !== undefined ? { lineSpacingPct: lnSpc.pct } : {}),
-      ...(lnSpc.pct === undefined && lnSpc.pts !== undefined ? { lineSpacingPts: lnSpc.pts } : {}),
-      ...(spcBef.pts !== undefined ? { spaceBefore: spcBef.pts } : {}),
-      ...(spcAft.pts !== undefined ? { spaceAfter: spcAft.pts } : {}),
-      ...(tabStops ? { tabStops } : {}),
-      ...(defTabSz !== undefined ? { defTabSz } : {}),
-    },
-  };
 }
 
 const PARA_INLINE_TAGS = [

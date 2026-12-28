@@ -7,6 +7,7 @@ import {
 import { computeAlignedLineX } from "../pptx-text-styles.js";
 import type { PptxParagraph, PptxRun, PptxTabStop } from "../pptx-types.js";
 import type { PptxLaidOutLine } from "../pptx-wrap.js";
+import type { PptxFlowParagraph } from "./para-layout.js";
 import { wrapPptxRuns } from "./wrap-runs.js";
 
 function computeLineHeight(para: PptxParagraph, baseFont: number): number {
@@ -17,7 +18,7 @@ function computeLineHeight(para: PptxParagraph, baseFont: number): number {
 }
 
 function buildWrappedLine(
-  para: PptxParagraph,
+  para: PptxFlowParagraph,
   entry: ReturnType<typeof wrapPptxRuns>[number],
   prev: ReturnType<typeof wrapPptxRuns>[number] | undefined,
   idx: number,
@@ -59,6 +60,7 @@ function buildWrappedLine(
     runs,
     text,
     align: para.align,
+    ...(para.marginRight ? { marginRight: para.marginRight } : {}),
     ...(isJustified ? { justifyTargetWidth: geom.availW } : {}),
     ...(idx === 0 ? pickPptxLineBulletFields(para, markerX) : {}),
     ...(entry.softWrap ? { softWrap: true } : {}),
@@ -100,7 +102,7 @@ function paragraphEdges(para: PptxParagraph, innerX: number, measure: PptxTextMe
 }
 
 export function pushParagraphLines(
-  para: PptxParagraph,
+  para: PptxFlowParagraph,
   innerX: number,
   innerW: number,
   cursorY: number,
@@ -113,8 +115,9 @@ export function pushParagraphLines(
     return startY + computeLineHeight(para, para.fontSize) + (para.spaceAfter ?? 0);
   }
   const edges = paragraphEdges(para, innerX, measure);
+  const marginRight = para.marginRight ?? 0;
   const widthFrom = (left: number) =>
-    noWrap ? Number.POSITIVE_INFINITY : Math.max(24, innerW - (left - innerX));
+    noWrap ? Number.POSITIVE_INFINITY : Math.max(24, innerW - (left - innerX) - marginRight);
   const widths = { first: widthFrom(edges.first), rest: widthFrom(edges.rest) };
   const runs: PptxRun[] = para.runs?.length
     ? para.runs
