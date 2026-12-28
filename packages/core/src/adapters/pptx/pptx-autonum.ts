@@ -1,3 +1,5 @@
+import { documentWarnings } from "../../document-warnings.js";
+
 const HANGUL_GANADA = [
   "가",
   "나",
@@ -14,6 +16,19 @@ const HANGUL_GANADA = [
   "파",
   "하",
 ];
+
+const HANZI_DIGITS = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+const HANZI_UNITS: ReadonlyArray<[number, string]> = [
+  [1000, "千"],
+  [100, "百"],
+  [10, "十"],
+  [1, ""],
+];
+/** ECMA-376 `thaiLetters` and the Hebrew alphabet without final forms. */
+const THAI_LETTERS = [..."กขคงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรลวศษสหฬอฮ"];
+const HEBREW_LETTERS = [..."אבגדהוזחטיכלמנסעפצקרשת"];
+const SUPPORTED_TYPE =
+  /^((alpha|roman)(Lc|Uc)(ParenBoth|ParenR|Period)|arabic(ParenBoth|ParenR|Period|Plain|DbPeriod|DbPlain)|circleNum(DbPlain|WdBlackPlain|WdWhitePlain)|ea1(Chs|Cht|JpnKor)(Period|Plain)|ea1JpnChsDbPeriod|thai(Alpha|Num)(ParenBoth|ParenR|Period)|hindiNum(ParenR|Period)|hebrew2Minus)$/;
 
 export const PPTX_MIN_START_AT = 1;
 export const PPTX_MAX_START_AT = 32_767;
@@ -182,11 +197,64 @@ function toAlpha(num: number): string {
   return String.fromCharCode(97 + (index % 26)).repeat(count);
 }
 
+/** Chinese counting (十一, 一百零五) up to 9999; larger values stay Arabic. */
+function toHanzi(num: number): string {
+  if (num < 1 || num > 9999) return String(num);
+  let out = "";
+  let skipped = false;
+  for (const [unit, name] of HANZI_UNITS) {
+    const digit = Math.floor(num / unit) % 10;
+    if (digit === 0) {
+      skipped = out !== "";
+      continue;
+    }
+    const lead = unit === 10 && digit === 1 && out === "" ? "" : (HANZI_DIGITS[digit] ?? "");
+    out += `${skipped ? "零" : ""}${lead}${name}`;
+    skipped = false;
+  }
+  return out;
+}
+
+/** Hebrew numbering writes ת once per full alphabet, then the remaining letter. */
+function toHebrew(num: number): string {
+  const index = Math.max(0, num - 1);
+  const full = Math.min(Math.floor(index / 22), PPTX_MAX_ALPHA_REPEAT);
+  return "ת".repeat(full) + (HEBREW_LETTERS[index % 22] ?? "");
+}
+
+function toThaiLetter(num: number): string {
+  const index = Math.max(0, num - 1);
+  const count = Math.min(Math.floor(index / THAI_LETTERS.length) + 1, PPTX_MAX_ALPHA_REPEAT);
+  return (THAI_LETTERS[index % THAI_LETTERS.length] ?? "").repeat(count);
+}
+
+/** Writes the decimal digits of `num` in the block that starts at `zero`. */
+function toDigits(num: number, zero: number): string {
+  return String(num).replace(/[0-9]/g, (d) => String.fromCodePoint(zero + Number(d)));
+}
+
+/** The number itself for script formats, or undefined for Latin and unknown ones. */
+function formatScriptNumber(num: number, type: string): string | undefined {
+  if (type.startsWith("ea1")) return toHanzi(num);
+  if (type.startsWith("thaiAlpha")) return toThaiLetter(num);
+  if (type.startsWith("thaiNum")) return toDigits(num, 0x0e50);
+  if (type.startsWith("hindiNum")) return toDigits(num, 0x0966);
+  if (type.startsWith("hebrew2")) return toHebrew(num);
+  if (type.startsWith("arabicDb")) return toDigits(num, 0xff10);
+  return undefined;
+}
+
+/** Paragraph warning fields for a `buAutoNum` type that falls back to Arabic digits. */
+export function pptxAutoNumWarning(type: string): { warning?: string } {
+  return SUPPORTED_TYPE.test(type) ? {} : { warning: documentWarnings.pptxAutoNum };
+}
+
 function wrapAutoNumberSuffix(core: string, type: string): string {
+  if (type.endsWith("Minus")) return `${core}-`;
   if (type.includes("ParenBoth")) return `(${core})`;
   if (type.includes("ParenR")) return `${core})`;
   if (type.includes("Plain")) return core;
-  return `${core}.`;
+  return type.includes("DbPeriod") ? `${core}．` : `${core}.`;
 }
 
 /** Formats OOXML `<a:buAutoNum>` counter strings (Arabic, Alpha, Roman, Hangul, circled). */
@@ -206,6 +274,8 @@ export function formatPptxAutoNumber(num: number, type: string): string {
   if (type.includes("romanUc")) return wrapAutoNumberSuffix(toRoman(safeNum), type);
   if (type.includes("alphaLc")) return wrapAutoNumberSuffix(toAlpha(safeNum), type);
   if (type.includes("alphaUc")) return wrapAutoNumberSuffix(toAlpha(safeNum).toUpperCase(), type);
+  const script = formatScriptNumber(safeNum, type);
+  if (script !== undefined) return wrapAutoNumberSuffix(script, type);
   const posIdx = Math.max(0, safeNum - 1);
   if (/kor|ganada|hangul/i.test(type)) {
     const ch = HANGUL_GANADA[posIdx % HANGUL_GANADA.length] ?? String(safeNum);

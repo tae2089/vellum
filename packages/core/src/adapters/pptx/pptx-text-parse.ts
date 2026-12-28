@@ -4,6 +4,7 @@ import {
   clampPptxLevel,
   getPptxAutoTypesMap,
   nextPptxAutoNum,
+  pptxAutoNumWarning,
   recordPptxAutoNumStep,
   resetDeeperPptxCounters,
 } from "./pptx-autonum.js";
@@ -121,7 +122,8 @@ function parseBulletMarker(
     const buAuto = matchTagBlocks(pPrBody, "a:buAutoNum")[0];
     // NaN means "not written": the number then continues the list instead of restarting it.
     const rawStartAt = Number.parseInt((buAuto && getXmlAttr(buAuto.header, "startAt")) ?? "", 10);
-    return { listMarker: nextPptxAutoNum(lvl, autoType, rawStartAt, autoCounters, autoTypes) };
+    const listMarker = nextPptxAutoNum(lvl, autoType, rawStartAt, autoCounters, autoTypes);
+    return { listMarker, ...pptxAutoNumWarning(autoType) };
   }
   resetDeeperPptxCounters(autoCounters, autoTypes, lvl - 1);
   return fallback.buNone ? {} : toPptxBulletResult(mergeBulletStyleProps(fallback, own));

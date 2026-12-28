@@ -2,6 +2,8 @@ import { documentWarnings } from "./document-warnings.js";
 export const koreanWarnings = {
   [documentWarnings.pptxEffects]:
     "PPTX 도형의 그림자, 네온, 반사, 부드러운 가장자리 효과 일부가 표시되지 않습니다.",
+  [documentWarnings.pptxAutoNum]:
+    "일부 PPTX 목록 번호 형식을 지원하지 않아 아라비아 숫자로 표시합니다.",
   [documentWarnings.pptxPreset]: "지원하지 않는 PPTX 도형 일부를 사각형으로 표시합니다.",
   [documentWarnings.omittedPageLinks]:
     "대상 쪽을 선택하지 않아 추출한 사본에서 일부 링크를 제외했습니다.",
