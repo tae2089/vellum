@@ -8,6 +8,7 @@ import {
   parseParaFlowFlags,
   parseParagraphBoxProps,
 } from "../docx-style-props.js";
+import { parseRelativeParaProps } from "../docx-table/relative-style-props.js";
 import type { DocxStyleDef } from "../docx-types.js";
 import {
   directHeadingLevel,
@@ -63,6 +64,7 @@ export function buildParagraphMeta(
     styleDef.fontSize ?? ctx.docDefaults.fontSize ?? 11,
   );
   const flow = parseParaFlowFlags(pPr, styleDef);
+  const relative = parseRelativeParaProps(pPr);
   return {
     styleDef,
     hideListMarker: marker?.hidden ?? false,
@@ -76,21 +78,23 @@ export function buildParagraphMeta(
         parseAlign(jc ? getXmlAttr(jc.header, "w:val") : null, bidi) ??
         styleDef.align ??
         (bidi ? "right" : "left"),
+      ...boxProps,
       ...resolveParagraphSpacing(
         pPr,
         defaultFontSize,
         boxProps.lineSpacing,
-        styleDef.spaceBefore ?? 0,
-        styleDef.spaceAfter ?? 6,
+        styleDef,
+        relative,
         ctx.autoParagraphSpacePt,
       ),
-      ...boxProps,
       ...resolveParagraphIndent(
         indHeader,
         defaultFontSize,
         boxProps,
         listIndent,
         styleDef.firstLineIndent ?? 0,
+        relative,
+        styleDef,
       ),
       ...flow,
       ...(tabs ? { tabs } : {}),

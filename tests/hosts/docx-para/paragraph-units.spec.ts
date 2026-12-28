@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { captureTable, openTable } from "../docx-table-fixture";
-import { readTextPaint, recordTextPaint } from "./paint-fixture";
+import { openDocxParts, readTextPaint, recordTextPaint } from "./paint-fixture";
 
 const row = (text: string, props = "") =>
   `<w:p><w:pPr><w:rPr><w:sz w:val="36"/></w:rPr>${props}</w:pPr><w:r><w:rPr><w:sz w:val="36"/></w:rPr><w:t>${text}</w:t></w:r></w:p>`;
@@ -61,4 +61,40 @@ test("DOCX applies automatic space above and below the paragraph #2546", async (
   expect(y("Automatic before and after") - y("Reference two")).toBeGreaterThan(normal + 7);
   expect(y("Following text") - y("Automatic before and after")).toBeGreaterThan(normal + 7);
   await captureTable(page, info, 2546);
+});
+
+test("DOCX paragraph style and direct relative indentation and spacing match #3365", async ({
+  page,
+}) => {
+  const props = '<w:ind w:leftChars="200"/><w:spacing w:beforeLines="150" w:afterAutospacing="1"/>';
+  const control = '<w:spacing w:before="0" w:after="0"/>';
+  await recordTextPaint(page);
+  await openDocxParts(
+    page,
+    [
+      row("Top A", control),
+      row("Styled", '<w:pStyle w:val="Child"/>'),
+      row("Bottom A", control),
+      row("Top B", control),
+      row("Direct", props),
+      row("Bottom B", control),
+    ].join(""),
+    {
+      "word/styles.xml": `<w:styles><w:style w:type="paragraph" w:styleId="Base"><w:pPr>${props}</w:pPr></w:style><w:style w:type="paragraph" w:styleId="Child"><w:basedOn w:val="Base"/></w:style></w:styles>`,
+    },
+  );
+  const paint = await readTextPaint(page);
+  const point = (name: string) => {
+    const p = paint.find(({ text }) => text === name);
+    expect(p, name).toBeDefined();
+    return p ?? { x: 0, y: 0 };
+  };
+  expect(point("Styled").x - point("Top A").x).toBeGreaterThan(20);
+  expect(Math.abs(point("Styled").x - point("Direct").x)).toBeLessThan(2);
+  expect(
+    Math.abs(point("Styled").y - point("Top A").y - (point("Direct").y - point("Top B").y)),
+  ).toBeLessThan(2);
+  expect(
+    Math.abs(point("Bottom A").y - point("Styled").y - (point("Bottom B").y - point("Direct").y)),
+  ).toBeLessThan(2);
 });

@@ -1,9 +1,7 @@
+import type { DocxRelativeParaProps } from "../docx-table/relative-style-props.js";
 import { getXmlAttr, parseMeasure } from "../docx-xml.js";
 
-export function relativeLength(header: string, attr: string, basis: number): number | undefined {
-  const val = getXmlAttr(header, attr);
-  if (!val || !/^-?\d+$/.test(val.trim())) return undefined;
-  const units = Number(val);
+export function relativeLength(units: number | undefined, basis: number): number | undefined {
   // Word writes 0 to switch the unit off, so that the absolute value beside it applies.
   return units && Number.isSafeInteger(units) ? (units * basis) / 100 : undefined;
 }
@@ -21,17 +19,31 @@ export function resolveParagraphIndent(
   box: { indentLeft: number; indentRight?: number },
   list: { left?: number; firstLine?: number } | undefined,
   fallbackFirstLine: number,
+  direct: DocxRelativeParaProps,
+  inherited: DocxRelativeParaProps,
 ) {
   const explicitLeft = /w:(?:left|start)\s*=/i.test(header);
-  const left = relativeLength(header, "w:leftChars", fontSize);
-  const right = relativeLength(header, "w:rightChars", fontSize);
-  const first = relativeLength(header, "w:firstLineChars", fontSize);
-  const hanging = relativeLength(header, "w:hangingChars", fontSize);
-  const charFirst = first ?? (hanging === undefined ? undefined : -hanging);
+  const explicitRight = /w:(?:right|end)\s*=/i.test(header);
+  const left = relativeLength(
+    direct.indentLeftChars ?? (explicitLeft ? undefined : inherited.indentLeftChars),
+    fontSize,
+  );
+  const right = relativeLength(
+    direct.indentRightChars ?? (explicitRight ? undefined : inherited.indentRightChars),
+    fontSize,
+  );
+  const first = readFirstLineIndent(header);
+  const indentSource =
+    direct.firstLineChars !== undefined || direct.hangingChars !== undefined || first !== undefined
+      ? direct
+      : inherited;
+  const hanging = relativeLength(indentSource.hangingChars, fontSize);
+  const charFirst =
+    relativeLength(indentSource.firstLineChars, fontSize) ??
+    (hanging === undefined ? undefined : -hanging);
   return {
     indentLeft: left ?? (explicitLeft ? box.indentLeft : (list?.left ?? box.indentLeft)),
     indentRight: right ?? box.indentRight,
-    firstLineIndent:
-      charFirst ?? readFirstLineIndent(header) ?? list?.firstLine ?? fallbackFirstLine,
+    firstLineIndent: charFirst ?? first ?? list?.firstLine ?? fallbackFirstLine,
   };
 }
