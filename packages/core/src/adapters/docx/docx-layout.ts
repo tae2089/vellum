@@ -17,16 +17,16 @@ import {
   pushParagraphBox,
   resolveParaFlowMetrics,
 } from "./docx-layout-extras.js";
-import type { DocxLayoutPage, DocxLayoutResult, LayoutLine } from "./docx-layout-types.js";
+import type { DocxLayoutPage, DocxLayoutResult } from "./docx-layout-types.js";
 import { assignLineNumbers } from "./docx-line-numbers.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
 import { layoutChartBlock, layoutImageBlock, layoutShapeBlock } from "./docx-page/block-layout.js";
-import { remainingParagraph } from "./docx-page/column-reflow.js";
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
 import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
-import { indexPageFields, rememberStyle } from "./docx-page-fields.js";
+import { emitLaidLines } from "./docx-page/line-flow.js";
+import { indexPageFields } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
-import { positionLineAroundFloats, resolveParaFloatBand } from "./docx-table-float.js";
+import { resolveParaFloatBand } from "./docx-table-float.js";
 import { layoutDocxTable } from "./docx-table-layout.js";
 import type {
   DocxPageSetup,
@@ -110,50 +110,6 @@ function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStar
   st.dropCapIndentX = 0;
 }
 
-function emitLaidLines(
-  st: LayoutState,
-  block: DocxParagraph,
-  lines: LayoutLine[],
-  origX: number,
-  laidWidth: number,
-): void {
-  let outlineRecorded = false;
-  let queue = lines;
-  let x = origX;
-  let width = laidWidth;
-  for (let i = 0; i < queue.length; i++) {
-    const line = queue[i];
-    st.noteSpace.fitLine(st, line, () => advanceFlow(st));
-    if (st.columnWidth !== width) {
-      // The next column is narrower or wider: wrap what is left for it (#2900).
-      const rest = remainingParagraph(block, queue.slice(i));
-      width = st.columnWidth;
-      x = columnLeft(st);
-      queue = layoutParagraphIntoLines(rest, x, st.y, width).lines;
-      if (queue[0]) queue[0].joinBefore = line.joinBefore;
-      i = -1;
-      continue;
-    }
-    rememberStyle(st.current, block);
-    if (block.headingLevel !== null && !outlineRecorded) {
-      st.outline.push({
-        title: block.runs.map((r) => r.text).join(""),
-        pageIndex: st.current.pageIndex,
-        children: [],
-      });
-      outlineRecorded = true;
-    }
-    const drop = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
-    const base = columnLeft(st) + drop;
-    const p = positionLineAroundFloats(st.current, line, st.y, base, st.columnWidth - drop, x);
-    st.y = p.nextY;
-    st.balance.record(st, p.positioned, block);
-    st.current.lines.push(p.positioned);
-    st.curTexts.push(pushLineArtifacts(st.current, p.positioned, st.textCursor, st.linkCounter));
-    st.y += line.height;
-  }
-}
-
 function layoutParagraphBlock(
   st: LayoutState,
   block: DocxParagraph,
@@ -170,7 +126,6 @@ function layoutParagraphBlock(
     st.dropCapIndentX = 0;
   }
   const drop = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
-  const laidWidth = st.columnWidth;
   const maxW = Math.max(80, st.columnWidth - drop);
   const { effBefore, effAfter, needKeepHeight } = resolveParaFlowMetrics(
     block,
@@ -197,13 +152,13 @@ function layoutParagraphBlock(
   }
   const fBand = resolveParaFloatBand(st.current, st.y, columnLeft(st) + drop, maxW);
   st.y = fBand.y;
-  const { x: origX, width: effWidth } = fBand;
-  const laid = layoutParagraphIntoLines(block, origX, st.y, effWidth);
+  const x = columnLeft(st) + drop;
+  const laid = layoutParagraphIntoLines(block, x, st.y, maxW);
   const boxStartY = st.y;
   const boxPage = st.current;
-  emitLaidLines(st, block, laid.lines, origX, laidWidth);
+  emitLaidLines(st, block, laid.lines, x, maxW, advanceFlow);
   if ((block.shading || block.borders) && boxPage === st.current && st.y > boxStartY) {
-    pushParagraphBox(boxPage, block, columnLeft(st), effWidth, boxStartY, st.y, prevBlock);
+    pushParagraphBox(boxPage, block, columnLeft(st), fBand.width, boxStartY, st.y, prevBlock);
   }
   st.y += effAfter;
 }

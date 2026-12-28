@@ -99,7 +99,13 @@ export interface DocxLayoutPage {
   paraBoxes?: LayoutParagraphBox[];
   /** Vertical lines between text columns (`w:cols w:sep`). */
   columnRules?: Array<{ x: number; top: number; bottom: number }>;
-  frameRects?: Array<{ x: number; y: number; width: number; height: number }>;
+  frameRects?: Array<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    side?: import("./docx-page/float-segments.js").WrapSide;
+  }>;
   lines: LayoutLine[];
   cells: LayoutCell[];
   images: LayoutImage[];

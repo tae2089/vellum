@@ -1,0 +1,92 @@
+import { columnLeft } from "../docx-columns.js";
+import type { LayoutState } from "../docx-layout.js";
+import { layoutParagraphIntoLines, pushLineArtifacts } from "../docx-layout-extras.js";
+import type { LayoutLine } from "../docx-layout-types.js";
+import { rememberStyle } from "../docx-page-fields.js";
+import type { DocxParagraph } from "../docx-types.js";
+import { remainingParagraph } from "./column-reflow.js";
+import { floatSegments } from "./float-segments.js";
+
+interface Queue {
+  lines: LayoutLine[];
+  next: number;
+  x: number;
+  width: number;
+  started: boolean;
+}
+
+function place(st: LayoutState, block: DocxParagraph, line: LayoutLine) {
+  rememberStyle(st.current, block);
+  st.balance.record(st, line, block);
+  st.current.lines.push(line);
+  st.curTexts.push(pushLineArtifacts(st.current, line, st.textCursor, st.linkCounter));
+}
+
+/** Wraps what is left of the paragraph again for a stretch of another width. */
+function rewrap(queue: Queue, block: DocxParagraph, x: number, y: number, width: number): Queue {
+  const rest = queue.lines.slice(queue.next);
+  const paragraph = queue.next ? remainingParagraph(block, rest) : block;
+  const lines = layoutParagraphIntoLines(paragraph, x, y, width).lines;
+  if (lines[0]) lines[0].joinBefore = rest[0]?.joinBefore;
+  return { lines, next: 0, x, width, started: queue.started };
+}
+
+function addOutline(st: LayoutState, block: DocxParagraph) {
+  if (block.headingLevel === null) return;
+  st.outline.push({
+    title: block.runs.map((r) => r.text).join(""),
+    pageIndex: st.current.pageIndex,
+    children: [],
+  });
+}
+
+/** Fills one row, a line in each free stretch, and moves below it. */
+function fillRow(
+  st: LayoutState,
+  block: DocxParagraph,
+  queue: Queue,
+  segments: Array<{ x: number; width: number }>,
+): Queue {
+  let current = queue;
+  let rowHeight = 0;
+  for (const segment of segments) {
+    if (current.next >= current.lines.length) break;
+    if (Math.abs(segment.width - current.width) > 0.01)
+      current = rewrap(current, block, segment.x, st.y, segment.width);
+    const laid = current.lines[current.next++];
+    if (!laid) break;
+    if (!current.started) addOutline(st, block);
+    current.started = true;
+    place(st, block, { ...laid, x: segment.x + (laid.x - current.x), y: st.y });
+    rowHeight = Math.max(rowHeight, laid.height);
+  }
+  st.y += rowHeight;
+  return current;
+}
+
+/**
+ * Places the wrapped lines of a paragraph, wrapping again wherever the space changes: a
+ * column of another width (#2900) or a floating object beside part of the text (#2934).
+ */
+export function emitLaidLines(
+  st: LayoutState,
+  block: DocxParagraph,
+  lines: LayoutLine[],
+  x: number,
+  width: number,
+  advance: (st: LayoutState) => void,
+): void {
+  let queue: Queue = { lines, next: 0, x, width, started: false };
+  while (queue.next < queue.lines.length) {
+    const line = queue.lines[queue.next];
+    st.noteSpace.fitLine(st, line, () => advance(st));
+    const drop = st.y < st.dropCapBottomY ? st.dropCapIndentX : 0;
+    const left = columnLeft(st) + drop;
+    const row = floatSegments(st.current, st.y, line.height, left, st.columnWidth - drop);
+    if (!row.segments.length) {
+      st.y = row.below;
+      continue;
+    }
+    queue = fillRow(st, block, queue, row.segments);
+  }
+}

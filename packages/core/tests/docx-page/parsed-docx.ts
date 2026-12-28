@@ -37,3 +37,29 @@ export function parsedDocx(
     ...extra,
   };
 }
+
+/** A 100×60pt square-wrapped picture, centered in the column unless `offset` (pt) is given. */
+export function floatingImage(options: {
+  wrapText?: "bothSides" | "left" | "right" | "largest";
+  offset?: number;
+}): DocxParsedDocument["blocks"][number] {
+  return {
+    kind: "image",
+    mediaPath: "word/media/a.png",
+    widthPt: 100,
+    heightPt: 60,
+    floating: true,
+    anchor: {
+      relative: "column",
+      align: options.offset === undefined ? "center" : "offset",
+      offset: options.offset ?? 0,
+      wrap: "square",
+      behind: false,
+      left: 6,
+      right: 6,
+      top: 0,
+      bottom: 0,
+      ...(options.wrapText ? { wrapText: options.wrapText } : {}),
+    },
+  };
+}
