@@ -1,14 +1,35 @@
+import { decodeXmlEntities } from "../../xml-entities.js";
 import { extractAllTagBodies, matchBalancedTags } from "../office-xml-balance.js";
+import type { OoxmlChart, OoxmlChartSeries } from "./chart-types.js";
 
-export function extractDirectChartTitle(xml: string): string {
-  const chartNode = matchBalancedTags(xml, ["c:chart"])[0];
-  const scope = chartNode?.body ?? xml;
-  const title = matchBalancedTags(scope, ["c:title", "c:plotArea"]).find(
-    (n) => n.tag === "c:title",
-  );
-  if (!title) return "";
+interface TitleSource {
+  text?: string;
+  automatic?: true;
+}
+
+export function readChartTitle(xml: string): TitleSource {
+  const scope = matchBalancedTags(xml, ["c:chart"])[0]?.body ?? xml;
+  const candidates = matchBalancedTags(scope, ["c:title", "c:plotArea", "c:autoTitleDeleted"]);
+  const title = candidates.find((node) => node.tag === "c:title");
+  if (!title) return {};
   const rich = extractAllTagBodies(title.body, "a:t").join("").trim();
-  if (rich) return rich;
-  const cache = matchBalancedTags(title.body, ["c:strCache"])[0];
-  return cache ? (extractAllTagBodies(cache.body, "c:v")[0] ?? "").trim() : "";
+  if (rich) return { text: decodeXmlEntities(rich) };
+  const reference = matchBalancedTags(title.body, ["c:strRef"])[0];
+  if (reference) {
+    const cache = matchBalancedTags(reference.body, ["c:strCache"])[0];
+    const value = cache ? extractAllTagBodies(cache.body, "c:v")[0]?.trim() : undefined;
+    return value ? { text: decodeXmlEntities(value) } : {};
+  }
+  const deleted = candidates.find((node) => node.tag === "c:autoTitleDeleted");
+  if (deleted && !/\bval\s*=\s*["'](?:0|false)["']/.test(deleted.attrs)) return {};
+  return { automatic: true };
+}
+
+export function resolveChartTitle(
+  source: TitleSource,
+  series: readonly OoxmlChartSeries[],
+): Pick<OoxmlChart, "title"> {
+  const title =
+    source.text ?? (source.automatic && series.length === 1 ? series[0]?.name : undefined);
+  return title ? { title } : {};
 }
