@@ -272,6 +272,7 @@ function walkPicture(
     ...(st.dashStyle ? { dashStyle: st.dashStyle } : {}),
     ...(st.strokeGradient ? { strokeGradient: st.strokeGradient } : {}),
     ...(st.doubleStroke ? { doubleStroke: true } : {}),
+    ...(st.strokeGeometry ? { strokeGeometry: st.strokeGeometry } : {}),
     ...pictureEffects(blip?.body, ctx.theme),
     ...(opacity !== undefined ? { opacity } : {}),
   };

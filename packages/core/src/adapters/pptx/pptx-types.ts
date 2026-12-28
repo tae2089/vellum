@@ -4,6 +4,7 @@ import type { PptxResolvedLink } from "./pptx-links.js";
 import type { RunPaint } from "./pptx-run-paint.js";
 import type { PptxLineEndSize } from "./pptx-shape/line-marker.js";
 import type { PictureTile } from "./pptx-shape/picture-tile.js";
+import type { StrokeGeometry } from "./pptx-shape/stroke-geometry.js";
 import type { PptxTablePalette } from "./pptx-shape/table-styles.js";
 import type { BodyTextOptions } from "./pptx-word-art.js";
 
@@ -107,6 +108,7 @@ export interface PptxCustomGeom {
 export type PptxDashStyle = string | readonly number[];
 
 export interface PptxTextBox extends PptxResolvedLink {
+  strokeGeometry?: StrokeGeometry;
   x: number;
   y: number;
   width: number;
@@ -159,6 +161,7 @@ export interface PptxConnector {
 }
 
 export interface PptxImage extends PptxResolvedLink {
+  strokeGeometry?: StrokeGeometry;
   fillColor?: string;
   /** Fractional destination insets for an explicitly stretched picture. */
   fillRect?: { l: number; t: number; r: number; b: number };

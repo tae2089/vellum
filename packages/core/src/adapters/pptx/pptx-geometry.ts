@@ -297,6 +297,7 @@ export function applyLineDash(
 
 export { drawImageWithSrcRect } from "./pptx-shape/picture-paint.js";
 export { paintTiledPicture } from "./pptx-shape/picture-tile.js";
+export { withPptxStrokeGeometry } from "./pptx-shape/stroke-geometry.js";
 
 /** Paint the picture shape's own fill independently of the image alpha or crop. */
 export function paintPictureBackground(ctx: CanvasRenderingContext2D, image: PptxImage): void {
