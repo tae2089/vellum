@@ -97,3 +97,95 @@ describe("long text in a chart text box #3736", () => {
     expect(await written("short")).toEqual(["short"]);
   });
 });
+
+describe("pictures of a chart drawing #3734", () => {
+  const drawing = `<cdr:relSizeAnchor><cdr:from><cdr:x>0.1</cdr:x><cdr:y>0.2</cdr:y></cdr:from><cdr:to><cdr:x>0.5</cdr:x><cdr:y>0.6</cdr:y></cdr:to><cdr:pic><cdr:blipFill><a:blip r:embed="rId2"/></cdr:blipFill></cdr:pic></cdr:relSizeAnchor>`;
+  const chart = () => ({ type: "bar", series: [], omittedFeatures: ["user shapes"] }) as OoxmlChart;
+
+  it("asks for the picture and draws the decoded one in its place", async () => {
+    const { chartDrawingPictures, drawChartExtras } = await import(
+      "../../src/adapters/office-chart/extras/index.js"
+    );
+    expect(chartDrawingPictures(drawing)).toEqual(["rId2"]);
+    const image = {} as CanvasImageSource;
+    const next = attachChartUserShapes(chart(), drawing, new Map([["rId2", image]]));
+    expect(next.omittedFeatures).toBeUndefined();
+    const drawn: unknown[][] = [];
+    const ctx = { drawImage: (...args: unknown[]) => drawn.push(args) };
+    const bounds = { x: 0, y: 0, width: 200, height: 100 };
+    drawChartExtras(ctx as never, next, undefined, { x: 0, y: 0, w: 1, h: 1 }, bounds);
+    expect(drawn[0]?.map((v) => (typeof v === "number" ? Math.round(v) : v))).toEqual([
+      image,
+      20,
+      20,
+      80,
+      40,
+    ]);
+  });
+
+  it("keeps the notice without the picture, and never follows a link", async () => {
+    const { chartDrawingPictures } = await import(
+      "../../src/adapters/office-chart/extras/index.js"
+    );
+    expect(attachChartUserShapes(chart(), drawing).omittedFeatures).toEqual(["user shapes"]);
+    expect(chartDrawingPictures(drawing.replace("r:embed", "r:link"))).toEqual([]);
+  });
+});
+
+describe("chart pictures decoded at render time #3734", () => {
+  it("keeps the path until the host hands over the bitmaps", async () => {
+    const { chartPicturePaths, withChartPictures } = await import(
+      "../../src/adapters/office-chart/extras/index.js"
+    );
+    const drawing = `<cdr:relSizeAnchor><cdr:pic><a:blip r:embed="rId2"/></cdr:pic></cdr:relSizeAnchor>`;
+    const next = attachChartUserShapes(
+      { type: "bar", series: [] } as unknown as OoxmlChart,
+      drawing,
+      new Map([["rId2", "ppt/media/a.png"]]),
+    );
+    expect(chartPicturePaths(next)).toEqual(["ppt/media/a.png"]);
+    const image = {} as CanvasImageSource;
+    const ready = JSON.stringify(withChartPictures(next, new Map([["ppt/media/a.png", image]])));
+    expect(ready).toContain('"image":{}');
+    expect(JSON.stringify(next)).not.toContain('"image"');
+  });
+});
+
+describe("chart pictures handed to the draw call #3734", () => {
+  it("draws a picture kept by path with the bitmaps of this render", async () => {
+    const { drawChartExtras } = await import("../../src/adapters/office-chart/extras/index.js");
+    const next = attachChartUserShapes(
+      { type: "pie", series: [] } as unknown as OoxmlChart,
+      `<cdr:relSizeAnchor><cdr:pic><a:blip r:embed="rId2"/></cdr:pic></cdr:relSizeAnchor>`,
+      new Map([["rId2", "ppt/media/a.png"]]),
+    );
+    const drawn: unknown[] = [];
+    const ctx = { drawImage: (image: unknown) => drawn.push(image) } as never;
+    const box = { x: 0, y: 0, width: 10, height: 10 };
+    const image = {} as CanvasImageSource;
+    drawChartExtras(ctx, next, undefined, { x: 0, y: 0, w: 1, h: 1 }, box);
+    drawChartExtras(
+      ctx,
+      next,
+      undefined,
+      { x: 0, y: 0, w: 1, h: 1 },
+      box,
+      new Map([["ppt/media/a.png", image]]),
+    );
+    expect(drawn).toEqual([image]);
+  });
+});
+
+describe("chart picture that fails to decode #3734", () => {
+  it("brings the notice back on the copy only", async () => {
+    const { withChartPictures } = await import("../../src/adapters/office-chart/extras/index.js");
+    const next = attachChartUserShapes(
+      { type: "bar", series: [] } as unknown as OoxmlChart,
+      `<cdr:relSizeAnchor><cdr:pic><a:blip r:embed="rId2"/></cdr:pic></cdr:relSizeAnchor>`,
+      new Map([["rId2", "ppt/media/a.png"]]),
+    );
+    const failed = withChartPictures(next, new Map([["ppt/media/a.png", null]]));
+    expect(failed.omittedFeatures).toEqual(["user shapes"]);
+    expect(next.omittedFeatures).toBeUndefined();
+  });
+});

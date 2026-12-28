@@ -74,9 +74,25 @@ function appearance(shape: string, connector: boolean) {
   };
 }
 
+/** A picture of the chart's drawing, placed like a shape (#3734). */
+export interface ChartUserPicture {
+  kind: "picture";
+  /** The relationship id of `a:blip` in the drawing part's `.rels`. */
+  relId: string;
+  rect: Box;
+  absolute?: boolean;
+  /** The archive path, for hosts that decode pictures when they render. */
+  path?: string;
+  /** The decoded picture; without it nothing is drawn. */
+  image?: CanvasImageSource;
+}
+
+export type ChartUserObject = ChartUserShape | ChartUserPicture;
+export const isPicture = (object: ChartUserObject): object is ChartUserPicture => "relId" in object;
+
 type Box = Pick<ChartUserShape, "x" | "y" | "width" | "height">;
 interface Drawing {
-  shapes: ChartUserShape[];
+  shapes: ChartUserObject[];
   /** Something of the drawing is left out, so the chart still says so. */
   incomplete: boolean;
 }
@@ -111,6 +127,12 @@ function member(body: string, group: string, box: Box): Box | undefined {
   };
 }
 
+/** The internal picture of a `cdr:pic`; a linked one (`r:link`) is never loaded. */
+function embedOf(body: string): string | undefined {
+  const blip = /<a:blip\b[^>]*>/.exec(body)?.[0] ?? "";
+  return getXmlAttr(blip, "r:embed") || undefined;
+}
+
 function readObject(tag: string, body: string, box: Box, out: Drawing) {
   if (out.shapes.length >= MAX_SHAPES) return;
   if (tag === "cdr:sp" || tag === "cdr:cxnSp") {
@@ -118,7 +140,9 @@ function readObject(tag: string, body: string, box: Box, out: Drawing) {
     out.shapes.push({ ...box, ...look, lines: paragraphs(body) });
     return;
   }
+  const relId = tag === "cdr:pic" ? embedOf(body) : undefined;
   if (tag === "cdr:grpSp") readGroup(body, box, out);
+  else if (relId) out.shapes.push({ kind: "picture", relId, rect: box });
   else out.incomplete = true;
 }
 
@@ -169,7 +193,7 @@ export function parseChartDrawing(drawingXml: string): Drawing {
   return out;
 }
 
-export function parseChartUserShapes(drawingXml: string): ChartUserShape[] {
+export function parseChartUserShapes(drawingXml: string): ChartUserObject[] {
   return parseChartDrawing(drawingXml).shapes;
 }
 
@@ -237,18 +261,37 @@ function writeText(ctx: CanvasRenderingContext2D, shape: ChartUserShape, box: Ch
   }
 }
 
+function boundsOf(box: Box, absolute: boolean | undefined, bounds: ChartBounds): ChartBounds {
+  return {
+    x: bounds.x + box.x * bounds.width,
+    y: bounds.y + box.y * bounds.height,
+    width: absolute ? box.width : box.width * bounds.width,
+    height: absolute ? box.height : box.height * bounds.height,
+  };
+}
+
+function drawPicture(
+  ctx: CanvasRenderingContext2D,
+  picture: ChartUserPicture,
+  bounds: ChartBounds,
+) {
+  // A recorder of PDF commands has no `drawImage`.
+  if (!picture.image || typeof ctx.drawImage !== "function") return;
+  const { x, y, width, height } = boundsOf(picture.rect, picture.absolute, bounds);
+  ctx.drawImage(picture.image, x, y, width, height);
+}
+
 export function drawChartUserShapes(
   ctx: CanvasRenderingContext2D,
-  shapes: readonly ChartUserShape[],
+  shapes: readonly ChartUserObject[],
   bounds: ChartBounds,
 ): void {
   for (const shape of shapes) {
-    const box = {
-      x: bounds.x + shape.x * bounds.width,
-      y: bounds.y + shape.y * bounds.height,
-      width: shape.absolute ? shape.width : shape.width * bounds.width,
-      height: shape.absolute ? shape.height : shape.height * bounds.height,
-    };
+    if (isPicture(shape)) {
+      drawPicture(ctx, shape, bounds);
+      continue;
+    }
+    const box = boundsOf(shape, shape.absolute, bounds);
     ctx.save();
     trace(ctx, shape, box);
     if (shape.fill?.color && shape.geometry !== "line") {
