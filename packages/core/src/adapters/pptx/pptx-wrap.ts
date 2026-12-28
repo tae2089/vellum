@@ -63,6 +63,10 @@ export function layoutPptxTextBoxLines(
   const room = f.innerH - contentH;
   const shift = box.anchor === "ctr" ? room / 2 : box.anchor === "b" ? room : 0;
   if (shift !== 0) for (const line of out) line.y += shift;
+  // The frame is turned clockwise, so reversing the order stacks lines from the left (#2822).
+  if (box.vert === "mongolianVert") {
+    for (const line of out) line.y = 2 * f.startY + f.innerH - line.y - line.height;
+  }
   return out;
 }
 
