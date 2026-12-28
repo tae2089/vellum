@@ -7,18 +7,32 @@ type Plots = ReturnType<typeof matchBalancedTags>;
 export function selectSupportedChartPlots(plots: Plots): { supported: Plots; omitted: string[] } {
   if (plots.length < 2) return { supported: plots, omitted: [] };
   const cartesian = plots.filter(({ tag }) => tag === "c:barChart" || tag === "c:lineChart");
-  const horizontal = cartesian.some(
-    ({ tag, body }) => tag === "c:barChart" && /<c:barDir\b[^>]*\bval\s*=\s*["']bar["']/.test(body),
-  );
-  const supported = horizontal ? cartesian.filter(({ tag }) => tag === "c:barChart") : cartesian;
-  const kept = supported.length
-    ? supported
+  const kept = cartesian.length
+    ? cartesian
     : plots.filter(({ tag }) => tag === "c:pieChart").slice(0, 1);
   if (!kept.length) return { supported: plots, omitted: [] };
   const omitted = [
     ...new Set(plots.filter((p) => !kept.includes(p)).map(({ tag }) => tag.slice(2))),
   ];
   return { supported: kept, omitted };
+}
+
+export function isHorizontalLineCombo(chart: OoxmlChart): boolean {
+  return (
+    chart.barDir === "bar" &&
+    chart.series.some(({ seriesType }) => seriesType === "bar") &&
+    chart.series.some(({ seriesType }) => seriesType === "line")
+  );
+}
+
+export function horizontalComboPlots(plots: Plots): boolean {
+  return (
+    plots.some(({ tag }) => tag === "c:lineChart") &&
+    plots.some(
+      ({ tag, body }) =>
+        tag === "c:barChart" && /<c:barDir\b[^>]*\bval\s*=\s*["']bar["']/.test(body),
+    )
+  );
 }
 
 export function unsupportedChartFeatures(xml: string, plotArea: string, plots: Plots): string[] {
