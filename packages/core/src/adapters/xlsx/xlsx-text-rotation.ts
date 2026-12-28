@@ -11,7 +11,7 @@ import type {
   XlsxTextPiece,
   XlsxTextSegment,
 } from "./xlsx-text-pieces.js";
-import { anchorPieces, piecesWidth } from "./xlsx-text-pieces.js";
+import { anchorPieces, piecesWidth, spreadPieces } from "./xlsx-text-pieces.js";
 import type { XlsxCell } from "./xlsx-types.js";
 
 const EDGE = 2;
@@ -109,6 +109,23 @@ export function placeTurnedText(
   const along = { left: -half, right: half };
   const fill = fillPieces(cell.fillText, lineCount, source, segments, along, measure);
   return placeRotatedLines(cell, rect, align, fill ? [fill] : lines(), lineH, Boolean(fill));
+}
+
+/**
+ * One turned line spread along its own direction: `distributed` and `justify` cells, and at a
+ * right angle the vertical `distributed` that runs that way (#3756).
+ */
+export function spreadAlong(
+  cell: XlsxDisplayCell,
+  pieces: XlsxTextPiece[],
+  last: boolean,
+  room: number,
+  measure: XlsxTextMeasure,
+): XlsxTextPiece[] {
+  const quarter = cell.textRotation === 90 || cell.textRotation === 180;
+  const down = quarter ? (cell as XlsxSpreadCell).vertSpread : undefined;
+  const mode = down === "distributed" ? "distributed" : cell.specialAlign;
+  return spreadPieces({ ...cell, specialAlign: mode }, pieces, last, room - 16, measure);
 }
 
 function stackColumns(source: string, perColumn: number): { start: number; end: number }[][] {
