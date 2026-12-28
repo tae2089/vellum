@@ -29,6 +29,7 @@ import { pageSetupFor } from "./docx-page/mirror-margins.js";
 import { localizeMonths } from "./docx-page/month-name.js";
 import type { PageNotes } from "./docx-page/note-restart.js";
 import { borderSpace, boxFragments } from "./docx-page/paragraph-decor.js";
+import { balanceSections, type SectionFit } from "./docx-page/section-balance.js";
 import { layoutTextboxes } from "./docx-page/textbox.js";
 import { addShapeText } from "./docx-page/turned-textbox.js";
 import { type LineSpans, turnVerticalCells } from "./docx-page/vertical-cell.js";
@@ -56,6 +57,7 @@ export interface LayoutState {
   /** Which spans each table line added, to turn those of vertical cells (#2583). */
   cellSpans: Map<LayoutLine, LineSpans>;
   balance: ColumnBalance;
+  sections: SectionFit;
   pages: DocxLayoutPage[];
   outline: OutlineItem[];
   textBuffers: string[][];
@@ -198,6 +200,7 @@ function startNextColumn(st: LayoutState, brk: DocxSectionBreak): boolean {
 function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
   if (startNextColumn(st, brk)) return;
   st.balance.finish(st);
+  st.sections.end(st);
   addColumnRules(st);
   recordMaxY(st);
   const next = brk.pageSetup;
@@ -230,6 +233,7 @@ function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
     st.sectionTopY = st.y;
     st.sectionMaxY = st.y;
   }
+  st.sections.begin(st, st.doc.blocks.indexOf(brk));
 }
 
 function dispatchDocxBlock(st: LayoutState, index: number): void {
@@ -300,13 +304,18 @@ function addDetachedText(
 }
 
 export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
-  const first = layoutPass(doc, 1);
+  const lay = (total: number) => balanceSections((sections) => layoutPass(doc, total, sections));
+  const first = lay(1);
   // `NUMPAGES` in the body needs the page count: lay out once more when it is used (#2743).
-  if (first.pages.length === 1 || !usesPageCount(doc)) return first;
-  return layoutPass(doc, first.pages.length);
+  const all = first.pages.length === 1 || !usesPageCount(doc) ? first : lay(first.pages.length);
+  return { pages: all.pages, outline: all.outline };
 }
 
-function layoutPass(doc: DocxParsedDocument, totalPages: number): DocxLayoutResult {
+function layoutPass(
+  doc: DocxParsedDocument,
+  totalPages: number,
+  sections: SectionFit,
+): DocxLayoutResult & { sections: SectionFit } {
   const { widthPt, heightPt, marginTop, marginRight, marginBottom, marginLeft } = doc.pageSetup;
   const contentWidth = Math.max(100, widthPt - marginLeft - marginRight);
   localizeMonths(doc.blocks);
@@ -338,6 +347,7 @@ function layoutPass(doc: DocxParsedDocument, totalPages: number): DocxLayoutResu
     ...columnGeometry(doc.pageSetup, contentWidth),
     columnIndex: 0,
     balance: new ColumnBalance(),
+    sections,
     noteSpace: new FootnoteSpace(doc.footnotes ?? []),
     bottomLimit: heightPt - marginBottom,
     sectionTopY: marginTop,
@@ -351,9 +361,11 @@ function layoutPass(doc: DocxParsedDocument, totalPages: number): DocxLayoutResu
   reserveHeaderFooter(doc, st);
   st.y = st.sectionTopY = st.sectionMaxY = st.marginTop;
 
+  sections.begin(st, -1);
   for (let i = 0; i < doc.blocks.length; i++) dispatchDocxBlock(st, i);
 
   st.balance.finish(st);
+  sections.end(st);
   addColumnRules(st);
   for (const page of st.pages) {
     const setup = page.pageSetup ?? doc.pageSetup;
@@ -383,5 +395,5 @@ function layoutPass(doc: DocxParsedDocument, totalPages: number): DocxLayoutResu
   indexPageFields(st.pages, doc);
   addDetachedText(st.pages, doc, st.linkCounter);
   resolveBookmarks(st.pages);
-  return { pages: st.pages, outline: st.outline };
+  return { pages: st.pages, outline: st.outline, sections };
 }
