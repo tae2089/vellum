@@ -1,9 +1,17 @@
 import {
+  applyTabStopsToRuns,
   measurePptxRunText,
   type PptxPositionedRun,
   type PptxTextMeasurer,
 } from "../pptx-text-layout.js";
-import type { PptxRun } from "../pptx-types.js";
+import type { PptxRun, PptxTabStop } from "../pptx-types.js";
+
+/** Where a line starts and which tab stops apply to it, both from the text box inset. */
+export interface PptxLineTabs {
+  offset: number;
+  stops: PptxTabStop[] | undefined;
+  interval: number;
+}
 
 function isCjk(code: number): boolean {
   return (
@@ -72,6 +80,7 @@ interface ParaWrapState {
   restWidth: number;
   curSoftWrap: boolean;
   curDroppedSpace: boolean;
+  tabs: { first: PptxLineTabs; rest: PptxLineTabs } | undefined;
   measure: PptxTextMeasurer;
 }
 
@@ -111,6 +120,26 @@ function lineLimit(st: ParaWrapState): number {
 
 function clampWidth(width: number): number {
   return Number.isFinite(width) ? Math.max(24, width) : Number.POSITIVE_INFINITY;
+}
+
+/** The line with its tabs laid out, or null when it has none or is not wrapped at all. */
+function tabbedLine(st: ParaWrapState, runs: PptxPositionedRun[]) {
+  const tabs = st.lines.length === 0 ? st.tabs?.first : st.tabs?.rest;
+  if (!tabs || !Number.isFinite(lineLimit(st))) return null;
+  const line = applyTabStopsToRuns(runs, tabs.offset, tabs.stops, tabs.interval, st.measure);
+  if (!line) return null;
+  // A right tab written past the text area asks for the text to end there.
+  const rightStops = (tabs.stops ?? []).filter((stop) => stop.align === "r");
+  const limit = Math.max(lineLimit(st), ...rightStops.map((stop) => stop.posPt - tabs.offset));
+  return { width: line.width, limit };
+}
+
+/** Whether adding a token would push the line past its width, counting real tab advances. */
+function overflows(st: ParaWrapState, token: string, width: number, run: PptxRun): boolean {
+  const next = buildPositionedRun(token, st.curX, width, run);
+  const line = tabbedLine(st, [...st.curRuns, next]);
+  if (line) return line.width > line.limit + 0.01;
+  return st.curX + width > lineLimit(st);
 }
 
 function canMergeRun(last: PptxPositionedRun | undefined, run: PptxRun): last is PptxPositionedRun {
@@ -165,14 +194,17 @@ function breakLongToken(st: ParaWrapState, token: string, run: PptxRun): void {
   let buf = "";
   let bufW = 0;
   const sz = runMeasureSize(run);
+  const tabExtra = () => (tabbedLine(st, st.curRuns)?.width ?? st.curX) - st.curX;
+  let extra = tabExtra();
   for (const ch of token) {
     const chW = measurePptxRunText(ch, sz, run, st.measure);
-    if (st.curX + bufW + chW > lineLimit(st) && (st.curRuns.length > 0 || buf.length > 0)) {
+    if (st.curX + extra + bufW + chW > lineLimit(st) && (st.curRuns.length > 0 || buf.length > 0)) {
       pushFragment(st, buf, bufW, run);
       flushParaLine(st, true);
       st.curSoftWrap = true;
       buf = "";
       bufW = 0;
+      extra = 0;
     }
     buf += ch;
     bufW += chW;
@@ -187,7 +219,7 @@ function processPptxWrapToken(st: ParaWrapState, token: string, run: PptxRun): v
     return;
   }
   const w = measurePptxRunText(token, runMeasureSize(run), run, st.measure);
-  if (st.curX + w > lineLimit(st) && st.curRuns.length > 0) {
+  if (st.curRuns.length > 0 && overflows(st, token, w, run)) {
     flushParaLine(st, true);
     st.curSoftWrap = true;
     if (token === " ") {
@@ -204,6 +236,7 @@ export function wrapPptxRuns(
   widths: { first: number; rest: number },
   fallbackFont: number,
   measure: PptxTextMeasurer = estimatePptxTextWidth,
+  tabs?: { first: PptxLineTabs; rest: PptxLineTabs },
 ) {
   const st: ParaWrapState = {
     lines: [],
@@ -214,6 +247,7 @@ export function wrapPptxRuns(
     restWidth: clampWidth(widths.rest),
     curSoftWrap: false,
     curDroppedSpace: false,
+    tabs,
     measure,
   };
   for (const run of runs) {
