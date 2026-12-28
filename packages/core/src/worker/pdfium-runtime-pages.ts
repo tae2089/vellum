@@ -3,6 +3,7 @@ import type { PageInfo, Rotation } from "../types.js";
 import { swizzleBgraToRgba } from "./bgra-swizzle.js";
 import { renderWithoutOverlayText } from "./pdfium-render-overlay.js";
 import type { PdfiumModule } from "./pdfium-types.js";
+import { addUserUnits } from "./pdfium-user-unit.js";
 import { assertSafeRenderDimensions, MAX_PDF_PAGE_COUNT } from "./render-limits.js";
 import { checkedMalloc, withWasmBuffers } from "./wasm-memory.js";
 
@@ -140,6 +141,7 @@ export function readPdfPagesInfo(pdfium: PdfiumModule, docHandle: number): PageI
         ...(geom.cropBox ? { cropBox: geom.cropBox } : {}),
       });
     }
+    addUserUnits(pdfium, docHandle, pages);
     return pages;
   });
 }

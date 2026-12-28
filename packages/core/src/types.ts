@@ -32,6 +32,8 @@ export interface PageInfo {
   rotation: Rotation;
   /** Unrotated PDF `/CropBox` `[x0, y0, x1, y1]` in user-space points when available (#1029). */
   cropBox?: readonly [number, number, number, number];
+  /** The page's `/UserUnit`, when it is not 1. `width` and `height` of a loaded document include it. */
+  userUnit?: number;
 }
 
 export interface PrintPageInfo extends PageInfo {

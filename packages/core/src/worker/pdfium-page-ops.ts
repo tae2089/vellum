@@ -12,6 +12,7 @@ import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
 import { restorePageInfo } from "./pdf-page-info.js";
 import { collectOutline } from "./pdfium-outline.js";
 import type { PdfiumModule } from "./pdfium-types.js";
+import { forgetPageOrder, markUserUnits } from "./pdfium-user-unit.js";
 import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_NO_INCREMENTAL = 2;
@@ -36,6 +37,7 @@ export function deletePdfPage(
     throw new VellumError("PAGE_OPERATION_FAILED", "Cannot delete the last remaining page.");
   }
   pdfium._FPDFPage_Delete(docHandle, pageIndex);
+  forgetPageOrder(pdfium, docHandle);
 }
 
 export function rotatePdfPage(
@@ -76,6 +78,7 @@ export function movePdfPage(
   const idxPtr = checkedMalloc(pdfium, 4, "move page index");
   try {
     pdfium.HEAP32[idxPtr >> 2] = fromIndex;
+    forgetPageOrder(pdfium, docHandle);
     const ok = pdfium._FPDF_MovePages(docHandle, idxPtr, 1, toIndex);
     if (!ok) {
       throw new VellumError(
@@ -289,6 +292,7 @@ export function loadPdfBytesHandle(
         `PDFium failed to open PDF document (error code ${lastErr}).`,
       );
     }
+    markUserUnits(pdfium, docHandle, bytes);
     return { docHandle, dataPtr };
   } finally {
     if (passPtr) pdfium._free(passPtr);
