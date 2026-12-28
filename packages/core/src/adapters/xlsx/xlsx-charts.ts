@@ -1,4 +1,5 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { resolveChartTheme } from "../office-chart/theme-fill.js";
 import { parseOoxmlChartXml } from "../office-charts-omml.js";
 import { XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../office-zip.js";
@@ -142,6 +143,7 @@ export async function parseXlsxSheetCharts(
   sheetPath: string,
   sheetXml: string,
   budget: ZipReadBudget,
+  theme?: ReadonlyMap<string, string>,
 ): Promise<{
   charts: XlsxSheetChart[];
   images: XlsxSheetImage[];
@@ -171,5 +173,12 @@ export async function parseXlsxSheetCharts(
       warnings: [`Drawing XML missing: ${drawingPath ?? drawingRId}`],
     };
   }
-  return collectDrawingAnchors(bytes, entries, drawingPath, drawingEntry, budget);
+  const objects = await collectDrawingAnchors(bytes, entries, drawingPath, drawingEntry, budget);
+  if (!theme) return objects;
+  return {
+    ...objects,
+    charts: objects.charts.map((item) =>
+      item.chart ? { ...item, chart: resolveChartTheme(item.chart, theme) } : item,
+    ),
+  };
 }
