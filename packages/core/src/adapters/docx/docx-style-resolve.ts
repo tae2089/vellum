@@ -121,6 +121,13 @@ function resolveStyleIteratively(ctx: StyleResolveCtx, startId: string): void {
   unwindStyleChain(ctx, chain, chain.length - 1, ctx.docDefaults, 0);
 }
 
+const defaultsOfMaps = new WeakMap<ReadonlyMap<string, DocxStyleDef>, DocxStyleDef>();
+
+/** The `w:docDefaults` every style of a resolved map already carries. */
+export function docDefaultsOf(styles: ReadonlyMap<string, DocxStyleDef>) {
+  return defaultsOfMaps.get(styles);
+}
+
 /** Iteratively resolves `w:basedOn` style inheritance with a depth cap and single-pass cycle handling (#1397). */
 export function resolveStyleMap(
   raw: ReadonlyMap<string, DocxStyleDef>,
@@ -137,6 +144,7 @@ export function resolveStyleMap(
     warnings,
   };
   for (const id of raw.keys()) resolveStyleIteratively(ctx, id);
+  defaultsOfMaps.set(ctx.resolved, docDefaults);
   return ctx.resolved;
 }
 
