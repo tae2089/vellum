@@ -128,6 +128,17 @@ function boxFragments(
   }
 }
 
+/** `w:space` of a border edge, unless a neighbor with the same borders shares it (#2855). */
+function borderSpace(
+  block: DocxParagraph,
+  side: "top" | "bottom",
+  neighbor?: DocxParsedDocument["blocks"][number],
+): number {
+  const space = block.borders?.[side]?.spacePt ?? 0;
+  if (!space || neighbor?.kind !== "paragraph") return space;
+  return JSON.stringify(neighbor.borders) === JSON.stringify(block.borders) ? 0 : space;
+}
+
 function layoutParagraphBlock(
   st: LayoutState,
   block: DocxParagraph,
@@ -153,7 +164,7 @@ function layoutParagraphBlock(
     st.y,
     maxW,
   );
-  st.y += effBefore;
+  st.y += effBefore + borderSpace(block, "top", prevBlock);
   if (st.y > st.bottomLimit && st.y > st.marginTop) advanceFlow(st);
   if (block.dropCap) {
     applyDropCapBlock(st, block, columnLeft(st));
@@ -181,7 +192,7 @@ function layoutParagraphBlock(
     { page: startPage, left: startLeft, width: fBand.width },
     prevBlock,
   );
-  st.y += effAfter;
+  st.y += effAfter + borderSpace(block, "bottom", nextBlock);
 }
 
 function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
