@@ -4,6 +4,7 @@ import { matchBalancedTags } from "../office-xml-balance.js";
 import { resolveLinearGradientFill } from "../pptx/pptx-gradient-path.js";
 import { parseGradientFill } from "../pptx/pptx-theme.js";
 import type { PptxGradientFill } from "../pptx/pptx-types.js";
+import type { OoxmlChart } from "./chart-types.js";
 
 export interface ChartOutline {
   strokeWidth?: number;
@@ -74,13 +75,28 @@ export function resolveChartFrameTheme(
   return gradient ? { ...frame, gradient } : frame;
 }
 
+export function styleChartText(chart: OoxmlChart): OoxmlChart {
+  const color = chart.styleSurface?.foreground;
+  const frame = chart.frame;
+  if (
+    !color ||
+    chart.textAppearance?.color ||
+    frame?.fillColor ||
+    frame?.gradientXml ||
+    frame?.noFill
+  )
+    return chart;
+  return { ...chart, textAppearance: { ...chart.textAppearance, color } };
+}
+
 function chartFramePaint(
   ctx: CanvasRenderingContext2D,
   bounds: ChartBounds,
   frame?: ChartFrame,
+  defaultFill = "#ffffff",
 ): string | CanvasGradient | CanvasPattern {
   const gradient = frame?.gradient;
-  if (!gradient) return frame?.fillColor ?? "#ffffff";
+  if (!gradient) return frame?.fillColor ?? defaultFill;
   if (gradient.path || gradient.tileRect) return gradient.stops[0]?.color ?? "#ffffff";
   return resolveLinearGradientFill(ctx, gradient, bounds.x, bounds.y, bounds.width, bounds.height);
 }
@@ -89,11 +105,12 @@ export function drawChartFrame(
   ctx: CanvasRenderingContext2D,
   bounds: ChartBounds,
   frame?: ChartFrame,
+  defaultFill?: string,
 ): void {
   const { x, y, width, height } = bounds;
   const outline = frame?.strokeWidth ?? 1;
   const drawStroke = !frame?.noStroke && outline > 0;
-  ctx.fillStyle = chartFramePaint(ctx, bounds, frame);
+  ctx.fillStyle = chartFramePaint(ctx, bounds, frame, defaultFill);
   ctx.strokeStyle = frame?.strokeColor ?? "#cbd5e1";
   ctx.lineWidth = outline || 1;
   if (frame?.rounded && typeof ctx.roundRect === "function") {
