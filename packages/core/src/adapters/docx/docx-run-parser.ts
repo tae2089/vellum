@@ -1,4 +1,5 @@
 import { resolveOfficeAlternates } from "../office-alternates.js";
+import { symbolChar, symbolText } from "./docx-page/symbol-fonts.js";
 import { parseRuby } from "./docx-ruby.js";
 import type { DocxRunBudget } from "./docx-run-limits.js";
 import { createParagraphFromMeta, type ParagraphMeta } from "./docx-style-props.js";
@@ -18,36 +19,12 @@ export interface ParagraphFieldFrame {
   fallbackSize?: number;
 }
 
-const VML_SYMBOL_MAP: Record<string, string> = {
-  f0fc: "✓",
-  "00fc": "✓",
-  f0fb: "✗",
-  f0fe: "☑",
-  f0a8: "☐",
-  f0a7: "•",
-  f0b7: "•",
-  f06e: "■",
-  f06f: "□",
-  f0d8: "→",
-  f0e8: "→",
-  f0df: "←",
-  f0e0: "→",
-  f0e1: "↑",
-  f0e2: "↓",
-};
-
 function decodeSymbolChar(attrs: string): string {
-  const raw = getXmlAttr(attrs, "w:char");
-  if (!raw) return "";
-  const lower = raw.toLowerCase().padStart(4, "0");
-  const font = (getXmlAttr(attrs, "w:font") ?? "").toLowerCase();
-  const isSymbolFont =
-    font.includes("wingdings") || font.includes("webdings") || font.includes("symbol");
-  const mapped = VML_SYMBOL_MAP[lower];
-  if (mapped && (isSymbolFont || lower.startsWith("f0"))) return mapped;
-  const cp = Number.parseInt(lower, 16);
-  if (!Number.isFinite(cp) || cp <= 0) return "";
-  return String.fromCodePoint(cp > 0x10ffff ? cp & 0xffff : cp);
+  const cp = Number.parseInt(getXmlAttr(attrs, "w:char") ?? "", 16);
+  if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff) return "";
+  // Without a font name, codes in the private use area are read as Wingdings, as before.
+  const font = getXmlAttr(attrs, "w:font") || (cp >= 0xf000 && cp <= 0xf0ff ? "Wingdings" : "");
+  return symbolChar(font, cp) ?? String.fromCodePoint(cp);
 }
 
 function isCheckedFlag(parentXml: string, tag: "w:checked" | "w:default"): boolean | undefined {
@@ -112,10 +89,16 @@ function appendRunText(
   currentRuns: DocxRun[],
   budget?: DocxRunBudget,
 ): void {
-  const text = textParts.join("");
+  let text = textParts.join("");
   textParts.length = 0;
   if (text.length === 0) return;
   if (budget && !budget.tryConsumeRun()) return;
+  // Symbol fonts are rarely installed: show the same characters in Unicode (#2508).
+  const decoded = symbolText(style.fontFamily ?? "", text);
+  if (decoded !== undefined) {
+    text = decoded;
+    style = { ...style, fontFamily: "sans-serif" };
+  }
   const sharedLink = hyperlink && budget ? budget.internHyperlink(hyperlink) : hyperlink;
   currentRuns.push({ text, style, ...(sharedLink ? { hyperlink: sharedLink } : {}) });
 }
