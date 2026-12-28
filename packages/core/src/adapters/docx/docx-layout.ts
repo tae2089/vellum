@@ -195,7 +195,21 @@ function layoutParagraphBlock(
   st.y += effAfter + borderSpace(block, "bottom", nextBlock);
 }
 
+/** `nextColumn` goes on beside the previous section when both use the same columns (#2829). */
+function startNextColumn(st: LayoutState, brk: DocxSectionBreak): boolean {
+  const next = brk.pageSetup;
+  if (brk.sectionType !== "nextColumn" || st.columnCount < 2) return false;
+  if (next.widthPt !== st.widthPt || next.heightPt !== st.heightPt) return false;
+  const contentWidth = Math.max(100, next.widthPt - next.marginLeft - next.marginRight);
+  if (columnGeometry(next, contentWidth).columnCount !== st.columnCount) return false;
+  st.balance = new ColumnBalance();
+  st.pageSetup = next;
+  advanceFlow(st);
+  return true;
+}
+
 function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
+  if (startNextColumn(st, brk)) return;
   st.balance.finish(st);
   addColumnRules(st);
   recordMaxY(st);
