@@ -249,7 +249,9 @@ function parseParagraphBlocks(
   const blocks = buildParagraphBlocksFromSegments(segments, meta, hasExtras);
   const stampAlign = (arr: DocxBlock[]) =>
     arr.map((b) =>
-      b.kind === "image" && !b.floating && meta.align !== "left" ? { ...b, align: meta.align } : b,
+      meta.align !== "left" && (b.kind === "chart" || (b.kind === "image" && !b.floating))
+        ? { ...b, align: meta.align }
+        : b,
     );
   const i = blocks.findIndex((b) => b.kind === "pageBreak");
   const pre = stampAlign(preBreakExtras);
