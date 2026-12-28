@@ -33,6 +33,7 @@ import { addShapeText } from "./docx-page/turned-textbox.js";
 import { type LineSpans, turnVerticalCells } from "./docx-page/vertical-cell.js";
 import { indexPageFields } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
+import { restoreInkOverDrawings } from "./docx-table/ink-behind.js";
 import { collectFloatRectsFromCells, resolveParaFloatBand } from "./docx-table-float.js";
 import { layoutDocxTable } from "./docx-table-layout.js";
 import type {
@@ -376,6 +377,7 @@ function layoutPass(doc: DocxParsedDocument, totalPages: number): DocxLayoutResu
   }
   turnVerticalCells(st.pages, st.cellSpans);
   layoutTextboxes(st.pages, doc.pageBackground);
+  restoreInkOverDrawings(st.pages);
   indexPageFields(st.pages, doc);
   addDetachedText(st.pages, doc, st.linkCounter);
   resolveBookmarks(st.pages);
