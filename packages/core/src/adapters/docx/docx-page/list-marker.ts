@@ -1,4 +1,5 @@
 import type { LayoutLine } from "../docx-layout-types.js";
+import { drawRunDecoration } from "../docx-run-draw.js";
 
 /** Canvas font and color of a list marker: its own run style when the line carries one. */
 export function listMarkerFont(line: LayoutLine): { font: string; color: string } {
@@ -13,4 +14,31 @@ export function listMarkerFont(line: LayoutLine): { font: string; color: string 
     ? style.fontFamily
     : `"${style.fontFamily}", sans-serif`;
   return { font: `${slant}${weight} ${style.fontSize}px ${family}`, color: style.color };
+}
+
+/** The size that sets the baseline of a line: its largest run or its marker. */
+export function lineFontSize(line: LayoutLine): number {
+  return Math.max(
+    1,
+    line.listMarkerStyle?.fontSize ?? 0,
+    ...line.runs.map((r) => r.style.fontSize),
+  );
+}
+
+/** Draws the marker left of the line, with its underline and strike when it has a style. */
+export function drawListMarker(
+  ctx: CanvasRenderingContext2D,
+  line: LayoutLine,
+  baselineY: number,
+): void {
+  if (!line.listMarker) return;
+  const marker = listMarkerFont(line);
+  ctx.font = marker.font;
+  ctx.fillStyle = marker.color;
+  const x = line.x - (line.listMarkerOffset ?? 14);
+  ctx.fillText(line.listMarker, x, baselineY);
+  const style = line.listMarkerStyle;
+  if (!style) return;
+  const { width } = ctx.measureText(line.listMarker);
+  drawRunDecoration(ctx, x, baselineY, width, style, false, line.listMarker);
 }

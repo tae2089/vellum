@@ -10,7 +10,7 @@ import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { drawLineNumbers } from "./docx-line-numbers.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
-import { listMarkerFont } from "./docx-page/list-marker.js";
+import { drawListMarker, lineFontSize } from "./docx-page/list-marker.js";
 import { drawBorderLine, pageBorderPlan } from "./docx-page/page-borders.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
@@ -43,7 +43,7 @@ function drawStyledLine(
   fontOptions?: DocxFontRenderOptions,
 ): void {
   // Share a single alphabetic baseline across mixed font sizes and smallCaps (#1581).
-  const maxFont = Math.max(1, ...line.runs.map((r) => r.style.fontSize));
+  const maxFont = lineFontSize(line);
   const baselineY = line.y + lineTextOffset(line) + maxFont * 0.85;
   ctx.save();
   ctx.textBaseline = "alphabetic";
@@ -55,12 +55,7 @@ function drawStyledLine(
     ctx.direction = "rtl";
     ctx.textAlign = "left";
   }
-  if (line.listMarker) {
-    const marker = listMarkerFont(line);
-    ctx.font = marker.font;
-    ctx.fillStyle = marker.color;
-    ctx.fillText(line.listMarker, line.x - (line.listMarkerOffset ?? 14), baselineY);
-  }
+  drawListMarker(ctx, line, baselineY);
   for (const run of line.runs) {
     if (run.style.inline) continue;
     const rx = line.x + run.x;
