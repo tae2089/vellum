@@ -24,15 +24,17 @@ function resolveVertAlign(
 function resolveRunFonts(
   rPrXml: string,
   styleDef?: DocxStyleDef,
-): Pick<DocxRunStyle, "fontFamily" | "eastAsiaFontFamily"> {
+): Pick<DocxRunStyle, "fontFamily" | "eastAsiaFontFamily" | "hAnsiFontFamily"> {
   const header = matchTagBlocks(rPrXml, "w:rFonts")[0]?.header ?? "";
   const fontFamily =
     (getXmlAttr(header, "w:ascii") ?? getXmlAttr(header, "w:hAnsi")) ||
     styleDef?.fontFamily ||
     DEFAULT_RUN_STYLE.fontFamily;
   const eastAsia = getXmlAttr(header, "w:eastAsia") || styleDef?.eastAsiaFontFamily;
+  const hAnsi = getXmlAttr(header, "w:hAnsi");
   return {
     fontFamily,
+    ...(hAnsi && hAnsi !== fontFamily ? { hAnsiFontFamily: hAnsi } : {}),
     ...(eastAsia && eastAsia !== fontFamily ? { eastAsiaFontFamily: eastAsia } : {}),
   };
 }

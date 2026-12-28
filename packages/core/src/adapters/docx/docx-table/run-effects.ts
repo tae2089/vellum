@@ -2,6 +2,8 @@ import { getXmlAttr, isOnValue, matchTagBlocks, normalizeHexColor } from "../doc
 
 /** Run formatting that only drawing uses; the parser just carries it. */
 export interface DocxRunEffects {
+  /** `w:rFonts w:hAnsi` where it differs from the ASCII font: characters beyond ASCII (#3450). */
+  hAnsiFontFamily?: string;
   /** `w:shd` with a pattern over the fill (#2560). */
   shadingPattern?: { pattern: string; color: string };
   /** Solid `w14:textFill`, which replaces `w:color` (#2491). */
