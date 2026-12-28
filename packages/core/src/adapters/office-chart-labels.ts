@@ -1,4 +1,5 @@
 import { categoryPointX, horizontalCategorySlot } from "./office-chart/axis-crossing.js";
+import { categoryGroupPadding, drawGroupedCategoryLabels } from "./office-chart/category-levels.js";
 import type { AxisDrawOptions, PlotRect } from "./office-chart-axes.js";
 import {
   estimateTextWidth,
@@ -9,6 +10,7 @@ import {
 
 export interface CategoryLabelLayout {
   labels: string[];
+  categoryLevels?: string[][];
   mode: "horizontal" | "wrapped" | "rotated" | "multiline";
   lineChunks?: string[][];
   wrappedLines?: Array<[string, string] | null>;
@@ -70,7 +72,7 @@ function savedCategoryLines(
 }
 
 /** Plans non-overlapping horizontal, 2-line wrapped, or rotated category label rendering (#1601, #1602). */
-export function planCategoryLabelLayout(
+function planLeafCategoryLayout(
   cats: readonly string[],
   plotW: number,
   catFmt: string | undefined,
@@ -172,6 +174,20 @@ function rotatedLabelLimit(
   return Math.min(maxLen, across, down);
 }
 
+export function planCategoryLabelLayout(
+  cats: readonly string[],
+  width: number,
+  fmt: string | undefined,
+  date1904: boolean,
+  ctx?: CanvasRenderingContext2D,
+  stride?: number,
+  rotation?: number,
+  categoryLevels?: string[][],
+): CategoryLabelLayout {
+  const base = planLeafCategoryLayout(cats, width, fmt, date1904, ctx, stride, rotation);
+  return categoryLevels?.length ? { ...base, categoryLevels } : base;
+}
+
 function categoryLabelArea(options?: AxisDrawOptions): CategoryLabelArea | undefined {
   const bounds = options?.bounds;
   if (!bounds) return undefined;
@@ -249,7 +265,9 @@ export function drawVerticalCategoryLabels(
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
 
   const stride = specifiedStride ?? layout.autoStride ?? 1;
+  drawGroupedCategoryLabels(ctx, plot, layout, options);
   const area = categoryLabelArea(options);
+  if (area) area.bottom -= categoryGroupPadding(layout);
   const labelRoom = area ? area.bottom - plot.y - plot.h : Infinity;
   if (labelRoom < 11) return;
   if (

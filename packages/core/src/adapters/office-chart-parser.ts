@@ -149,6 +149,14 @@ function extractStringPoints(block: string | undefined, budget: ChartParseBudget
   return extractIndexedPoints(block, (raw) => decodeXmlEntities(raw), "", budget);
 }
 
+function extractCategoryLevels(block: string | undefined, budget: ChartParseBudget): string[][] {
+  const ref = matchBalancedTags(block ?? "", ["c:multiLvlStrRef"])[0];
+  const cache = matchBalancedTags(ref?.body ?? "", ["c:multiLvlStrCache"])[0];
+  return matchBalancedTags(cache?.body ?? "", ["c:lvl"])
+    .slice(0, 8)
+    .map(({ body }) => extractStringPoints(body, budget));
+}
+
 function extractAxIds(block: string): string[] {
   const ids: string[] = [];
   for (const m of block.matchAll(/<c:axId\b[^>]*\bval\s*=\s*["']([^"']+)["']/g)) {
@@ -186,7 +194,8 @@ function parseSingleSeries(
   const txBlock = extractFirstTagBody(serXml, "c:tx");
   const name = extractFirstTagBody(txBlock ?? "", "c:v")?.trim() ?? "";
   const catBlock = extractFirstTagBody(serXml, "c:cat");
-  const categories = extractStringPoints(catBlock, budget);
+  const [leaf, ...categoryLevels] = extractCategoryLevels(catBlock, budget);
+  const categories = leaf ?? extractStringPoints(catBlock, budget);
   const data = matchBalancedTags(serXml, ["c:errBars", "c:val", "c:yVal", "c:xVal", "c:extLst"]);
   const yBlock =
     data.find(({ tag }) => tag === "c:val")?.body ?? data.find(({ tag }) => tag === "c:yVal")?.body;
@@ -202,6 +211,7 @@ function parseSingleSeries(
     name: decodeXmlEntities(name),
     ...ordering,
     categories,
+    ...(categoryLevels.length ? { categoryLevels } : {}),
     values,
     seriesType,
     ...(isSecondary ? { axis: "secondary" as const } : {}),

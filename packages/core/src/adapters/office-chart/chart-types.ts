@@ -39,6 +39,7 @@ export interface OoxmlChartSeries {
   order?: number;
   index?: number;
   categories: string[];
+  categoryLevels?: string[][];
   values: number[];
   /** Per-series plot type for combo charts (`c:barChart` + `c:lineChart`) (#1027). */
   seriesType?: OoxmlChartType;

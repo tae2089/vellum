@@ -1,4 +1,5 @@
 import { categoryPointX, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
+import { categoryGroupPadding } from "./office-chart/category-levels.js";
 import { lineSeriesForAxis, stackChartLines } from "./office-chart/line-stack.js";
 import { applyManualChartRect } from "./office-chart/manual-layout.js";
 import {
@@ -146,7 +147,7 @@ export function computeChartBottomPadding(
   const extraTitleBot = isBoxedPlot && bottomTitle ? 14 : 0;
   return Math.min(
     Math.max(baseBot, Math.floor(boundsHeight * 0.42)),
-    baseBot + extraLabelBot + extraTitleBot,
+    baseBot + extraLabelBot + extraTitleBot + categoryGroupPadding(catLayout),
   );
 }
 
