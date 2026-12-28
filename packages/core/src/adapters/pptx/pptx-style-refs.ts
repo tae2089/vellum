@@ -124,10 +124,20 @@ function parseAdjustments(prstBody: string): Record<string, number> | undefined 
   return count > 0 ? out : undefined;
 }
 
-function readConnectorEnd(lnBody: string | undefined, tag: string): string | undefined {
-  const el = lnBody ? matchTagBlocks(lnBody, tag)[0] : undefined;
-  const val = el ? getXmlAttr(el.header, "type") : null;
-  return val && val !== "none" ? val : undefined;
+function markerDimension(raw: string | null) {
+  return raw === "sm" || raw === "med" || raw === "lg" ? raw : undefined;
+}
+
+function readConnectorEnd(lnBody: string, side: "head" | "tail") {
+  const header = matchTagBlocks(lnBody, `a:${side}End`)[0]?.header ?? "";
+  const type = getXmlAttr(header, "type");
+  if (!type || type === "none") return {};
+  const width = markerDimension(getXmlAttr(header, "w"));
+  const length = markerDimension(getXmlAttr(header, "len"));
+  const size = width || length ? { width, length } : undefined;
+  return side === "head"
+    ? { headEnd: type, ...(size ? { headEndSize: size } : {}) }
+    : { tailEnd: type, ...(size ? { tailEndSize: size } : {}) };
 }
 
 /** Tests the shape's own preset before treating it as a straight connector. */
@@ -164,8 +174,6 @@ export function parsePptxConnector(
     theme.get("accent1") ??
     "#1e293b";
   const lnW = ln ? emuToPt(getXmlAttr(ln.header, "w"), 0) : 0;
-  const headEnd = readConnectorEnd(ln?.body, "a:headEnd");
-  const tailEnd = readConnectorEnd(ln?.body, "a:tailEnd");
   const dashStyle = parseDashStyle(ln?.body);
   return {
     ...box,
@@ -174,8 +182,8 @@ export function parsePptxConnector(
     ...(strokeGradient ? { strokeGradient } : {}),
     ...(dashStyle ? { dashStyle } : {}),
     ...parseTransformMeta(spPr),
-    ...(headEnd ? { headEnd } : {}),
-    ...(tailEnd ? { tailEnd } : {}),
+    ...readConnectorEnd(ln?.body ?? "", "head"),
+    ...readConnectorEnd(ln?.body ?? "", "tail"),
     ...(connectorType ? { connectorType } : {}),
     ...(adjustments ? { adjustments } : {}),
   };
