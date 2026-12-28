@@ -151,7 +151,13 @@ function drawCellCmds(cmds: string[], cell: LayoutCell, pageH: number, ctx: PdfE
   if (isVerticalTextDirection(cell.textDirection)) {
     drawVerticalCellLinesPdf(cmds, cell, pageH, ctx);
   } else {
+    // Text that outgrows an exactly tall row stays inside its cell (#2846).
+    if (cell.clipContent)
+      cmds.push(
+        `q ${cell.x.toFixed(2)} ${y.toFixed(2)} ${cell.width.toFixed(2)} ${cell.height.toFixed(2)} re W n`,
+      );
     for (const line of cell.lines) drawLineCmds(cmds, line, pageH, ctx);
+    if (cell.clipContent) cmds.push("Q");
   }
 }
 
