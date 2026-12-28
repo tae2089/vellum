@@ -47,6 +47,18 @@ function handleFldChar(type: string | null, stack: FieldFrame[], out: string[]):
   }
 }
 
+function simpleField(attrs: string, inner: string, out: string[]): void {
+  const token = classifyFieldInstr(getXmlAttr(attrs, "w:instr") ?? "");
+  if (token) {
+    // The number takes the format of the field's saved run (#3423).
+    const format = /\uE005[^\uE006]+\uE006/.exec(inner)?.[0];
+    out.push(format ? `${format}${token}\uE005\uE006` : token);
+    return;
+  }
+  for (const [, value] of inner.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g))
+    out.push(decodeXmlEntities(value ?? ""));
+}
+
 function processHeaderToken(
   tag: string,
   attrs: string,
@@ -64,18 +76,7 @@ function processHeaderToken(
     return;
   }
   if (tag === "w:fldSimple") {
-    const token = classifyFieldInstr(getXmlAttr(attrs, "w:instr") ?? "");
-    if (token) {
-      out.push(token);
-      return;
-    }
-    const inner = body ?? "";
-    const tPattern = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g;
-    let m = tPattern.exec(inner);
-    while (m !== null) {
-      out.push(decodeXmlEntities(m[1] ?? ""));
-      m = tPattern.exec(inner);
-    }
+    simpleField(attrs, body ?? "", out);
     return;
   }
   const suppressed = stack.some((f) => !f.inResult || f.token !== null);

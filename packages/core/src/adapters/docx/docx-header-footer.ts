@@ -2,6 +2,7 @@ import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../offi
 import { resolveWordPath } from "./docx-notes.js";
 import { markDocGrid } from "./docx-page/doc-grid.js";
 import { CELL_BREAK, HEADER_MARK, markHeaderContent } from "./docx-page/header-rich.js";
+import { inheritHeaderStyles } from "./docx-page/header-style.js";
 import { type HeaderTab, headerTabStops } from "./docx-page/header-tabs.js";
 import { extractHeaderFragmentText } from "./docx-page/header-text.js";
 import { type DocxWatermark, extractHeaderWatermark } from "./docx-page/header-watermark.js";
@@ -81,7 +82,7 @@ export function extractHeaderFooterEntry(
 ): HeaderFooterEntry {
   const source = stripAlternateContentFallbacks(xml);
   const lost = dropsContent(source) ? { omitted: true } : {};
-  const clean = markHeaderContent(source, rels);
+  const clean = markHeaderContent(inheritHeaderStyles(source, stylesXml), rels);
   const paras = matchTagBlocks(clean, "w:p");
   if (paras.length === 0) {
     return { text: extractHeaderFragmentText(clean, rels), align: "left", ...lost };
@@ -259,7 +260,8 @@ export async function readSectionHeaderFooterSet(
     const rawType = (getXmlAttr(ref.header, "w:type") ?? "default").toLowerCase();
     const entry = byName.get(resolveWordPath(target).toLowerCase());
     const xml = entry ? await readZipEntryText(bytes, entry, { budget }) : "";
-    if (styles && /<w:tab\b(?![^>]*w:pos)/.test(xml))
+    // Read for the tab stops and the run formatting of paragraph styles.
+    if (styles && /<w:(?:pStyle\b|tab\b(?![^>]*w:pos))/.test(xml))
       stylesXml ??= await readZipEntryText(bytes, styles, { budget });
     const links = entry && byName.get(partRelsName(entry.name));
     const partRels = links && parseRelationships(await readZipEntryText(bytes, links, { budget }));
