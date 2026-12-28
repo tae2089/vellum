@@ -6,6 +6,7 @@ import { directProperty, horizontalCells } from "./docx-horizontal-merge.js";
 import { parseVMerge } from "./docx-notes.js";
 import { isVisibleRow } from "./docx-row-visibility.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
+import { contrastRuns } from "./docx-table/auto-contrast.js";
 import { type RowProperties, rowProperties } from "./docx-table/row-exception.js";
 import {
   cellParagraphStyle,
@@ -46,11 +47,23 @@ function isCellMediaBlock(blk: DocxBlock): blk is DocxCellMediaBlock {
   return blk.kind === "image" || blk.kind === "shape" || blk.kind === "chart";
 }
 
+/** Table style alignment, and automatic text colour over the cell fill (#2771, #2570). */
+function styledParagraph(
+  paragraph: DocxParagraph,
+  align: DocxParagraph["align"] | undefined,
+  fill: string | undefined,
+): DocxParagraph {
+  // A paragraph with its own fill already chose its text colour against it.
+  const runs = paragraph.shading ? paragraph.runs : contrastRuns(paragraph.runs, fill);
+  return { ...paragraph, runs, ...(align ? { align } : {}) };
+}
+
 function collectCellBlocks(
   tcXml: string,
   parseNested: (xml: string) => DocxTable,
   parseBlocks: (pXml: string, cellStyleOverride?: Partial<DocxStyleDef>) => DocxBlock[],
   styleFor: (pXml: string) => ReturnType<typeof cellParagraphStyle>,
+  fill: string | undefined,
 ) {
   const nestedTables: NonNullable<DocxTableCell["nestedTables"]> = [];
   const paragraphs: DocxParagraph[] = [];
@@ -62,8 +75,9 @@ function collectCellBlocks(
     }
     const { override, align } = styleFor(p.full);
     for (const blk of parseBlocks(p.full, override)) {
-      if (blk.kind === "paragraph") paragraphs.push(align ? { ...blk, align } : blk);
-      else if (isCellMediaBlock(blk)) media.push(blk);
+      if (blk.kind === "paragraph") {
+        paragraphs.push(styledParagraph(blk, align, fill));
+      } else if (isCellMediaBlock(blk)) media.push(blk);
     }
   }
   return { paragraphs, media, nestedTables };
@@ -237,6 +251,7 @@ function parseTableCell(
     tctx.parseNested,
     tctx.parseBlocks,
     (pXml) => cellParagraphStyle(pXml, tctx.tblStyle, region),
+    shading,
   );
   return {
     paragraphs,
