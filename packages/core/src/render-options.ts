@@ -1,15 +1,22 @@
 import type { Rotation } from "./types.js";
 
 /** Where the page as shown on screen lies on the printed canvas, in canvas pixels. */
-export interface PrintPageArea {
+export interface PrintCanvasRect {
   x: number;
   y: number;
   width: number;
   height: number;
 }
 
+export interface PrintPageArea extends PrintCanvasRect {
+  /** Visible part of the screen page, in absolute canvas pixels, when it spans several sheets of paper. */
+  clip?: PrintCanvasRect;
+}
+
 /** Asks for a page as it goes on paper. Formats that print what they show ignore it. */
 export interface PrintRenderRequest {
+  /** Index in `DocumentInfo.printPages`, when rendering a paper page rather than a whole screen page. */
+  printPageIndex?: number;
   /** Called when the printed page is laid out differently from the page on screen. */
   onPageArea?: (area: PrintPageArea) => void;
 }

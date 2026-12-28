@@ -1,4 +1,5 @@
 import { VellumError } from "../../errors.js";
+import type { PrintCanvasRect } from "../../render-options.js";
 import type { RenderOptions } from "../../types.js";
 import { applyCanvasRenderSize, resolveCanvasRenderSize } from "../canvas-limits.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
@@ -14,6 +15,7 @@ import {
   drawSheetShapes,
   prepareSheetImages,
 } from "./xlsx-overlays.js";
+import type { XlsxPaperLayout, XlsxPrintRows } from "./xlsx-page/print-pagination.js";
 import { columnExtent, type XlsxColumnWindow } from "./xlsx-page-columns.js";
 import { colIndexToLetters } from "./xlsx-parser.js";
 import {
@@ -65,7 +67,28 @@ function clipToColumns(
   ctx.clip();
 }
 
-type DrawPart = (sheet: XlsxSheet, layout: XlsxGridLayout, drawings: boolean) => void;
+type DrawPart = (
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  drawings: boolean,
+  rows?: XlsxPrintRows,
+) => void;
+
+function cellRows(layout: XlsxGridLayout, rows?: XlsxPrintRows) {
+  if (!rows || (rows[0] === layout.rowStart && rows[1] === layout.rowEnd)) return layout;
+  const [start, end] = rows;
+  let rowStart = start;
+  for (const merge of layout.mergeByOrigin.values()) {
+    if (merge.startRow < start && merge.endRow >= start) {
+      rowStart = Math.min(rowStart, Math.max(merge.startRow, layout.rowStart));
+    }
+  }
+  return {
+    ...layout,
+    rowStart,
+    rowYs: layout.rowYs.slice(rowStart - layout.rowStart, end - layout.rowStart),
+  };
+}
 
 /** Draws a page as it goes on paper. */
 function drawPrintPage(
@@ -79,7 +102,7 @@ function drawPrintPage(
   for (const pane of page.panes) {
     ctx.save();
     enterXlsxPrintPane(ctx, pane);
-    drawPart(printed, pane.layout, pane.drawings);
+    drawPart(printed, pane.layout, pane.drawings, pane.rows);
     ctx.restore();
   }
   drawXlsxPrintHeadings(ctx, page, fontStack, colIndexToLetters);
@@ -111,19 +134,24 @@ function reportPageArea(
   const body = page.panes[0];
   if (!body || !options.print?.onPageArea) return;
   const turns = ((((options.rotation ?? 0) / 90) % 4) + 4) % 4;
-  const width = layout.width * scale;
-  const height = layout.height * scale;
-  // Centre of the screen page, measured from the centre of the printed page.
-  let cx = (body.dx + layout.width / 2 - page.width / 2) * scale;
-  let cy = (body.dy + layout.height / 2 - page.height / 2) * scale;
-  for (let i = 0; i < turns; i++) [cx, cy] = [-cy, cx];
-  const [w, h] = turns % 2 ? [height, width] : [width, height];
-  options.print.onPageArea({
-    x: canvas.width / 2 + cx - w / 2,
-    y: canvas.height / 2 + cy - h / 2,
-    width: w,
-    height: h,
-  });
+  const project = (x: number, y: number, w: number, h: number): PrintCanvasRect => {
+    const k = page.contentScale;
+    let cx = ((x + body.dx + w / 2) * k - page.width / 2) * scale;
+    let cy = ((y + body.dy + h / 2) * k - page.height / 2) * scale;
+    for (let i = 0; i < turns; i++) [cx, cy] = [-cy, cx];
+    const [width, height] =
+      turns % 2 ? [h * k * scale, w * k * scale] : [w * k * scale, h * k * scale];
+    return {
+      x: canvas.width / 2 + cx - width / 2,
+      y: canvas.height / 2 + cy - height / 2,
+      width,
+      height,
+    };
+  };
+  const area = project(0, 0, layout.width, layout.height);
+  const { x, y, w, h } = body.clip;
+  if (body.rows) options.print.onPageArea({ ...area, clip: project(x, y, w, h) });
+  else options.print.onPageArea(area);
 }
 
 export async function renderXlsxSheetToCanvas(
@@ -135,8 +163,9 @@ export async function renderXlsxSheetToCanvas(
   media?: Map<string, Uint8Array>,
   bitmapCache: Map<string, ImageBitmap | null> = new Map(),
   onWarning?: (warning: string) => void,
+  paper?: XlsxPaperLayout,
 ): Promise<void> {
-  const printPage = options.print ? buildXlsxPrintPage(sheet, layout) : undefined;
+  const printPage = options.print ? buildXlsxPrintPage(sheet, layout, paper) : undefined;
   const { width, height } = printPage ?? layout;
   const dpr =
     options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
@@ -164,12 +193,13 @@ export async function renderXlsxSheetToCanvas(
   ctx.rotate((rotation * Math.PI) / 180);
   ctx.scale(renderSize.effectiveScale, renderSize.effectiveScale);
   ctx.translate(-width / 2, -height / 2);
+  if (printPage) ctx.scale(printPage.contentScale, printPage.contentScale);
 
-  const drawPart: DrawPart = (part, grid, drawings) => {
+  const drawPart: DrawPart = (part, grid, drawings, rows) => {
     drawXlsxGridCells(
       ctx,
       part,
-      grid,
+      cellRows(grid, rows),
       fontStack,
       cfMap,
       (r, c, m) => resolveXlsxCellRect(grid, r, c, m),

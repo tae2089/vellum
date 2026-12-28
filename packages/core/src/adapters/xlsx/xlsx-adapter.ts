@@ -21,95 +21,28 @@ import { OfficeDocumentLoad } from "../office-document-load.js";
 import { searchOfficePages } from "../office-search.js";
 import { isZipBuffer } from "../office-zip.js";
 import {
-  computeSheetPageRanges,
-  consumeXlsxPages,
   createXlsxLayoutBudget,
-  type XlsxLayoutBudget,
   type XlsxLayoutLimitOptions,
   type XlsxLayoutStats,
 } from "./xlsx-caps.js";
-import {
-  bucketCellsByPageRanges,
-  bucketMergesByPageRanges,
-  computeXlsxColumnLayout,
-  type XlsxColumnLayout,
-} from "./xlsx-layout.js";
 import { appendPictureLinks } from "./xlsx-overlays.js";
-import { splitPagesAtColumnBreaks } from "./xlsx-page-columns.js";
+import { paginateXlsxForPrint, type XlsxPaperPage } from "./xlsx-page/print-pagination.js";
+import { buildSheetPages, type SheetPageState } from "./xlsx-page/sheet-pages.js";
 import { buildXlsxPageLinks } from "./xlsx-page-links.js";
 import {
   buildXlsxPageSpans,
   computeXlsxGridLayout,
   renderXlsxSheetToCanvas,
   resolveXlsxCellRect,
-  XLSX_MAX_ROWS_PER_PAGE,
   type XlsxGridLayout,
 } from "./xlsx-renderer.js";
 import {
   summarizeXlsxSheetsFormulaReview,
   type XlsxFormulaReviewSummary,
 } from "./xlsx-share-summary.js";
-import type { XlsxCell, XlsxHiddenSummary, XlsxSheet } from "./xlsx-types.js";
+import type { XlsxHiddenSummary, XlsxSheet } from "./xlsx-types.js";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-
-interface SheetPageState {
-  sheet: XlsxSheet;
-  sheetIndex: number;
-  rowStart: number;
-  rowEnd: number;
-  bucketCells: XlsxCell[];
-  width: number;
-  height: number;
-  colLayout: XlsxColumnLayout;
-  layout: XlsxGridLayout | null;
-  spans: TextSpan[] | null;
-  links: PageLink[] | null;
-  fullText: string | null;
-}
-
-function buildSheetPages(
-  sheet: XlsxSheet,
-  sheetIndex: number,
-  layoutBudget: XlsxLayoutBudget,
-): SheetPageState[] {
-  const pageRanges = computeSheetPageRanges(sheet, layoutBudget, XLSX_MAX_ROWS_PER_PAGE);
-  consumeXlsxPages(layoutBudget, pageRanges.length, sheet.name);
-  const colLayout = computeXlsxColumnLayout(sheet, undefined, layoutBudget);
-  const cellBuckets = bucketCellsByPageRanges(sheet.cells, pageRanges);
-  const mergeBuckets = bucketMergesByPageRanges(sheet.merges, pageRanges, sheet.name, layoutBudget);
-  const pages: SheetPageState[] = [];
-  for (let i = 0; i < pageRanges.length; i++) {
-    const range = pageRanges[i];
-    if (!range) continue;
-    const [rowStart, rowEnd] = range;
-    const bucketCells = cellBuckets[i] ?? [];
-    const layout = computeXlsxGridLayout(
-      sheet,
-      rowStart,
-      rowEnd,
-      colLayout,
-      bucketCells,
-      mergeBuckets[i] ?? [],
-      layoutBudget,
-    );
-    pages.push({
-      sheet,
-      sheetIndex,
-      rowStart,
-      rowEnd,
-      bucketCells,
-      width: layout.width,
-      height: layout.height,
-      colLayout,
-      layout,
-      spans: null,
-      links: null,
-      fullText: null,
-    });
-  }
-  return splitPagesAtColumnBreaks(pages, layoutBudget);
-}
 
 export class XlsxDocumentAdapter implements DocumentAdapter {
   readonly id = "xlsx";
@@ -122,6 +55,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     hiddenRangeProbes: 0,
   };
   private pages: SheetPageState[] = [];
+  private paperPages: XlsxPaperPage[] = [];
   private media: Map<string, Uint8Array> | undefined;
   private bitmapCache = new OfficeBitmapCache();
   private mappedFont: string | undefined;
@@ -248,12 +182,14 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         })),
         "XLSX",
       );
+      const paperPages = paginateXlsxForPrint(nextPages);
       const mergedWarnings = [...(wb.warnings ?? []), ...clamped.warnings];
       const info: DocumentInfo = {
         title: wb.title,
         mimeType: XLSX_MIME,
         pageCount: nextPages.length,
         pages: clamped.pages,
+        printPages: paperPages.map(({ info }) => info),
         outline,
         ...(mergedWarnings.length ? { warnings: mergedWarnings } : {}),
       };
@@ -264,6 +200,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         this.bitmapCache = new OfficeBitmapCache();
         this.mappedFont = nextFont;
         this.pages = nextPages;
+        this.paperPages = paperPages;
         this.media = wb.media;
         this.hiddenSummary = wb.hiddenSummary;
         this.documentInfo = info;
@@ -292,7 +229,14 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         details: { pageIndex },
       });
     }
-    const { layout } = this.ensurePageBuilt(page, pageIndex);
+    const printIndex = options.print?.printPageIndex;
+    const paperPage = printIndex === undefined ? undefined : this.paperPages[printIndex];
+    if (printIndex !== undefined && paperPage?.info.sourcePageIndex !== pageIndex) {
+      throw new VellumError("INVALID_PAGE_INDEX", `Invalid XLSX print page: ${printIndex}`, {
+        details: { pageIndex, printIndex },
+      });
+    }
+    const layout = page.layout ?? this.ensurePageBuilt(page, pageIndex).layout;
     await renderXlsxSheetToCanvas(
       page.sheet,
       layout,
@@ -306,6 +250,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
           this.documentInfo.warnings = [...(this.documentInfo.warnings ?? []), w];
         }
       },
+      paperPage?.paper,
     );
   }
 
@@ -382,6 +327,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     this.bitmapCache = new OfficeBitmapCache();
     this.media = undefined;
     this.pages = [];
+    this.paperPages = [];
     this.mappedFont = undefined;
     this.documentInfo = undefined;
     this.hiddenSummary = { hiddenSheets: [], hiddenRowCount: 0, hiddenColCount: 0 };
