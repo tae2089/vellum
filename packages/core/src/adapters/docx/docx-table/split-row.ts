@@ -4,6 +4,7 @@ import {
   emitCellMedia,
   type PendingCell,
   type PendingRow,
+  type PositionedCellMedia,
   pushWithNested,
   type TableLayoutCallbacks,
 } from "../docx-table-emit.js";
@@ -16,6 +17,8 @@ interface RowSlice {
   limit: number;
   /** Row position of the first line shown on this page. */
   start: number;
+  /** Pictures, shapes and charts shown on this page (#3483). */
+  media: PositionedCellMedia[];
 }
 
 function emitSplitRowSlice(
@@ -24,7 +27,6 @@ function emitSplitRowSlice(
   y: number,
   colShift: number,
   sliceH: number,
-  first: boolean,
   offsets: number[],
   cb: TableLayoutCallbacks,
 ): void {
@@ -45,20 +47,33 @@ function emitSplitRowSlice(
       slice.shift,
     );
     cb.recordLines(slice.lines);
-    if (first && c.media.length > 0) emitCellMedia(c.media, y, colShift, cb);
+    const media = slice.media.map((m) => ({ ...m, relY: m.relY - slice.shift }));
+    emitCellMedia(media, y, colShift, cb);
   }
 }
 
 /**
- * The page break, raised above a nested cell it would cut through (#2926). A cell
- * too tall for a page is cut through anyway.
+ * The page break, raised above a nested cell or a drawing it would cut through
+ * (#2926, #3483). One too tall for a page is cut through anyway.
  */
-function breakAbove(c: PendingCell, shift: number, limit: number, firstBottom: number): number {
+function breakAbove(
+  c: PendingCell,
+  media: readonly PositionedCellMedia[],
+  shift: number,
+  limit: number,
+  firstBottom: number,
+  pageHeight: number,
+): number {
   let cut = limit;
   for (const cell of c.nested ?? []) {
     const top = cell.y - shift;
     if (cell.height > limit || top <= 0) continue;
     if (top < cut && top + cell.height > limit && top >= firstBottom - cell.height) cut = top;
+  }
+  for (const item of media) {
+    const top = item.relY - shift;
+    if (item.height > pageHeight || top <= 0) continue;
+    if (top < cut && top + item.height > limit) cut = top;
   }
   return cut;
 }
@@ -74,27 +89,75 @@ function continuedShift(c: PendingCell, next: LayoutLine): number {
   return first === next ? holder.y : next.y - (first.y - holder.y);
 }
 
-/** The lines of one cell that fit below `y`; continued text restarts at the cell's top (#2736). */
+/** Where the content still to show starts, which goes to the top of the next page. */
+function restartShift(
+  c: PendingCell,
+  next: LayoutLine | undefined,
+  media: readonly PositionedCellMedia[],
+): number {
+  const lines = next ? continuedShift(c, next) : Number.POSITIVE_INFINITY;
+  const shift = Math.min(lines, ...media.map((item) => item.relY));
+  return Number.isFinite(shift) ? shift : 0;
+}
+
+/** The content of one cell that fits below `y`; continued text restarts at the top (#2736). */
 function sliceCell(
   c: PendingCell,
   from: number,
+  shown: ReadonlySet<PositionedCellMedia>,
   y: number,
   colShift: number,
   pageLimit: number,
+  pageHeight: number,
 ): RowSlice {
   const lines: LayoutLine[] = [];
   const next = c.lines[from];
-  const shift = from > 0 && next ? continuedShift(c, next) : 0;
+  const waiting = c.media.filter((item) => !shown.has(item));
+  const continued = from > 0 || shown.size > 0;
+  const shift = continued ? restartShift(c, next, waiting) : 0;
   const firstBottom = next ? next.y - shift + next.height : 0;
-  const limit = breakAbove(c, shift, pageLimit, firstBottom);
-  const start = next && from > 0 ? next.y : 0;
-  if (c.vMerge === "continue") return { lines, shift, limit, start };
+  const limit = breakAbove(c, waiting, shift, pageLimit, firstBottom, pageHeight);
+  const start = next && continued ? next.y : 0;
+  if (c.vMerge === "continue") return { lines, shift, limit, start, media: [] };
+  // A first line may overrun the page, but not into the room a drawing was moved for.
+  const moved = waiting.some((item) => item.relY - shift === limit && limit < pageLimit);
   for (let idx = from; idx < c.lines.length; idx++) {
     const line = c.lines[idx];
-    if (!line || (line.y - shift + line.height > limit && lines.length > 0)) break;
+    const over = line && line.y - shift + line.height > limit;
+    if (!line || (over && (lines.length > 0 || moved))) break;
     lines.push({ ...line, x: line.x + colShift, y: y + line.y - shift });
   }
-  return { lines, shift, limit, start };
+  const media = waiting.filter((item) => item.relY - shift < limit);
+  return { lines, shift, limit, start, media };
+}
+
+/** Cuts every cell of the row at this page's end and notes what has been shown. */
+function sliceRow(
+  row: PendingRow,
+  offsets: number[],
+  shown: Array<Set<PositionedCellMedia>>,
+  room: { y: number; colShift: number; limit: number; pageHeight: number },
+): { slices: RowSlice[]; maxBottom: number } {
+  const { y } = room;
+  let maxBottom = 0;
+  const slices = row.cells.map((c, i) => {
+    const done = shown[i] ?? new Set();
+    const from = offsets[i] ?? 0;
+    const slice = sliceCell(c, from, done, y, room.colShift, room.limit, room.pageHeight);
+    offsets[i] = from + slice.lines.length;
+    for (const item of slice.media) {
+      done.add(item);
+      maxBottom = Math.max(maxBottom, item.relY - slice.shift + item.height);
+    }
+    for (const line of slice.lines) maxBottom = Math.max(maxBottom, line.y - y + line.height);
+    // The last page also has to hold the bottom of the nested boxes.
+    for (const nested of c.nested ?? []) {
+      const bottom = Math.min(slice.limit, nested.y + nested.height - slice.shift);
+      if (nested.y + nested.height > slice.start) maxBottom = Math.max(maxBottom, bottom);
+    }
+    return slice;
+  });
+  return { slices, maxBottom };
 }
 
 export function emitSplitRow(
@@ -106,30 +169,30 @@ export function emitSplitRow(
 ): void {
   activeVMerge.clear();
   const offsets = row.cells.map(() => 0);
+  const shown = row.cells.map(() => new Set<PositionedCellMedia>());
   const hasMore = (): boolean =>
-    row.cells.some((c, i) => c.vMerge !== "continue" && (offsets[i] ?? 0) < c.lines.length);
+    row.cells.some(
+      (c, i) =>
+        c.vMerge !== "continue" &&
+        ((offsets[i] ?? 0) < c.lines.length || (shown[i]?.size ?? 0) < c.media.length),
+    );
   const breakPage = () => (onPageBreak ? onPageBreak() : cb.newPage());
 
-  for (let first = true; hasMore(); first = false) {
+  const pageHeight = cb.bottomLimit - cb.marginTop - cellPad;
+  // Pages in a row that showed nothing; after two, drawings are cut through instead of moved.
+  let empty = 0;
+  while (hasMore()) {
     if (cb.getY() + 22 > cb.bottomLimit && cb.getY() > cb.marginTop) breakPage();
     const y = cb.getY();
     const availH = Math.max(22, cb.bottomLimit - y);
     const colShift = (cb.getStartX?.() ?? cb.startX) - cb.startX;
-    let maxBottom = 0;
-    const slices = row.cells.map((c, i) => {
-      const slice = sliceCell(c, offsets[i] ?? 0, y, colShift, availH - cellPad);
-      offsets[i] = (offsets[i] ?? 0) + slice.lines.length;
-      for (const line of slice.lines) maxBottom = Math.max(maxBottom, line.y - y + line.height);
-      // The last page also has to hold the bottom of the nested boxes.
-      for (const nested of c.nested ?? []) {
-        const bottom = Math.min(slice.limit, nested.y + nested.height - slice.shift);
-        if (nested.y + nested.height > slice.start) maxBottom = Math.max(maxBottom, bottom);
-      }
-      return slice;
-    });
+    const fits = empty < 2 ? pageHeight : 0;
+    const room = { y, colShift, limit: availH - cellPad, pageHeight: fits };
+    const { slices, maxBottom } = sliceRow(row, offsets, shown, room);
+    empty = slices.some((slice) => slice.lines.length || slice.media.length) ? 0 : empty + 1;
     const more = hasMore();
     const sliceH = more ? availH : Math.max(22, maxBottom + cellPad);
-    emitSplitRowSlice(row, slices, y, colShift, sliceH, first, offsets, cb);
+    emitSplitRowSlice(row, slices, y, colShift, sliceH, offsets, cb);
     cb.setY(y + sliceH);
     if (more) breakPage();
   }
