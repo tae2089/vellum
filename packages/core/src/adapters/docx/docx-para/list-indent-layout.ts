@@ -1,5 +1,17 @@
-import { listMarkerWidth } from "../docx-metrics.js";
-import type { DocxParagraph } from "../docx-types.js";
+import { estimateTextWidth, listMarkerWidth } from "../docx-metrics.js";
+import { DEFAULT_RUN_STYLE, type DocxParagraph } from "../docx-types.js";
+
+function markerInkShift(para: DocxParagraph): number {
+  const align = para.listMarkerAlign;
+  if (!para.listMarker || (align !== "center" && align !== "right")) return 0;
+  // The renderer paints the label in regular sans-serif at the first line's run size.
+  const width = estimateTextWidth(para.listMarker, {
+    ...DEFAULT_RUN_STYLE,
+    fontFamily: "sans-serif",
+    fontSize: para.runs[0]?.style.fontSize ?? para.defaultFontSize ?? 11,
+  });
+  return align === "center" ? width / 2 : width;
+}
 
 export function listLineIndents(para: DocxParagraph) {
   const firstDelta = para.firstLineIndent ?? 0;
@@ -14,6 +26,6 @@ export function listLineIndents(para: DocxParagraph) {
   return {
     firstIndent: para.indentLeft + firstDelta + markerOffset,
     baseIndent: para.indentLeft + (hangingMarker ? 0 : naturalMarkerWidth),
-    markerOffset,
+    markerOffset: markerOffset + markerInkShift(para),
   };
 }

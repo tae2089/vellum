@@ -18,6 +18,7 @@ export interface DocxNumLevel {
   hasStartOverride?: boolean;
   indentLeft?: number;
   firstLineIndent?: number;
+  markerAlign?: "left" | "center" | "right";
   legal?: boolean;
   restart?: number;
   suffix?: "nothing" | "space" | "tab";
@@ -36,7 +37,11 @@ function parseLevelOptions(body: string, ilvl: number): Partial<DocxNumLevel> {
   const legal = matchTagBlocks(body, "w:isLgl")[0];
   const restart = Number(val("w:lvlRestart") ?? Number.NaN);
   const suffix = val("w:suff");
+  const markerAlign = val("w:lvlJc");
   return {
+    ...(markerAlign === "left" || markerAlign === "center" || markerAlign === "right"
+      ? { markerAlign }
+      : {}),
     ...(legal && !/^(?:false|0|off)$/i.test(getXmlAttr(legal.header, "w:val") ?? "")
       ? { legal: true }
       : {}),
@@ -307,13 +312,14 @@ export function resolveDocxListIndent(
   pPr: string,
   styleDef: DocxStyleDef | undefined,
   numbering: DocxNumberingMap,
-): { left?: number; firstLine?: number } | undefined {
+): { left?: number; firstLine?: number; markerAlign?: DocxNumLevel["markerAlign"] } | undefined {
   const ref = extractNumPr(pPr, styleDef);
   if (!ref) return undefined;
   const lvl = numbering.get(`${ref.numId}:${ref.ilvl}`) ?? numbering.get(ref.numId);
   return {
     left: lvl?.indentLeft ?? (ref.ilvl > 0 ? ref.ilvl * 18 : undefined),
     firstLine: lvl?.firstLineIndent,
+    markerAlign: lvl?.markerAlign,
   };
 }
 
