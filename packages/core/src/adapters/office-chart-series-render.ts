@@ -170,7 +170,7 @@ function drawLineDataLabels(
   ctx.font = "500 8px system-ui, sans-serif";
   ctx.textAlign = "center";
   for (const pt of points) {
-    const label = resolveChartPointLabel(item.series, pt.index, pt.v, {
+    const label = resolveChartPointLabel(item.series, pt.index, pt.rawV, {
       fmt: valFmt,
       seriesIndex: item.colorIndex,
     });

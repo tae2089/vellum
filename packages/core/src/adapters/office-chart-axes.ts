@@ -189,7 +189,7 @@ export function computeAxisRange(
   } else {
     const bars = series.filter((s) => (s.seriesType ?? chartType) === "bar");
     if (bars.length === 0) {
-      base = chartValueRange(series, lineOnly);
+      base = chartValueRange(series);
     } else {
       const barRange = stackedBarValueRange(bars, percentStacked);
       const lines = series.filter((s) => (s.seriesType ?? chartType) === "line");
