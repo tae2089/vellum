@@ -141,10 +141,19 @@ function frameFor(
     JSON.stringify(last.block.frame) === JSON.stringify(frame);
   if (!joins) return place(st, block, frame, left);
   const { totalHeight } = layoutParagraphIntoLines(block, last.x, last.bottom, last.width);
-  if (last.bottom - last.y + totalHeight <= page.height) return last;
+  // A paragraph longer than a page is cut line by line instead (#3549).
+  if (last.bottom - last.y + totalHeight <= page.height || totalHeight > page.height) return last;
   // It goes on in a frame of its own on the next page (#3467).
   while (st.current === page) advance();
   return place(st, block, frame, left);
+}
+
+/** Grows the frame and its wrap rectangle down to `bottom`, then puts them where they belong. */
+function grow(page: DocxLayoutPage, open: OpenFrame, frame: DocxParagraphFrame, bottom: number) {
+  open.bottom = bottom;
+  open.box.height = Math.max(frame.height, bottom - open.y);
+  if (open.wrap) open.wrap.height = open.box.height + frame.verticalSpace * 2;
+  settle(page, open);
 }
 
 /** Positioned paragraphs reserve a wrap rectangle but do not advance the body cursor. */
@@ -156,18 +165,35 @@ export function layoutFrame(
   previous: DocxBlock | undefined,
   advance: () => void,
 ) {
-  const open = frameFor(st, block, frame, left, previous, advance);
-  const page = st.current;
+  let open = frameFor(st, block, frame, left, previous, advance);
   open.block = block;
   const laid = layoutParagraphIntoLines(block, open.x, open.bottom, open.width);
-  open.bottom += laid.totalHeight;
-  open.box.height = Math.max(frame.height, open.bottom - open.y);
-  if (open.wrap) open.wrap.height = open.box.height + frame.verticalSpace * 2;
+  const startX = open.x;
+  const start = open.bottom;
+  // How far the lines of a later part move from where they were laid.
+  let dx = 0;
+  let dy = 0;
+  let bottom = open.bottom;
   for (const line of laid.lines) {
+    if (open.lines.length && bottom + line.height - open.y > st.current.height) {
+      // The rest goes on in a frame of its own on the next page (#3549).
+      const page = st.current;
+      grow(page, open, frame, bottom);
+      while (st.current === page) advance();
+      open = place(st, block, frame, left);
+      dx = open.x - startX;
+      dy = open.y - line.y;
+    }
+    line.x += dx;
+    line.y += dy;
+    bottom = line.y + line.height;
     line.unnumbered = true;
-    page.lines.push(line);
-    st.curTexts.push(pushLineArtifacts(page, line, st.textCursor, st.linkCounter));
+    st.current.lines.push(line);
+    st.curTexts.push(pushLineArtifacts(st.current, line, st.textCursor, st.linkCounter));
     open.lines.push(line);
   }
-  settle(page, open);
+  // Space the paragraph keeps below its last line.
+  const last = laid.lines.at(-1);
+  const trailing = last ? start + laid.totalHeight - (last.y - dy + last.height) : laid.totalHeight;
+  grow(st.current, open, frame, bottom + trailing);
 }
