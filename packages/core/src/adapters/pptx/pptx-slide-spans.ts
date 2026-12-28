@@ -1,5 +1,6 @@
 import type { TextSpan } from "../../types.js";
 import { registerSearchRects, registerSearchWidths, runOffsets } from "../office-search-widths.js";
+import { tableTabSearchOffsets } from "./pptx-shape/table-tab-offsets.js";
 import { pushPptxTableSpans } from "./pptx-table-render.js";
 import { measurePptxRunText } from "./pptx-text-layout.js";
 import { getPptxSpanMeasurer, transformPptxLineRect } from "./pptx-text-render.js";
@@ -132,8 +133,12 @@ export function buildPptxSlideSpans(
           fontSize,
           Boolean(line?.softWrap && !line.droppedSpaceBefore),
         );
-        if (span && line && !line.hasTabs && line.width > 0)
-          registerSearchWidths(span.rect, () => lineSearchOffsets(line, span, measurer));
+        if (span && line && line.width > 0)
+          registerSearchWidths(span.rect, () =>
+            line.hasTabs
+              ? tableTabSearchOffsets(line, span.text, measurer)
+              : lineSearchOffsets(line, span, measurer),
+          );
         if (span) span.tableCell = { tableIndex, row, column };
       },
       measurer,
