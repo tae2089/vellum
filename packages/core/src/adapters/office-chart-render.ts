@@ -1,6 +1,7 @@
 import { resolveValueCrossing, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
 import { reserveAxisTickPadding } from "./office-chart/axis-title-padding.js";
 import { drawChartFrame } from "./office-chart/chart-frame.js";
+import { chartExtrasSpace, drawChartExtras } from "./office-chart/extras/index.js";
 import {
   drawHorizontalChartLineOverlay,
   withHorizontalLineOverlay,
@@ -96,6 +97,7 @@ function resolvePlotPadding(
   legendItems: readonly ChartLegendItem[] = [],
   titleExtra = 0,
   categoryLevels?: string[][],
+  extrasBottom = 0,
 ): { plot: PlotRect; catLayout?: CategoryLabelLayout; legendPlacement?: LegendPlacement } {
   const isBoxedPlot = chart.type !== "pie" && chart.type !== "unsupported";
   const horizontal = isHorizontalBar(chart);
@@ -142,7 +144,7 @@ function resolvePlotPadding(
       catLayout,
       {
         ...finalSide,
-        legendExtraBottom: legendPlacement?.extraBottom ?? 0,
+        legendExtraBottom: (legendPlacement?.extraBottom ?? 0) + extrasBottom,
         legendExtraTop: titleExtra + (legendPlacement?.extraTop ?? 0),
       },
     ),
@@ -341,6 +343,7 @@ export function renderOoxmlChartToCanvas(
   const catFmt = catSeries ? (chart.catAxis?.numFmt ?? catSeries.categoryFormatCode) : undefined;
   const titleLayout = planChartTitle(ctx, chart.title, bounds, chart.textAppearance);
   const notice = chartNotice(chart);
+  const extrasBottom = chartExtrasSpace(chart, bounds);
   const noticeTop = chart.title ? titleLayout.extraTop + 24 : 0;
   const { plot, catLayout, legendPlacement } = resolvePlotPadding(
     ctx,
@@ -354,6 +357,7 @@ export function renderOoxmlChartToCanvas(
     legendItems,
     titleLayout.extraTop + (notice ? 15 : 0),
     catSeries?.categoryLevels,
+    extrasBottom,
   );
 
   ctx.save();
@@ -378,8 +382,9 @@ export function renderOoxmlChartToCanvas(
       catFmt,
       catLayout,
       plan,
-      legendPlacement?.extraBottom,
+      (legendPlacement?.extraBottom ?? 0) + extrasBottom,
     );
+  drawChartExtras(ctx, chart, plan, plot, bounds);
   if (legendPlacement) {
     const { layout, x, w, lastRowY } = legendPlacement;
     drawChartLegend(ctx, legendItems, x, lastRowY, w, layout, chart.textAppearance?.color);

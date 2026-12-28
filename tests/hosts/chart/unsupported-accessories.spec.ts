@@ -7,12 +7,9 @@ test("#2518 shows a chart notice without borrowing the trendline color", async (
     .replace(/<c:spPr>.*?<\/c:spPr>/, "")
     .replace(
       "</c:ser>",
-      '<c:trendline><c:spPr><a:ln><a:solidFill><a:srgbClr val="FF3300"/></a:solidFill></a:ln></c:spPr></c:trendline></c:ser>',
+      '<c:trendline><c:trendlineType val="future"/><c:spPr><a:ln><a:solidFill><a:srgbClr val="FF3300"/></a:solidFill></a:ln></c:spPr></c:trendline></c:ser>',
     );
-  const canvas = await openChart(
-    page,
-    `<c:lineChart>${series}<c:upDownBars/></c:lineChart><c:dTable/>`,
-  );
+  const canvas = await openChart(page, `<c:lineChart>${series}</c:lineChart>`);
   const [notice, wrongColor] = await canvas.evaluate((c: HTMLCanvasElement) => {
     const ctx = c.getContext("2d");
     if (!ctx) throw new Error("Missing canvas context");

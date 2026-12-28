@@ -2,6 +2,7 @@ import type { ChartFrame, ChartOutline } from "./chart-frame.js";
 import type { ChartTextAppearance } from "./chart-text-appearance.js";
 import type { ChartConnector } from "./connector-lines.js";
 import type { ChartDataLabels } from "./data-labels.js";
+import type { ChartExtras } from "./extras/index.js";
 import type { ChartLineAppearance } from "./line-appearance.js";
 import type { ChartMajorTickMark } from "./major-tick-marks.js";
 import type { ManualChartLayout } from "./manual-layout.js";
@@ -77,6 +78,7 @@ export interface OoxmlChartSeries {
 }
 
 export interface OoxmlChart {
+  extras?: ChartExtras;
   type: OoxmlChartType;
   title?: string;
   firstSliceAngle?: number;

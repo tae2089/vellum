@@ -12,6 +12,7 @@ import {
   mergeChartDataLabels,
   parseChartDataLabels,
 } from "./office-chart/data-labels.js";
+import { parseChartExtras } from "./office-chart/extras/index.js";
 import { parseChartLineAppearance } from "./office-chart/line-appearance.js";
 import { parseManualChartLayout } from "./office-chart/manual-layout.js";
 import {
@@ -330,7 +331,10 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
     const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds);
     const legendMeta = parseLegendMeta(xml);
     const plotLayout = parseManualChartLayout(plotArea);
-    const omittedFeatures = unsupportedChartFeatures(xml, plotArea, plots);
+    const extras = parseChartExtras(xml, plotArea);
+    const omittedFeatures = unsupportedChartFeatures(xml, plotArea, plots).filter(
+      (feature) => !extras.extras?.handled.includes(feature),
+    );
     return applyDefaultChartStyle({
       type: first.type,
       ...(omitted.length ? { omittedPlots: omitted } : {}),
@@ -340,6 +344,7 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
       ...(parsed.grouping ? { grouping: parsed.grouping } : {}),
       ...(parsed.hasSecondaryAxis ? { hasSecondaryAxis: true } : {}),
       ...legendMeta,
+      ...extras,
       ...(plotLayout ? { plotLayout } : {}),
       ...parseChartAppearance(xml, plots[0]),
       ...axesMeta,
