@@ -11,9 +11,16 @@ export interface DocxRunEffects {
   eastAsianLayout?: { combine?: boolean; brackets?: string; vert?: boolean };
 }
 
+/** The first colour in `xml`, as `#rrggbbaa` when `w14:alpha`, a transparency, thins it. */
 function srgb(xml: string): string | null {
-  const header = matchTagBlocks(xml, "w14:srgbClr")[0]?.header ?? "";
-  return normalizeHexColor(getXmlAttr(header, "w14:val"));
+  const block = matchTagBlocks(xml, "w14:srgbClr")[0];
+  const color = normalizeHexColor(getXmlAttr(block?.header ?? "", "w14:val"));
+  const alpha = matchTagBlocks(block?.body ?? "", "w14:alpha")[0]?.header ?? "";
+  const thinned = Number(getXmlAttr(alpha, "w14:val") ?? 0) / 100_000;
+  if (!color || !(thinned > 0 && thinned <= 1)) return color;
+  return `${color}${Math.round((1 - thinned) * 255)
+    .toString(16)
+    .padStart(2, "0")}`;
 }
 
 function parsePattern(rPr: string): DocxRunEffects["shadingPattern"] {
@@ -48,8 +55,11 @@ function parseEastAsianLayout(rPr: string): DocxRunEffects["eastAsianLayout"] {
 
 export function parseRunEffects(rPr: string): DocxRunEffects {
   const fill = matchTagBlocks(rPr, "w14:textFill")[0];
-  const solid = fill && matchTagBlocks(fill.body, "w14:solidFill")[0];
-  const textFillColor = solid ? srgb(solid.body) : null;
+  // A gradient is shown in its first colour.
+  const paint =
+    fill &&
+    (matchTagBlocks(fill.body, "w14:solidFill")[0] ?? matchTagBlocks(fill.body, "w14:gradFill")[0]);
+  const textFillColor = paint ? srgb(paint.body) : null;
   const shadingPattern = parsePattern(rPr);
   const glow = parseGlow(rPr);
   const eastAsianLayout = parseEastAsianLayout(rPr);
