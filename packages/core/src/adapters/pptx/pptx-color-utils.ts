@@ -1,4 +1,5 @@
 import { parseScrgbChannels } from "./pptx-shape/linear-color.js";
+import { patternTile } from "./pptx-shape/pattern-tile.js";
 import type { PptxPatternFill } from "./pptx-types.js";
 
 /** OOXML DrawingML `ST_PresetColorVal` mapping (lowercase keys) (#1668). */
@@ -304,79 +305,6 @@ export function blendColors(fgColor: string, bgColor: string, fgRatio: number): 
   return `#${hex(r)}${hex(g)}${hex(b)}`;
 }
 
-function drawPatternTile(
-  tctx: CanvasRenderingContext2D,
-  pattern: PptxPatternFill,
-  sz: number,
-): void {
-  const p = pattern.preset.toLowerCase();
-  tctx.fillStyle = pattern.bgColor;
-  tctx.fillRect(0, 0, sz, sz);
-  tctx.fillStyle = pattern.fgColor;
-  tctx.strokeStyle = pattern.fgColor;
-  tctx.lineWidth = p.startsWith("dk") ? 2 : 1;
-  if (p.includes("horz")) {
-    tctx.beginPath();
-    tctx.moveTo(0, sz / 2);
-    tctx.lineTo(sz, sz / 2);
-    tctx.stroke();
-  } else if (p.includes("vert")) {
-    tctx.beginPath();
-    tctx.moveTo(sz / 2, 0);
-    tctx.lineTo(sz / 2, sz);
-    tctx.stroke();
-  } else if (p.includes("dndiag")) {
-    tctx.beginPath();
-    tctx.moveTo(0, 0);
-    tctx.lineTo(sz, sz);
-    tctx.stroke();
-  } else if (p.includes("updiag")) {
-    tctx.beginPath();
-    tctx.moveTo(0, sz);
-    tctx.lineTo(sz, 0);
-    tctx.stroke();
-  } else if (p.includes("grid") || p.includes("cross")) {
-    tctx.beginPath();
-    tctx.moveTo(0, sz / 2);
-    tctx.lineTo(sz, sz / 2);
-    tctx.moveTo(sz / 2, 0);
-    tctx.lineTo(sz / 2, sz);
-    tctx.stroke();
-  } else {
-    // Dot / checkerboard density for `pct*` and miscellaneous presets.
-    const ratio = parsePatternFgRatio(p);
-    drawDensityDots(tctx, ratio, sz);
-  }
-}
-
-const BAYER_CELLS: ReadonlyArray<readonly [number, number]> = [
-  [0, 0],
-  [2, 2],
-  [0, 2],
-  [2, 0],
-  [1, 1],
-  [3, 3],
-  [1, 3],
-  [3, 1],
-  [0, 1],
-  [2, 3],
-  [0, 3],
-  [2, 1],
-  [1, 0],
-  [3, 2],
-  [1, 2],
-  [3, 0],
-];
-
-function drawDensityDots(tctx: CanvasRenderingContext2D, ratio: number, sz: number): void {
-  const step = sz / 4;
-  const target = Math.max(1, Math.min(16, Math.round(ratio * 16)));
-  for (let i = 0; i < target; i++) {
-    const cell = BAYER_CELLS[i];
-    if (cell) tctx.fillRect(cell[1] * step, cell[0] * step, step, step);
-  }
-}
-
 /** Builds a repeating `CanvasPattern` for `<a:pattFill>`, falling back to the blended color (#1670). */
 export function resolvePatternFillStyle(
   ctx: CanvasRenderingContext2D,
@@ -386,12 +314,19 @@ export function resolvePatternFillStyle(
   if (typeof ctx.createPattern !== "function" || typeof document === "undefined") {
     return fallbackColor;
   }
-  const sz = 8;
+  const { size: sz, ink } = patternTile(pattern.preset, parsePatternFgRatio(pattern.preset));
   const tile = document.createElement("canvas");
   tile.width = sz;
   tile.height = sz;
   const tctx = tile.getContext("2d");
   if (!tctx) return fallbackColor;
-  drawPatternTile(tctx, pattern, sz);
+  tctx.fillStyle = pattern.bgColor;
+  tctx.fillRect(0, 0, sz, sz);
+  tctx.fillStyle = pattern.fgColor;
+  for (let y = 0; y < sz; y++) {
+    for (let x = 0; x < sz; x++) {
+      if (ink(x, y)) tctx.fillRect(x, y, 1, 1);
+    }
+  }
   return ctx.createPattern(tile, "repeat") ?? fallbackColor;
 }
