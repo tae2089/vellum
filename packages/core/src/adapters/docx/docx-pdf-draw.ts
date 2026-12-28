@@ -289,6 +289,46 @@ export function pushUniqueDocWarning(doc: { warnings?: string[] }, msg: string):
   if (!doc.warnings.includes(msg)) doc.warnings.push(msg);
 }
 
+type PdfBoxShape = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rot?: number;
+  fill?: string;
+  stroke?: string;
+};
+
+/** A shape's box, and a frame turned as the screen turns it around its middle (`q` … `Q`). */
+export function openShapePdf(cmds: string[], shape: PdfBoxShape, pageH: number): void {
+  cmds.push("q");
+  if (shape.rot) {
+    const turn = (shape.rot * Math.PI) / 180;
+    const [c, s] = [Math.cos(turn), Math.sin(turn)];
+    const [cx, cy] = [shape.x + shape.width / 2, pageH - shape.y - shape.height / 2];
+    const moved = [cx - c * cx - s * cy, cy + s * cx - c * cy];
+    cmds.push(
+      `${[c, -s, s, c].map((v) => v.toFixed(4)).join(" ")} ${moved[0]?.toFixed(2)} ${moved[1]?.toFixed(2)} cm`,
+    );
+  }
+  const box = shapeRect(shape, pageH);
+  if (shape.fill) cmds.push(`${rgbOperands(shape.fill)} rg ${box} re f`);
+  if (shape.stroke) cmds.push(`${rgbOperands(shape.stroke)} RG 1 w ${box} re S`);
+}
+
+/** Clips what follows to the shape's box, as the screen clips a text box's content. */
+export function clipShapePdf(cmds: string[], shape: PdfBoxShape, pageH: number): void {
+  cmds.push(`${shapeRect(shape, pageH)} re W n`);
+}
+
+const shapeRect = (shape: PdfBoxShape, pageH: number) =>
+  `${shape.x.toFixed(2)} ${(pageH - shape.y - shape.height).toFixed(2)} ${shape.width.toFixed(2)} ${shape.height.toFixed(2)}`;
+
+const rgbOperands = (hex: string) =>
+  hexToRgb01(hex)
+    .map((v) => v.toFixed(3))
+    .join(" ");
+
 const PDF_BRACKETS = new Map([
   ["round", ["(", ")"]],
   ["square", ["[", "]"]],

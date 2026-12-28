@@ -2,9 +2,11 @@ import { resolveHeaderFooterForPage } from "./docx-header-footer.js";
 import type { DocxLayoutPage, LayoutCell, LayoutLine, LayoutShape } from "./docx-layout.js";
 import { getEffectiveFontSize, getVertAlignPdfOffset } from "./docx-metrics.js";
 import {
+  clipShapePdf,
   drawChartCmdsPdf,
   drawRunDecorationsPdf,
   hexToRgb01,
+  openShapePdf,
   type PdfImageLayer,
   pushColumnRulesPdf,
   pushEachClipped,
@@ -165,22 +167,17 @@ function drawCellCmds(cmds: string[], cell: LayoutCell, pageH: number, ctx: PdfE
 }
 
 function drawShapeCmds(cmds: string[], shape: LayoutShape, pageH: number, ctx: PdfExportCtx): void {
-  const y = pageH - shape.y - shape.height;
-  if (shape.fill) {
-    const [r, g, b] = hexToRgb01(shape.fill);
-    cmds.push(
-      `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} rg ${shape.x.toFixed(2)} ${y.toFixed(2)} ${shape.width.toFixed(2)} ${shape.height.toFixed(2)} re f`,
-    );
+  openShapePdf(cmds, shape, pageH);
+  if (shape.lines) {
+    // A text box's own lines and tables, not the one-line fallback (#3414).
+    clipShapePdf(cmds, shape, pageH);
+    for (const cell of shape.cells ?? []) drawCellCmds(cmds, cell, pageH, ctx);
+    for (const line of shape.lines) drawLineCmds(cmds, line, pageH, ctx);
+  } else if (shape.text) {
+    const y = pageH - shape.y - shape.height / 2 - 4;
+    emitSimplePdfText(cmds, shape.text, shape.x + 8, y, 10, "#000000", ctx);
   }
-  if (shape.stroke) {
-    const [r, g, b] = hexToRgb01(shape.stroke);
-    cmds.push(
-      `${r.toFixed(3)} ${g.toFixed(3)} ${b.toFixed(3)} RG 1 w ${shape.x.toFixed(2)} ${y.toFixed(2)} ${shape.width.toFixed(2)} ${shape.height.toFixed(2)} re S`,
-    );
-  }
-  if (shape.text) {
-    emitSimplePdfText(cmds, shape.text, shape.x + 8, y + shape.height / 2 - 4, 10, "#000000", ctx);
-  }
+  cmds.push("Q");
 }
 
 function drawHeaderFooterCmds(
@@ -235,17 +232,25 @@ function buildPageStream(
   };
   const paint = (layer: PdfImageLayer) =>
     pushImagesPdf(cmds, page.images, page.height, imageNames, layer, pdfEscapeAscii);
+  const shapes = (behind: boolean) =>
+    pushEachClipped(
+      cmds,
+      page.shapes.filter((shape) => Boolean(shape.behind) === behind),
+      page.height,
+      (shape) => {
+        if (shape.picture)
+          pushImagePdf(cmds, shape.picture, page.height, imageNames, pdfEscapeAscii);
+        else drawShapeCmds(cmds, shape, page.height, ctx);
+      },
+    );
   paint("under");
   draw(page.headerFooter ?? []);
   paint("behind");
   pushParagraphBoxesPdf(cmds, page.paraBoxes, page.height);
+  shapes(true);
   pushColumnRulesPdf(cmds, page.columnRules, page.height);
   for (const cell of page.cells) drawCellCmds(cmds, cell, page.height, ctx);
   const note = (msg: string) => pushUniqueDocWarning(doc, msg);
-  pushEachClipped(cmds, page.shapes, page.height, (shape) => {
-    if (shape.picture) pushImagePdf(cmds, shape.picture, page.height, imageNames, pdfEscapeAscii);
-    else drawShapeCmds(cmds, shape, page.height, ctx);
-  });
   pushEachClipped(cmds, page.charts ?? [], page.height, (ch) =>
     drawChartCmdsPdf(
       cmds,
@@ -258,6 +263,7 @@ function buildPageStream(
   );
   pushFootnoteDividerPdf(cmds, page, page.pageSetup ?? doc.pageSetup);
   draw(page.lines);
+  shapes(false);
   pushLineNumbersPdf(cmds, page, page.pageSetup ?? doc.pageSetup);
   paint("front");
   return cmds.join("\n");
