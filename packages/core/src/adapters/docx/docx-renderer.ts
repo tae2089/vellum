@@ -8,7 +8,7 @@ import { drawShape } from "./docx-drawing-shape.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { drawLineNumbers } from "./docx-line-numbers.js";
 import { estimateTextWidth, getEffectiveFontSize } from "./docx-metrics.js";
-import { drawCellLines } from "./docx-page/cell-clip.js";
+import { drawCellLines, drawClipped } from "./docx-page/cell-clip.js";
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
 import { drawListMarker, lineBaseline, runBaseline } from "./docx-page/list-marker.js";
 import { drawBorderLine, pageBorderPlan } from "./docx-page/page-borders.js";
@@ -203,17 +203,25 @@ function drawShapes(
   fontOptions?: DocxFontRenderOptions,
 ) {
   for (const shape of page.shapes) {
-    if (Boolean(shape.behind) !== behind) continue;
-    drawShape(ctx, shape);
-    if (!shape.lines) continue;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(shape.x, shape.y, shape.width, shape.height);
-    ctx.clip();
-    for (const cell of shape.cells ?? []) drawCell(ctx, cell, fontOptions);
-    for (const line of shape.lines) drawStyledLine(ctx, line, fontOptions);
-    ctx.restore();
+    if (Boolean(shape.behind) === behind)
+      drawClipped(ctx, shape.clip, () => paintShape(ctx, shape, fontOptions));
   }
+}
+
+function paintShape(
+  ctx: CanvasRenderingContext2D,
+  shape: DocxLayoutPage["shapes"][number],
+  fontOptions?: DocxFontRenderOptions,
+) {
+  drawShape(ctx, shape);
+  if (!shape.lines) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(shape.x, shape.y, shape.width, shape.height);
+  ctx.clip();
+  for (const cell of shape.cells ?? []) drawCell(ctx, cell, fontOptions);
+  for (const line of shape.lines) drawStyledLine(ctx, line, fontOptions);
+  ctx.restore();
 }
 
 function drawPageLayers(
@@ -231,12 +239,10 @@ function drawPageLayers(
   for (const line of page.lines) drawStyledLine(ctx, line, fontOptions);
   drawShapes(ctx, page, false, fontOptions);
   for (const ch of page.charts ?? []) {
-    renderOoxmlChartToCanvas(ctx, ch.chart, {
-      x: ch.x,
-      y: ch.y,
-      width: ch.width,
-      height: ch.height,
-    });
+    const { x, y, width, height } = ch;
+    drawClipped(ctx, ch.clip, () =>
+      renderOoxmlChartToCanvas(ctx, ch.chart, { x, y, width, height }),
+    );
   }
 }
 
@@ -251,13 +257,15 @@ function drawImageLayer(
   for (const img of page.images) {
     if ((img.underText ? "under" : img.behindDoc ? "behind" : "front") !== layer) continue;
     const bitmap = batch.bitmaps.get(img.mediaPath) ?? null;
-    if (bitmap) {
-      paintPicture(ctx, bitmap, img, img.pictureStyle);
-    } else {
-      const reason = batch.reasons.get(img.mediaPath);
-      const { x, y, width, height, mediaPath } = img;
-      drawMissingImagePlaceholder(ctx, x, y, width, height, mediaPath, reason);
-    }
+    drawClipped(ctx, img.clip, () => {
+      if (bitmap) {
+        paintPicture(ctx, bitmap, img, img.pictureStyle);
+      } else {
+        const reason = batch.reasons.get(img.mediaPath);
+        const { x, y, width, height, mediaPath } = img;
+        drawMissingImagePlaceholder(ctx, x, y, width, height, mediaPath, reason);
+      }
+    });
   }
 }
 
