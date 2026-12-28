@@ -16,6 +16,7 @@ export interface OoxmlChartAxis {
   title?: string;
   /** OOXML axis number/date format code (`c:numFmt formatCode="..."`). */
   numFmt?: string;
+  dateAxis?: true;
   /** Suppresses axis tick labels without deleting the axis line. */
   tickLblPos?: "none";
   /** Axis scaling direction (`c:scaling > c:orientation`). */

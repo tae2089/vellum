@@ -1,5 +1,6 @@
 import { categoryPointX, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
 import { categoryGroupPadding } from "./office-chart/category-levels.js";
+import { resolveDateCategoryScale } from "./office-chart/date-categories.js";
 import { lineSeriesForAxis, stackChartLines } from "./office-chart/line-stack.js";
 import { applyManualChartRect } from "./office-chart/manual-layout.js";
 import {
@@ -181,12 +182,14 @@ export function computeChartPlotRect(
     computeChartBottomPadding(chart, isBoxedPlot, horizontal, hasLegend, bounds.height, catLayout) +
     (side?.legendExtraBottom ?? 0);
   const fitted = compactPlotInsets(bounds.height, padTop, padBot);
-  return applyManualChartRect(chart.plotLayout, bounds, {
+  const rect = applyManualChartRect(chart.plotLayout, bounds, {
     x: bounds.x + padLeft,
     y: bounds.y + fitted.top,
     w: plotW,
     h: Math.max(1, bounds.height - fitted.top - fitted.bottom),
   });
+  const dateScale = resolveDateCategoryScale(chart);
+  return dateScale ? { ...rect, dateScale } : rect;
 }
 
 function resolveSeriesFmt(

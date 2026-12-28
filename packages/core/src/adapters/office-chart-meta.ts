@@ -186,6 +186,7 @@ export function parseChartAxesMeta(
 } {
   const catNode = matchBalancedTags(plotArea, ["c:catAx", "c:dateAx"])[0];
   const catAxis = catNode ? parseSingleAxis(catNode.body) : undefined;
+  if (catAxis && catNode?.tag === "c:dateAx") catAxis.dateAxis = true;
   let valAxis: OoxmlChartAxis | undefined;
   let secondaryValAxis: OoxmlChartAxis | undefined;
   for (const axNode of matchBalancedTags(plotArea, ["c:valAx"])) {

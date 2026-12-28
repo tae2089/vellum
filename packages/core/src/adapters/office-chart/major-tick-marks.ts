@@ -1,6 +1,7 @@
 import type { PlotRect, ValueRange } from "../office-chart-axes.js";
 import { categoryPointX, valueAxisCoordinate } from "./axis-crossing.js";
 import type { OoxmlChartAxis } from "./chart-types.js";
+import { dateCategoryFraction } from "./date-categories.js";
 
 export type ChartMajorTickMark = "cross" | "out" | "in" | "none";
 
@@ -73,7 +74,12 @@ export function markChartCategoryTicks(
   const positions = Array.from({ length: Math.ceil(count / step) }, (_, i) => {
     const index = i * step;
     if (edge.parallel) return categoryPointX(plot, index, count, midCategory, reversed);
-    return plot.y + (((reversed ? index : count - 1 - index) + 0.5) * plot.h) / count;
+    return (
+      plot.y +
+      (dateCategoryFraction(plot.dateScale, index, !reversed) ??
+        ((reversed ? index : count - 1 - index) + 0.5) / count) *
+        plot.h
+    );
   });
   drawMajorTicks(ctx, axis, positions, edge);
 }

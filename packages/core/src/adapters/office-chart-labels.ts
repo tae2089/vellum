@@ -1,5 +1,6 @@
 import { categoryPointX, horizontalCategorySlot } from "./office-chart/axis-crossing.js";
 import { categoryGroupPadding, drawGroupedCategoryLabels } from "./office-chart/category-levels.js";
+import { dateCategoryFraction } from "./office-chart/date-categories.js";
 import type { AxisDrawOptions, PlotRect } from "./office-chart-axes.js";
 import {
   estimateTextWidth,
@@ -316,7 +317,6 @@ export function drawHorizontalCategoryLabels(
   const { x, y, h } = plot;
   if (cats.length > 0 && !options?.hideCategoryLabels) {
     ctx.textAlign = "right";
-    const catStep = h / cats.length;
     const maxW = Math.max(18, x - (options?.bounds?.x ?? 0) - 8);
     const stride = options?.categoryAxis?.tickLblSkip ?? 1;
     for (let i = 0; i < cats.length; i += stride) {
@@ -329,7 +329,10 @@ export function drawHorizontalCategoryLabels(
         truncateWithEllipsis(formatted, maxW, AXIS_LABEL_FONT_SIZE, ctx),
         x - 4,
         y +
-          (horizontalCategorySlot(i, cats.length, options?.categoryOrientation) + 0.5) * catStep +
+          (dateCategoryFraction(plot.dateScale, i, options?.categoryOrientation !== "maxMin") ??
+            (horizontalCategorySlot(i, cats.length, options?.categoryOrientation) + 0.5) /
+              cats.length) *
+            h +
           3,
       );
     }

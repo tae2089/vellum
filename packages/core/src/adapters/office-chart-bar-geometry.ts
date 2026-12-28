@@ -3,6 +3,7 @@ import {
   resolveValueCrossing,
   valueAxisCoordinate,
 } from "./office-chart/axis-crossing.js";
+import { dateCategoryFraction } from "./office-chart/date-categories.js";
 import { categoryAbsSum, type PlotRect, type ValueRange } from "./office-chart-axes.js";
 import type { ChartBarRect, IndexedChartSeries } from "./office-chart-geometry.js";
 import { resolvePointColor, resolveSeriesColor } from "./office-chart-legend.js";
@@ -150,6 +151,19 @@ function clusterMetrics(
   };
 }
 
+function dateSlotParams(
+  params: BarGeometryParams,
+  fraction: number | undefined,
+  length: number,
+  slot: number,
+): BarGeometryParams {
+  if (fraction === undefined) return params;
+  return {
+    ...params,
+    catStart: params.catStart + fraction * length - params.groupSize * (slot + 0.5),
+  };
+}
+
 /** Computes exact bar rectangles (including negative bars below the baseline) in top-down coords. */
 export function computeBarGroupGeometry(
   items: readonly IndexedChartSeries[],
@@ -165,7 +179,9 @@ export function computeBarGroupGeometry(
   const span = range.maxVal - range.minVal;
   const catLen = horizontal ? plot.h : plot.w;
   const count = Math.max(1, ...rawSeries.map((s) => s.values.length));
-  const groupSize = catLen / count;
+  const groupSize = plot.dateScale
+    ? Math.max(1, catLen * plot.dateScale.halfDay * 2)
+    : catLen / count;
   const baseVal = stacked
     ? 0
     : (resolveValueCrossing(range, options?.categoryAxis) ??
@@ -198,7 +214,15 @@ export function computeBarGroupGeometry(
   for (let i = 0; i < count; i++) {
     const absSum = percentStacked ? categoryAbsSum(rawSeries, i) : 1;
     const slot = reverseSeriesSlots ? count - 1 - i : i;
-    buildBarCategoryRects(params, items, i, slot, absSum, bars);
+    const fraction = dateCategoryFraction(plot.dateScale, i, reverseSeriesSlots);
+    buildBarCategoryRects(
+      dateSlotParams(params, fraction, catLen, slot),
+      items,
+      i,
+      slot,
+      absSum,
+      bars,
+    );
   }
   return { bars, basePos };
 }
