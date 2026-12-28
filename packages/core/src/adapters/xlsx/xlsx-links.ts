@@ -98,7 +98,8 @@ function applyLinkToCell(
   location: string | null,
 ): boolean {
   if (extUri && isSafeExternalUrl(extUri)) {
-    cell.hyperlink = extUri;
+    const fragment = location?.trim().replace(/^#/, "");
+    cell.hyperlink = fragment ? `${extUri.split("#", 1)[0]}#${fragment}` : extUri;
   } else if (location) {
     cell.hyperlinkLocation = location;
   } else {
