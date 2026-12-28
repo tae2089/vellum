@@ -1,10 +1,6 @@
 import type { DocxLayoutPage, LayoutParagraphBox } from "./docx-layout-types.js";
-import type {
-  DocxBlock,
-  DocxBorderEdge,
-  DocxParagraph,
-  DocxParagraphBorders,
-} from "./docx-types.js";
+import { strokeDocxBorderEdge } from "./docx-para/edge-stroke.js";
+import type { DocxBlock, DocxParagraph, DocxParagraphBorders } from "./docx-types.js";
 
 export function sameParagraphBorders(a: DocxParagraphBorders | undefined, b: DocxParagraphBorders) {
   if (!a) return false;
@@ -109,26 +105,7 @@ function drawBox(
     [b.left, box.x, top, box.x, bottom],
     [b.right, box.x + box.width, top, box.x + box.width, bottom],
   ];
-  for (const [edge, x1, y1, x2, y2] of edges) if (edge) stroke(ctx, edge, x1, y1, x2, y2);
-}
-
-function stroke(
-  ctx: CanvasRenderingContext2D,
-  edge: DocxBorderEdge,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-) {
-  ctx.strokeStyle = edge.color;
-  ctx.lineWidth = edge.sizePt;
-  ctx.beginPath();
-  const gap = Math.max(1.25, edge.sizePt);
-  for (const offset of edge.style === "double" ? [-gap, gap] : [0]) {
-    const dx = x1 === x2 ? offset : 0;
-    const dy = y1 === y2 ? offset : 0;
-    ctx.moveTo(x1 + dx, y1 + dy);
-    ctx.lineTo(x2 + dx, y2 + dy);
+  for (const [edge, x1, y1, x2, y2] of edges) {
+    if (edge) strokeDocxBorderEdge(ctx, edge, x1, y1, x2, y2);
   }
-  ctx.stroke();
 }

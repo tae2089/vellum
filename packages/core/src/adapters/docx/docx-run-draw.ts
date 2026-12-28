@@ -1,6 +1,7 @@
 import { graphemes } from "../../graphemes.js";
 import type { LayoutLine } from "./docx-layout.js";
 import { getEffectiveFontSize, getRunDisplayText } from "./docx-metrics.js";
+import { strokeDocxRunBorder } from "./docx-para/edge-stroke.js";
 
 const UNDERLINE_DASH_MAP = new Map<string, number[]>([
   ["dotted", [1.5, 2]],
@@ -213,9 +214,7 @@ export function drawRunTextAndMarks(
     ctx.fillRect(rx, ry - effSize * 0.88, run.width, effSize * 1.18);
   }
   if (style.textBorder) {
-    ctx.strokeStyle = style.textBorder.color;
-    ctx.lineWidth = style.textBorder.sizePt;
-    ctx.strokeRect(rx, ry - effSize * 0.88, run.width, effSize * 1.18);
+    strokeDocxRunBorder(ctx, style.textBorder, rx, ry - effSize * 0.88, run.width, effSize * 1.18);
   }
   ctx.fillStyle = fillCol;
   ctx.strokeStyle = fillCol;
