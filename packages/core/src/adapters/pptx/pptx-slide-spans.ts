@@ -50,6 +50,25 @@ function turnedRects(
   });
 }
 
+/** Tells search and the text layer where a text box line is drawn inside its span. */
+function placeSpan(
+  span: TextSpan,
+  line: PptxLaidOutLine,
+  box: PptxTextBox,
+  measurer: ReturnType<typeof getPptxSpanMeasurer>,
+  page: { width: number; height: number },
+) {
+  const angle = ((textRotation(box) % 360) + 360) % 360;
+  // The text layer lays a quarter or half turned line out along its own direction (#2583).
+  if (angle !== 0 && angle % 90 === 0) Object.assign(span, { angle });
+  if (line.hasTabs || line.width <= 0) return;
+  registerSearchWidths(span.rect, () => lineSearchOffsets(line, span, measurer));
+  if (angle === 0) return;
+  registerSearchRects(span.rect, (start, end) =>
+    turnedRects(line, box, lineSearchOffsets(line, span, measurer), page, start, end),
+  );
+}
+
 export function buildPptxSlideSpans(
   slide: PptxSlide,
   slideW: number,
@@ -97,17 +116,7 @@ export function buildPptxSlideSpans(
         line.runs[0]?.fontSize ?? 14,
         Boolean(line.softWrap && !line.droppedSpaceBefore),
       );
-      if (span && !line.hasTabs && line.width > 0) {
-        registerSearchWidths(span.rect, () => {
-          return lineSearchOffsets(line, span, measurer);
-        });
-        if (textRotation(box) % 360 !== 0) {
-          const page = { width: slideW, height: slideH };
-          registerSearchRects(span.rect, (start, end) =>
-            turnedRects(line, box, lineSearchOffsets(line, span, measurer), page, start, end),
-          );
-        }
-      }
+      if (span) placeSpan(span, line, box, measurer, { width: slideW, height: slideH });
     }
   }
   slide.tables.forEach((tbl, tableIndex) => {

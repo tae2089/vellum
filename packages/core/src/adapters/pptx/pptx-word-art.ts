@@ -159,9 +159,15 @@ export function textLayoutBox(box: PptxTextBox): PptxTextBox {
   };
 }
 
-/** Degrees by which laid-out text is turned about the box center. */
+/** Degrees by which `vert` turns the lines of a text box. */
+export function verticalTurn(vert: string | undefined): number {
+  if (vert === "vert270") return -90;
+  return vert === "vert" || vert === "eaVert" || vert === "mongolianVert" ? 90 : 0;
+}
+
+/** Degrees by which laid-out text is turned about the box center, as it is drawn (#2583). */
 export function textRotation(box: PptxTextBox) {
-  return (textFrame(box).rot ?? 0) + (box.bodyText?.rotation ?? 0);
+  return (textFrame(box).rot ?? 0) + (box.bodyText?.rotation ?? 0) + verticalTurn(box.vert);
 }
 
 function centerLines(lines: PptxLaidOutLine[], frame: Frame, left: number, right: number) {
