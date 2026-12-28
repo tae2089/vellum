@@ -41,7 +41,7 @@ export function positionedRunRect(
   const top =
     line.baseline === undefined
       ? textOffset
-      : line.baseline + runBaselineShift(run.style) - font * 0.85;
+      : line.baseline + runBaselineShift(run.style) + (run.baselineShift ?? 0) - font * 0.85;
   const height = line.baseline === undefined ? line.height - textOffset : font * 1.05;
   return {
     left: (line.x + run.x) / page.width,

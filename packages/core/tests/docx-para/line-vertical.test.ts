@@ -53,3 +53,29 @@ test("#2587 raised and lowered runs reserve height and have different selection 
   const [raised, lowered] = page.spans;
   expect(((lowered?.rect.top ?? 0) - (raised?.rect.top ?? 0)) * page.height).toBeCloseTo(36);
 });
+
+test.each([
+  ["top", -21.25],
+  ["center", -8.125],
+  ["bottom", 5],
+] as const)("#2614 aligns smaller runs at %s", (textAlignment, shift) => {
+  const result = layoutParagraphIntoLines(
+    {
+      kind: "paragraph",
+      align: "left",
+      indentLeft: 0,
+      spaceBefore: 0,
+      spaceAfter: 0,
+      textAlignment,
+      runs: [
+        { text: "Large", style: { ...DEFAULT_RUN_STYLE, fontSize: 36 } },
+        { text: "Small", style: DEFAULT_RUN_STYLE },
+      ],
+    },
+    40,
+    30,
+    300,
+  );
+  expect(result.lines[0]?.runs[0]?.baselineShift ?? 0).toBeCloseTo(0);
+  expect(result.lines[0]?.runs[1]?.baselineShift).toBeCloseTo(shift);
+});

@@ -56,3 +56,22 @@ test("DOCX shifted text reserves height and keeps its search hit on the ink #258
   expect((bbox?.y ?? 0) + (bbox?.height ?? 0)).toBeGreaterThan(baseline - 2);
   await captureTable(page, info, 2587);
 });
+
+test("DOCX aligns mixed-size glyphs by textAlignment #2614", async ({ page }, info) => {
+  const modes = ["top", "center", "bottom"];
+  const row = (mode: string) =>
+    `<w:p><w:pPr><w:textAlignment w:val="${mode}"/></w:pPr><w:r><w:rPr><w:sz w:val="72"/></w:rPr><w:t>Big ${mode}</w:t></w:r><w:r><w:t xml:space="preserve"> small ${mode}</w:t></w:r></w:p>`;
+  await recordTextPaint(page);
+  await openTable(page, modes.map(row).join(""));
+  const paint = await readTextPaint(page);
+  const y = (label: string) => {
+    const point = paint.find(({ text }) => text.trim() === label);
+    expect(point, label).toBeDefined();
+    return point?.y ?? 0;
+  };
+  const baselines = modes.map((mode) => y(`small ${mode}`) - y(`Big ${mode}`));
+  expect(baselines[0] ?? 0).toBeLessThan((baselines[1] ?? 0) - 4);
+  expect(baselines[1] ?? 0).toBeLessThan((baselines[2] ?? 0) - 4);
+  expect(baselines[2] ?? 0).toBeGreaterThan(2);
+  await captureTable(page, info, 2614);
+});
