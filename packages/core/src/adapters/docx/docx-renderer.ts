@@ -246,13 +246,19 @@ function paintShape(
   ctx.restore();
 }
 
+/** A fill that belongs to the header or footer, as layout marks it. */
+const isHeaderBox = (box: object) => "inHeader" in box;
+
 function drawPageLayers(
   ctx: CanvasRenderingContext2D,
   page: DocxLayoutPage,
   paint: PaintPicture,
   fontOptions?: DocxFontRenderOptions,
 ): void {
-  drawParagraphBoxes(ctx, page.paraBoxes);
+  drawParagraphBoxes(
+    ctx,
+    page.paraBoxes?.filter((box) => !isHeaderBox(box)),
+  );
   drawShapes(ctx, page, true, paint, fontOptions);
   for (const rule of page.columnRules ?? []) {
     ctx.fillStyle = "#111827";
@@ -347,6 +353,8 @@ export async function renderDocxPageToCanvas(
   drawPageWatermark(ctx, page, doc);
   const drawImages = (layer: ImageLayer) => drawImageLayer(ctx, page, batch, layer);
   drawImages("under");
+  // The header's own fills go under its text, not with the body's over it (#3430).
+  drawParagraphBoxes(ctx, page.paraBoxes?.filter(isHeaderBox));
   drawHeaderFooter(ctx, page, doc, totalPages, fontOptions);
   drawImages("behind");
   drawPageLayers(ctx, page, (img) => paintImage(ctx, batch, img), fontOptions);
