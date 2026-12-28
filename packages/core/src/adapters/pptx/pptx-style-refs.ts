@@ -130,7 +130,21 @@ function readConnectorEnd(lnBody: string | undefined, tag: string): string | und
   return val && val !== "none" ? val : undefined;
 }
 
-/** Parses a PPTX `<p:cxnSp>` connector with geometry, adjustments, rotation, flips, and arrow ends. (#668, #1673) */
+/** Tests the shape's own preset before treating it as a straight connector. */
+export function isLineShape(xml: string): boolean {
+  const props = matchTagBlocks(xml, "p:spPr")[0]?.body ?? "";
+  const geom = matchTagBlocks(props, "a:prstGeom")[0];
+  const preset = getXmlAttr(geom?.header ?? "", "prst");
+  return preset === "line" || preset === "lineInv";
+}
+
+export function lineShapeHasStroke(xml: string): boolean {
+  const props = matchTagBlocks(xml, "p:spPr")[0]?.body ?? "";
+  const line = matchTagBlocks(props, "a:ln")[0]?.body ?? "";
+  return matchTagBlocks(line, "a:noFill").length === 0;
+}
+
+/** Parses an open PPTX connector or line shape with geometry, transform, and arrow ends. */
 export function parsePptxConnector(
   cxnXml: string,
   box: { x: number; y: number; width: number; height: number },
@@ -142,8 +156,10 @@ export function parsePptxConnector(
   const adjustments = prstBlock ? parseAdjustments(prstBlock.body) : undefined;
   const ln = matchTagBlocks(spPr, "a:ln")[0];
   const refs = parsePStyleRefs(cxnXml, theme);
+  const strokeGradient = ln ? parseGradientFill(ln.body, theme) : null;
   const strokeColor =
     (ln ? extractSolidFillColor(ln.body, theme) : undefined) ??
+    strokeGradient?.stops[0]?.color ??
     refs.strokeColor ??
     theme.get("accent1") ??
     "#1e293b";
@@ -155,6 +171,7 @@ export function parsePptxConnector(
     ...box,
     strokeColor,
     strokeWidth: lnW > 0 ? Math.max(0.75, lnW) : 1.5,
+    ...(strokeGradient ? { strokeGradient } : {}),
     ...(dashStyle ? { dashStyle } : {}),
     ...parseTransformMeta(spPr),
     ...(headEnd ? { headEnd } : {}),

@@ -12,7 +12,13 @@ import {
 import { parseGraphicTable } from "./pptx-helpers.js";
 import { parseObjectLink } from "./pptx-links.js";
 import { pictureEffects } from "./pptx-picture-effects.js";
-import { parseOptionalTransform } from "./pptx-shape/box-transform.js";
+import {
+  collectPlaceholderBoxes,
+  extractPlaceholderRef,
+  type PlaceholderBoxMap,
+  parseOptionalTransform,
+  resolveShapeBox,
+} from "./pptx-shape/box-transform.js";
 import type { PptxTableStyleCatalog } from "./pptx-shape/custom-table-style.js";
 import {
   consumeShapeBudget,
@@ -22,7 +28,9 @@ import {
 } from "./pptx-style-cache.js";
 import {
   type GroupFillContext,
+  isLineShape,
   isPptxNodeHidden,
+  lineShapeHasStroke,
   parseBlipOpacity,
   parsePptxConnector,
   parseShapeFillStroke,
@@ -33,11 +41,15 @@ import {
 } from "./pptx-style-refs.js";
 
 export {
+  collectPlaceholderBoxes,
   composeGroupTransform,
+  extractPlaceholderRef,
   type GroupTransform,
   mapBoxThroughGroup,
+  type PlaceholderBoxMap,
   type PptxBox,
   parseOptionalTransform,
+  resolveShapeBox,
   stripPptxAlternateContent,
 };
 
@@ -53,69 +65,6 @@ import type {
   PptxTable,
   PptxTextBox,
 } from "./pptx-types.js";
-export interface PlaceholderBoxMap {
-  byIdx: Map<string, PptxBox>;
-  byType: Map<string, PptxBox>;
-}
-
-const DEFAULT_BOX: PptxBox = { x: 40, y: 40, width: 640, height: 120 };
-export function extractPlaceholderRef(
-  xml: string,
-): { type: string | null; idx: string | null } | null {
-  const ph = matchTagBlocks(xml, "p:ph")[0];
-  if (!ph) return null;
-  const type = getXmlAttr(ph.header, "type");
-  const idx = getXmlAttr(ph.header, "idx");
-  return { type: type ?? (idx ? null : "body"), idx };
-}
-
-export function collectPlaceholderBoxes(xml: string): PlaceholderBoxMap {
-  const byIdx = new Map<string, PptxBox>();
-  const byType = new Map<string, PptxBox>();
-  for (const sp of matchTagBlocks(xml, "p:sp")) {
-    const ref = extractPlaceholderRef(sp.body);
-    const box = parseOptionalTransform(sp.body);
-    if (!ref || !box) continue;
-    if (ref.idx && !byIdx.has(ref.idx)) byIdx.set(ref.idx, box);
-    if (ref.type && !byType.has(ref.type)) byType.set(ref.type, box);
-  }
-  return { byIdx, byType };
-}
-
-function lookupPlaceholderBox(
-  ref: { type: string | null; idx: string | null },
-  map: PlaceholderBoxMap | undefined,
-): PptxBox | null {
-  if (!map) return null;
-  if (ref.idx) {
-    const hit = map.byIdx.get(ref.idx);
-    if (hit) return hit;
-  }
-  if (ref.type) {
-    const hit = map.byType.get(ref.type);
-    if (hit) return hit;
-    if (ref.type === "ctrTitle") return map.byType.get("title") ?? null;
-    if (ref.type === "subTitle") return map.byType.get("body") ?? null;
-  }
-  return null;
-}
-
-export function resolveShapeBox(
-  xml: string,
-  layoutBoxes?: PlaceholderBoxMap,
-  masterBoxes?: PlaceholderBoxMap,
-  group?: GroupTransform | null,
-): PptxBox {
-  const explicit = parseOptionalTransform(xml);
-  if (explicit) return mapBoxThroughGroup(explicit, group ?? null);
-  const ref = extractPlaceholderRef(xml);
-  if (ref) {
-    const inherited =
-      lookupPlaceholderBox(ref, layoutBoxes) ?? lookupPlaceholderBox(ref, masterBoxes);
-    if (inherited) return inherited;
-  }
-  return mapBoxThroughGroup({ ...DEFAULT_BOX }, group ?? null);
-}
 
 function lookupLayoutPlaceholderStyle(
   cascade: PptxTextStyleCascade | undefined,
@@ -133,9 +82,11 @@ function parseShapeBox(
   ctx: WalkShapeContext,
   group?: GroupTransform | null,
   groupFill?: GroupFillContext | null,
+  textOnly = false,
 ): PptxTextBox | null {
   const box = resolveShapeBox(spXml, ctx.layoutBoxes, ctx.masterBoxes, group);
-  const { fontRefColor, ...style } = parseShapeFillStroke(spXml, ctx.theme, ctx.rels, groupFill);
+  const { fontRefColor, ...paint } = parseShapeFillStroke(spXml, ctx.theme, ctx.rels, groupFill);
+  const style: typeof paint = textOnly ? {} : paint;
   const meta = applyGroupMeta(
     parseTransformMeta(matchTagBlocks(spXml, "p:spPr")[0]?.body ?? spXml),
     group,
@@ -324,6 +275,38 @@ function walkPicture(
   out.elements.push({ kind: "image", item: img });
 }
 
+function appendConnector(
+  body: string,
+  ctx: WalkShapeContext,
+  group: GroupTransform | null,
+  out: SlideElements,
+): void {
+  const raw = parsePptxConnector(
+    body,
+    resolveShapeBox(body, ctx.layoutBoxes, ctx.masterBoxes, group),
+    ctx.theme,
+  );
+  const item: PptxConnector = { ...raw, ...applyGroupMeta(raw, group) };
+  out.connectors.push(item);
+  out.elements.push({ kind: "connector", item });
+}
+
+function walkShape(
+  body: string,
+  ctx: WalkShapeContext,
+  group: GroupTransform | null,
+  groupFill: GroupFillContext | null,
+  out: SlideElements,
+) {
+  const line = isLineShape(body);
+  if (line && lineShapeHasStroke(body)) appendConnector(body, ctx, group, out);
+  const tb = parseShapeBox(body, ctx, group, groupFill, line);
+  if (tb) {
+    out.textBoxes.push(tb);
+    out.elements.push({ kind: "textBox", item: tb });
+  }
+}
+
 const TREE_TAGS = ["p:grpSp", "p:sp", "p:cxnSp", "p:pic", "p:graphicFrame"] as const;
 const GRP_SCAN_TAGS = ["p:grpSpPr", ...TREE_TAGS] as const;
 
@@ -351,20 +334,9 @@ function walkNode(
       }
     }
   } else if (tag === "p:sp") {
-    const tb = parseShapeBox(body, ctx, group, groupFill);
-    if (tb) {
-      out.textBoxes.push(tb);
-      out.elements.push({ kind: "textBox", item: tb });
-    }
+    walkShape(body, ctx, group, groupFill, out);
   } else if (tag === "p:cxnSp") {
-    const rawConn = parsePptxConnector(
-      body,
-      resolveShapeBox(body, ctx.layoutBoxes, ctx.masterBoxes, group),
-      ctx.theme,
-    );
-    const conn: PptxConnector = { ...rawConn, ...applyGroupMeta(rawConn, group) };
-    out.connectors.push(conn);
-    out.elements.push({ kind: "connector", item: conn });
+    appendConnector(body, ctx, group, out);
   } else if (tag === "p:pic") walkPicture(body, ctx, group, out);
   else if (tag === "p:graphicFrame") walkGraphicFrame(body, ctx, group, out);
 }

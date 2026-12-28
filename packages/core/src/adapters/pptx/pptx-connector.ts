@@ -1,4 +1,4 @@
-import { applyLineDash } from "./pptx-geometry.js";
+import { applyLineDash, resolveLinearGradientFill } from "./pptx-geometry.js";
 import type { PptxConnector } from "./pptx-types.js";
 
 type Point = readonly [number, number];
@@ -17,6 +17,11 @@ export function buildConnectorPoints(conn: PptxConnector): Point[] {
   const x2 = x1 + w;
   const y2 = y1 + h;
   const kind = conn.connectorType ?? "";
+  if (kind === "lineInv")
+    return [
+      [x1, y2],
+      [x2, y1],
+    ];
   if (kind === "bentConnector2" || kind === "curvedConnector2") {
     return [
       [x1, y1],
@@ -140,7 +145,9 @@ export function drawConnectorPath(ctx: CanvasRenderingContext2D, conn: PptxConne
   if (!first || !last) return;
   const isCurved = Boolean(conn.connectorType?.startsWith("curvedConnector"));
   ctx.save();
-  ctx.strokeStyle = conn.strokeColor;
+  ctx.strokeStyle = conn.strokeGradient
+    ? resolveLinearGradientFill(ctx, conn.strokeGradient, conn.x, conn.y, conn.width, conn.height)
+    : conn.strokeColor;
   ctx.lineWidth = conn.strokeWidth;
   applyLineDash(ctx, conn.dashStyle, conn.strokeWidth);
   ctx.beginPath();
