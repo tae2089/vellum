@@ -91,6 +91,7 @@ function resolvePlotPadding(
   plan?: ChartCartesianPlan,
   legendItems: readonly ChartLegendItem[] = [],
   titleExtra = 0,
+  categoryLevels?: string[][],
 ): { plot: PlotRect; catLayout?: CategoryLabelLayout; legendPlacement?: LegendPlacement } {
   const isBoxedPlot = chart.type !== "pie" && chart.type !== "unsupported";
   const horizontal = isHorizontalBar(chart);
@@ -120,6 +121,7 @@ function resolvePlotPadding(
           ctx,
           chart.catAxis?.tickLblSkip,
           chart.catAxis?.tickLabelRotation,
+          categoryLevels,
         )
       : undefined;
   const finalSide = reserveRotatedCategoryPadding(catLayout, side, bounds.width);
@@ -340,6 +342,7 @@ export function renderOoxmlChartToCanvas(
     plan,
     legendItems,
     titleLayout.extraTop + (notice ? 15 : 0),
+    catSeries?.categoryLevels,
   );
 
   ctx.save();
