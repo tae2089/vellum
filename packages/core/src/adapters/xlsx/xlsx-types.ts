@@ -276,6 +276,8 @@ export interface XlsxSheet {
   chartSheet?: boolean;
   /** ZIP media path for a repeating on-screen worksheet backdrop. */
   backgroundPicture?: string;
+  /** Rich-value image paths indexed by row and column, not floating drawing anchors. */
+  inCellImages?: Map<number, Map<number, string>>;
   rows: number;
   cols: number;
   cells: Map<string, XlsxCell>;

@@ -232,6 +232,7 @@ export async function renderXlsxSheetToCanvas(
       computeXlsxOverflowWidth,
     );
     if (!drawings) return;
+    drawSheetImages(ctx, images, true);
     drawSheetSparklines(ctx, part, grid);
     drawSheetCharts(ctx, part, grid);
     drawSheetImages(ctx, images);
