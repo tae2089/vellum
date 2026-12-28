@@ -207,6 +207,13 @@ export function transformPptxLineRect(
   return { x: minX, y: minY, w: Math.max(1, maxX - minX), h: Math.max(1, maxY - minY) };
 }
 
+/** Hides what runs above or below the box; long unwrapped lines may still leave its sides. */
+function clipVertically(ctx: CanvasRenderingContext2D, box: PptxTextBox): void {
+  ctx.beginPath();
+  ctx.rect(box.x - box.width * 8, box.y, box.width * 17, box.height);
+  ctx.clip();
+}
+
 function drawBulletMarker(
   ctx: CanvasRenderingContext2D,
   line: PptxLaidOutLine,
@@ -237,6 +244,7 @@ export function drawPptxBoxTextLines(
   const lines = layoutPptxTextBoxLines(box, createPptxTextMeasurer(ctx, fontStack));
   const vertAngle = resolveVertAngle(box.vert) + ((box.bodyText?.rotation ?? 0) * Math.PI) / 180;
   ctx.save();
+  if (box.bodyText?.clip) clipVertically(ctx, box);
   if (vertAngle !== 0) {
     const cx = box.x + box.width / 2;
     const cy = box.y + box.height / 2;
