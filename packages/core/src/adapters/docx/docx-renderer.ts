@@ -10,6 +10,7 @@ import { lineTextOffset } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { drawLineNumbers } from "./docx-line-numbers.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
+import { drawTabbedLine } from "./docx-page/header-footer-draw.js";
 import { footerTop, headerTop } from "./docx-page/header-footer-space.js";
 import { resolvePageFields } from "./docx-page-fields.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
@@ -93,8 +94,7 @@ function drawStyledLine(
 
 function drawHeaderFooterLines(
   ctx: CanvasRenderingContext2D,
-  text: string,
-  align: "left" | "center" | "right" | "justify" | "distribute",
+  { text, align, tabs }: ReturnType<typeof resolveHeaderFooterEntryForPage>,
   ps: DocxParsedDocument["pageSetup"],
   pageWidth: number,
   startY: number,
@@ -102,15 +102,24 @@ function drawHeaderFooterLines(
   const lines = text.split("\n").filter((l) => l.length > 0);
   if (lines.length === 0) return;
   const prevAlign = ctx.textAlign;
-  ctx.textAlign = align === "center" ? "center" : align === "right" ? "right" : "left";
+  const lineAlign = align === "center" ? "center" : align === "right" ? "right" : "left";
   const x =
     align === "center"
       ? pageWidth / 2
       : align === "right"
         ? pageWidth - ps.marginRight
         : ps.marginLeft;
+  const width = pageWidth - ps.marginLeft - ps.marginRight;
   for (let i = 0; i < lines.length; i++) {
-    ctx.fillText(lines[i] ?? "", x, startY + i * 12);
+    const line = lines[i] ?? "";
+    const y = startY + i * 12;
+    if (line.includes("\t")) {
+      ctx.textAlign = "left";
+      drawTabbedLine(ctx, line, tabs?.[i] ?? [], ps.marginLeft, width, y);
+    } else {
+      ctx.textAlign = lineAlign;
+      ctx.fillText(line, x, y);
+    }
   }
   ctx.textAlign = prevAlign;
 }
@@ -197,18 +206,11 @@ function drawHeaderFooter(
   ctx.font = "400 9px sans-serif";
   ctx.fillStyle = "#6b7280";
   if (header.text) {
-    drawHeaderFooterLines(ctx, header.text, header.align, ps, page.width, headerTop(ps));
+    drawHeaderFooterLines(ctx, header, ps, page.width, headerTop(ps));
   }
   if (footer.text) {
     const fLines = footer.text.split("\n").filter((l) => l.length > 0).length;
-    drawHeaderFooterLines(
-      ctx,
-      footer.text,
-      footer.align,
-      ps,
-      page.width,
-      footerTop(page.height, ps, fLines),
-    );
+    drawHeaderFooterLines(ctx, footer, ps, page.width, footerTop(page.height, ps, fLines));
   }
 }
 function drawVerticalCellLines(
