@@ -17,6 +17,7 @@ import {
   prepareSheetImages,
 } from "./xlsx-overlays.js";
 import type { XlsxPaperLayout, XlsxPrintRows } from "./xlsx-page/print-pagination.js";
+import { paintSheetBackground, prepareSheetBackground } from "./xlsx-page/sheet-background.js";
 import { columnExtent, type XlsxColumnWindow } from "./xlsx-page-columns.js";
 import { colIndexToLetters } from "./xlsx-parser.js";
 import {
@@ -195,6 +196,9 @@ export async function renderXlsxSheetToCanvas(
     throw new VellumError("RENDER_FAILED", "Failed to acquire 2D canvas context for XLSX sheet.");
   }
   const images = await prepareSheetImages(sheet, layout, media, bitmapCache, onWarning);
+  const background = options.print
+    ? null
+    : await prepareSheetBackground(sheet.backgroundPicture, media, bitmapCache, images, onWarning);
   if (OfficeBitmapCache.isDisposed(bitmapCache)) return;
   const fontStack = fontFamily ? `"${fontFamily}", sans-serif` : "sans-serif";
   const cfMap = getCachedConditionalFillMap(sheet);
@@ -206,6 +210,7 @@ export async function renderXlsxSheetToCanvas(
   ctx.rotate((rotation * Math.PI) / 180);
   ctx.scale(renderSize.effectiveScale, renderSize.effectiveScale);
   ctx.translate(-width / 2, -height / 2);
+  paintSheetBackground(ctx, background, layout, Boolean(sheet.rightToLeft), onWarning);
   if (printPage) {
     const { x, y, w, h } = printPage.contentArea;
     ctx.beginPath();

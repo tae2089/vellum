@@ -132,6 +132,7 @@ export interface PageLink {
   uri: string | null;
   destPageIndex: number | null;
   destRect?: NormalizedRect; // Within the destination page before rotation.
+  tooltip?: string; // Screen tip written by the document's author.
 }
 
 export interface PdfEncryptionPermissions {

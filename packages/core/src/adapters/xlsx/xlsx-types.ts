@@ -274,6 +274,8 @@ export interface XlsxSheet {
   name: string;
   /** Dedicated chartsheet, without a cell grid. */
   chartSheet?: boolean;
+  /** ZIP media path for a repeating on-screen worksheet backdrop. */
+  backgroundPicture?: string;
   rows: number;
   cols: number;
   cells: Map<string, XlsxCell>;
