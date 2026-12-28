@@ -26,7 +26,7 @@ function buildWrappedLine(
     textLeft: number;
     availW: number;
     innerX: number;
-    markerOffset: number;
+    markerGap: number;
     y: number;
     noWrap: boolean;
     measure: PptxTextMeasurer;
@@ -46,8 +46,7 @@ function buildWrappedLine(
   const startX = tabbed
     ? geom.textLeft
     : computeAlignedLineX(geom.textLeft, geom.availW, width, para.align, geom.noWrap);
-  const markerX =
-    geom.markerOffset > 0 ? Math.max(geom.innerX, startX - geom.markerOffset) : geom.innerX;
+  const markerX = geom.markerGap > 0 ? Math.max(geom.innerX, startX - geom.markerGap) : geom.innerX;
   const prevEndedSpace = /\s$/.test(prev?.runs.at(-1)?.text ?? "");
   const droppedSpaceBefore = Boolean(entry.droppedSpaceBefore || prevEndedSpace);
   const isJustified =
@@ -76,15 +75,28 @@ function firstLineTabStops(para: PptxParagraph): PptxTabStop[] | undefined {
   return stops.sort((a, b) => a.posPt - b.posPt);
 }
 
-/** Horizontal position of the first line and of the lines below it. */
-function paragraphEdges(para: PptxParagraph, innerX: number, markerOffset: number) {
+/** Room a marker needs before its text when it overflows the hanging space. */
+function markerInk(para: PptxParagraph, measure: PptxTextMeasurer): number {
+  const size = para.bulletFontSize ?? para.fontSize;
+  return para.bulletImagePath ? size * 1.15 : measure(para.listMarker ?? "", size, false);
+}
+
+/**
+ * Horizontal position of the first line and of the lines below it, and how far left of the
+ * first line its marker sits. Without `indent` a marker hangs just before the text.
+ */
+function paragraphEdges(para: PptxParagraph, innerX: number, measure: PptxTextMeasurer) {
   const margin = Math.max(0, para.marginLeft ?? 0);
-  if (para.listMarker) {
-    const left = innerX + Math.max(margin, markerOffset);
-    return { first: left, rest: left };
+  const start = Math.max(0, margin + (para.indent ?? 0));
+  if (!para.listMarker) return { first: innerX + start, rest: innerX + margin, markerGap: 0 };
+  const offset = measurePptxBulletOffset(para, measure);
+  if (para.indent === undefined) {
+    const left = innerX + Math.max(margin, offset);
+    return { first: left, rest: left, markerGap: offset };
   }
-  const first = Math.max(0, margin + (para.indent ?? 0));
-  return { first: innerX + first, rest: innerX + margin };
+  const first =
+    para.indent < 0 ? Math.max(margin, start + markerInk(para, measure)) : start + offset;
+  return { first: innerX + first, rest: innerX + margin, markerGap: first - start };
 }
 
 export function pushParagraphLines(
@@ -100,8 +112,7 @@ export function pushParagraphLines(
   if (!para.text && (!para.runs || para.runs.length === 0)) {
     return startY + computeLineHeight(para, para.fontSize) + (para.spaceAfter ?? 0);
   }
-  const markerOffset = measurePptxBulletOffset(para, measure);
-  const edges = paragraphEdges(para, innerX, markerOffset);
+  const edges = paragraphEdges(para, innerX, measure);
   const widthFrom = (left: number) =>
     noWrap ? Number.POSITIVE_INFINITY : Math.max(24, innerW - (left - innerX));
   const widths = { first: widthFrom(edges.first), rest: widthFrom(edges.rest) };
@@ -117,7 +128,7 @@ export function pushParagraphLines(
       textLeft: idx === 0 ? edges.first : edges.rest,
       availW: idx === 0 ? widths.first : widths.rest,
       innerX,
-      markerOffset,
+      markerGap: edges.markerGap,
       y,
       noWrap,
       measure,
