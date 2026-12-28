@@ -1,3 +1,4 @@
+import { graphemes } from "../../graphemes.js";
 import { inlineHeight } from "./docx-inline.js";
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
 import { rubyExtra } from "./docx-ruby.js";
@@ -33,10 +34,10 @@ function tokenizeWrapText(text: string): string[] {
       word = "";
     }
   };
-  for (const ch of text) {
-    if (ch === "\n" || ch === " " || ch === "\t") {
+  for (const ch of graphemes(text)) {
+    if (ch === "\n" || ch === "\r\n" || ch === " " || ch === "\t") {
       flushWord();
-      tokens.push(ch);
+      tokens.push(ch === "\r\n" ? "\n" : ch);
       continue;
     }
     if (isCjkCodePoint(ch.codePointAt(0) ?? 32)) {
@@ -136,7 +137,7 @@ function appendRunFragment(st: WrapLineState, text: string, width: number, run: 
 function breakOversizedToken(st: WrapLineState, token: string, run: DocxRun): void {
   let buf = "";
   let bufW = 0;
-  for (const ch of token) {
+  for (const ch of graphemes(token)) {
     const chW = estimateTextWidth(ch, run.style);
     if (st.curX + bufW + chW > currentSafeMax(st) && (st.curRuns.length > 0 || buf.length > 0)) {
       appendRunFragment(st, buf, bufW, run);
