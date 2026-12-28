@@ -8,7 +8,7 @@ import {
 } from "./pptx-theme.js";
 import type { PptxTableBorderSide, PptxTableBorders } from "./pptx-types.js";
 
-function parseOneCellBorder(
+export function parseTableBorder(
   tcPrBody: string,
   tag: string,
   palette: PptxThemeColors,
@@ -41,7 +41,7 @@ const edges = {
 export function cellPaint(xml: string, theme: PptxThemeColors, rels?: ReadonlyMap<string, string>) {
   const borders: PptxTableBorders = {};
   for (const key of Object.keys(edges) as (keyof typeof edges)[]) {
-    const side = parseOneCellBorder(xml, edges[key], theme);
+    const side = parseTableBorder(xml, edges[key], theme);
     if (side !== undefined) borders[key] = side;
   }
   // Keep line colors and gradients out of the cell background.

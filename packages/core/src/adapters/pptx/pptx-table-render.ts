@@ -2,6 +2,7 @@ import { applyLineDash, resolveLinearGradientFill } from "./pptx-geometry.js";
 import { clampPptxTableSpan } from "./pptx-helpers.js";
 import {
   DEFAULT_TABLE_PALETTE,
+  NO_STYLE,
   type PptxTablePalette,
   resolvePptxTablePalette,
 } from "./pptx-shape/table-styles.js";
@@ -151,7 +152,9 @@ export function drawPptxTable(
     table,
     createPptxTextMeasurer(ctx, fontStack),
   );
-  const palette = resolvePptxTablePalette(table.tableStyleId, table.tableStyleAccent);
+  const palette = table.customStyle
+    ? NO_STYLE
+    : resolvePptxTablePalette(table.tableStyleId, table.tableStyleAccent);
   if (table.backgroundColor) {
     ctx.fillStyle = table.backgroundColor;
     ctx.fillRect(

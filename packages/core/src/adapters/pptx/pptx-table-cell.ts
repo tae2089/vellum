@@ -223,12 +223,14 @@ export function buildPptxTableCellTextBox(
   bold: boolean,
   color: string,
 ): PptxTextBox {
+  const defaultBold = cell.styleBold ?? bold;
+  const defaultColor = cell.styleTextColor ?? color;
   return {
     x,
     y,
     width: w,
     height: h,
-    paragraphs: resolveCellParagraphs(cell, fontSize, bold, color),
+    paragraphs: resolveCellParagraphs(cell, fontSize, defaultBold, defaultColor),
     insets: resolvePptxTableCellInsets(cell),
     anchor: cell.anchor ?? "t",
     ...(cell.vert ? { vert: cell.vert } : {}),

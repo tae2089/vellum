@@ -6,7 +6,7 @@ import { getCachedZipXml } from "./pptx-style-cache.js";
 
 type ReadPart = (path: string) => Promise<string>;
 
-function relatedPart(
+export function relatedPart(
   xml: string,
   rels: ReadonlyMap<string, string>,
   type: string,
