@@ -5,12 +5,11 @@ import { renderOoxmlChartToCanvas } from "../office-charts-omml.js";
 import { decodeOfficeImagesBatch, drawMissingImagePlaceholder } from "../office-image-bitmap.js";
 import { paintPicture } from "../office-picture.js";
 import { drawShape } from "./docx-drawing-shape.js";
-import { lineTextOffset } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { drawLineNumbers } from "./docx-line-numbers.js";
 import { getEffectiveFontSize } from "./docx-metrics.js";
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
-import { drawListMarker, lineFontSize } from "./docx-page/list-marker.js";
+import { drawListMarker, lineBaseline } from "./docx-page/list-marker.js";
 import { drawBorderLine, pageBorderPlan } from "./docx-page/page-borders.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
@@ -43,8 +42,7 @@ function drawStyledLine(
   fontOptions?: DocxFontRenderOptions,
 ): void {
   // Share a single alphabetic baseline across mixed font sizes and smallCaps (#1581).
-  const maxFont = lineFontSize(line);
-  const baselineY = line.y + lineTextOffset(line) + maxFont * 0.85;
+  const baselineY = lineBaseline(line);
   ctx.save();
   ctx.textBaseline = "alphabetic";
   for (const offset of line.barOffsets ?? []) {
