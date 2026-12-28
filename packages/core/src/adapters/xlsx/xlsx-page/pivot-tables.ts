@@ -2,23 +2,12 @@ import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
 import { readZipEntryText, type ZipEntryMeta, type ZipReadBudget } from "../../office-zip.js";
 import { createUnstoredCell } from "../xlsx-cols.js";
 import { parseSheetRels } from "../xlsx-links.js";
-import { parseXlsxRangeRef } from "../xlsx-range-ref.js";
-import type { XlsxCell, XlsxSheet, XlsxTableElementFormat } from "../xlsx-types.js";
+import { parseXlsxRangeRef, type XlsxRangeRef } from "../xlsx-range-ref.js";
+import type { XlsxCell, XlsxSheet, XlsxTableElementFormat, XlsxTableStyle } from "../xlsx-types.js";
 import { resolvePivotBands } from "./pivot-bands.js";
+import { pivotCellFormat, pivotFlag, pivotOffset, readPivotAxes } from "./pivot-grid.js";
 
 const MAX_STYLED_PIVOT_CELLS = 50_000;
-
-function enabled(header: string, attr: string): boolean {
-  const value = getXmlAttr(header, attr);
-  return value !== "0" && value !== "false";
-}
-
-function offset(header: string, attr: string, fallback: number): number {
-  const raw = getXmlAttr(header, attr);
-  if (raw === null || !/^\d+$/.test(raw)) return fallback;
-  const n = Number(raw);
-  return Number.isSafeInteger(n) ? n : fallback;
-}
 
 function applyBandCell(cell: XlsxCell, style: XlsxTableElementFormat, normalColor?: string): void {
   if (style.fill && !cell.fill && !cell.gradientFill && !cell.patternFill) cell.fill = style.fill;
@@ -49,22 +38,53 @@ function rowBands(
   if (!styles) return [];
   const { startRow, endRow } = range;
   const bands: RowBand[] = [];
-  const firstHeader = startRow + offset(location, "firstHeaderRow", 0);
-  const firstData = startRow + offset(location, "firstDataRow", 1);
+  const firstHeader = startRow + pivotOffset(location, "firstHeaderRow", 0);
+  const firstData = startRow + pivotOffset(location, "firstDataRow", 1);
   const rowItems = matchTagBlocks(pivot.body, "rowItems")[0];
   const lastItem = rowItems && matchTagBlocks(rowItems.body, "i").at(-1);
   const grand = !rowItems || (lastItem && getXmlAttr(lastItem.header, "t") === "grand");
-  if (styles.headerRow && enabled(info, "showColHeaders")) {
+  if (styles.headerRow && pivotFlag(info, "showColHeaders")) {
     bands.push({
       first: firstHeader,
       last: Math.min(endRow, firstData - 1),
       style: styles.headerRow,
     });
   }
-  if (styles.totalRow && endRow >= firstData && grand && enabled(pivot.header, "colGrandTotals")) {
+  if (
+    styles.totalRow &&
+    endRow >= firstData &&
+    grand &&
+    pivotFlag(pivot.header, "colGrandTotals")
+  ) {
     bands.push({ first: endRow, last: endRow, style: styles.totalRow });
   }
   return bands;
+}
+
+function applyPivotCell(
+  sheet: XlsxSheet,
+  row: number,
+  col: number,
+  format: XlsxTableElementFormat,
+): void {
+  const key = `${row}:${col}`;
+  const cell = sheet.cells.get(key) ?? createUnstoredCell(sheet, row, col);
+  applyBandCell(cell, format, sheet.tableStyles?.normalColor);
+  sheet.cells.set(key, cell);
+}
+
+function styleCachedGrid(
+  sheet: XlsxSheet,
+  range: XlsxRangeRef,
+  styles: XlsxTableStyle,
+  axes: ReturnType<typeof readPivotAxes>,
+): void {
+  for (let row = range.startRow; row <= range.endRow; row++) {
+    for (let col = range.startCol; col <= range.endCol; col++) {
+      const format = pivotCellFormat(styles, axes, row, col);
+      if (format) applyPivotCell(sheet, row, col, format);
+    }
+  }
 }
 
 function stylePivot(
@@ -80,20 +100,26 @@ function stylePivot(
   if (!ref || ref.sheet || ref.endRow >= sheet.rows || ref.endCol >= sheet.cols) return 0;
   const info = matchTagBlocks(pivot.body, "pivotTableStyleInfo")[0];
   if (!info) return 0;
-  const name = getXmlAttr(info.header, "name") ?? "PivotStyleLight16";
-  const styles =
-    sheet.tableStyles?.custom.get(name.toLowerCase())?.elements ?? resolvePivotBands(name, theme);
-  const bands = rowBands(pivot, info.header, location, ref, styles);
+  const name =
+    getXmlAttr(info.header, "name") ?? sheet.tableStyles?.defaultPivotName ?? "PivotStyleLight16";
+  const custom = sheet.tableStyles?.custom.get(name.toLowerCase());
+  const elements = custom?.elements ?? resolvePivotBands(name, theme);
+  if (!elements) return 0;
   const width = ref.endCol - ref.startCol + 1;
+  const area = (ref.endRow - ref.startRow + 1) * width;
+  if (area <= remaining) {
+    const axes = readPivotAxes(pivot, info.header, location, ref);
+    styleCachedGrid(sheet, ref, custom ?? { elements }, axes);
+    return area;
+  }
+  // Retain the earlier header/total-row fallback when styling the entire table would exceed the cap.
+  const bands = rowBands(pivot, info.header, location, ref, elements);
   const count = bands.reduce((n, band) => n + Math.max(0, band.last - band.first + 1) * width, 0);
   if (count > remaining) return 0;
   for (const band of bands) {
     for (let row = band.first; row <= band.last; row++) {
       for (let col = ref.startCol; col <= ref.endCol; col++) {
-        const key = `${row}:${col}`;
-        const cell = sheet.cells.get(key) ?? createUnstoredCell(sheet, row, col);
-        applyBandCell(cell, band.style, sheet.tableStyles?.normalColor);
-        sheet.cells.set(key, cell);
+        applyPivotCell(sheet, row, col, band.style);
       }
     }
   }

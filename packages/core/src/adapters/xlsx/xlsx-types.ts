@@ -226,7 +226,8 @@ type XlsxTableElementType =
   | "headerRow"
   | "totalRow"
   | `${"first" | "last"}${"Column" | "HeaderCell" | "TotalCell"}`
-  | `${"first" | "second"}${"Row" | "Column"}Stripe`;
+  | `${"first" | "second"}${"Row" | "Column"}Stripe`
+  | `${"first" | "second" | "third"}Subtotal${"Row" | "Column"}`;
 
 export type XlsxTableStyleElements = Partial<Record<XlsxTableElementType, XlsxTableElementFormat>>;
 
@@ -239,6 +240,7 @@ export interface XlsxTableStyleCatalog {
   /** Workbook-defined styles by lower-cased name. */
   custom: Map<string, XlsxTableStyle>;
   defaultName?: string;
+  defaultPivotName?: string;
   /** Text colour of the workbook's default cell format. */
   normalColor?: string;
 }
