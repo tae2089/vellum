@@ -9,10 +9,10 @@ import type { DateCategoryScale } from "./office-chart/date-categories.js";
 import { resolveLogRange } from "./office-chart/log-axis.js";
 import { markChartCategoryTicks, markChartValueTicks } from "./office-chart/major-tick-marks.js";
 import {
+  drawHorizontalValueTicks,
   drawValueGrid,
   drawVerticalValueTicks,
   fitLinearAxis,
-  formatValueAxisTick,
   valueAxisTicks,
 } from "./office-chart/value-axis-ticks.js";
 import { formatChartNumber } from "./office-chart-format.js";
@@ -347,20 +347,12 @@ export function drawHorizontalAxes(
   setAxisLabelStyle(ctx, options?.textColor);
   if (!options?.hideValueLabels) {
     ctx.textAlign = "center";
-    for (const value of ticks.values) {
-      ctx.fillText(
-        formatValueAxisTick(
-          value,
-          ticks.step,
-          options?.valueAxis,
-          percentStacked,
-          options?.valFmt,
-          options?.date1904,
-        ),
-        valueAxisCoordinate(plot, range, value, true),
-        valueY + 11,
-      );
-    }
+    drawHorizontalValueTicks(ctx, plot, range, ticks, valueY + 11, {
+      axis: options?.valueAxis,
+      percentStacked,
+      fmt: options?.valFmt,
+      date1904: options?.date1904,
+    });
   }
 
   markChartCategoryTicks(
