@@ -123,7 +123,10 @@ export type CellParagraphFormat = Partial<
     | "indentRight"
     | "firstLineIndent"
   >
->;
+> & {
+  /** For a list paragraph: used only where its numbering level sets no indent (#3712). */
+  listIndentLeft?: number;
+};
 
 /** The `w:ind` attributes by which a paragraph sets each indent itself. */
 const INDENTS = [
@@ -139,8 +142,13 @@ function indentFormat(
   region: DocxTableStyleRegion | undefined,
 ): CellParagraphFormat {
   const format: CellParagraphFormat = {};
-  if (matchTagBlocks(pPr, "w:numPr").length > 0 || own?.numId !== undefined) return format;
   const header = matchTagBlocks(pPr, "w:ind")[0]?.header ?? "";
+  if (matchTagBlocks(pPr, "w:numPr").length > 0 || own?.numId !== undefined) {
+    const left = region?.indentLeft;
+    const stated = own?.indentLeft !== undefined || INDENTS[0][1].test(header);
+    if (left !== undefined && !stated) format.listIndentLeft = left;
+    return format;
+  }
   for (const [key, stated] of INDENTS) {
     const value = region?.[key];
     if (value !== undefined && own?.[key] === undefined && !stated.test(header))
