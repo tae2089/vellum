@@ -224,8 +224,11 @@ function growMergedCell(owner: LayoutCell, rowHeight: number): void {
 /** The restart cell of each running merge, per table, for the pages it continues on. */
 const mergeSources = new WeakMap<Map<number, LayoutCell>, Map<number, PendingCell>>();
 
-/** After a page break the merge has no box yet: open one that looks like its start (#2725). */
-function reopenMergedCell(
+/**
+ * A further row of a merge: its box grows, or after a page break, which leaves none, one
+ * is opened that looks like its start (#2725).
+ */
+export function continueMergedCell(
   c: PendingCell,
   rowHeight: number,
   y: number,
@@ -233,11 +236,26 @@ function reopenMergedCell(
   cb: TableLayoutCallbacks,
   activeVMerge: Map<number, LayoutCell>,
 ): void {
+  const owner = activeVMerge.get(c.colStart);
+  if (owner) {
+    growMergedCell(owner, rowHeight);
+    return;
+  }
   const source = mergeSources.get(activeVMerge)?.get(c.colStart);
   if (!source) return;
   const cell = buildLayoutCell(source, y, rowHeight, colShift, []);
   cb.pushCell(cell);
   activeVMerge.set(c.colStart, cell);
+}
+
+/** Notes the box a merge starts in, for the rows that continue it. */
+export function openMergedCell(
+  c: PendingCell,
+  box: LayoutCell,
+  activeVMerge: Map<number, LayoutCell>,
+): void {
+  activeVMerge.set(c.colStart, box);
+  mergeSources.set(activeVMerge, (mergeSources.get(activeVMerge) ?? new Map()).set(c.colStart, c));
 }
 
 function emitRowCell(
@@ -250,9 +268,7 @@ function emitRowCell(
   opts: EmitRowOpts,
 ): void {
   if (c.vMerge === "continue") {
-    const owner = activeVMerge.get(c.colStart);
-    if (owner) growMergedCell(owner, rowHeight);
-    else reopenMergedCell(c, rowHeight, y, colShift, cb, activeVMerge);
+    continueMergedCell(c, rowHeight, y, colShift, cb, activeVMerge);
     return;
   }
   const aligned = c.vAlign && { content: c.height, share: c.vAlign === "center" ? 0.5 : 1 };
@@ -281,13 +297,8 @@ function emitRowCell(
   // Repeats are recorded too, marked, so that their links stay clickable (#2943).
   cb.recordLines(positionedLines);
   emitCellMedia(c.media, top, colShift, cb);
-  if (c.vMerge === "restart") {
-    activeVMerge.set(c.colStart, layoutCell);
-    mergeSources.set(
-      activeVMerge,
-      (mergeSources.get(activeVMerge) ?? new Map()).set(c.colStart, c),
-    );
-  } else activeVMerge.delete(c.colStart);
+  if (c.vMerge === "restart") openMergedCell(c, layoutCell, activeVMerge);
+  else activeVMerge.delete(c.colStart);
 }
 
 export function emitWholeRow(
