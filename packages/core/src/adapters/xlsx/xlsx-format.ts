@@ -46,6 +46,7 @@ export interface XlsxStyleInfo {
   shrinkToFit?: boolean;
   fontVertAlign?: "superscript" | "subscript";
   fontName?: string;
+  checkbox?: true;
   numFmtId?: number;
   borders?: XlsxCellBorders;
 }
@@ -208,6 +209,8 @@ function buildXfStyle(
     ...(fillEntry?.patternFill ? { patternFill: fillEntry.patternFill } : {}),
     ...(Number.isFinite(numFmtId) && numFmtId > 0 ? { numFmtId } : {}),
     ...(border ? { borders: border } : {}),
+    // The only control Excel attaches to a cell format so far is the checkbox.
+    ...(xf.body.includes(":xfComplement") ? { checkbox: true } : {}),
   };
 }
 
