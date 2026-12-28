@@ -165,6 +165,19 @@ export function applyExtraRunProps(rPrXml: string, styleDef?: DocxStyleDef): Par
   return out;
 }
 
+const TOGGLE_PROPERTIES = [
+  "bold",
+  "italic",
+  "caps",
+  "smallCaps",
+  "strike",
+  "doubleStrike",
+  "emboss",
+  "imprint",
+  "outline",
+  "shadow",
+] as const;
+
 /** Merges optional `<w:rStyle>` character style over paragraph style definition (#1455). */
 export function mergeRunCharStyle(
   rPrXml: string,
@@ -174,7 +187,12 @@ export function mergeRunCharStyle(
   const rStyleId = getXmlAttr(matchTagBlocks(rPrXml, "w:rStyle")[0]?.header ?? "", "w:val");
   const rStyle = rStyleId ? styles.get(rStyleId) : undefined;
   if (!rStyle) return styleDef;
-  return { ...styleDef, ...rStyle, headingLevel: styleDef?.headingLevel ?? null };
+  const merged = { ...styleDef, ...rStyle, headingLevel: styleDef?.headingLevel ?? null };
+  // Toggle properties set by both the paragraph and the character style cancel out (#2571).
+  for (const key of TOGGLE_PROPERTIES) {
+    if (styleDef?.[key] && rStyle[key]) merged[key] = false;
+  }
+  return merged;
 }
 
 /** Parses `<w:spacing w:line="..." w:lineRule="auto|exact|atLeast"/>` (#1216). */
