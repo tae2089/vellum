@@ -4,6 +4,7 @@ import { resolveDrawingColor } from "../../pptx/pptx-theme.js";
 import { extractAnchorPicsAndShapes, type ParsedAnchorGeometry } from "../xlsx-drawings.js";
 import { parseSheetRels } from "../xlsx-links.js";
 import type { XlsxSheetShape } from "../xlsx-types.js";
+import { rebuildXlsxSmartArtProcess } from "./smart-art-process.js";
 
 const MAX_SAVED_SHAPES = 1024;
 type Region = NonNullable<XlsxSheetShape["anchorRegion"]>;
@@ -20,10 +21,10 @@ async function savedDrawingPart(
   bytes: Uint8Array,
   entries: readonly ZipEntryMeta[],
   dataEntry: ZipEntryMeta,
+  dataXml: string,
   parentRels: ReadonlyMap<string, string>,
   budget: ZipReadBudget,
 ): Promise<ZipEntryMeta | undefined> {
-  const dataXml = await readZipEntryText(bytes, dataEntry, { budget });
   const extension = matchTagBlocks(dataXml, "dataModelExt")[0]?.header ?? "";
   const relId = getXmlAttr(extension, "relId") ?? getXmlAttr(extension, "r:id");
   const slash = dataEntry.name.lastIndexOf("/");
@@ -144,8 +145,20 @@ export async function readSavedXlsxSmartArt(
   const id = rels && getXmlAttr(rels.header, "r:dm");
   const data = id && localEntry(entries, drawingRels.get(id));
   if (!data) return [];
-  const drawing = await savedDrawingPart(bytes, entries, data, drawingRels, budget);
-  return drawing
-    ? savedShapes(await readZipEntryText(bytes, drawing, { budget }), geometry, theme)
+  const dataXml = await readZipEntryText(bytes, data, { budget });
+  const drawing = await savedDrawingPart(bytes, entries, data, dataXml, drawingRels, budget);
+  if (drawing) {
+    const saved = savedShapes(await readZipEntryText(bytes, drawing, { budget }), geometry, theme);
+    if (saved.length) return saved;
+  }
+  const layoutId = getXmlAttr(rels?.header ?? "", "r:lo");
+  const layout = layoutId && localEntry(entries, drawingRels.get(layoutId));
+  return layout
+    ? rebuildXlsxSmartArtProcess(
+        dataXml,
+        await readZipEntryText(bytes, layout, { budget }),
+        geometry,
+        theme,
+      )
     : [];
 }
