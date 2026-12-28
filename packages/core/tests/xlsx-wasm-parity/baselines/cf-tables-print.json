@@ -1,0 +1,227 @@
+{
+  "hiddenSummary": {
+    "hiddenColCount": 0,
+    "hiddenRowCount": 0,
+    "hiddenSheets": []
+  },
+  "sheets": [
+    {
+      "cells": {
+        "0:0": {
+          "bold": true,
+          "borders": {
+            "bottom": {
+              "color": "#8faadc",
+              "style": "thin"
+            },
+            "left": {
+              "color": "#8faadc",
+              "style": "thin"
+            },
+            "top": {
+              "color": "#8faadc",
+              "style": "thin"
+            }
+          },
+          "col": 0,
+          "color": "#ffffff",
+          "fill": "#4472c4",
+          "hasCachedValue": true,
+          "rawType": "inlineStr",
+          "ref": "A1",
+          "row": 0,
+          "value": "Item"
+        },
+        "0:1": {
+          "bold": true,
+          "borders": {
+            "bottom": {
+              "color": "#8faadc",
+              "style": "thin"
+            },
+            "right": {
+              "color": "#8faadc",
+              "style": "thin"
+            },
+            "top": {
+              "color": "#8faadc",
+              "style": "thin"
+            }
+          },
+          "col": 1,
+          "color": "#ffffff",
+          "fill": "#4472c4",
+          "hasCachedValue": true,
+          "rawType": "inlineStr",
+          "ref": "B1",
+          "row": 0,
+          "value": "Score"
+        },
+        "1:0": {
+          "bold": true,
+          "borders": {
+            "bottom": {
+              "color": "#8faadc",
+              "style": "thin"
+            },
+            "left": {
+              "color": "#8faadc",
+              "style": "thin"
+            },
+            "top": {
+              "color": "#8faadc",
+              "style": "thin"
+            }
+          },
+          "col": 0,
+          "color": "#000000",
+          "fill": "#dae3f3",
+          "hasCachedValue": true,
+          "rawType": "inlineStr",
+          "ref": "A2",
+          "row": 1,
+          "value": "Alpha"
+        },
+        "1:1": {
+          "borders": {
+            "bottom": {
+              "color": "#8faadc",
+              "style": "thin"
+            },
+            "right": {
+              "color": "#8faadc",
+              "style": "thin"
+            },
+            "top": {
+              "color": "#8faadc",
+              "style": "thin"
+            }
+          },
+          "col": 1,
+          "color": "#000000",
+          "fill": "#dae3f3",
+          "generalFormat": true,
+          "hasCachedValue": true,
+          "rawNumericValue": 85,
+          "rawType": "n",
+          "ref": "B2",
+          "row": 1,
+          "value": "85"
+        },
+        "2:0": {
+          "bold": true,
+          "borders": {
+            "bottom": {
+              "color": "#8faadc",
+              "style": "thin"
+            },
+            "left": {
+              "color": "#8faadc",
+              "style": "thin"
+            },
+            "top": {
+              "color": "#8faadc",
+              "style": "thin"
+            }
+          },
+          "col": 0,
+          "color": "#000000",
+          "hasCachedValue": true,
+          "rawType": "inlineStr",
+          "ref": "A3",
+          "row": 2,
+          "value": "Beta"
+        },
+        "2:1": {
+          "borders": {
+            "bottom": {
+              "color": "#8faadc",
+              "style": "thin"
+            },
+            "right": {
+              "color": "#8faadc",
+              "style": "thin"
+            },
+            "top": {
+              "color": "#8faadc",
+              "style": "thin"
+            }
+          },
+          "col": 1,
+          "color": "#000000",
+          "generalFormat": true,
+          "hasCachedValue": true,
+          "rawNumericValue": 40,
+          "rawType": "n",
+          "ref": "B3",
+          "row": 2,
+          "value": "40"
+        }
+      },
+      "colWidths": {},
+      "cols": 2,
+      "conditionalRules": [
+        {
+          "colors": [],
+          "dxfId": 0,
+          "formulas": ["50"],
+          "operator": "greaterThan",
+          "priority": 1,
+          "rawType": "cellIs",
+          "sqref": "B2:B3",
+          "type": "cellIs"
+        },
+        {
+          "colors": ["#2563EB"],
+          "details": {
+            "bar": {
+              "hideValue": false,
+              "maxLength": 90,
+              "minLength": 10
+            },
+            "colors": ["#2563eb"],
+            "thresholds": [
+              {
+                "type": "min",
+                "value": ""
+              },
+              {
+                "type": "max",
+                "value": ""
+              }
+            ]
+          },
+          "priority": 2,
+          "sqref": "B2:B3",
+          "type": "dataBar"
+        }
+      ],
+      "date1904": false,
+      "dxfs": [
+        {
+          "fill": "#fee2e2"
+        }
+      ],
+      "manualColBreaks": [1],
+      "manualRowBreaks": [2],
+      "merges": [],
+      "name": "Report",
+      "printArea": {
+        "endCol": 1,
+        "endRow": 2,
+        "startCol": 0,
+        "startRow": 0
+      },
+      "printSettings": {
+        "cols": [0, 1],
+        "gridLines": true,
+        "headings": true,
+        "orientation": "landscape",
+        "overThenDown": true,
+        "titleRows": [0, 0]
+      },
+      "rows": 3
+    }
+  ],
+  "title": "cf-tables-print"
+}

@@ -1,0 +1,112 @@
+{
+  "hiddenSummary": {
+    "hiddenColCount": 0,
+    "hiddenRowCount": 0,
+    "hiddenSheets": []
+  },
+  "media": {
+    "xl/media/image1.png": {
+      "__bytes": 69,
+      "sha256": "3220fc7838ccdab0"
+    }
+  },
+  "sheets": [
+    {
+      "cells": {
+        "0:0": {
+          "col": 0,
+          "generalFormat": true,
+          "hasCachedValue": true,
+          "rawNumericValue": 10,
+          "rawType": "n",
+          "ref": "A1",
+          "row": 0,
+          "value": "10"
+        },
+        "0:1": {
+          "col": 1,
+          "generalFormat": true,
+          "hasCachedValue": true,
+          "rawNumericValue": 25,
+          "rawType": "n",
+          "ref": "B1",
+          "row": 0,
+          "value": "25"
+        },
+        "0:2": {
+          "col": 2,
+          "generalFormat": true,
+          "hasCachedValue": true,
+          "rawNumericValue": 18,
+          "rawType": "n",
+          "ref": "C1",
+          "row": 0,
+          "value": "18"
+        }
+      },
+      "charts": [
+        {
+          "chart": {
+            "barDir": "col",
+            "series": [
+              {
+                "categories": [],
+                "index": 0,
+                "name": "",
+                "order": 0,
+                "values": [10, 25]
+              }
+            ],
+            "showLegend": false,
+            "type": "bar"
+          },
+          "fromCol": 3,
+          "fromRow": 2,
+          "toCol": 7,
+          "toColOffPx": 0,
+          "toRow": 8,
+          "toRowOffPx": 0
+        }
+      ],
+      "colWidths": {},
+      "cols": 8,
+      "images": [
+        {
+          "fromCol": 0,
+          "fromRow": 2,
+          "mediaPath": "xl/media/image1.png",
+          "style": {
+            "gray": false
+          },
+          "toCol": 2,
+          "toColOffPx": 0,
+          "toRow": 5,
+          "toRowOffPx": 0
+        }
+      ],
+      "merges": [],
+      "name": "Visuals",
+      "printSettings": {},
+      "rows": 9,
+      "sparklines": [
+        {
+          "col": 3,
+          "displayHidden": false,
+          "row": 0,
+          "source": "Visuals!A1:C1",
+          "style": {
+            "color": "#2563eb",
+            "emptyCells": "zero",
+            "lineWidth": 1,
+            "rightToLeft": false,
+            "sharedMax": false,
+            "sharedMin": false
+          },
+          "type": "line",
+          "values": [10, 25, 18]
+        }
+      ]
+    }
+  ],
+  "title": "media-chart-sparkline"
+}
