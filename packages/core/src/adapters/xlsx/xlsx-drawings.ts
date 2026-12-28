@@ -1,3 +1,4 @@
+import { documentWarnings } from "../../document-warnings.js";
 import { isSafeExternalUrl } from "../../url-policy.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import {
@@ -383,6 +384,6 @@ export function extractAnchorPicsAndShapes(
 
   const cxn = firstTag(scope, ["xdr:cxnSp", "cxnSp"]);
   if (cxn && picBlocks.length === 0 && spBlocks.length === 0) {
-    warnings.push("Sheet contains an unsupported connector drawing object.");
+    warnings.push(documentWarnings.xlsxConnector);
   }
 }
