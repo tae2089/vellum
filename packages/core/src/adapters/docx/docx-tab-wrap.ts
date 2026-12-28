@@ -1,3 +1,4 @@
+import { graphemes } from "../../graphemes.js";
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
 import type { DocxLineSpacing, DocxRun, DocxTabStop } from "./docx-types.js";
@@ -110,7 +111,7 @@ function tokenizeFragment(text: string): string[] {
       word = "";
     }
   };
-  for (const ch of text) {
+  for (const ch of graphemes(text)) {
     if (ch === " " || isCjkCodePoint(ch.codePointAt(0) ?? 32)) {
       flush();
       tokens.push(ch);
@@ -185,7 +186,7 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
 function breakTabToken(st: TabWrapState, token: string, run: DocxRun): void {
   let buf = "";
   let bufW = 0;
-  for (const ch of token) {
+  for (const ch of graphemes(token)) {
     const chW = estimateTextWidth(ch, run.style);
     if (st.cursorX + bufW + chW > activeMaxWidth(st) && (st.curRuns.length > 0 || buf)) {
       pushFrag(st, buf, bufW, run);
