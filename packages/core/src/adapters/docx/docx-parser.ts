@@ -193,6 +193,7 @@ function buildParagraphMeta(
     meta: {
       ...(styleId ? { styleId } : {}),
       headingLevel: directHeadingLevel(pPr, headingLevel),
+      kinsoku: resolveToggle(pPr, "w:kinsoku", true),
       ...(bidi ? { bidi } : {}),
       align:
         parseAlign(jc ? getXmlAttr(jc.header, "w:val") : null, bidi) ??

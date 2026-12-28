@@ -33,3 +33,23 @@ test("DOCX wraps emoji, combining marks and decomposed Hangul whole #2888", asyn
   );
   await captureTable(page, info, 2888);
 });
+
+test("DOCX avoids opening and closing punctuation at invalid soft line edges #2887", async ({
+  page,
+}, info) => {
+  const text = "글자입니다。」(괄호)「낫표」".repeat(8);
+  await recordTextPaint(page);
+  await openTable(page, row(text) + section);
+  const lines: string[] = [];
+  let length = 0;
+  for (const { text: line } of await readTextPaint(page)) {
+    if (length >= text.length) break;
+    length += line.length;
+    lines.push(line);
+  }
+  expect(lines.join("")).toBe(text);
+  expect(lines.length).toBeGreaterThan(4);
+  expect(lines.slice(1).filter((line) => /^[)。」]/.test(line))).toEqual([]);
+  expect(lines.slice(0, -1).filter((line) => /[(「]$/.test(line))).toEqual([]);
+  await captureTable(page, info, 2887);
+});

@@ -1,5 +1,6 @@
 import { graphemes } from "../../graphemes.js";
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
+import { groupOfficeLineUnits } from "./docx-para/office-line-break.js";
 import { computeDocxLineHeight } from "./docx-style-props.js";
 import type { DocxLineSpacing, DocxRun, DocxTabStop } from "./docx-types.js";
 import type { PositionedRun } from "./docx-wrap.js";
@@ -135,6 +136,7 @@ interface TabWrapState {
   lastTabAbsX: number;
   lineSpacing?: DocxLineSpacing;
   metrics?: DocxTabLayoutMetrics;
+  kinsoku: boolean;
 }
 
 function activeMaxWidth(st: TabWrapState): number {
@@ -184,26 +186,18 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
 }
 
 function breakTabToken(st: TabWrapState, token: string, run: DocxRun): void {
-  let buf = "";
-  let bufW = 0;
-  for (const ch of graphemes(token)) {
-    const chW = estimateTextWidth(ch, run.style);
-    if (st.cursorX + bufW + chW > activeMaxWidth(st) && (st.curRuns.length > 0 || buf)) {
-      pushFrag(st, buf, bufW, run);
-      flushTabLine(st);
-      buf = "";
-      bufW = 0;
-    }
-    buf += ch;
-    bufW += chW;
+  for (const group of groupOfficeLineUnits(graphemes(token), (unit) => unit, st.kinsoku)) {
+    const width = group.reduce((sum, unit) => sum + estimateTextWidth(unit, run.style), 0);
+    if (st.cursorX + width > activeMaxWidth(st) && st.curRuns.length) flushTabLine(st);
+    pushFrag(st, group.join(""), width, run);
   }
-  pushFrag(st, buf, bufW, run);
 }
 
 function appendWrappedText(st: TabWrapState, text: string, run: DocxRun): void {
   if (!text) return;
-  for (const token of tokenizeFragment(text)) {
-    const tokenW = estimateTextWidth(token, run.style);
+  for (const group of groupOfficeLineUnits(tokenizeFragment(text), (unit) => unit, st.kinsoku)) {
+    const token = group.join("");
+    const tokenW = group.reduce((sum, unit) => sum + estimateTextWidth(unit, run.style), 0);
     if (st.cursorX + tokenW > activeMaxWidth(st) && st.curRuns.length > 0) {
       flushTabLine(st);
       if (token === " ") continue;
@@ -316,6 +310,7 @@ export function layoutTabbedParagraphLines(
   restWidth: number,
   lineSpacing?: DocxLineSpacing,
   metrics?: DocxTabLayoutMetrics,
+  kinsoku = true,
 ): Array<{ runs: PositionedRun[]; width: number; height: number }> | null {
   if (
     !runs.some((r) => r.text.includes("\t")) ||
@@ -333,6 +328,7 @@ export function layoutTabbedParagraphLines(
     restWidth: Math.max(40, restWidth),
     tabStopIdx: 0,
     lastTabAbsX: Number.NEGATIVE_INFINITY,
+    kinsoku,
     ...(lineSpacing ? { lineSpacing } : {}),
     ...(metrics ? { metrics } : {}),
   };

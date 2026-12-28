@@ -37,3 +37,40 @@ test.each(inputs)("#2888 tab wrapping keeps %s intact", (example) => {
     `X${text}`,
   );
 });
+
+test("#2887 keeps punctuation with adjacent characters even across styled runs", () => {
+  const styles = [DEFAULT_RUN_STYLE, { ...DEFAULT_RUN_STYLE, bold: true }];
+  const text = "(괄호)「낫표。」가".repeat(10);
+  const runs = [...text].map((char, index) => ({
+    text: char,
+    style: styles[index % 2] ?? DEFAULT_RUN_STYLE,
+  }));
+  for (const width of [40, 49, 62]) {
+    const lines = wrapRuns(runs, width).map((line) => line.runs.map((run) => run.text).join(""));
+    expect(lines.join("")).toBe(text);
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.slice(1).every((line) => !/^[)。」]/.test(line))).toBe(true);
+    expect(lines.slice(0, -1).every((line) => !/[(「]$/.test(line))).toBe(true);
+  }
+  const disabled = wrapRuns(runs, 49, 49, undefined, false);
+  expect(
+    disabled.some(({ runs: parts }, index) => index > 0 && /^[)。」]/.test(parts[0]?.text ?? "")),
+  ).toBe(true);
+});
+
+test("#2887 applies punctuation rules to tabbed paragraphs", () => {
+  const text = "(괄호)「낫표。」가".repeat(10);
+  const lines =
+    layoutTabbedParagraphLines(
+      [{ text: `X\t${text}`, style: DEFAULT_RUN_STYLE }],
+      [{ posPt: 20, align: "left" }],
+      0,
+      0,
+      43,
+      43,
+    ) ?? [];
+  const values = lines.map((line) => line.runs.map((run) => run.text).join(""));
+  expect(values.join("")).toBe(`X${text}`);
+  expect(values.slice(1).every((line) => !/^[)。」]/.test(line))).toBe(true);
+  expect(values.slice(0, -1).every((line) => !/[(「]$/.test(line))).toBe(true);
+});
