@@ -1,4 +1,5 @@
 import type { PptxTextBox } from "../pptx-types.js";
+import { verticalTurn } from "../pptx-word-art.js";
 
 /** Insets of a preset's text rectangle from its bounding box, in points. */
 type Inset = { left?: number; top?: number; right?: number; bottom?: number };
@@ -92,22 +93,34 @@ const PRESETS = new Map<string, PresetInset>([
 ]);
 
 /**
- * The part of a shape that its text is laid out in (#2740). Vertical text keeps the whole box,
- * because it is turned about the box center.
+ * Vertical text is laid out sideways and then turned about the shape center, so the rectangle is
+ * turned back about that center first (#3462). An off-center rectangle moves as it turns.
  */
+function beforeTurn(shape: PptxTextBox, rect: PptxTextBox): PptxTextBox {
+  const turn = verticalTurn(shape.vert);
+  if (turn === 0) return rect;
+  const cx = shape.x + shape.width / 2;
+  const cy = shape.y + shape.height / 2;
+  const dx = rect.x + rect.width / 2 - cx;
+  const dy = rect.y + rect.height / 2 - cy;
+  const [tx, ty] = turn > 0 ? [dy, -dx] : [-dy, dx];
+  return { ...rect, x: cx + tx - rect.width / 2, y: cy + ty - rect.height / 2 };
+}
+
+/** The part of a shape that its text is laid out in (#2740). */
 export function presetTextBox(box: PptxTextBox): PptxTextBox {
-  const preset = box.shapeType && !box.vert ? PRESETS.get(box.shapeType) : undefined;
+  const preset = box.shapeType ? PRESETS.get(box.shapeType) : undefined;
   if (!preset) return box;
   const inset = preset(box.width, box.height, box.adjustments);
   const { top = 0, bottom = 0 } = inset;
   let { left = 0, right = 0 } = inset;
   // Text is never mirrored; a top-to-bottom flip turns it, which mirrors its side of the shape.
   if (Boolean(box.flipH) !== Boolean(box.flipV)) [left, right] = [right, left];
-  return {
+  return beforeTurn(box, {
     ...box,
     x: box.x + left,
     y: box.y + top,
     width: Math.max(1, box.width - left - right),
     height: Math.max(1, box.height - top - bottom),
-  };
+  });
 }
