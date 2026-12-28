@@ -57,7 +57,16 @@ export interface LayoutCell {
   lines: LayoutLine[];
 }
 
+/** The area a drawing may paint on, such as the cell of an exact-height row (#3486). */
+export interface LayoutClip {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface LayoutImage {
+  clip?: LayoutClip;
   behindDoc?: boolean;
   /** A floating header picture: painted before the header text too. */
   underText?: boolean;
@@ -70,6 +79,7 @@ export interface LayoutImage {
 }
 
 export interface LayoutShape extends ShapeProperties {
+  clip?: LayoutClip;
   /** Painted under the text (`behindDoc`). */
   behind?: boolean;
   /** The wrapped text of a text box; `text` is only the fallback for rotated boxes. */
@@ -87,6 +97,7 @@ export interface LayoutShape extends ShapeProperties {
 }
 
 export interface LayoutChart {
+  clip?: LayoutClip;
   chart: OoxmlChart;
   x: number;
   y: number;
