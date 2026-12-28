@@ -1,10 +1,11 @@
+import type { VellumLocale } from "../i18n.js";
 import { categoryPointX, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
 import { categoryGroupPadding } from "./office-chart/category-levels.js";
 import { resolveDateCategoryScale } from "./office-chart/date-categories.js";
 import type { ChartLineOverlay } from "./office-chart/horizontal-line-overlay.js";
 import { lineSeriesForAxis, stackChartLines } from "./office-chart/line-stack.js";
 import { applyManualChartRect, insetOuterChartPlot } from "./office-chart/manual-layout.js";
-import { isHorizontalLineCombo } from "./office-chart/plot-support.js";
+import { chartNoticeName, isHorizontalLineCombo } from "./office-chart/plot-support.js";
 import { prepareAreaSeries } from "./office-chart/plots/area.js";
 import { resolveScatterXRange } from "./office-chart/plots/scatter.js";
 import {
@@ -120,13 +121,18 @@ export function isLightHex(hex: string): boolean {
 }
 
 /** Shared notice label rendered inside both the viewer canvas and exported PDF (#1214). */
-export function resolveUnsupportedChartLabel(chart: OoxmlChart): string {
+export function resolveUnsupportedChartLabel(
+  chart: OoxmlChart,
+  locale: VellumLocale = "en",
+): string {
+  const ko = locale === "ko";
   if (chart.unsupportedType === "limitExceeded") {
-    return "Chart skipped (data limit exceeded)";
+    return ko ? "차트를 건너뛰었습니다(데이터 한도 초과)" : "Chart skipped (data limit exceeded)";
   }
+  const label = ko ? "지원하지 않는 차트" : "Unsupported chart";
   return chart.unsupportedType
-    ? `Unsupported chart (${chart.unsupportedType})`
-    : "Unsupported chart";
+    ? `${label} (${chartNoticeName(chart.unsupportedType, locale)})`
+    : label;
 }
 
 export function computeChartSidePadding(

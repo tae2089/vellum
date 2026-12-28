@@ -1,3 +1,4 @@
+import type { VellumLocale } from "../i18n.js";
 import { resolveValueCrossing, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
 import { reserveAxisTickPadding } from "./office-chart/axis-title-padding.js";
 import { drawChartFrame, styleChartText } from "./office-chart/chart-frame.js";
@@ -53,15 +54,11 @@ import {
   strokeSeriesLine,
 } from "./office-chart-series-render.js";
 
-function drawUnsupportedChart(
-  ctx: CanvasRenderingContext2D,
-  chart: OoxmlChart,
-  plot: PlotRect,
-): void {
+function drawUnsupportedChart(ctx: CanvasRenderingContext2D, label: string, plot: PlotRect): void {
   ctx.fillStyle = "#64748b";
   ctx.font = "500 11px system-ui, sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText(resolveUnsupportedChartLabel(chart), plot.x + plot.w / 2, plot.y + plot.h / 2);
+  ctx.fillText(label, plot.x + plot.w / 2, plot.y + plot.h / 2);
   ctx.textAlign = "left";
 }
 
@@ -332,7 +329,8 @@ function defaultCategoryNames(chart: OoxmlChart, series: readonly OoxmlChartSeri
 export function renderOoxmlChartToCanvas(
   ctx: CanvasRenderingContext2D,
   input: OoxmlChart,
-  bounds: { x: number; y: number; width: number; height: number },
+  bounds: ChartBounds,
+  locale: VellumLocale = "en",
 ): void {
   const chart = styleChartText(input);
   const legendItems = resolveLegendItems(chart);
@@ -347,7 +345,7 @@ export function renderOoxmlChartToCanvas(
   const cats = catSeries?.categories ?? defaultCategoryNames(chart, categorySeries);
   const catFmt = catSeries ? (chart.catAxis?.numFmt ?? catSeries.categoryFormatCode) : undefined;
   const titleLayout = planChartTitle(ctx, chart, bounds);
-  const notice = chartNotice(chart, plan);
+  const notice = chartNotice(chart, plan, locale);
   const extrasBottom = chartExtrasSpace(chart, bounds);
   const noticeTop = chart.title ? titleLayout.extraTop + 24 : 0;
   const { plot, catLayout, legendPlacement } = resolvePlotPadding(
@@ -374,7 +372,8 @@ export function renderOoxmlChartToCanvas(
   }
   drawChartTitle(ctx, bounds, titleLayout);
 
-  if (chart.type === "unsupported") drawUnsupportedChart(ctx, chart, plot);
+  if (chart.type === "unsupported")
+    drawUnsupportedChart(ctx, resolveUnsupportedChartLabel(chart, locale), plot);
   else if (chart.type === "pie") renderPieSeries(ctx, chart, plot);
   else if (plan)
     renderCartesianPlot(
