@@ -17,6 +17,7 @@ import { drawUpright } from "./docx-page/upright-text.js";
 import { verticalFrame } from "./docx-page/vertical-cell.js";
 import { paintDocxShading } from "./docx-para/shading-pattern.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
+import { lightInkOverDarkPictures } from "./docx-table/ink-on-picture.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
 import type { DocxParsedDocument } from "./docx-types.js";
 
@@ -352,6 +353,7 @@ export async function renderDocxPageToCanvas(
 
   drawPageBorders(ctx, page, page.pageSetup ?? doc.pageSetup);
   drawPageWatermark(ctx, page, doc);
+  lightInkOverDarkPictures(page, batch.bitmaps, doc.pageBackground);
   const drawImages = (layer: ImageLayer) => drawImageLayer(ctx, page, batch, layer);
   drawImages("under");
   // The header's own fills go under its text, not with the body's over it (#3430).
