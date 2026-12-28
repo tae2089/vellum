@@ -6,7 +6,7 @@ import type { DocxParagraph, DocxParagraphFrame } from "./docx-types.js";
 export function applyDropCapBlock(st: LayoutState, block: DocxParagraph, dropX: number): void {
   const first = layoutParagraphIntoLines(block, dropX, st.y, st.columnWidth).lines[0];
   if (!first || !block.dropCap) return;
-  const pos: LayoutLine = { ...first, x: dropX, y: st.y };
+  const pos: LayoutLine = { ...first, x: dropX, y: st.y, unnumbered: true };
   st.current.lines.push(pos);
   st.curTexts.push(pushLineArtifacts(st.current, pos, st.textCursor, st.linkCounter));
   st.dropCapBottomY = st.y + Math.max(first.height, block.dropCap.lines * 16);
@@ -41,6 +41,7 @@ export function layoutFrame(
     });
   }
   for (const line of laid.lines) {
+    line.unnumbered = true;
     page.lines.push(line);
     st.curTexts.push(pushLineArtifacts(page, line, st.textCursor, st.linkCounter));
   }
