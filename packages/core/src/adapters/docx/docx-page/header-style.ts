@@ -7,47 +7,60 @@ const SHOWN = ["b", "i", "u", "color", "sz"];
 const property = (rPr: string, tag: string) =>
   new RegExp(`<w:${tag}\\b[^>]*?(?:/>|>)`).exec(rPr)?.[0];
 
-/** What the style and its `basedOn` chain state for a run, the nearest one winning. */
-function styleRunProperties(styles: Map<string, string>, styleId: string): string {
-  const stated = new Map<string, string>();
-  let id: string | null = styleId;
+const runProperties = (xml: string) =>
+  matchTagBlocks(xml.replace(/<w:pPr\b[\s\S]*?<\/w:pPr>/g, ""), "w:rPr")[0]?.body ?? "";
+
+/** What a style and its `basedOn` chain state for a run, the nearest one winning. */
+function styleChain(styles: Map<string, string>, styleId: string | undefined): string[] {
+  const chain: string[] = [];
+  let id: string | null | undefined = styleId;
   for (let depth = 0; id && depth < MAX_STYLE_DEPTH; depth++) {
     const body: string | undefined = styles.get(id);
     if (body === undefined) break;
-    const own = matchTagBlocks(body.replace(/<w:pPr\b[\s\S]*?<\/w:pPr>/g, ""), "w:rPr")[0]?.body;
-    for (const tag of SHOWN) {
-      const found = property(own ?? "", tag);
-      if (found && !stated.has(tag)) stated.set(tag, found);
-    }
+    chain.push(runProperties(body));
     id = getXmlAttr(matchTagBlocks(body, "w:basedOn")[0]?.header ?? "", "w:val");
   }
-  return [...stated.values()].join("");
+  return chain;
 }
 
-/** Adds to a run what its paragraph style states and the run itself does not. */
-function inherit(run: string, inherited: string): string {
+/** Adds to a run what its styles state and the run itself does not; earlier sources win. */
+function inherit(run: string, sources: string[]): string {
   const own = /<w:rPr>([\s\S]*?)<\/w:rPr>/.exec(run)?.[1] ?? "";
   const added = SHOWN.filter((tag) => !property(own, tag))
-    .map((tag) => property(inherited, tag) ?? "")
+    .map((tag) => sources.map((source) => property(source, tag)).find(Boolean) ?? "")
     .join("");
   if (!added) return run;
   if (run.includes("</w:rPr>")) return run.replace("</w:rPr>", `${added}</w:rPr>`);
   return run.replace(/^<w:r(?:\s[^>]*)?>/, (open) => `${open}<w:rPr>${added}</w:rPr>`);
 }
 
-/** Writes the run formatting of each header paragraph's style onto its runs (#3423). */
+function readStyles(stylesXml: string) {
+  const styles = new Map<string, string>();
+  let normal: string | undefined;
+  for (const style of matchTagBlocks(stylesXml, "w:style")) {
+    const id = getXmlAttr(style.header, "w:styleId") ?? "";
+    styles.set(id, style.body);
+    const isDefault = /^(?:1|true|on)$/.test(getXmlAttr(style.header, "w:default") ?? "");
+    if (isDefault && getXmlAttr(style.header, "w:type") === "paragraph") normal = id;
+  }
+  const defaults = runProperties(matchTagBlocks(stylesXml, "w:rPrDefault")[0]?.body ?? "");
+  return { styles, normal, defaults };
+}
+
+const styleOf = (xml: string, tag: string) =>
+  new RegExp(`<w:${tag}\\b[^>]*w:val="([^"]*)"`).exec(xml)?.[1];
+
+/**
+ * Writes onto each header run what its character style, its paragraph style (or the default
+ * one) and the document defaults state (#3423, #3710).
+ */
 export function inheritHeaderStyles(xml: string, stylesXml: string): string {
-  if (!stylesXml || !xml.includes("<w:pStyle")) return xml;
-  const styles = new Map(
-    matchTagBlocks(stylesXml, "w:style").map((style) => [
-      getXmlAttr(style.header, "w:styleId") ?? "",
-      style.body,
-    ]),
-  );
+  if (!stylesXml) return xml;
+  const { styles, normal, defaults } = readStyles(stylesXml);
   return xml.replace(/<w:p(?:\s[^>]*[^>/])?>[\s\S]*?<\/w:p>/g, (paragraph) => {
-    const styleId = /<w:pStyle\b[^>]*w:val="([^"]*)"/.exec(paragraph)?.[1];
-    const inherited = styleId ? styleRunProperties(styles, styleId) : "";
-    if (!inherited) return paragraph;
-    return paragraph.replace(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g, (run) => inherit(run, inherited));
+    const own = styleChain(styles, styleOf(paragraph, "pStyle") ?? normal);
+    return paragraph.replace(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g, (run) =>
+      inherit(run, [...styleChain(styles, styleOf(run, "rStyle")), ...own, defaults]),
+    );
   });
 }
