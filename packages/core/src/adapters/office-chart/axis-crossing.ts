@@ -19,8 +19,16 @@ export function valueAxisCoordinate(
   value: number,
   horizontal: boolean,
 ): number {
-  const ratio = (value - range.minVal) / (range.maxVal - range.minVal);
+  const ratio = axisValueFraction(range, value);
   return horizontal ? plot.x + ratio * plot.w : plot.y + (1 - ratio) * plot.h;
+}
+
+export function axisValueFraction(range: ValueRange, value: number): number {
+  if (range.logBase) {
+    const low = Math.log(range.minVal);
+    return (Math.log(value) - low) / (Math.log(range.maxVal) - low);
+  }
+  return (value - range.minVal) / (range.maxVal - range.minVal);
 }
 
 /** X coordinate of a category point or slot center on the shared category scale. */
@@ -29,8 +37,10 @@ export function categoryPointX(
   index: number,
   count: number,
   midCategory = false,
+  reversed = false,
 ): number {
-  const ratio = midCategory && count > 1 ? index / (count - 1) : (index + 0.5) / Math.max(1, count);
+  const slot = reversed ? count - index - 1 : index;
+  const ratio = midCategory && count > 1 ? slot / (count - 1) : (slot + 0.5) / Math.max(1, count);
   return plot.x + ratio * plot.w;
 }
 

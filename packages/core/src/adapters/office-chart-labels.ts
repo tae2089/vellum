@@ -65,10 +65,11 @@ function drawWrappedCategoryLabels(
   wrappedLines: readonly ([string, string] | null)[],
   midCategory: boolean,
   stride: number,
+  reversed: boolean,
 ): void {
   ctx.textAlign = "center";
   for (let i = 0; i < labels.length; i += stride) {
-    const cx = categoryPointX(plot, i, labels.length, midCategory);
+    const cx = categoryPointX(plot, i, labels.length, midCategory, reversed);
     const pair = wrappedLines[i];
     if (pair) {
       ctx.fillText(pair[0], cx, plot.y + plot.h + 10);
@@ -85,12 +86,13 @@ function drawRotatedCategoryLabels(
   labels: readonly string[],
   maxRotatedLen: number,
   midCategory: boolean,
-  specifiedStride?: number,
+  specifiedStride: number | undefined,
+  reversed: boolean,
 ): void {
   const step = plot.w / labels.length;
   const stride = specifiedStride ?? (step < 14 ? Math.ceil(14 / Math.max(1, step)) : 1);
   for (let i = 0; i < labels.length; i += stride) {
-    const cx = categoryPointX(plot, i, labels.length, midCategory);
+    const cx = categoryPointX(plot, i, labels.length, midCategory, reversed);
     const text = truncateWithEllipsis(labels[i] ?? "", maxRotatedLen, AXIS_LABEL_FONT_SIZE, ctx);
     ctx.save();
     ctx.translate(cx, plot.y + plot.h + 6);
@@ -109,6 +111,7 @@ export function drawVerticalCategoryLabels(
   layout: CategoryLabelLayout,
   midCategory = false,
   specifiedStride?: number,
+  reversed = false,
 ): void {
   const { labels, mode, wrappedLines, maxRotatedLen } = layout;
   if (labels.length === 0) return;
@@ -118,11 +121,19 @@ export function drawVerticalCategoryLabels(
 
   const stride = specifiedStride ?? 1;
   if (mode === "wrapped" && wrappedLines) {
-    drawWrappedCategoryLabels(ctx, plot, labels, wrappedLines, midCategory, stride);
+    drawWrappedCategoryLabels(ctx, plot, labels, wrappedLines, midCategory, stride, reversed);
     return;
   }
   if (mode === "rotated" && canRotate) {
-    drawRotatedCategoryLabels(ctx, plot, labels, maxRotatedLen, midCategory, specifiedStride);
+    drawRotatedCategoryLabels(
+      ctx,
+      plot,
+      labels,
+      maxRotatedLen,
+      midCategory,
+      specifiedStride,
+      reversed,
+    );
     return;
   }
 
@@ -130,7 +141,7 @@ export function drawVerticalCategoryLabels(
   ctx.textAlign = "center";
   const maxWidth = Math.max(10, step * Math.min(stride, labels.length) - 3);
   for (let i = 0; i < labels.length; i += stride) {
-    const cx = categoryPointX(plot, i, labels.length, midCategory);
+    const cx = categoryPointX(plot, i, labels.length, midCategory, reversed);
     const text = truncateWithEllipsis(labels[i] ?? "", maxWidth, AXIS_LABEL_FONT_SIZE, ctx);
     ctx.fillText(text, cx, plot.y + plot.h + 11);
   }
