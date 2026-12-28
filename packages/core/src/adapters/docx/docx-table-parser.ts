@@ -205,6 +205,11 @@ function cellShading(tcPr: string, inherited: string | undefined): string | unde
   return normalizeHexColor(fill ?? null) ?? inherited;
 }
 
+function parseVerticalAlign(tcPr: string): DocxTableCell["vAlign"] {
+  const value = getXmlAttr(matchTagBlocks(tcPr, "w:vAlign")[0]?.header ?? "", "w:val");
+  return value === "center" || value === "bottom" ? value : undefined;
+}
+
 function parseTableCell(
   tcXml: string,
   colSpan: number,
@@ -226,6 +231,7 @@ function parseTableCell(
   const margins = parseCellMargins(tcPr, "w:tcMar", tctx.margins);
   const textDirection = parseCellTextDirection(tcPr);
   const vMerge = parseVMerge(tcPr);
+  const vAlign = parseVerticalAlign(tcPr);
   const { paragraphs, media, nestedTables } = collectCellBlocks(
     tcXml,
     tctx.parseNested,
@@ -244,6 +250,7 @@ function parseTableCell(
     ...(borders !== undefined ? { borders } : {}),
     ...(margins ? { margins } : {}),
     ...(textDirection ? { textDirection } : {}),
+    ...(vAlign ? { vAlign } : {}),
   };
 }
 

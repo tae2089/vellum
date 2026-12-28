@@ -33,6 +33,7 @@ export interface PendingCell {
   borders?: DocxTableBorders;
   textDirection?: DocxTextDirection;
   vMerge?: "restart" | "continue";
+  vAlign?: "center" | "bottom";
   lines: LayoutLine[];
   media: PositionedCellMedia[];
   height: number;
@@ -194,6 +195,23 @@ function pushWithNested(
   for (const cell of visible) cb.pushCell(cell);
 }
 
+/** Vertically aligned cells that may still grow through `w:vMerge` (#2554). */
+const alignedOwners = new WeakMap<LayoutCell, { content: number; share: number }>();
+
+function alignmentOffset(height: number, aligned: { content: number; share: number }): number {
+  return Math.max(0, height - aligned.content) * aligned.share;
+}
+
+/** Adds a continued row to its merge owner and moves the owner's text along. */
+function growMergedCell(owner: LayoutCell, rowHeight: number): void {
+  const aligned = alignedOwners.get(owner);
+  const before = aligned ? alignmentOffset(owner.height, aligned) : 0;
+  owner.height += rowHeight;
+  if (!aligned) return;
+  const shift = alignmentOffset(owner.height, aligned) - before;
+  for (const line of owner.lines) line.y += shift;
+}
+
 function emitRowCell(
   c: PendingCell,
   rowHeight: number,
@@ -205,13 +223,15 @@ function emitRowCell(
 ): void {
   if (c.vMerge === "continue") {
     const owner = activeVMerge.get(c.colStart);
-    if (owner) owner.height += rowHeight;
+    if (owner) growMergedCell(owner, rowHeight);
     return;
   }
+  const aligned = c.vAlign && { content: c.height, share: c.vAlign === "center" ? 0.5 : 1 };
+  const top = y + (aligned ? alignmentOffset(rowHeight, aligned) : 0);
   const positionedLines = c.lines.map((l) => ({
     ...l,
     x: l.x + colShift,
-    y: y + l.y,
+    y: top + l.y,
     ...(opts.isRepeatedHeader ? { isRepeatedHeader: true } : {}),
   }));
   const layoutCell = buildLayoutCell(
@@ -223,9 +243,10 @@ function emitRowCell(
     opts.floatRect,
     opts.isRepeatedHeader,
   );
-  pushWithNested(c, layoutCell, cb);
+  if (aligned) alignedOwners.set(layoutCell, aligned);
+  pushWithNested(c, layoutCell, cb, 0, y - top);
   if (!opts.isRepeatedHeader) cb.recordLines(positionedLines);
-  emitCellMedia(c.media, y, colShift, cb);
+  emitCellMedia(c.media, top, colShift, cb);
   if (c.vMerge === "restart") activeVMerge.set(c.colStart, layoutCell);
   else activeVMerge.delete(c.colStart);
 }
