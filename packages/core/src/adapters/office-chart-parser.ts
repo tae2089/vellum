@@ -1,6 +1,7 @@
 import { decodeXmlEntities } from "../xml-entities.js";
 import {
   plotAxisBinding,
+  readBarAxisIds,
   readScatterXAxisIds,
   resolveOrthogonalValAxIds,
   resolveSecondaryValAxIds,
@@ -317,6 +318,7 @@ function describeChartPlots(plotArea: string, plots: ReturnType<typeof matchBala
   if (horizontalComboPlots(plots))
     return {
       first: mapPlotTagToType("c:barChart"),
+      primaryValAxIds: readBarAxisIds(plots),
       secondaryValAxIds: resolveOrthogonalValAxIds(plotArea, plots),
       scatterXIds,
     };
@@ -329,12 +331,7 @@ function describeChartPlots(plotArea: string, plots: ReturnType<typeof matchBala
   };
 }
 
-/**
- * Parses OOXML chart XML (`xl/charts/*.xml` or `word/charts/*.xml`) preserving per-plot types
- * for combo charts, secondary value axis linkage (#1599), direct chart title only (ignoring
- * axis titles), bar direction/grouping, data limits (#1390), and flagging unsupported chart kinds
- * explicitly instead of drawing them as bars (#1027).
- */
+/** Parses OOXML charts and preserves plot types, axis references, and unsupported notices. */
 export function parseOoxmlChartXml(xml: string): OoxmlChart {
   const titleSource = readChartTitle(xml);
   const title = titleSource.text;
@@ -350,10 +347,13 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
       series: [],
     };
   }
-  const { first, secondaryValAxIds, scatterXIds } = describeChartPlots(plotArea, plots);
+  const { first, primaryValAxIds, secondaryValAxIds, scatterXIds } = describeChartPlots(
+    plotArea,
+    plots,
+  );
   try {
     const parsed = parsePlotsInArea(plots, secondaryValAxIds);
-    const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds, scatterXIds);
+    const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds, scatterXIds, primaryValAxIds);
     const legendMeta = parseLegendMeta(xml);
     const plotLayout = parseManualChartLayout(plotArea);
     const extras = parseChartExtras(xml, plotArea);

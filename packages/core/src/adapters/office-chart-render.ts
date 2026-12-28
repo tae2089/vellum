@@ -285,8 +285,7 @@ function renderCartesianPlot(
     );
   }
   if (plan.horizontal) {
-    if (plan.verticalOverlay)
-      drawHorizontalChartLineOverlay(ctx, chart, plot, bounds, plan.verticalOverlay);
+    drawHorizontalChartLineOverlay(ctx, chart, plot, bounds, plan);
     return;
   }
   const crossing = resolveValueCrossing(plan.primaryRange, chart.catAxis);

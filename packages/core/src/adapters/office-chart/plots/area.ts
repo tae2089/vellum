@@ -81,7 +81,7 @@ function paintArea(
   fillBand(ctx, band);
 }
 
-function drawAreaPlots(
+export function drawAreaPlots(
   ctx: CanvasRenderingContext2D,
   items: readonly IndexedChartSeries[],
   range: ValueRange,

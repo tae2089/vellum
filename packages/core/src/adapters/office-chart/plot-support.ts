@@ -8,13 +8,7 @@ type Plots = ReturnType<typeof matchBalancedTags>;
 /** Keep the compatible plot family; report anything that would otherwise silently drop. */
 export function selectSupportedChartPlots(plots: Plots): { supported: Plots; omitted: string[] } {
   if (plots.length < 2) return { supported: plots, omitted: [] };
-  const allowExtraPlot = !plots.some(isHorizontalBarPlot);
-  const cartesian = plots.filter(
-    ({ tag }) =>
-      tag === "c:barChart" ||
-      tag === "c:lineChart" ||
-      (allowExtraPlot && (tag === "c:areaChart" || tag === "c:scatterChart")),
-  );
+  const cartesian = plots.filter(({ tag }) => tag === "c:barChart" || isOverlayPlot(tag));
   const kept = cartesian.length
     ? cartesian
     : plots.filter(({ tag }) => tag === "c:pieChart").slice(0, 1);
@@ -25,11 +19,11 @@ export function selectSupportedChartPlots(plots: Plots): { supported: Plots; omi
   return { supported: kept, omitted };
 }
 
-export function isHorizontalLineCombo(chart: OoxmlChart): boolean {
+export function isHorizontalChartCombo(chart: OoxmlChart): boolean {
   return (
     chart.barDir === "bar" &&
     chart.series.some(({ seriesType }) => seriesType === "bar") &&
-    chart.series.some(({ seriesType }) => seriesType === "line")
+    chart.series.some(({ seriesType }) => seriesType && seriesType !== "bar")
   );
 }
 
@@ -37,8 +31,12 @@ function isHorizontalBarPlot({ tag, body }: Plots[number]): boolean {
   return tag === "c:barChart" && /<c:barDir\b[^>]*\bval\s*=\s*["\x27]bar["\x27]/.test(body);
 }
 
+export function isOverlayPlot(tag: string): boolean {
+  return tag === "c:lineChart" || tag === "c:areaChart" || tag === "c:scatterChart";
+}
+
 export function horizontalComboPlots(plots: Plots): boolean {
-  return plots.some(({ tag }) => tag === "c:lineChart") && plots.some(isHorizontalBarPlot);
+  return plots.some(({ tag }) => isOverlayPlot(tag)) && plots.some(isHorizontalBarPlot);
 }
 
 export function unsupportedChartFeatures(xml: string, plotArea: string, plots: Plots): string[] {

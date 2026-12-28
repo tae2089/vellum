@@ -8,25 +8,31 @@ import { AXIS_LABEL_FONT_SIZE } from "../office-chart-labels.js";
 import type { OoxmlChart } from "../office-chart-parser.js";
 import { strokeSeriesLine } from "../office-chart-series-render.js";
 import { drawAxisLines } from "./axis-lines.js";
-import { isHorizontalLineCombo } from "./plot-support.js";
+import { lineSeriesForAxis } from "./line-stack.js";
+import { isHorizontalChartCombo } from "./plot-support.js";
+import { drawChartScatters } from "./plots/scatter.js";
 import { drawVerticalValueTicks, valueAxisTicks } from "./value-axis-ticks.js";
 
 export interface ChartLineOverlay {
   items: readonly IndexedChartSeries[];
+  areas: readonly IndexedChartSeries[];
   range: ValueRange;
   format?: string;
 }
 
-/** Horizontal bars use their x value scale; the overlaid line has a separate y scale. */
+/** Horizontal bars use their X value scale; overlaid plots share a separate Y scale. */
 export function withHorizontalLineOverlay(
   chart: OoxmlChart,
   plan: ChartCartesianPlan,
 ): ChartCartesianPlan {
-  if (!isHorizontalLineCombo(chart)) return plan;
+  if (!isHorizontalChartCombo(chart)) return plan;
   const bars = [...plan.primaryBars, ...plan.secondaryBars].sort(
     (a, b) => a.colorIndex - b.colorIndex,
   );
   const lines = [...plan.primaryLines, ...plan.secondaryLines];
+  const areas = [...(plan.primaryAreas ?? []), ...(plan.secondaryAreas ?? [])];
+  const scatters = [...(plan.primaryScatters ?? []), ...(plan.secondaryScatters ?? [])];
+  const items = [...lines, ...areas, ...scatters];
   const primaryRange = computeAxisRange(
     bars.map(({ series }) => series),
     plan.stacked,
@@ -35,15 +41,15 @@ export function withHorizontalLineOverlay(
     chart.valAxis,
   );
   const range = computeAxisRange(
-    lines.map(({ series }) => series),
+    items.map(lineSeriesForAxis),
     false,
     false,
-    "line",
+    areas.length ? "area" : "line",
     chart.secondaryValAxis ?? {},
   );
   const format =
     chart.secondaryValAxis?.numFmt ??
-    lines.find(({ series }) => series.valueFormatCode)?.series.valueFormatCode;
+    items.find(({ series }) => series.valueFormatCode)?.series.valueFormatCode;
   return {
     ...plan,
     horizontal: true,
@@ -54,7 +60,7 @@ export function withHorizontalLineOverlay(
     valFmt:
       chart.valAxis?.numFmt ??
       bars.find(({ series }) => series.valueFormatCode)?.series.valueFormatCode,
-    verticalOverlay: { items: lines, range, ...(format ? { format } : {}) },
+    verticalOverlay: { items: lines, areas, range, ...(format ? { format } : {}) },
     hasSecondary: true,
   };
 }
@@ -64,8 +70,10 @@ export function drawHorizontalChartLineOverlay(
   chart: OoxmlChart,
   plot: PlotRect,
   bounds: ChartBounds,
-  overlay: ChartLineOverlay,
+  plan: ChartCartesianPlan,
 ): void {
+  const overlay = plan.verticalOverlay;
+  if (!overlay) return;
   const { items, range, format } = overlay;
   const axis = chart.secondaryValAxis;
   const right = plot.x + plot.w;
@@ -99,5 +107,6 @@ export function drawHorizontalChartLineOverlay(
       format,
       axis?.crossBetween === "midCat",
     );
+  drawChartScatters(ctx, chart, { ...plan, primaryRange: range, secondaryRange: range }, linePlot);
   ctx.textAlign = "left";
 }
