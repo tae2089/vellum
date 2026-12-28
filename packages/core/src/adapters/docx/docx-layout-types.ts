@@ -97,6 +97,8 @@ export interface DocxLayoutPage {
   /** Body margins of a page whose header or footer is taller than the section margin. */
   bodyMargins?: { marginTop: number; marginBottom: number };
   paraBoxes?: LayoutParagraphBox[];
+  /** Vertical lines between text columns (`w:cols w:sep`). */
+  columnRules?: Array<{ x: number; top: number; bottom: number }>;
   frameRects?: Array<{ x: number; y: number; width: number; height: number }>;
   lines: LayoutLine[];
   cells: LayoutCell[];

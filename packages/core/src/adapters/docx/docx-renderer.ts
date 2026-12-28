@@ -247,6 +247,10 @@ function drawPageLayers(
   fontOptions?: DocxFontRenderOptions,
 ): void {
   drawParagraphBoxes(ctx, page.paraBoxes);
+  for (const rule of page.columnRules ?? []) {
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(rule.x - 0.375, rule.top, 0.75, rule.bottom - rule.top);
+  }
   for (const cell of page.cells) {
     if (cell.shading) {
       ctx.fillStyle = cell.shading;
