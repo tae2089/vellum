@@ -60,6 +60,25 @@ export interface EmailAdapterOptions {
   showAttachmentCountOnly?: boolean;
 }
 
+/** What the Attachments panel lists for a message; names are left out in count-only mode. */
+export type EmailDocumentInfo = DocumentInfo & {
+  mailAttachments?: {
+    count: number;
+    files: { fileName: string; mimeType: string; size: number }[];
+  };
+};
+
+function listedAttachments(attachments: readonly ParsedEmailAttachment[], countOnly: boolean) {
+  const files = countOnly
+    ? []
+    : attachments.map(({ filename, contentType, size }) => ({
+        fileName: filename,
+        mimeType: contentType,
+        size,
+      }));
+  return { count: attachments.length, files };
+}
+
 const PAGE_W = 595;
 const PAGE_H = 842;
 const LINES_PER_PAGE = 42;
@@ -138,7 +157,7 @@ export class EmailDocumentAdapter implements DocumentAdapter {
     const warningSet = new Set(email.warnings ?? []);
     if (pagesTruncated) warningSet.add(EMAIL_WARNINGS.pagesTruncated);
     const warnings = warningSet.size > 0 ? [...warningSet] : undefined;
-    const info: DocumentInfo = {
+    const info: EmailDocumentInfo = {
       title: email.subject || source.fileName || "Email",
       mimeType:
         source.mimeType ||
@@ -151,6 +170,7 @@ export class EmailDocumentAdapter implements DocumentAdapter {
         rotation: 0,
       })),
       outline: [],
+      mailAttachments: listedAttachments(email.attachments, this.showAttachmentCountOnly),
       ...(warnings ? { warnings } : {}),
     };
     check.commit(() => {

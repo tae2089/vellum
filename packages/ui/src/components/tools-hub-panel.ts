@@ -10,6 +10,7 @@ import {
 import { css, html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { ToolsDrawer } from "../controllers/tools-drawer.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
+import { mailAttachmentsOf } from "./attachment-panel.js";
 import { type ViewerModuleOptions, viewerModule } from "./viewer-module.js";
 
 export type ToolsHubTab = "layers" | "attachments" | "measurements" | "diff" | "security";
@@ -295,7 +296,7 @@ export class VellumToolsHubElement extends LitElement {
         ></vellum-layer-panel>`;
       case "attachments":
         return html`<vellum-attachment-panel
-          .attachments=${this.attachments}
+          .attachments=${this.attachments} .mail=${mailAttachmentsOf(this)}
           .messages=${this.messages}
           .getDownloadToken=${this.getDownloadToken}
         ></vellum-attachment-panel>`;

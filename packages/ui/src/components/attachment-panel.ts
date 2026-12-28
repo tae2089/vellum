@@ -120,6 +120,45 @@ function downloadEvent(attachment: PdfAttachment) {
   });
 }
 
+/** Attachments of an EML or MSG message: listed, but their bytes are not kept for download. */
+export interface MailAttachments {
+  count: number;
+  files: { fileName: string; mimeType: string; size: number }[];
+}
+
+/** The message's list from the viewer that shows this Tools Hub. */
+export function mailAttachmentsOf(hub: Element): MailAttachments | undefined {
+  const viewer = (hub.getRootNode() as Partial<ShadowRoot>).host as
+    | { getEngine?: () => { getState: () => { document?: object | null } } }
+    | undefined;
+  const document = viewer?.getEngine?.().getState().document;
+  return (document as { mailAttachments?: MailAttachments } | null | undefined)?.mailAttachments;
+}
+
+function renderMailRows({ count, files }: MailAttachments, messages: VellumUiMessages) {
+  if (count === 0) return html`<div class="empty">${messages.noAttachments}</div>`;
+  return html`
+    <div class="att-list" role="list">
+      ${files.map((file) => {
+        const { baseName, extension, fullName } = splitFileNameExtension(file.fileName);
+        const badge = extension
+          ? html`<span class="att-ext" data-ext=${extension}>${extension}</span>`
+          : nothing;
+        return html`
+          <div class="att-item" role="listitem">
+            <div class="att-meta">
+              <div class="att-name" title=${fullName}>
+                <span class="att-base">${baseName}</span>${badge}
+              </div>
+              <div class="att-sub">${formatAttachmentSize(file.size)} · ${file.mimeType}</div>
+            </div>
+          </div>
+        `;
+      })}
+    </div>
+  `;
+}
+
 @customElement("vellum-attachment-panel")
 export class VellumAttachmentPanelElement extends LitElement {
   static styles = [
@@ -215,6 +254,7 @@ export class VellumAttachmentPanelElement extends LitElement {
 
   @property({ type: Array }) attachments: PdfAttachmentRow[] = [];
   @property({ attribute: false }) messages: VellumUiMessages = enMessages.ui;
+  @property({ attribute: false }) mail?: MailAttachments;
   /** @internal Only the Tools Hub opts into viewer-managed confirmation. */
   @property({ attribute: false }) getDownloadToken?: (items: PdfAttachmentRow[]) => string | null;
   @state() private failed?: { row: PdfAttachmentRow; stopped: boolean };
@@ -327,13 +367,14 @@ export class VellumAttachmentPanelElement extends LitElement {
   }
 
   render() {
+    const { mail, attachments, messages } = this;
     return html`
       <div class="header">
-        <span>${this.messages.attachmentsTitle}</span>
-        ${countExceeded(this.attachments) ? nothing : html`<span class="count">${this.attachments.length}</span>`}
+        <span>${messages.attachmentsTitle}</span>
+        ${countExceeded(attachments) ? nothing : html`<span class="count">${mail?.count ?? attachments.length}</span>`}
       </div>
       <div class="content">
-        ${renderAttachmentRows(this.attachments, (att, trigger) => this.handleDownload(att, trigger), this.messages, this.failed, this.reading)}
+        ${mail ? renderMailRows(mail, messages) : renderAttachmentRows(attachments, (att, trigger) => this.handleDownload(att, trigger), messages, this.failed, this.reading)}
       </div>
     `;
   }
