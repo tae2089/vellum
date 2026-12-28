@@ -1,7 +1,7 @@
 import { decodeXmlEntities } from "../xml-entities.js";
 import { parseSeriesOrder, sortOrderedSeries } from "./office-chart/series-order.js";
+import { parseChartSeriesPaint } from "./office-chart/theme-fill.js";
 import {
-  extractDirectSpPrColor,
   extractFormatCode,
   parseChartAxesMeta,
   parseDate1904Flag,
@@ -59,6 +59,8 @@ export interface OoxmlChartSeries {
   xValues?: number[];
   /** Explicit series fill/line color (`c:ser > c:spPr`) (#1601). */
   color?: string;
+  schemeColor?: string;
+  noFill?: true;
   /** Explicit per-point fill colors (`c:ser > c:dPt`) keyed by point index (#1600). */
   pointColors?: Record<number, string>;
   /** Whether data value labels (`c:dLbls > c:showVal`) are enabled (#1600, #1601). */
@@ -254,7 +256,7 @@ function parseSingleSeries(
   const yBlock = extractFirstTagBody(serXml, "c:val") ?? extractFirstTagBody(serXml, "c:yVal");
   const values = extractNumericPoints(yBlock, budget);
   const xValues = extractNumericPoints(extractFirstTagBody(serXml, "c:xVal"), budget);
-  const color = extractDirectSpPrColor(serXml, seriesType === "line");
+  const paint = parseChartSeriesPaint(serXml, seriesType === "line");
   const pointColors = parseSeriesPointColors(serXml, parsePointIndex);
   const showVal = parseShowValFlag(serXml, false) ?? plotShowVal;
   const valueFormatCode = extractFormatCode(yBlock);
@@ -267,7 +269,7 @@ function parseSingleSeries(
     seriesType,
     ...(isSecondary ? { axis: "secondary" as const } : {}),
     ...(xValues.length > 0 ? { xValues } : {}),
-    ...(color ? { color } : {}),
+    ...paint,
     ...(pointColors ? { pointColors } : {}),
     ...(showVal === true ? { showVal: true } : {}),
     ...(valueFormatCode ? { valueFormatCode } : {}),

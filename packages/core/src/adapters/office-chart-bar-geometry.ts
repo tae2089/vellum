@@ -64,14 +64,15 @@ function makeSingleBarRect(
   const size = Math.max(0, barEnd - barStart);
   const baseCoord = p.catStart + slotIdx * p.groupSize;
   const primaryCoord = baseCoord + p.clusterInset + (p.stacked ? 0 : seriesIdx * p.seriesStep);
-  const color =
-    item.series.pointColors?.[catIdx] ?? resolveSeriesColor(item.series, item.colorIndex);
+  const pointColor = item.series.pointColors?.[catIdx];
+  const color = pointColor ?? resolveSeriesColor(item.series, item.colorIndex);
   return {
     x: p.horizontal ? barStart : primaryCoord,
     y: p.horizontal ? primaryCoord : barStart,
     w: p.horizontal ? size : p.barThickness,
     h: p.horizontal ? p.barThickness : size,
     color,
+    ...(item.series.noFill && !pointColor ? { noFill: true } : {}),
     isPos,
     rawVal,
     normVal,
