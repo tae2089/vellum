@@ -48,3 +48,20 @@ test("#2613 default tab stops use a grid relative to the text area", () => {
   const standard = layoutTabbedParagraphLines(runs, [], 0, 0, 200, 200)?.[0];
   expect(standard?.runs.filter(({ text }) => text !== "\t").map(({ x }) => x)).toEqual([0, 36, 72]);
 });
+
+test.each(["3", "128"])("#2507 right tab at the exact margin keeps %s on the line", (number) => {
+  const width = 11906 / 20 - 144;
+  const tab = 9026 / 20;
+  const lines = layoutTabbedParagraphLines(
+    [{ text: `Title\t${number}`, style: DEFAULT_RUN_STYLE }],
+    [{ posPt: tab, align: "right", leader: "dot" }],
+    0,
+    0,
+    width,
+    width,
+  );
+  expect(lines).toHaveLength(1);
+  const marker = lines?.[0]?.runs.at(-1);
+  expect(marker?.text).toBe(number);
+  expect((marker?.x ?? 0) + (marker?.width ?? 0)).toBeCloseTo(width);
+});

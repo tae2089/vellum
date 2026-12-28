@@ -139,6 +139,13 @@ function activeMaxWidth(st: TabWrapState): number {
   return st.lines.length === 0 ? st.firstWidth : st.restWidth;
 }
 
+const TAB_WRAP_EPSILON = 1e-6;
+
+function overflowsTabLine(st: TabWrapState, advance: number): boolean {
+  // A tab and its page margin can be mathematically equal but come from different FP operations.
+  return st.cursorX + advance > activeMaxWidth(st) + TAB_WRAP_EPSILON;
+}
+
 function flushTabLine(st: TabWrapState): void {
   if (st.curRuns.length === 0) return;
   st.lines.push({
@@ -188,7 +195,7 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
 function breakTabToken(st: TabWrapState, token: string, run: DocxRun): void {
   for (const group of groupOfficeLineUnits(graphemes(token), (unit) => unit, st.kinsoku)) {
     const width = group.reduce((sum, unit) => sum + estimateTextWidth(unit, run.style), 0);
-    if (st.cursorX + width > activeMaxWidth(st) && st.curRuns.length) flushTabLine(st);
+    if (overflowsTabLine(st, width) && st.curRuns.length) flushTabLine(st);
     pushFrag(st, group.join(""), width, run);
   }
 }
@@ -198,15 +205,16 @@ function appendWrappedText(st: TabWrapState, text: string, run: DocxRun): void {
   for (const group of groupOfficeLineUnits(tokenizeFragment(text), (unit) => unit, st.kinsoku)) {
     const token = group.join("");
     const tokenW = group.reduce((sum, unit) => sum + estimateTextWidth(unit, run.style), 0);
-    if (!st.wordWrap && token.length > 1 && st.cursorX + tokenW > activeMaxWidth(st)) {
+    if (!st.wordWrap && token.length > 1 && overflowsTabLine(st, tokenW)) {
       breakTabToken(st, token, run);
       continue;
     }
-    if (st.cursorX + tokenW > activeMaxWidth(st) && st.curRuns.length > 0) {
+    if (overflowsTabLine(st, tokenW) && st.curRuns.length > 0) {
       flushTabLine(st);
       if (token === " ") continue;
     }
-    if (tokenW > activeMaxWidth(st) && token.length > 1) breakTabToken(st, token, run);
+    if (tokenW > activeMaxWidth(st) + TAB_WRAP_EPSILON && token.length > 1)
+      breakTabToken(st, token, run);
     else pushFrag(st, token, tokenW, run);
   }
 }
