@@ -1,4 +1,6 @@
+import { documentWarnings } from "../../document-warnings.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
 import { parseCellRef } from "./xlsx-cols.js";
 import { xlsxPaperStock } from "./xlsx-page/print-paper-stock.js";
 import { parseXlsxDefinedNames } from "./xlsx-range-ref.js";
@@ -118,9 +120,36 @@ function titleAndOptionSettings(titles: PrintArea[], sheetXml: string): Partial<
   };
 }
 
+function warnAboutPrintHeaderFooter(sheetXml: string, warnings: string[]) {
+  if (!sheetXml.includes("headerFooter") || warnings.includes(documentWarnings.xlsxHeaderFooter))
+    return;
+  const block = matchTagBlocks(sheetXml, "headerFooter")[0];
+  if (!block) return;
+  const classes = ["odd"];
+  if (isOn(getXmlAttr(block.header, "differentOddEven"))) classes.push("even");
+  if (isOn(getXmlAttr(block.header, "differentFirst"))) classes.push("first");
+  const hasText = (tag: string) => {
+    const body = matchTagBlocks(block.body, tag)[0]?.body ?? "";
+    return Boolean(
+      decodeXmlTextWithCdata(body)
+        .replace(/&[LCR]/g, "")
+        .trim(),
+    );
+  };
+  if (classes.some((kind) => hasText(`${kind}Header`) || hasText(`${kind}Footer`))) {
+    warnings.push(documentWarnings.xlsxHeaderFooter);
+  }
+}
+
 /** Reads page breaks, the print area, print titles and print options (#1711, #2470-#2472, #2551). */
-export function parseXlsxPrintSettings(wbXml: string, sourceXml: string, sheet: XlsxSheet): void {
+export function parseXlsxPrintSettings(
+  wbXml: string,
+  sourceXml: string,
+  sheet: XlsxSheet,
+  warnings: string[],
+): void {
   const sheetXml = withoutCustomViews(sourceXml);
+  warnAboutPrintHeaderFooter(sheetXml, warnings);
   const rowBreaks = manualBreaks(sheetXml, "rowBreaks");
   if (rowBreaks) sheet.manualRowBreaks = rowBreaks;
   const colBreaks = manualBreaks(sheetXml, "colBreaks");

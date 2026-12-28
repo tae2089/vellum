@@ -230,7 +230,7 @@ export async function applyWorkbookSheetExtras(
   applyConditionalRuleDetails(sheetXml, sheet, themeSlots, warnings);
   parseXlsxSparklines(sheetXml, sheet, themeSlots);
   await applyWorkbookSheetControls(bytes, entries, sheetPath, sheetXml, sheet, warnings, budget);
-  if (wbXml) parseXlsxPrintSettings(wbXml, sheetXml, sheet);
+  if (wbXml) parseXlsxPrintSettings(wbXml, sheetXml, sheet, warnings);
   warnings.push(...formulaResultWarnings(sheet));
 }
 
