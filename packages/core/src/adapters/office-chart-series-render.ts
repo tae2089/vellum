@@ -260,6 +260,7 @@ export function renderPieSeries(
         fmt: valueFormatCode,
         seriesIndex: 0,
         date1904: chart.date1904,
+        percentage: slice.sliceAngle / (Math.PI * 2),
       });
       if (label)
         labelEntries.push({

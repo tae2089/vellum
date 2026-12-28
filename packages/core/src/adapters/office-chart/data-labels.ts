@@ -3,6 +3,12 @@ import { formatChartCategory, formatChartNumber } from "../office-chart-format.j
 import { parseChartNumFmt } from "../office-chart-meta.js";
 import type { OoxmlChartSeries } from "../office-chart-parser.js";
 import { extractAllTagBodies, matchBalancedTags } from "../office-xml-balance.js";
+import {
+  type LabelToken,
+  parseLabelRangeCache,
+  parseRichLabelTokens,
+  renderLabelTokens,
+} from "./label-fields.js";
 import { parseUnsignedChartVal } from "./series-order.js";
 
 const POSITIONS = ["bestFit", "b", "ctr", "inBase", "inEnd", "l", "outEnd", "r", "t"] as const;
@@ -14,7 +20,7 @@ interface LabelSettings {
   showSerName?: boolean;
   deleted?: boolean;
   position?: DataLabelPosition;
-  text?: string;
+  text?: string | readonly LabelToken[];
   separator?: string;
   numberFormat?: string | null;
 }
@@ -22,6 +28,7 @@ interface LabelSettings {
 export interface ChartDataLabels {
   defaults: LabelSettings;
   points: Record<number, LabelSettings>;
+  cellValues?: Record<number, string>;
 }
 
 function flag(attrs: string | undefined): boolean | undefined {
@@ -61,8 +68,10 @@ function readLabelSettings(xml: string): LabelSettings {
   const showSerName = flag(attrs("c:showSerName"));
   const deleted = flag(attrs("c:delete"));
   const txBody = tags.find((node) => node.tag === "c:tx")?.body ?? "";
-  const rawText =
-    extractAllTagBodies(txBody, "a:t").join("") || extractAllTagBodies(txBody, "c:v")[0];
+  const rawText = extractAllTagBodies(txBody, "c:v")[0];
+  const text =
+    parseRichLabelTokens(txBody) ??
+    (rawText !== undefined ? decodeXmlEntities(rawText) : undefined);
   const separator = tags.find((node) => node.tag === "c:separator")?.body;
   const numberFormat = readLabelNumberFormat(tags.find((node) => node.tag === "c:numFmt"));
   return {
@@ -71,7 +80,7 @@ function readLabelSettings(xml: string): LabelSettings {
     ...(showCatName !== undefined ? { showCatName } : {}),
     ...(showSerName !== undefined ? { showSerName } : {}),
     ...(deleted !== undefined ? { deleted } : {}),
-    ...(rawText !== undefined ? { text: decodeXmlEntities(rawText) } : {}),
+    ...(text !== undefined ? { text } : {}),
     ...(separator !== undefined ? { separator: decodeXmlEntities(separator) } : {}),
     ...(numberFormat !== undefined ? { numberFormat } : {}),
   };
@@ -81,14 +90,15 @@ export function parseChartDataLabels(xml: string): ChartDataLabels | undefined {
   const group = matchBalancedTags(xml, ["c:dLbls", "c:ser", "c:dPt", "c:extLst"]).find(
     (n) => n.tag === "c:dLbls",
   );
-  if (!group) return undefined;
+  const cellValues = parseLabelRangeCache(xml);
+  if (!group) return cellValues ? { defaults: {}, points: {}, cellValues } : undefined;
   const points: Record<number, LabelSettings> = {};
   for (const point of matchBalancedTags(group.body, ["c:dLbl", "c:extLst"])) {
     if (point.tag !== "c:dLbl") continue;
     const index = parseUnsignedChartVal(matchBalancedTags(point.body, ["c:idx"])[0]?.attrs ?? "");
     if (index !== undefined && index <= 10000) points[index] = readLabelSettings(point.body);
   }
-  return { defaults: readLabelSettings(group.body), points };
+  return { defaults: readLabelSettings(group.body), points, ...(cellValues ? { cellValues } : {}) };
 }
 
 export function mergeChartDataLabels(
@@ -101,7 +111,12 @@ export function mergeChartDataLabels(
     const key = Number(index);
     points[key] = { ...points[key], ...settings };
   }
-  return { defaults: { ...base.defaults, ...own.defaults }, points };
+  const cellValues = own.cellValues ?? base.cellValues;
+  return {
+    defaults: { ...base.defaults, ...own.defaults },
+    points,
+    ...(cellValues ? { cellValues } : {}),
+  };
 }
 
 export interface ChartPointLabel {
@@ -109,38 +124,67 @@ export interface ChartPointLabel {
   position: DataLabelPosition | undefined;
 }
 
+interface PointLabelOptions {
+  fmt?: string | undefined;
+  percentStacked?: boolean;
+  percentage?: number | undefined;
+  seriesIndex: number;
+  date1904?: boolean | undefined;
+}
+
+function formattedPointValue(
+  series: OoxmlChartSeries,
+  value: number,
+  settings: LabelSettings,
+  options: PointLabelOptions,
+): string {
+  const format =
+    settings.numberFormat === null
+      ? series.valueFormatCode
+      : (settings.numberFormat ?? options.fmt);
+  return formatChartNumber(value, format, {
+    percentStacked: options.percentStacked ?? false,
+    date1904: options.date1904,
+  });
+}
+
+function labelPercentage(value: number, options: PointLabelOptions): string | undefined {
+  const ratio = options.percentage ?? (options.percentStacked ? value / 100 : undefined);
+  return ratio !== undefined ? formatChartNumber(ratio, "0%") : undefined;
+}
+
 export function resolveChartPointLabel(
   series: OoxmlChartSeries,
   index: number,
   value: number,
-  options: {
-    fmt?: string | undefined;
-    percentStacked?: boolean;
-    seriesIndex: number;
-    date1904?: boolean | undefined;
-  },
+  options: PointLabelOptions,
 ): ChartPointLabel | undefined {
   const settings = { ...series.dataLabels?.defaults, ...series.dataLabels?.points[index] };
   if (settings.deleted) return undefined;
-  const parts = [];
-  if (settings.showSerName) parts.push(series.name || `Series ${options.seriesIndex + 1}`);
-  const category = series.categories[index];
-  if (settings.showCatName && category)
-    parts.push(formatChartCategory(category, series.categoryFormatCode, options.date1904));
-  if (settings.showVal ?? series.showVal) {
-    parts.push(
-      formatChartNumber(
-        value,
-        settings.numberFormat === null
-          ? series.valueFormatCode
-          : (settings.numberFormat ?? options.fmt),
-        {
-          percentStacked: options.percentStacked ?? false,
-          date1904: options.date1904,
-        },
-      ),
-    );
+  const name = series.name || `Series ${options.seriesIndex + 1}`;
+  const category = formatChartCategory(
+    series.categories[index] ?? "",
+    series.categoryFormatCode,
+    options.date1904,
+  );
+  if (settings.text !== undefined) {
+    const text =
+      typeof settings.text === "string"
+        ? settings.text
+        : renderLabelTokens(settings.text, {
+            category: category || String(index + 1),
+            series: name,
+            value: formattedPointValue(series, value, settings, options),
+            percentage: labelPercentage(value, options),
+            cell: series.dataLabels?.cellValues?.[index],
+          });
+    return text ? { text, position: settings.position } : undefined;
   }
-  const text = settings.text ?? parts.join(settings.separator ?? ", ");
+  const parts = [];
+  if (settings.showSerName) parts.push(name);
+  if (settings.showCatName && category) parts.push(category);
+  if (settings.showVal ?? series.showVal)
+    parts.push(formattedPointValue(series, value, settings, options));
+  const text = parts.join(settings.separator ?? ", ");
   return text ? { text, position: settings.position } : undefined;
 }
