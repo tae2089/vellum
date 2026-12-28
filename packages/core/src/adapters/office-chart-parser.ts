@@ -9,8 +9,8 @@ import { parseSeriesOrdering, sortOrderedSeries } from "./office-chart/series-or
 import { parseChartSeriesPaint } from "./office-chart/theme-fill.js";
 import {
   extractFormatCode,
+  parseChartAppearance,
   parseChartAxesMeta,
-  parseDate1904Flag,
   parseLegendMeta,
   parseSeriesPointColors,
 } from "./office-chart-meta.js";
@@ -295,7 +295,6 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
     const parsed = parsePlotsInArea(plots, secondaryValAxIds);
     const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds);
     const legendMeta = parseLegendMeta(xml);
-    const date1904 = parseDate1904Flag(xml);
     return {
       type: first.type,
       ...(first.unsupported ? { unsupportedType: first.unsupported } : {}),
@@ -303,7 +302,7 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
       ...(parsed.grouping ? { grouping: parsed.grouping } : {}),
       ...(parsed.hasSecondaryAxis ? { hasSecondaryAxis: true } : {}),
       ...legendMeta,
-      ...(date1904 ? { date1904: true } : {}),
+      ...parseChartAppearance(xml, plots[0]),
       ...axesMeta,
       ...(title ? { title } : {}),
       series: parsed.series,

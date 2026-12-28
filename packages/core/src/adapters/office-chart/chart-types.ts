@@ -60,6 +60,7 @@ export interface OoxmlChartSeries {
 export interface OoxmlChart {
   type: OoxmlChartType;
   title?: string;
+  firstSliceAngle?: number;
   /** Horizontal/vertical bar direction (`bar` or `col`) and grouping (`clustered`, `stacked`, etc.). */
   barDir?: string;
   grouping?: string;

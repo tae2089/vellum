@@ -2,7 +2,11 @@ import { decodeXmlEntities } from "../xml-entities.js";
 import { parseUnsignedChartVal } from "./office-chart/series-order.js";
 import { extractSolidFillHex } from "./office-chart-format.js";
 import type { OoxmlChart, OoxmlChartAxis } from "./office-chart-parser.js";
-import { extractAllTagBodies, matchBalancedTags } from "./office-xml-balance.js";
+import {
+  type BalancedTagMatch,
+  extractAllTagBodies,
+  matchBalancedTags,
+} from "./office-xml-balance.js";
 
 function parseBoolTagVal(body: string, tag: string): boolean | undefined {
   const re = new RegExp(`<${tag}\\b([^>]*)\\/?>`);
@@ -242,6 +246,25 @@ export function parseLegendMeta(
     ...(pos ? { legendPos: pos } : {}),
     ...(deletedLegendEntries.length > 0 ? { deletedLegendEntries } : {}),
   };
+}
+
+export function parseChartAppearance(
+  xml: string,
+  plot?: BalancedTagMatch,
+): Pick<OoxmlChart, "date1904" | "firstSliceAngle"> {
+  const date1904 = parseDate1904Flag(xml);
+  const firstSliceAngle = plot?.tag === "c:pieChart" ? parseFirstSliceAngle(plot.body) : undefined;
+  return {
+    ...(date1904 ? { date1904: true } : {}),
+    ...(firstSliceAngle !== undefined ? { firstSliceAngle } : {}),
+  };
+}
+
+/** Parses the clockwise first slice angle in degrees. */
+function parseFirstSliceAngle(pie: string): number | undefined {
+  const raw = /<c:firstSliceAng\b[^>]*\bval\s*=\s*["'](\d+)["']/.exec(pie)?.[1];
+  const value = Number(raw);
+  return value <= 360 ? value % 360 : undefined;
 }
 
 /** Parses optional `<c:date1904>` epoch flag from `<c:chartSpace>`. */
