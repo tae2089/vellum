@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { VellumEngine } from "../src/engine.js";
 import { detectPiiInPages } from "../src/pdf-pii-sanitize.js";
 import type { DocumentAdapter, DocumentInfo } from "../src/types.js";
+import { scalingRatio } from "./helpers/scaling-ratio.js";
 
 function makeDocInfo(): DocumentInfo {
   return {
@@ -22,17 +23,6 @@ function makeAdapter(overrides: Partial<DocumentAdapter> = {}): DocumentAdapter 
     dispose: () => undefined,
     ...overrides,
   };
-}
-
-function medianMs(fn: () => void, runs = 5, batch = 5): number {
-  fn(); // warm up JIT
-  const times: number[] = [];
-  for (let i = 0; i < runs; i++) {
-    const start = performance.now();
-    for (let b = 0; b < batch; b++) fn();
-    times.push(performance.now() - start);
-  }
-  return Math.min(...times);
 }
 
 describe("Phase 95-2 (#1421): adjacent digits separated by whitespace", () => {
@@ -159,29 +149,30 @@ describe("Phase 95-2 (#1325): bounded regex rules & linear overlap merge", () =>
     const twoX = makeDenseText(3000);
     let count1 = 0;
     let count2 = 0;
-    const t1 = medianMs(() => {
-      count1 = detectPiiInPages([{ pageIndex: 0, text: oneX }]).length;
-    });
-    const t2 = medianMs(() => {
-      count2 = detectPiiInPages([{ pageIndex: 0, text: twoX }]).length;
-    });
+    const { ratio } = scalingRatio(
+      () => {
+        count1 = detectPiiInPages([{ pageIndex: 0, text: oneX }]).length;
+      },
+      () => {
+        count2 = detectPiiInPages([{ pageIndex: 0, text: twoX }]).length;
+      },
+      3.5,
+    );
     expect(count1).toBe(3000);
     expect(count2).toBe(6000);
     // O(n^2) produces ~4x here; O(n) stays near ~2x (use generous CI margin).
-    expect(t2 / Math.max(t1, 1.0)).toBeLessThan(3.5);
+    expect(ratio).toBeLessThan(3.5);
   });
 
   it("handles adversarial long whitespace and email-like runs linearly", () => {
     const buildAdversarial = (n: number) =>
       `010${" ".repeat(n)}X 900101${" ".repeat(n)}X a@${"a.".repeat(Math.floor(n / 2))}1`;
-    const t1 = medianMs(() => {
-      expect(detectPiiInPages([{ pageIndex: 0, text: buildAdversarial(20_000) }])).toEqual([]);
-    });
-    const t2 = medianMs(() => {
-      expect(detectPiiInPages([{ pageIndex: 0, text: buildAdversarial(40_000) }])).toEqual([]);
-    });
-    expect(t2).toBeLessThan(250);
-    expect(t2 / Math.max(t1, 1.0)).toBeLessThan(3.5);
+    const detect = (n: number) => () => {
+      expect(detectPiiInPages([{ pageIndex: 0, text: buildAdversarial(n) }])).toEqual([]);
+    };
+    const { ratio, largeMs } = scalingRatio(detect(20_000), detect(40_000), 3.5);
+    expect(largeMs).toBeLessThan(250);
+    expect(ratio).toBeLessThan(3.5);
   });
 });
 

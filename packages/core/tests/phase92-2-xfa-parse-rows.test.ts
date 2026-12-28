@@ -7,17 +7,7 @@ import {
   MAX_XFA_CHOICE_ITEMS,
   MAX_XFA_CHOICE_LISTS,
 } from "../src/xfa-template-meta.js";
-
-function measureMs(fn: () => void, rounds = 5, batch = 5): number {
-  fn(); // warm up JIT
-  const times: number[] = [];
-  for (let i = 0; i < rounds; i++) {
-    const t0 = performance.now();
-    for (let b = 0; b < batch; b++) fn();
-    times.push(performance.now() - t0);
-  }
-  return Math.min(...times);
-}
+import { scalingRatio } from "./helpers/scaling-ratio.js";
 
 describe("Phase 92-2: XFA shared entities, linear parsing, subform coords & repeating rows", () => {
   describe("#1333 shared numeric character reference decoder", () => {
@@ -104,13 +94,16 @@ describe("Phase 92-2: XFA shared entities, linear parsing, subform coords & repe
       const makeInput = (n: number) => `<items>${"<text>x".repeat(n)}<noise/>`;
       const small = makeInput(4000);
       const large = makeInput(8000);
-      const t1 = measureMs(() => {
-        extractXfaChoiceOptions(small);
-      });
-      const t2 = measureMs(() => {
-        extractXfaChoiceOptions(large);
-      });
-      const ratio = t2 / Math.max(t1, 0.05);
+      const { ratio } = scalingRatio(
+        () => {
+          extractXfaChoiceOptions(small);
+        },
+        () => {
+          extractXfaChoiceOptions(large);
+        },
+        3.2,
+        0.05,
+      );
       // Quadratic would be ~4x+; linear stays around 2x (allow generous CI margin).
       expect(ratio).toBeLessThan(3.2);
     });
@@ -309,28 +302,34 @@ describe("Phase 92-2: XFA shared entities, linear parsing, subform coords & repe
       };
       const doc1 = makeDoc(1500);
       const doc2 = makeDoc(3000);
-      const t1 = measureMs(() => {
-        const r = parseXfaXml(doc1);
-        expect(r.fields.length).toBe(1500);
-      });
-      const t2 = measureMs(() => {
-        const r = parseXfaXml(doc2);
-        expect(r.fields.length).toBe(3000);
-      });
-      const ratio = t2 / Math.max(t1, 1.0);
+      const { ratio } = scalingRatio(
+        () => {
+          const r = parseXfaXml(doc1);
+          expect(r.fields.length).toBe(1500);
+        },
+        () => {
+          const r = parseXfaXml(doc2);
+          expect(r.fields.length).toBe(3000);
+        },
+        3.5,
+        1.0,
+      );
       // Quadratic lookup/regex would be ~4x+; linear stays near 2x.
       expect(ratio).toBeLessThan(3.5);
     });
 
     it("stays linear on malformed unclosed <field> tags", () => {
       const makeMalformed = (n: number) => `<template>${'<field name="u">'.repeat(n)}</template>`;
-      const t1 = measureMs(() => {
-        parseXfaXml(makeMalformed(2500));
-      });
-      const t2 = measureMs(() => {
-        parseXfaXml(makeMalformed(5000));
-      });
-      const ratio = t2 / Math.max(t1, 1.0);
+      const { ratio } = scalingRatio(
+        () => {
+          parseXfaXml(makeMalformed(2500));
+        },
+        () => {
+          parseXfaXml(makeMalformed(5000));
+        },
+        3.5,
+        1.0,
+      );
       expect(ratio).toBeLessThan(3.5);
     });
   });
