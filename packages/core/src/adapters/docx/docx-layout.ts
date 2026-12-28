@@ -16,6 +16,7 @@ import {
 import type { DocxLayoutPage, DocxLayoutResult, LayoutLine } from "./docx-layout-types.js";
 import { assignLineNumbers } from "./docx-line-numbers.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
+import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
 import { indexPageFields, rememberStyle } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
 import { positionLineAroundFloats, resolveParaFloatBand } from "./docx-table-float.js";
@@ -35,6 +36,7 @@ export type * from "./docx-layout-types.js";
 export { estimateTextWidth, type PositionedRun };
 
 export interface LayoutState {
+  doc: DocxParsedDocument;
   balance: ColumnBalance;
   pages: DocxLayoutPage[];
   outline: OutlineItem[];
@@ -93,12 +95,12 @@ function startNewPage(st: LayoutState, resetSectionPage = false, nextDisplayStar
   st.current.sectionPageNumber = st.sectionPageNumber;
   st.current.displayPageNumber = st.displayPageNumber;
   st.noteSpace.reset();
-  st.bottomLimit = st.heightPt - st.pageSetup.marginBottom;
   st.curTexts = [];
   st.textCursor.value = 0;
   st.pages.push(st.current);
   st.textBuffers.push(st.curTexts);
   st.columnIndex = 0;
+  reserveHeaderFooter(st.doc, st);
   st.y = st.marginTop;
   st.sectionTopY = st.marginTop;
   st.sectionMaxY = st.marginTop;
@@ -260,6 +262,7 @@ function applySectionBreak(st: LayoutState, brk: DocxSectionBreak): void {
     startNewPage(st, true, next.pageNumberStart);
   } else {
     if (st.y <= st.marginTop) st.current.pageSetup = next;
+    reserveHeaderFooter(st.doc, st);
     st.y = Math.max(st.y, st.sectionMaxY);
     st.sectionTopY = st.y;
     st.sectionMaxY = st.y;
@@ -284,7 +287,9 @@ function dispatchDocxBlock(
       startX: columnLeft(st),
       getStartX: () => columnLeft(st),
       contentWidth: st.columnWidth,
-      marginTop: st.marginTop,
+      get marginTop() {
+        return st.marginTop;
+      },
       get bottomLimit() {
         return st.bottomLimit;
       },
@@ -320,6 +325,7 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
   firstPage.displayPageNumber = startNum;
   const firstTexts: string[] = [];
   const st: LayoutState = {
+    doc,
     pages: [firstPage],
     outline: [],
     textBuffers: [firstTexts],
@@ -348,13 +354,20 @@ export function layoutDocxDocument(doc: DocxParsedDocument): DocxLayoutResult {
     dropCapIndentX: 0,
   };
 
+  reserveHeaderFooter(doc, st);
+  st.y = st.sectionTopY = st.sectionMaxY = st.marginTop;
+
   for (let i = 0; i < doc.blocks.length; i++) {
     const blk = doc.blocks[i];
     if (blk) dispatchDocxBlock(st, blk, doc.blocks[i - 1], doc.blocks[i + 1]);
   }
 
   st.balance.finish(st);
-  for (const page of st.pages) applyPageVerticalAlign(page, doc.pageSetup);
+  for (const page of st.pages) {
+    const setup = page.pageSetup ?? doc.pageSetup;
+    const body = { ...setup, ...page.bodyMargins };
+    applyPageVerticalAlign({ ...page, pageSetup: body }, body);
+  }
   assignLineNumbers(st.pages, doc.pageSetup);
   layoutDocxFootnotesAndEndnotes(
     st.pages,

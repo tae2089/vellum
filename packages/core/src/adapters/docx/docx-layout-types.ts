@@ -94,6 +94,8 @@ export interface DocxLayoutPage {
   width: number;
   height: number;
   pageSetup?: DocxPageSetup;
+  /** Body margins of a page whose header or footer is taller than the section margin. */
+  bodyMargins?: { marginTop: number; marginBottom: number };
   paraBoxes?: LayoutParagraphBox[];
   frameRects?: Array<{ x: number; y: number; width: number; height: number }>;
   lines: LayoutLine[];

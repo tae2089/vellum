@@ -112,7 +112,6 @@ function spillNoteLines(
 ): number {
   let inserted = 0;
   let idx = 0;
-  const bottomLimit = setup.heightPt - setup.marginBottom;
   while (idx < remaining.length) {
     const contPage = createEmptyDocxPage(
       insertAfterIdx + 1 + inserted,
@@ -120,12 +119,14 @@ function spillNoteLines(
       setup.heightPt,
       setup,
     );
+    contPage.bodyMargins = targetPages[insertAfterIdx]?.bodyMargins;
+    const body = { ...setup, ...contPage.bodyMargins };
     const contTexts: string[] = [];
-    let ny = setup.marginTop;
+    let ny = body.marginTop;
     contPage.footnoteDividerY = ny - 5;
     while (
       idx < remaining.length &&
-      (ny + NOTE_LINE_HEIGHT <= bottomLimit || ny === setup.marginTop)
+      (ny + NOTE_LINE_HEIGHT <= setup.heightPt - body.marginBottom || ny === body.marginTop)
     ) {
       const line = remaining[idx++];
       if (line) {
@@ -251,7 +252,7 @@ export function layoutDocxFootnotesAndEndnotes(
     const page = plan ? pages[plan.pageIdx] : undefined;
     const texts = plan ? textBuffers[plan.pageIdx] : undefined;
     if (!plan || !page || !texts) continue;
-    const setup = page.pageSetup ?? defaultSetup;
+    const setup = { ...(page.pageSetup ?? defaultSetup), ...page.bodyMargins };
     const contentWidth = Math.max(100, setup.widthPt - setup.marginLeft - setup.marginRight);
     const wrapped = wrapNotesToLines(plan.notes, contentWidth);
     const overflow = placeNotesOnPage(
