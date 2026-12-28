@@ -1,5 +1,6 @@
 import { buildPptxFontStack } from "./pptx-font-utils.js";
 import { paintGlyph, paintTextFill, paintUnderline, type RunPaint } from "./pptx-run-paint.js";
+import type { PptxRichTableCell } from "./pptx-table-cell.js";
 import { countCodePoints } from "./pptx-text-layout.js";
 import type { PptxSlide, PptxTextBox } from "./pptx-types.js";
 import { textRotation } from "./pptx-word-art.js";
@@ -159,8 +160,10 @@ export function emitPptxTextWarnings(
   onWarning?: (warning: string) => void,
 ): void {
   if (!onWarning) return;
-  for (const box of slide.textBoxes) {
-    for (const para of box.paragraphs) {
+  const cells = slide.tables.flatMap((table) => (table.cells ?? []).flat());
+  const owners = [...slide.textBoxes, ...(cells as PptxRichTableCell[])];
+  for (const { paragraphs } of owners) {
+    for (const para of paragraphs ?? []) {
       if (para.warning) onWarning(para.warning);
     }
   }
