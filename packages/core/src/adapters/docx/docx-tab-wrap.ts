@@ -3,11 +3,11 @@ import { inlineHeight } from "./docx-inline.js";
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
 import { scriptGapAfter, trimTrailingScriptGap } from "./docx-para/auto-script-spacing.js";
 import { eastAsianBoxHeight, isEastAsianBox } from "./docx-para/east-asian-layout.js";
+import { docxMeasuredLine } from "./docx-para/measured-line.js";
 import { groupOfficeLineUnits } from "./docx-para/office-line-break.js";
 import { buildTabLeader } from "./docx-para/tab-leader.js";
 import { type DocxTabLayoutMetrics, measureSegmentForAlign } from "./docx-para/tab-segments.js";
 import { rubyExtra } from "./docx-ruby.js";
-import { computeDocxLineHeight } from "./docx-style-props.js";
 import type { DocxLineSpacing, DocxRun, DocxTabStop } from "./docx-types.js";
 import type { PositionedRun } from "./docx-wrap.js";
 
@@ -48,6 +48,7 @@ interface TabbedLine {
   runs: PositionedRun[];
   width: number;
   height: number;
+  baseline?: number;
   explicitBreak?: boolean;
 }
 
@@ -84,13 +85,15 @@ function flushTabLine(st: TabWrapState, hardBreakFont?: number): void {
     return;
   const font = st.maxFont || st.pendingBreakFont || hardBreakFont || 11;
   const exact = st.lineSpacing?.rule === "exact";
+  const measured = docxMeasuredLine(st.curRuns, font, st.lineSpacing);
   st.lines.push({
+    ...(measured.baseline === undefined ? {} : { baseline: measured.baseline }),
     runs: st.curRuns,
     width: trimTrailingScriptGap(st.curRuns, st.cursorX),
     height: st.curRuns.reduce(
       (height, run) =>
         Math.max(height, inlineHeight(run), exact ? 0 : eastAsianBoxHeight(run.text, run.style)),
-      computeDocxLineHeight(font, st.lineSpacing) + rubyExtra(st.curRuns),
+      measured.height + rubyExtra(st.curRuns),
     ),
     ...(hardBreakFont !== undefined ? { explicitBreak: true } : {}),
   });

@@ -3,9 +3,9 @@ import { inlineHeight } from "./docx-inline.js";
 import { estimateTextWidth, isCjkCodePoint } from "./docx-metrics.js";
 import { scriptGapAfter, trimTrailingScriptGap } from "./docx-para/auto-script-spacing.js";
 import { eastAsianBoxHeight, isEastAsianBox } from "./docx-para/east-asian-layout.js";
+import { docxMeasuredLine } from "./docx-para/measured-line.js";
 import { groupOfficeLineUnits } from "./docx-para/office-line-break.js";
 import { rubyExtra } from "./docx-ruby.js";
-import { computeDocxLineHeight } from "./docx-style-props.js";
 import type { DocxAlign, DocxLineSpacing, DocxRun, DocxRunStyle } from "./docx-types.js";
 
 export { estimateTextWidth };
@@ -65,6 +65,7 @@ interface WrapLineState {
     runs: PositionedRun[];
     width: number;
     height: number;
+    baseline?: number;
     explicitBreak?: boolean;
     joinBefore?: "\n" | " " | "";
     trailingSpaces?: { count: number; width: number };
@@ -89,7 +90,9 @@ function currentSafeMax(st: WrapLineState): number {
 function flushWrapLine(st: WrapLineState, explicitBreak = false, emptyFont?: number): void {
   if (st.curRuns.length === 0 && emptyFont === undefined) return;
   const font = st.curRuns.length > 0 ? st.curMaxFont : (emptyFont ?? st.curMaxFont);
+  const measured = docxMeasuredLine(st.curRuns, font, st.lineSpacing);
   st.lines.push({
+    ...(measured.baseline === undefined ? {} : { baseline: measured.baseline }),
     runs: st.curRuns,
     width: trimTrailingScriptGap(st.curRuns, st.curX),
     height: st.curRuns.reduce(
@@ -99,7 +102,7 @@ function flushWrapLine(st: WrapLineState, explicitBreak = false, emptyFont?: num
           inlineHeight(r),
           st.lineSpacing?.rule === "exact" ? 0 : eastAsianBoxHeight(r.text, r.style),
         ),
-      computeDocxLineHeight(font, st.lineSpacing) + rubyExtra(st.curRuns),
+      measured.height + rubyExtra(st.curRuns),
     ),
     joinBefore: st.curJoinBefore,
     ...(explicitBreak ? { explicitBreak: true } : {}),
@@ -286,6 +289,7 @@ export function wrapRuns(
   runs: PositionedRun[];
   width: number;
   height: number;
+  baseline?: number;
   explicitBreak?: boolean;
   joinBefore?: "\n" | " " | "";
   trailingSpaces?: { count: number; width: number };
