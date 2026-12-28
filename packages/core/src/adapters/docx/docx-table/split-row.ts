@@ -14,6 +14,8 @@ interface RowSlice {
   shift: number;
   /** Where on the page the cell's content stops. */
   limit: number;
+  /** Row position of the first line shown on this page. */
+  start: number;
 }
 
 function emitSplitRowSlice(
@@ -30,9 +32,10 @@ function emitSplitRowSlice(
     const c = row.cells[i];
     const slice = slices[i];
     if (!c || !slice || c.vMerge === "continue") continue;
-    // Nested boxes of other pages would show up empty here.
+    // Nested boxes of other pages would show up empty here; one that is still running
+    // from the page before reaches past the first line of this one.
     const nested = c.nested?.filter(
-      (n) => n.y - slice.shift > -0.01 && n.y - slice.shift < slice.limit,
+      (n) => n.y + n.height > slice.start && n.y - slice.shift < slice.limit,
     );
     pushWithNested(
       { ...c, nested },
@@ -46,20 +49,29 @@ function emitSplitRowSlice(
   }
 }
 
-/** The page break, raised above any nested cell it would cut through (#2926). */
+/**
+ * The page break, raised above a nested cell it would cut through (#2926). A cell
+ * too tall for a page is cut through anyway.
+ */
 function breakAbove(c: PendingCell, shift: number, limit: number, firstBottom: number): number {
   let cut = limit;
   for (const cell of c.nested ?? []) {
     const top = cell.y - shift;
+    if (cell.height > limit || top <= 0) continue;
     if (top < cut && top + cell.height > limit && top >= firstBottom - cell.height) cut = top;
   }
-  return cut > 0 ? cut : limit;
+  return cut;
 }
 
-/** How far continued content moves up: a nested row starts at the top, text where it began. */
+/**
+ * How far continued content moves up. A nested cell starting on this page starts at
+ * the top; one already running keeps the room its first line had inside it.
+ */
 function continuedShift(c: PendingCell, next: LayoutLine): number {
   const holder = c.nested?.filter((cell) => cell.lines.includes(next)).at(-1);
-  return holder ? holder.y : next.y - (c.lines[0]?.y ?? 0);
+  if (!holder) return next.y - (c.lines[0]?.y ?? 0);
+  const first = holder.lines[0] ?? next;
+  return first === next ? holder.y : next.y - (first.y - holder.y);
 }
 
 /** The lines of one cell that fit below `y`; continued text restarts at the cell's top (#2736). */
@@ -75,13 +87,14 @@ function sliceCell(
   const shift = from > 0 && next ? continuedShift(c, next) : 0;
   const firstBottom = next ? next.y - shift + next.height : 0;
   const limit = breakAbove(c, shift, pageLimit, firstBottom);
-  if (c.vMerge === "continue") return { lines, shift, limit };
+  const start = next && from > 0 ? next.y : 0;
+  if (c.vMerge === "continue") return { lines, shift, limit, start };
   for (let idx = from; idx < c.lines.length; idx++) {
     const line = c.lines[idx];
     if (!line || (line.y - shift + line.height > limit && lines.length > 0)) break;
     lines.push({ ...line, x: line.x + colShift, y: y + line.y - shift });
   }
-  return { lines, shift, limit };
+  return { lines, shift, limit, start };
 }
 
 export function emitSplitRow(
@@ -107,6 +120,11 @@ export function emitSplitRow(
       const slice = sliceCell(c, offsets[i] ?? 0, y, colShift, availH - cellPad);
       offsets[i] = (offsets[i] ?? 0) + slice.lines.length;
       for (const line of slice.lines) maxBottom = Math.max(maxBottom, line.y - y + line.height);
+      // The last page also has to hold the bottom of the nested boxes.
+      for (const nested of c.nested ?? []) {
+        const bottom = Math.min(slice.limit, nested.y + nested.height - slice.shift);
+        if (nested.y + nested.height > slice.start) maxBottom = Math.max(maxBottom, bottom);
+      }
       return slice;
     });
     const more = hasMore();
