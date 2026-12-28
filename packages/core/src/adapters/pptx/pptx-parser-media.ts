@@ -11,6 +11,7 @@ import {
 } from "../office-zip.js";
 import { collectSlideMediaPaths } from "./pptx-geometry.js";
 import { findEntry } from "./pptx-helpers.js";
+import { unavailablePictureLabel } from "./pptx-shape/picture-relationship.js";
 import type { PptxSlide } from "./pptx-types.js";
 
 const LFH_SIGNATURE = 0x04034b50;
@@ -227,6 +228,11 @@ export async function loadReferencedMedia(
   const media = new Map<string, Uint8Array>();
   const warnings: string[] = [];
   for (const path of referencedMedia) {
+    const missingLabel = unavailablePictureLabel(path);
+    if (missingLabel) {
+      warnings.push(`Missing embedded image: ${missingLabel}`);
+      continue;
+    }
     const entry = findEntry(entries, path);
     if (!entry) continue;
     const beforeRemaining = budget.remainingBytes;
@@ -249,7 +255,10 @@ export async function loadReferencedMedia(
   }
   warnings.push(
     ...collectOversizedUnreferencedWarnings(entries, referencedMedia),
-    ...collectUnrenderableMediaWarnings([...referencedMedia], media),
+    ...collectUnrenderableMediaWarnings(
+      [...referencedMedia].filter((path) => !unavailablePictureLabel(path)),
+      media,
+    ),
   );
   return { media, warnings };
 }

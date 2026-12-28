@@ -22,6 +22,7 @@ import {
 } from "./pptx-shape/box-transform.js";
 import type { PptxTableStyleCatalog } from "./pptx-shape/custom-table-style.js";
 import { parsePictureFillRect } from "./pptx-shape/picture-paint.js";
+import { pictureMediaPath } from "./pptx-shape/picture-relationship.js";
 import {
   consumeShapeBudget,
   createShapeLevelStyleResolver,
@@ -248,8 +249,7 @@ function walkPicture(
   out: SlideElements,
 ): void {
   const blip = matchTagBlocks(body, "a:blip")[0];
-  const rId = blip ? getXmlAttr(blip.header, "r:embed") : null;
-  const mediaPath = rId ? ctx.rels.get(rId) : undefined;
+  const mediaPath = pictureMediaPath(body, blip?.header, ctx.rels);
   if (!mediaPath) return;
   const meta = applyGroupMeta(
     parseTransformMeta(matchTagBlocks(body, "p:spPr")[0]?.body ?? body),
