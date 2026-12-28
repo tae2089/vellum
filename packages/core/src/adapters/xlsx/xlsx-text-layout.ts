@@ -18,7 +18,7 @@ import {
   type XlsxTextMeasure,
   type XlsxTextSegment,
 } from "./xlsx-text-pieces.js";
-import { placeRotatedLines, placeStackedText, rotatedTextRoom } from "./xlsx-text-rotation.js";
+import { placeStackedText, placeTurnedText, rotatedTextRoom } from "./xlsx-text-rotation.js";
 import { wrapXlsxTextRanges, type XlsxLineRange, xlsxWrapWidth } from "./xlsx-text-wrap.js";
 import type { XlsxCell } from "./xlsx-types.js";
 
@@ -196,7 +196,11 @@ export function layoutXlsxCellText(
   const ranges = wraps
     ? wrapSegments(source, segments, wrapWidth(cell, room - indent), measure)
     : [{ start: 0, end: source.length, last: true }];
-  if (turned) return { ...base, ...placeRotatedLines(cell, rect, align, ranges.map(slice), lineH) };
+  if (turned) {
+    const rows = () => ranges.map(slice);
+    const args = [cell, rect, align, source, segments, rows, ranges.length, lineH] as const;
+    return { ...base, ...placeTurnedText(...args, measure) };
+  }
 
   const shift = cell.runs?.length ? 0 : baselineShift(cell);
   const startY = computeVertStartY(rect, ranges.length, lineH, spreadVertAlign(cell)) + shift;
