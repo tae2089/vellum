@@ -1,18 +1,25 @@
 import { isVerticalTextDirection } from "../docx-table-borders.js";
 import type { PendingCell, PendingRow } from "../docx-table-emit.js";
 
-/** Share of a line that has to be inside the row for the line to be drawn. */
-const VISIBLE_SHARE = 0.7;
+/** Below this share of a line box only empty leading would show. */
+const VISIBLE_SHARE = 0.25;
 
 function clipCell(cell: PendingCell, height: number): void {
   if (isVerticalTextDirection(cell.textDirection)) return;
-  cell.lines = cell.lines.filter((line) => line.y + line.height * VISIBLE_SHARE <= height);
+  const overflows = cell.lines.some((line) => line.y + line.height > height + 0.01);
+  cell.lines = cell.lines.filter((line) => line.y + line.height * VISIBLE_SHARE < height);
   cell.media = cell.media.filter((item) => item.relY < height);
   if (cell.nested) {
     cell.nested = cell.nested
       .filter((nested) => nested.y < height)
-      .map((nested) => ({ ...nested, height: Math.min(nested.height, height - nested.y) }));
+      .map((nested) => ({
+        ...nested,
+        height: Math.min(nested.height, height - nested.y),
+        ...(overflows ? { clipContent: true } : {}),
+      }));
   }
+  // A line that crosses the edge stays, searchable, and is cut off when drawn.
+  if (overflows) cell.clipContent = true;
 }
 
 /** The height a cell may draw in: its row, or every row it is merged over. */
