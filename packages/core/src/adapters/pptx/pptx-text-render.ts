@@ -270,12 +270,13 @@ export function drawPptxBoxTextLines(
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
   for (const line of lines) {
+    if (line.hidden) continue;
     const lineMaxFont = line.runs.reduce((size, run) => Math.max(size, run.fontSize), 1);
     const lineBaselineY = line.y + lineMaxFont * 0.85;
     drawBulletMarker(ctx, line, lineBaselineY, fontStack, bitmapByPath);
     const extraPerGap = computeJustifyExtraGap(line);
     let runX = line.x;
-    for (const run of line.runs) {
+    for (const run of line.paintRuns ?? line.runs) {
       if (line.positioned) {
         drawPositionedGlyph(ctx, run, line.x + run.x, lineBaselineY, fontStack);
         continue;

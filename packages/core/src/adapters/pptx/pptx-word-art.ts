@@ -16,6 +16,8 @@ export interface BodyTextOptions {
   rtlCol?: boolean;
   /** `vertOverflow="clip"`: text outside the box is not painted. */
   clip?: boolean;
+  /** `vertOverflow="ellipsis"`: the text that does not fit is replaced by "…". */
+  ellipsis?: boolean;
   /** `upright`: the text stays level when the shape is rotated. */
   upright?: boolean;
 }
@@ -27,12 +29,16 @@ export function bodyTextOptions(header: string, body: string): BodyTextOptions |
   const rotation = Number.isFinite(degrees) ? degrees : 0;
   const warp = matchTagBlocks(body, "a:prstTxWarp")[0];
   const arch = Boolean(warp && getXmlAttr(warp.header, "prst") === "textArchUp");
-  const clip = getXmlAttr(header, "vertOverflow") === "clip";
+  const overflow = getXmlAttr(header, "vertOverflow");
+  const clip = overflow === "clip";
+  const ellipsis = overflow === "ellipsis";
   const upright = isSet("upright");
-  if (!(anchorCenter || rotation || arch || rtlCol || clip || upright)) return undefined;
+  if (!(anchorCenter || rotation || arch || rtlCol || clip || ellipsis || upright))
+    return undefined;
   const flags = {
     ...(rtlCol ? { rtlCol } : {}),
     ...(clip ? { clip } : {}),
+    ...(ellipsis ? { ellipsis } : {}),
     ...(upright ? { upright } : {}),
   };
   return { anchorCenter, rotation, arch, ...flags };
