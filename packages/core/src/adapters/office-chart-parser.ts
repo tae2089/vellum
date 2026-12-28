@@ -6,6 +6,7 @@ import {
   mergeChartDataLabels,
   parseChartDataLabels,
 } from "./office-chart/data-labels.js";
+import { selectSupportedChartPlots } from "./office-chart/plot-support.js";
 import { parseSeriesOrdering, sortOrderedSeries } from "./office-chart/series-order.js";
 import {
   applyDefaultChartStyle,
@@ -291,7 +292,9 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
   const titleSource = readChartTitle(xml);
   const title = titleSource.text;
   const plotArea = extractFirstTagBody(xml, "c:plotArea") ?? xml;
-  const plots = matchBalancedTags(plotArea, CHART_PLOT_TAGS);
+  const { supported: plots, omitted } = selectSupportedChartPlots(
+    matchBalancedTags(plotArea, CHART_PLOT_TAGS),
+  );
   if (plots.length === 0) {
     return {
       type: "unsupported",
@@ -308,6 +311,7 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
     const legendMeta = parseLegendMeta(xml);
     return applyDefaultChartStyle({
       type: first.type,
+      ...(omitted.length ? { omittedPlots: omitted } : {}),
       ...(first.unsupported ? { unsupportedType: first.unsupported } : {}),
       ...(parsed.barDir ? { barDir: parsed.barDir } : {}),
       ...(parsed.grouping ? { grouping: parsed.grouping } : {}),

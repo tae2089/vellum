@@ -271,10 +271,10 @@ describe("PR 11 — Email, MSG, DOCX/PPTX soft-wrap search, PPTX geometry/crop/g
     expect(donut.title).toBeUndefined();
 
     const combo = parseOoxmlChartXml(
-      '<c:chartSpace><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>Sales &amp; Margin</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:barChart><c:barDir val="bar"/><c:grouping val="stacked"/><c:ser><c:tx><c:v>Sales</c:v></c:tx><c:val><c:v>100</c:v></c:val></c:ser></c:barChart><c:lineChart><c:ser><c:tx><c:v>Margin</c:v></c:tx><c:val><c:v>20</c:v></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>',
+      '<c:chartSpace><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>Sales &amp; Margin</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="stacked"/><c:ser><c:tx><c:v>Sales</c:v></c:tx><c:val><c:v>100</c:v></c:val></c:ser></c:barChart><c:lineChart><c:ser><c:tx><c:v>Margin</c:v></c:tx><c:val><c:v>20</c:v></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>',
     );
     expect(combo.title).toBe("Sales & Margin");
-    expect(combo.barDir).toBe("bar");
+    expect(combo.barDir).toBe("col");
     expect(combo.grouping).toBe("stacked");
     expect(combo.series[0]?.seriesType).toBe("bar");
     expect(combo.series[1]?.seriesType).toBe("line");
