@@ -12,6 +12,8 @@ interface Member {
   top: number;
   width: number;
   height: number;
+  /** Points it moved down, out of the way of a grown box above it (#3495). */
+  shiftPt?: number;
 }
 
 type Grouped = {
@@ -95,16 +97,34 @@ export type GroupBlock = Grouped & { widthPt: number; heightPt: number; ownHeigh
 export function fitGroup(group: GroupBlock): void {
   const height = group.ownHeightPt ?? group.heightPt;
   let needed = height;
-  for (const member of group.members ?? []) {
+  const above: Array<Member & { grow: number }> = [];
+  for (const member of [...(group.members ?? [])].sort((a, b) => a.top - b.top)) {
     const { textbox } = member.shape as DocxShapeBlock & { textbox?: TextboxContent };
-    if (!textbox?.autoFit) continue;
-    const fitted = autoFitHeight(textbox, member.width * group.widthPt);
-    needed = Math.max(needed, member.top * height + fitted);
+    const own = member.height * height;
+    const fitted = textbox?.autoFit ? autoFitHeight(textbox, member.width * group.widthPt) : 0;
+    const shift = pushedBy(above, member);
+    if (shift) member.shiftPt = shift;
+    else delete member.shiftPt;
+    above.push({ ...member, grow: Math.max(0, fitted - own) });
+    if (fitted || shift)
+      needed = Math.max(needed, member.top * height + shift + Math.max(own, fitted));
   }
   if (needed <= height) return;
   group.ownHeightPt = height;
   group.heightPt = needed;
   group.contentShare = height / needed;
+}
+
+/** How far the grown boxes that stood over this one push it down. */
+function pushedBy(above: Array<Member & { grow: number }>, member: Member): number {
+  let shift = 0;
+  for (const other of above) {
+    const below = member.top >= other.top + other.height - 1e-6;
+    const beside =
+      member.left >= other.left + other.width || other.left >= member.left + member.width;
+    if (below && !beside) shift = Math.max(shift, (other.shiftPt ?? 0) + other.grow);
+  }
+  return shift;
 }
 
 /** `rot` of the group's transform in degrees, if it turns. */
@@ -135,12 +155,12 @@ export function expandGroup(shape: LayoutShape): LayoutShape[] {
   const { members, contentShare = 1, groupRot, ...box } = shape as LayoutShape & Grouped;
   if (!members) return [shape];
   const height = box.height * contentShare;
-  return members.map(({ shape: member, left, top, width, height: share }) => {
+  return members.map(({ shape: member, left, top, width, height: share, shiftPt = 0 }) => {
     const place: LayoutShape = {
       ...(member.kind === "shape" ? member : { kind: "shape", shapeType: "picture" }),
       ...(box.behind ? { behind: true } : {}),
       x: box.x + left * box.width,
-      y: box.y + top * height,
+      y: box.y + top * height + shiftPt,
       width: width * box.width,
       height: share * height,
     };
