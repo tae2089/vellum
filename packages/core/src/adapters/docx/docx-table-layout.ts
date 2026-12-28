@@ -100,15 +100,16 @@ function layoutCellContent(
     const laid = layoutCellParagraph(
       para,
       { x, top: cy, width, vertical: isVertical },
-      (y) =>
+      (y, left, room) =>
         fitCellParagraph(
           cell,
           para,
-          isVertical ? innerW : width,
-          (p, w) => cb.layoutParagraph(p, x, y, w),
+          isVertical ? innerW : room,
+          (p, w) => cb.layoutParagraph(p, left, y, w),
           isVertical || keepLine,
         ),
       nested,
+      { previous: cell.paragraphs[index - 1], next: cell.paragraphs[index + 1] },
     );
     lines.push(...laid.lines);
     cy = laid.bottom;
