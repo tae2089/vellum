@@ -154,7 +154,9 @@ export class ColumnBalance {
     let bottom = st.sectionTopY;
     pack(entries, hi, (entry, col, y) => {
       const line = entry.line;
-      line.x += (col - entry.column) * (st.columnWidth + st.columnGap);
+      const shift = (col - entry.column) * (st.columnWidth + st.columnGap);
+      line.x += shift;
+      if (line.columnX !== undefined) line.columnX += shift;
       line.y = st.sectionTopY + y;
       bottom = Math.max(bottom, line.y + line.height);
       // Search spans and links share the original rect objects.

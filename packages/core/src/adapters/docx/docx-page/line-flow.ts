@@ -57,7 +57,8 @@ function fillRow(
     if (!laid) break;
     if (!current.started) addOutline(st, block);
     current.started = true;
-    place(st, block, { ...laid, x: segment.x + (laid.x - current.x), y: st.y });
+    const x = segment.x + (laid.x - current.x);
+    place(st, block, { ...laid, x, y: st.y, columnX: columnLeft(st) });
     rowHeight = Math.max(rowHeight, laid.height);
   }
   st.y += rowHeight;

@@ -13,6 +13,8 @@ import type {
 import type { PositionedRun } from "./docx-wrap.js";
 
 export interface LayoutLine {
+  /** Left edge of the text column, where the line number is drawn from. */
+  columnX?: number;
   barOffsets?: number[];
   bidi?: boolean;
   tableCell?: TextSpan["tableCell"];
