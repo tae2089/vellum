@@ -1,0 +1,36 @@
+import { expect, test } from "vitest";
+import { extractAnchorPicsAndShapes } from "../../src/adapters/xlsx/xlsx-drawings.js";
+import type { XlsxSheetImage, XlsxSheetShape } from "../../src/adapters/xlsx/xlsx-types.js";
+
+function drawings(xml: string) {
+  const images: XlsxSheetImage[] = [];
+  const shapes: XlsxSheetShape[] = [];
+  const warnings: string[] = [];
+  extractAnchorPicsAndShapes(
+    xml,
+    { fromRow: 0, toRow: 4, fromCol: 0, toCol: 4 },
+    new Map([["img", "xl/media/p.png"]]),
+    () => true,
+    images,
+    shapes,
+    warnings,
+  );
+  return { images, shapes, warnings };
+}
+
+const shape = (text: string, hidden = "0") =>
+  `<xdr:sp><xdr:nvSpPr><xdr:cNvPr hidden="${hidden}"/></xdr:nvSpPr><xdr:txBody><a:p><a:r><a:t>${text}</a:t></a:r></a:p></xdr:txBody></xdr:sp>`;
+const picture = (hidden: string) =>
+  `<xdr:pic><xdr:nvPicPr><xdr:cNvPr hidden="${hidden}"/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="img"/></xdr:blipFill></xdr:pic>`;
+const group = (body: string, hidden = "0") =>
+  `<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr hidden="${hidden}"/></xdr:nvGrpSpPr>${body}</xdr:grpSp>`;
+
+test("XLSX excludes hidden pictures, shapes and nested group descendants #2827", () => {
+  expect(drawings(shape("hidden", "1")).shapes).toHaveLength(0);
+  expect(drawings(picture("true")).images).toHaveLength(0);
+  expect(drawings(group(shape("inside"), "1")).shapes).toHaveLength(0);
+  const nested = drawings(group(shape("sibling") + group(shape("inside") + picture("0"), "1")));
+  expect(nested.shapes.map((item) => item.text)).toEqual(["sibling"]);
+  expect(nested.images).toHaveLength(0);
+  expect(drawings(picture("0")).images).toHaveLength(1);
+});

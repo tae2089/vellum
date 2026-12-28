@@ -1,6 +1,12 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
-import { XLSX_MAX_ANCHOR_EMPTY_PAGES, XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
+import {
+  assertOfficeXmlDepth,
+  XLSX_MAX_ANCHOR_EMPTY_PAGES,
+  XLSX_MAX_COLS,
+  XLSX_MAX_ROWS,
+} from "../office-limits.js";
 import { parsePictureStyle } from "../office-picture.js";
+import { matchBalancedTags, visitOfficeTags } from "../office-xml-balance.js";
 import { normalizeArgb } from "./xlsx-colors.js";
 import { parseShapeStyle } from "./xlsx-shape.js";
 import type { XlsxSheet, XlsxSheetImage, XlsxSheetShape } from "./xlsx-types.js";
@@ -289,6 +295,34 @@ function readGroupTransform(grpBody: string) {
   };
 }
 
+/** Read nonvisual visibility before extracting geometry, including inherited group visibility. */
+function hiddenDrawingStarts(xml: string): Set<number> {
+  const hidden = new Set<number>();
+  if (!xml.includes("hidden")) return hidden;
+  const stack: Array<{ kind: string; start: number }> = [];
+  visitOfficeTags(xml, (tag, attrs, start, closing, selfClosing) => {
+    const kind = tag.slice(tag.lastIndexOf(":") + 1);
+    const parent = stack.at(-1);
+    if (
+      kind === "cNvPr" &&
+      !closing &&
+      parent &&
+      /^(?:1|true)$/.test(getXmlAttr(attrs, "hidden") ?? "")
+    ) {
+      hidden.add(parent.start);
+    }
+    if (kind !== "sp" && kind !== "pic" && kind !== "grpSp") return;
+    if (closing) {
+      if (parent?.kind === kind) stack.pop();
+    } else if (!selfClosing) {
+      if (parent && hidden.has(parent.start)) hidden.add(start);
+      assertOfficeXmlDepth(stack.length + 1);
+      stack.push({ kind, start });
+    }
+  });
+  return hidden;
+}
+
 /** Extracts all pics (including multiple inside `xdr:grpSp`) and shapes/textboxes from one anchor (#1691, #1692). */
 export function extractAnchorPicsAndShapes(
   anchorBody: string,
@@ -299,14 +333,18 @@ export function extractAnchorPicsAndShapes(
   shapes: XlsxSheetShape[],
   warnings: string[],
 ): void {
-  const grp = firstTag(anchorBody, ["xdr:grpSp", "grpSp"]);
+  const hidden = hiddenDrawingStarts(anchorBody);
+  const grp = matchBalancedTags(anchorBody, ["grpSp"], { allowPrefix: true })[0];
+  if (grp && hidden.has(grp.start)) return;
   const scope = grp ? grp.body : anchorBody;
+  const scopeOffset = grp?.openEnd ?? 0;
   const picBlocks = matchTagBlocks(scope, "pic");
   const spBlocks = matchTagBlocks(scope, "sp");
   const grpXf = grp ? readGroupTransform(grp.body) : { chOffX: 0, chOffY: 0, chExtX: 0, chExtY: 0 };
   const totalCount = picBlocks.length + spBlocks.length;
 
   picBlocks.forEach((pic, idx) => {
+    if (hidden.has(scopeOffset + pic.start)) return;
     const blip = firstTag(pic.body, ["a:blip", "blip"]);
     const rId = blip ? getXmlAttr(blip.header, "r:embed") : null;
     if (!rId) {
@@ -323,6 +361,7 @@ export function extractAnchorPicsAndShapes(
   });
 
   spBlocks.forEach((sp, idx) => {
+    if (hidden.has(scopeOffset + sp.start)) return;
     const shape = parseShapeStyle(sp.body);
     const style = extractShapeFillOrStroke(sp.body);
     if (!shape.text && !shape.gradient && !style.fill && !style.stroke) return;

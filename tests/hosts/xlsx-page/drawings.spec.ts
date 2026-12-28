@@ -1,0 +1,70 @@
+import { expect, type Page, test } from "@playwright/test";
+import { buildStoredZip } from "../../../packages/core/src/adapters/docx/docx-serializer.js";
+import { captureSheet } from "../xlsx-style-fixture";
+
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+  "base64",
+);
+const anchor = (x: number, object: string) =>
+  `<xdr:absoluteAnchor><xdr:pos x="${x * 9525}" y="381000"/><xdr:ext cx="762000" cy="571500"/>${object}</xdr:absoluteAnchor>`;
+const shape = (brush: string, nv = "") =>
+  `<xdr:sp><xdr:nvSpPr><xdr:cNvPr ${nv}/></xdr:nvSpPr><xdr:spPr><a:prstGeom prst="rect"/>${brush}</xdr:spPr></xdr:sp>`;
+const fill = (rgb: string) => `<a:solidFill><a:srgbClr val="${rgb}"/></a:solidFill>`;
+
+async function openDrawing(p: Page, drawing: string, rels = "") {
+  const parts = {
+    "xl/workbook.xml":
+      '<workbook><sheets><sheet name="Drawings" sheetId="1" r:id="s"/></sheets></workbook>',
+    "xl/_rels/workbook.xml.rels":
+      '<Relationships><Relationship Id="s" Target="worksheets/sheet1.xml"/></Relationships>',
+    "xl/worksheets/sheet1.xml":
+      '<worksheet><sheetData><row r="9"><c r="G9"><v>1</v></c></row></sheetData><drawing r:id="d"/></worksheet>',
+    "xl/worksheets/_rels/sheet1.xml.rels":
+      '<Relationships><Relationship Id="d" Target="../drawings/drawing1.xml"/></Relationships>',
+    "xl/drawings/drawing1.xml": `<xdr:wsDr>${drawing}</xdr:wsDr>`,
+    "xl/drawings/_rels/drawing1.xml.rels": `<Relationships><Relationship Id="img" Target="../media/red.png"/>${rels}</Relationships>`,
+  };
+  const buffer = Buffer.from(
+    buildStoredZip([
+      ...Object.entries(parts).map(([name, data]) => ({
+        name,
+        data: new TextEncoder().encode(data),
+      })),
+      { name: "xl/media/red.png", data: png },
+    ]),
+  );
+  await p.goto("/");
+  await p
+    .locator("#file-picker")
+    .setInputFiles({ name: "drawings.xlsx", mimeType: "application/octet-stream", buffer });
+  return p.locator(".viewport canvas").first();
+}
+
+test("hidden shapes, pictures and group children leave the worksheet unpainted #2827", async ({
+  page: p,
+}, info) => {
+  const picture =
+    '<xdr:pic><xdr:nvPicPr><xdr:cNvPr hidden="1"/></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="img"/></xdr:blipFill></xdr:pic>';
+  const group = `<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr hidden="true"/></xdr:nvGrpSpPr>${shape(fill("FF0000"))}</xdr:grpSp>`;
+  const drawing =
+    anchor(30, shape(fill("00BB00"))) +
+    anchor(135, shape(fill("FF0000"), 'hidden="1"')) +
+    anchor(240, picture) +
+    anchor(345, group);
+  const canvas = await openDrawing(p, drawing);
+  const colors = () =>
+    canvas.evaluate((element: HTMLCanvasElement) => {
+      const rgba = element.getContext("2d")?.getImageData(0, 0, element.width, element.height).data;
+      let red = 0;
+      let green = 0;
+      for (let i = 0; rgba && i < rgba.length; i += 4) {
+        if (rgba[i] > 180 && rgba[i + 1] < 80 && rgba[i + 2] < 80) red++;
+        if (rgba[i] < 80 && rgba[i + 1] > 120 && rgba[i + 2] < 80) green++;
+      }
+      return { red, green };
+    });
+  await expect.poll(async () => (await colors()).green).toBeGreaterThan(100);
+  expect((await colors()).red).toBe(0);
+  await captureSheet(p, info, 2827);
+});
