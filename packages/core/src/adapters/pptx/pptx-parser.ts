@@ -129,7 +129,7 @@ function buildSlideObject(p: BuildSlideParams): { slide: PptxSlide; parserPath: 
     bgStyle,
   );
   const ancestorsHaveShapes = showMaster && hasVisibleAncestorShapes(ancestors);
-  if (!ancestorsHaveShapes && !hasOverride && !slideBackgroundFill) {
+  if (![ancestorsHaveShapes, hasOverride, slideBackgroundFill, bgStyle?.imagePath].some(Boolean)) {
     const wasmSlide = tryParsePptxSlideWithWasm(
       p.slideIndex,
       p.slideXml,
