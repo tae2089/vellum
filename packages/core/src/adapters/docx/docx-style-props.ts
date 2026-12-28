@@ -271,6 +271,7 @@ export interface ParagraphMeta {
   tabs?: DocxParagraph["tabs"];
   spaceBefore: number;
   spaceAfter: number;
+  defaultSpaceAfter?: boolean;
   lineSpacing?: DocxParagraph["lineSpacing"];
   keepNext?: boolean;
   keepLines?: boolean;
@@ -328,6 +329,7 @@ export function parseParagraphBoxProps(
   borders?: DocxParagraphBorders;
   lineSpacing?: DocxLineSpacing;
   dropCap?: { lines: number };
+  defaultSpaceAfter?: boolean;
 } {
   const lRaw = parseIntXml(pPrXml, "w:ind", "w:left");
   const sRaw = parseIntXml(pPrXml, "w:ind", "w:start");
@@ -347,7 +349,11 @@ export function parseParagraphBoxProps(
   const borders = resolveBorders(styleDef.paraBorders, parseBorderPatch(pPrXml));
   const lineSpacing = parseLineSpacing(pPrXml) ?? styleDef.lineSpacing;
   const dropCap = parseDropCap(pPrXml);
+  const unspaced =
+    styleDef.spaceAfter === undefined &&
+    !Number.isFinite(parseIntXml(pPrXml, "w:spacing", "w:after"));
   return {
+    ...(unspaced ? { defaultSpaceAfter: true } : {}),
     indentLeft,
     ...(indentRight ? { indentRight } : {}),
     ...(shading ? { shading } : {}),

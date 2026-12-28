@@ -1,6 +1,6 @@
 import { directProperty } from "../docx-horizontal-merge.js";
 import type {
-  DocxAlign,
+  DocxParagraph,
   DocxStyleDef,
   DocxTableStyleDef,
   DocxTableStyleRegion,
@@ -110,6 +110,31 @@ function regionRunProps(region: DocxTableStyleRegion | undefined): Partial<DocxS
   };
 }
 
+export type CellParagraphFormat = Partial<
+  Pick<DocxParagraph, "align" | "spaceBefore" | "spaceAfter" | "defaultSpaceAfter">
+>;
+
+/** Alignment and spacing the table style gives a paragraph that set none itself. */
+function paragraphFormat(
+  pPr: string,
+  own: DocxStyleDef | undefined,
+  region: DocxTableStyleRegion | undefined,
+): CellParagraphFormat {
+  const spacing = matchTagBlocks(pPr, "w:spacing")[0]?.header ?? "";
+  const unset = (attr: string, inherited: unknown) =>
+    getXmlAttr(spacing, attr) === null && inherited === undefined;
+  const format: CellParagraphFormat = {};
+  const aligned = matchTagBlocks(pPr, "w:jc").length > 0 || own?.align !== undefined;
+  if (region?.align && !aligned) format.align = region.align;
+  if (region?.spaceBefore !== undefined && unset("w:before", own?.spaceBefore))
+    format.spaceBefore = region.spaceBefore;
+  if (region?.spaceAfter !== undefined && unset("w:after", own?.spaceAfter)) {
+    format.spaceAfter = region.spaceAfter;
+    format.defaultSpaceAfter = false;
+  }
+  return format;
+}
+
 /**
  * Table style formatting for one cell paragraph. A table style ranks below the
  * paragraph style, so whatever that style chain sets itself is left out (#2777).
@@ -118,17 +143,16 @@ export function cellParagraphStyle(
   paragraphXml: string,
   style: DocxTableStyleDef | undefined,
   region: DocxTableStyleRegion | undefined,
-): { override?: Partial<DocxStyleDef>; align?: DocxAlign } {
+): { override?: Partial<DocxStyleDef>; format?: CellParagraphFormat } {
   const pPr = directProperty(paragraphXml, "w:pPr", "w:r");
   const id = getXmlAttr(matchTagBlocks(pPr, "w:pStyle")[0]?.header ?? "", "w:val");
   const own = style?.paragraphStyle?.(id);
   const kept = Object.entries(regionRunProps(region)).filter(
     ([key]) => own?.[key as keyof DocxStyleDef] === undefined,
   );
-  const direct = matchTagBlocks(pPr, "w:jc").length > 0;
-  const align = direct || own?.align !== undefined ? undefined : region?.align;
+  const format = paragraphFormat(pPr, own, region);
   return {
     ...(kept.length > 0 ? { override: Object.fromEntries(kept) } : {}),
-    ...(align ? { align } : {}),
+    ...(Object.keys(format).length > 0 ? { format } : {}),
   };
 }

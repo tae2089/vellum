@@ -1,7 +1,7 @@
 import { VellumError } from "../../errors.js";
 import { DOCX_MAX_TABLE_COLS } from "../office-limits.js";
 import type { LayoutCell, LayoutLine } from "./docx-layout.js";
-import { centerCellLines } from "./docx-table/cell-lines.js";
+import { layoutCellParagraph } from "./docx-table/cell-paragraph.js";
 import { computeColumnWidths } from "./docx-table/column-widths.js";
 import { clipExactRows } from "./docx-table/exact-clip.js";
 import { spreadMergedHeights } from "./docx-table/merged-height.js";
@@ -84,9 +84,15 @@ function layoutCellContent(
     }
     const para = cell.paragraphs[index];
     if (!para) continue;
-    const laid = cb.layoutParagraph(para, startX + pad.left, cy, innerW);
-    lines.push(...centerCellLines(laid.lines, isVertical));
-    cy += laid.totalHeight;
+    const x = startX + pad.left;
+    const laid = layoutCellParagraph(
+      para,
+      { x, top: cy, width: mW, vertical: isVertical },
+      (y) => cb.layoutParagraph(para, x, y, innerW),
+      nested,
+    );
+    lines.push(...laid.lines);
+    cy = laid.bottom;
   }
 
   for (const blk of cell.media ?? []) {

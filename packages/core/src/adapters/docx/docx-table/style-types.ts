@@ -9,6 +9,8 @@ export interface DocxTableStyleRegion {
   borderColor?: string;
   borderSizePt?: number;
   align?: DocxAlign;
+  spaceBefore?: number;
+  spaceAfter?: number;
   vAlign?: "top" | "center" | "bottom";
 }
 
