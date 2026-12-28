@@ -92,7 +92,7 @@ function flushWrapLine(st: WrapLineState, explicitBreak = false, emptyFont?: num
   st.trailingSpaces = { count: 0, width: 0 };
   st.curRuns = [];
   st.curX = 0;
-  st.curMaxFont = 11;
+  st.curMaxFont = 0;
   st.curJoinBefore = explicitBreak ? "\n" : "";
 }
 
@@ -199,7 +199,7 @@ export function wrapRuns(
     lines: [],
     curRuns: [],
     curX: 0,
-    curMaxFont: 11,
+    curMaxFont: 0,
     firstMax: Math.max(40, firstLineMaxWidth),
     restMax: Math.max(40, maxWidth),
     curJoinBefore: "\n",
