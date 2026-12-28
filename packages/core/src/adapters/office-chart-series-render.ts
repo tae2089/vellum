@@ -136,6 +136,17 @@ export function strokeSeriesLine(
   if (segments.length === 0) return;
   const color = resolveSeriesColor(item.series, item.colorIndex);
   const points = segments.flat();
+  const visiblePoints = points.filter(({ v }) => v >= range.minVal && v <= range.maxVal);
+  const clipLine =
+    visiblePoints.length !== points.length &&
+    typeof ctx.clip === "function" &&
+    typeof ctx.rect === "function";
+  if (clipLine) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(plot.x, plot.y, plot.w, plot.h);
+    ctx.clip();
+  }
   ctx.strokeStyle = color;
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -148,8 +159,9 @@ export function strokeSeriesLine(
     }
   }
   ctx.stroke();
-  if (drawMarkers && typeof ctx.arc === "function") drawLineMarkers(ctx, points, color);
-  if (item.series.showVal) drawLineDataLabels(ctx, points, plot, valFmt);
+  if (clipLine) ctx.restore();
+  if (drawMarkers && typeof ctx.arc === "function") drawLineMarkers(ctx, visiblePoints, color);
+  if (item.series.showVal) drawLineDataLabels(ctx, visiblePoints, plot, valFmt);
 }
 
 /** Renders a pie chart honoring per-slice `c:dPt` colors and optional `showVal` slice labels (#1600). */
