@@ -32,7 +32,8 @@ export function boxFragments(
   start: Pick<Fragment, "page" | "left" | "width">,
   prevBlock?: DocxBlock,
 ): void {
-  if (!block.shading && !block.borders) return;
+  if (!block.shading && !block.borders && !("shadingPattern" in block && block.shadingPattern))
+    return;
   for (const [i, part] of fragments.entries()) {
     // A float beside the first part narrows its box while its text stays beside it; later
     // parts take their column.

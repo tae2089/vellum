@@ -14,6 +14,7 @@ import { drawListMarker, lineBaseline, runBaseline } from "./docx-page/list-mark
 import { drawBorderLine, pageBorderPlan } from "./docx-page/page-borders.js";
 import { drawUpright } from "./docx-page/upright-text.js";
 import { verticalFrame } from "./docx-page/vertical-cell.js";
+import { paintDocxShading } from "./docx-para/shading-pattern.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
 import type { DocxParsedDocument } from "./docx-types.js";
@@ -187,10 +188,7 @@ function drawCell(
   cell: DocxLayoutPage["cells"][number],
   fontOptions?: DocxFontRenderOptions,
 ) {
-  if (cell.shading) {
-    ctx.fillStyle = cell.shading;
-    ctx.fillRect(cell.x, cell.y, cell.width, cell.height);
-  }
+  paintDocxShading(ctx, cell, cell.shading, cell.shadingPattern);
   drawCellBordersCanvas(ctx, cell);
   if (isVerticalTextDirection(cell.textDirection)) {
     drawVerticalCellLines(ctx, cell, fontOptions);
