@@ -2,8 +2,9 @@ import { expect, type Page } from "@playwright/test";
 import { buildStoredZip } from "../../../packages/core/src/adapters/docx/docx-serializer.js";
 import { button } from "../edit-fixture";
 
+/** A 4×4 crimson square. */
 const PNG =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEhgJ/RHn3NQAAAABJRU5ErkJggg==";
+  "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGO4I2IDRwzEcQDxwxLBRAwpIgAAAABJRU5ErkJggg==";
 const NS =
   'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 
@@ -16,7 +17,7 @@ export const anchor = (
   `<w:r><w:drawing><wp:anchor distL="76200" distR="76200" behindDoc="0">${horizontal || '<wp:positionH relativeFrom="column"><wp:align>left</wp:align></wp:positionH>'}${vertical}<wp:extent cx="${emu(width)}" cy="${emu(height)}"/>${wrap}<a:graphic><a:graphicData>${content}</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
 export const picture = '<pic:pic><pic:blipFill><a:blip r:embed="img"/></pic:blipFill></pic:pic>';
 
-/** Opens a DOCX with one red-capable picture relationship. */
+/** Opens a DOCX with one crimson picture relationship. */
 export async function openFloats(p: Page, body: string, parts: Record<string, string> = {}) {
   const xml: Record<string, string> = {
     "word/document.xml": `<w:document ${NS}><w:body>${body}</w:body></w:document>`,

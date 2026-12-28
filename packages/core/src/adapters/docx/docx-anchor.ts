@@ -1,4 +1,5 @@
 import type { DocxLayoutPage, LayoutImage } from "./docx-layout-types.js";
+import type { WrapSide } from "./docx-page/float-segments.js";
 import type { DocxBlock, DocxImageBlock } from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks } from "./docx-xml.js";
 
@@ -7,6 +8,7 @@ export interface DocxAnchor {
   align: string;
   offset: number;
   wrap: "square" | "none" | "topBottom";
+  wrapText?: WrapSide;
   behind: boolean;
   left: number;
   right: number;
@@ -33,12 +35,20 @@ export function parseAnchor(xml: string): DocxAnchor | undefined {
       : anchor.body.includes("<wp:wrapTopAndBottom")
         ? "topBottom"
         : "square",
+    ...wrapSide(anchor.body),
     behind: /^(?:1|true|on)$/.test(getXmlAttr(anchor.header, "behindDoc") ?? ""),
     left: points(getXmlAttr(anchor.header, "distL"), 10),
     right: points(getXmlAttr(anchor.header, "distR"), 10),
     top: points(getXmlAttr(anchor.header, "distT")),
     bottom: points(getXmlAttr(anchor.header, "distB"), 6),
   };
+}
+
+function wrapSide(anchor: string): { wrapText?: WrapSide } {
+  const value = /<wp:wrap(?:Square|Tight|Through)\b[^>]*\bwrapText="(\w+)"/.exec(anchor)?.[1];
+  return value === "bothSides" || value === "left" || value === "right" || value === "largest"
+    ? { wrapText: value }
+    : {};
 }
 
 export function orderAnchors(blocks: DocxBlock[], extras: DocxBlock[]) {
@@ -86,6 +96,7 @@ export function anchoredImage(
     y: y - top,
     width: a?.wrap === "topBottom" ? frame.columnWidth : width + left + right,
     height: height + top + bottom,
+    ...(a?.wrap === "square" && a.wrapText ? { side: a.wrapText } : {}),
   });
   return image;
 }

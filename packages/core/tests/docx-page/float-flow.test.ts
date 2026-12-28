@@ -30,3 +30,26 @@ describe("#2934 lines below a floating picture", () => {
     ).toEqual(text.split(" "));
   });
 });
+
+describe("#2932 wrapText", () => {
+  const left = 54;
+  const image = { from: left + content / 2 - 56, to: left + content / 2 + 56 };
+  const beside = (lines: ReturnType<typeof lay>) => lines.filter((line) => line.y < 54 + 55);
+
+  it("continues each row on both sides of the picture", () => {
+    const rows = beside(lay("bothSides"));
+    const tops = new Set(rows.map((line) => line.y));
+    expect(rows.length).toBe(tops.size * 2);
+    for (const line of rows)
+      expect(end(line) <= image.from + 0.5 || line.x >= image.to - 0.5).toBe(true);
+    expect(rows.map((l) => l.runs.map((r) => r.text).join("")).join(" ")).toContain("w0 w1");
+  });
+
+  it("uses only the named side", () => {
+    // 120pt from the column: the left side is the narrower one.
+    for (const line of beside(lay("left", 120))) expect(end(line)).toBeLessThanOrEqual(left + 115);
+    for (const line of beside(lay("right", 250))) expect(line.x).toBeGreaterThanOrEqual(left + 355);
+    for (const line of beside(lay("largest", 120)))
+      expect(line.x).toBeGreaterThanOrEqual(left + 225);
+  });
+});
