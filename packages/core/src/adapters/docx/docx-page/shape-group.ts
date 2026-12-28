@@ -65,7 +65,8 @@ export function groupMembers(
 ): Member[] {
   const space = childSpace(group);
   if (!space) return [];
-  return matchBalancedTags(group, ["wps:wsp", "wpg:grpSp", "pic:pic"]).flatMap((child) => {
+  const { flipH, flipV } = groupTransform(group);
+  const members = matchBalancedTags(group, ["wps:wsp", "wpg:grpSp", "pic:pic"]).flatMap((child) => {
     if (child.tag !== "wpg:grpSp") {
       const shape = (child.tag === "pic:pic" ? readPicture : readShape)(child.full);
       const own = matchTagBlocks(child.body, "a:xfrm")[0]?.body ?? "";
@@ -77,14 +78,64 @@ export function groupMembers(
       `<a:off x="${inner.off[0]}" y="${inner.off[1]}"/><a:ext cx="${inner.ext[0]}" cy="${inner.ext[1]}"/>`,
       space,
     );
-    return groupMembers(child.body, readShape, readPicture).map((member) => ({
+    const placed = groupMembers(child.body, readShape, readPicture).map((member) => ({
       shape: member.shape,
       left: box.left + member.left * box.width,
       top: box.top + member.top * box.height,
       width: member.width * box.width,
       height: member.height * box.height,
     }));
+    const rot = groupTransform(child.body).rot;
+    return rot ? placed.map((member) => turnedWithin(member, box, space, rot)) : placed;
   });
+  return flipH || flipV ? members.map((member) => mirrored(member, flipH, flipV)) : members;
+}
+
+/** `rot` and the flips of a group's own `a:xfrm`. */
+function groupTransform(group: string) {
+  const props = matchTagBlocks(group, "wpg:grpSpPr")[0]?.body ?? "";
+  return parseTransformMeta(props);
+}
+
+type Turns = { rot?: number; flipH?: boolean; flipV?: boolean };
+
+/** The shape or picture with its own turn and flips changed by a group around it. */
+function changed(shape: Member["shape"], change: (own: Turns) => Turns): Member["shape"] {
+  if (shape.kind === "shape") return { ...shape, ...change(shape) };
+  return { ...shape, pictureStyle: { ...shape.pictureStyle, ...change(shape.pictureStyle ?? {}) } };
+}
+
+/** `w:flipH`/`flipV` of a group mirrors where its members stand and how they look (#3547). */
+function mirrored(member: Member, flipH = false, flipV = false): Member {
+  const shape = changed(member.shape, (own) => ({
+    // A mirrored turn goes the other way round.
+    rot: flipH !== flipV ? -(own.rot ?? 0) || undefined : own.rot,
+    flipH: Boolean(own.flipH) !== flipH,
+    flipV: Boolean(own.flipV) !== flipV,
+  }));
+  const left = flipH ? 1 - member.left - member.width : member.left;
+  const top = flipV ? 1 - member.top - member.height : member.top;
+  return { ...member, shape, left, top };
+}
+
+/** A member of a turned inner group moves round that group's middle and turns with it (#3547). */
+function turnedWithin(
+  member: Member,
+  box: Box,
+  space: { cx: number; cy: number },
+  degrees: number,
+): Member {
+  const radians = (degrees * Math.PI) / 180;
+  const [cos, sin] = [Math.cos(radians), Math.sin(radians)];
+  // In the group's own units, which are the same both ways.
+  const dx = (member.left + member.width / 2 - box.left - box.width / 2) * space.cx;
+  const dy = (member.top + member.height / 2 - box.top - box.height / 2) * space.cy;
+  return {
+    ...member,
+    shape: changed(member.shape, (own) => ({ rot: (own.rot ?? 0) + degrees })),
+    left: box.left + box.width / 2 + (dx * cos - dy * sin) / space.cx - member.width / 2,
+    top: box.top + box.height / 2 + (dx * sin + dy * cos) / space.cy - member.height / 2,
+  };
 }
 
 /** A group block whose height may grow below its members. */
@@ -129,8 +180,7 @@ function pushedBy(above: Array<Member & { grow: number }>, member: Member): numb
 
 /** `rot` of the group's transform in degrees, if it turns. */
 export function groupRotation(group: string): number | undefined {
-  const props = matchTagBlocks(group, "wpg:grpSpPr")[0]?.body ?? "";
-  return parseTransformMeta(props).rot;
+  return groupTransform(group).rot;
 }
 
 /** The box of a member after the group turned it around its own middle. */
