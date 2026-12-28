@@ -30,7 +30,7 @@ function flag(attrs: string | undefined): boolean | undefined {
   return undefined;
 }
 
-function readLabelSettings(xml: string, group: boolean): LabelSettings {
+function readLabelSettings(xml: string): LabelSettings {
   const tags = matchBalancedTags(xml, [
     "c:dLbl",
     "c:showVal",
@@ -48,7 +48,7 @@ function readLabelSettings(xml: string, group: boolean): LabelSettings {
   const showVal = flag(attrs("c:showVal"));
   const showCatName = flag(attrs("c:showCatName"));
   const showSerName = flag(attrs("c:showSerName"));
-  const deleted = group ? flag(attrs("c:delete")) : undefined;
+  const deleted = flag(attrs("c:delete"));
   const txBody = tags.find((node) => node.tag === "c:tx")?.body ?? "";
   const rawText =
     extractAllTagBodies(txBody, "a:t").join("") || extractAllTagBodies(txBody, "c:v")[0];
@@ -73,9 +73,9 @@ export function parseChartDataLabels(xml: string): ChartDataLabels | undefined {
   for (const point of matchBalancedTags(group.body, ["c:dLbl", "c:extLst"])) {
     if (point.tag !== "c:dLbl") continue;
     const index = parseUnsignedChartVal(matchBalancedTags(point.body, ["c:idx"])[0]?.attrs ?? "");
-    if (index !== undefined && index <= 10000) points[index] = readLabelSettings(point.body, false);
+    if (index !== undefined && index <= 10000) points[index] = readLabelSettings(point.body);
   }
-  return { defaults: readLabelSettings(group.body, true), points };
+  return { defaults: readLabelSettings(group.body), points };
 }
 
 export function mergeChartDataLabels(
