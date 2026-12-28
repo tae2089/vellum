@@ -8,6 +8,7 @@ import { drawConnectorPath } from "./pptx-connector.js";
 import { traceCustomPath } from "./pptx-custom-geom.js";
 import {
   applyLineDash,
+  applyPptxPathFill,
   collectSlideMediaPaths,
   drawImageWithSrcRect,
   drawPresetShapePath,
@@ -110,7 +111,9 @@ function drawCustomShapeBackground(
   ctx.save();
   for (const path of geom.paths) {
     traceCustomPath(ctx, path, box.x, box.y, box.width, box.height);
-    if (path.fill !== "none") paintShapeFill(ctx, box, bitmapByPath);
+    if (path.fill !== "none") {
+      paintShapeFill(ctx, applyPptxPathFill(box, path.fill), bitmapByPath);
+    }
     if (path.stroke !== false)
       paintShapeStroke(ctx, box, (c, b) => traceCustomPath(c, path, b.x, b.y, b.width, b.height));
   }
