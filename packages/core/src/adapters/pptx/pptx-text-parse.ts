@@ -69,7 +69,12 @@ function parseRunStyle(
       bold,
       ...(italic ? { italic: true } : {}),
       ...inheritedDecor({ ...level, paint: undefined }, fontScale),
-      ...inheritRunPaint(own, fallback.paint, Boolean(colors.color)),
+      ...inheritRunPaint(
+        own,
+        fallback.paint,
+        Boolean(colors.color),
+        getXmlAttr(rPr.header, "strike") !== null,
+      ),
       ...(hasLink ? { underline: true } : {}),
       ...(colors.highlightColor ? { highlightColor: colors.highlightColor } : {}),
       ...mergeRunFontsWithFallback(rPr.body, theme, fallback),

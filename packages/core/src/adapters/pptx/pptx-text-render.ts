@@ -69,7 +69,10 @@ function drawRunDecorations(
   }
   if (run.strike) {
     ctx.fillStyle = run.color;
-    ctx.fillRect(x, baselineY - sz * 0.28, w, Math.max(0.75, sz * 0.06));
+    const thickness = Math.max(0.75, sz * 0.06);
+    const y = baselineY - sz * 0.28;
+    ctx.fillRect(x, y, w, thickness);
+    if (run.paint?.strike === "dbl") ctx.fillRect(x, y - thickness * 2.5, w, thickness);
   }
 }
 

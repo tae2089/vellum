@@ -11,6 +11,8 @@ export interface RunPaint {
   outline?: { width: number; color: string };
   underline?: string;
   underlineColor?: string;
+  /** `strike="dblStrike"`; a single line needs no paint. */
+  strike?: "dbl";
 }
 function readOutline(attrs: string, body: string, theme: PptxThemeColors) {
   if (body.includes("<a:noFill")) return;
@@ -27,6 +29,7 @@ export function readRunPaint(
   if (getXmlAttr(header, "cap") === "small") paint.smallCaps = true;
   const u = getXmlAttr(header, "u");
   if (u && ["wavy", "wavyDbl", "wavyHeavy", "dbl"].includes(u)) paint.underline = u;
+  if (getXmlAttr(header, "strike") === "dblStrike") paint.strike = "dbl";
   for (const node of findDirectXmlChildren(body)) {
     if (node.tag === "a:noFill") paint.noFill = true;
     if (node.tag === "a:gradFill")
@@ -43,8 +46,10 @@ export function inheritRunPaint(
   own: RunPaint | undefined,
   inherited: RunPaint | undefined,
   hasOwnColor: boolean,
+  hasOwnStrike = false,
 ): Pick<PptxRun, "paint"> {
   const base = { ...inherited };
+  if (hasOwnStrike) delete base.strike;
   if (hasOwnColor || own?.gradient || own?.noFill) {
     delete base.gradient;
     delete base.noFill;
