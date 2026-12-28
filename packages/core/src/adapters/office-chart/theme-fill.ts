@@ -39,9 +39,15 @@ function readFill(xml: string): SeriesPaint | undefined {
 }
 
 export function parseChartSeriesPaint(xml: string, preferLine: boolean): SeriesPaint {
-  const direct = matchBalancedTags(xml, ["c:spPr", "c:dPt", "c:marker", "c:dLbls"]).find(
-    (n) => n.tag === "c:spPr",
-  );
+  const direct = matchBalancedTags(xml, [
+    "c:spPr",
+    "c:dPt",
+    "c:marker",
+    "c:dLbls",
+    "c:trendline",
+    "c:errBars",
+    "c:extLst",
+  ]).find((n) => n.tag === "c:spPr");
   if (!direct) return {};
   const line = matchBalancedTags(direct.body, ["a:ln"])[0]?.body ?? "";
   const fill = readFill(direct.body);
