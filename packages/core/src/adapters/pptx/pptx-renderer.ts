@@ -15,6 +15,7 @@ import {
   paintPictureBackground,
   paintTiledPicture,
   resolveLinearGradientFill,
+  withPptxStrokeGeometry,
 } from "./pptx-geometry.js";
 import { correctedPicture } from "./pptx-picture-effects.js";
 import { drawPptxTable } from "./pptx-table-render.js";
@@ -70,24 +71,27 @@ function paintShapeStroke(
   box: PptxTextBox,
   trace: (ctx: CanvasRenderingContext2D, b: PptxTextBox) => void = drawPresetShapePath,
 ): void {
-  if (!box.strokeColor) return;
+  const { strokeColor } = box;
+  if (!strokeColor) return;
   const sw = box.strokeWidth ?? 1;
-  ctx.strokeStyle = box.strokeGradient
-    ? resolveLinearGradientFill(ctx, box.strokeGradient, box.x, box.y, box.width, box.height, box)
-    : box.strokeColor;
-  ctx.lineWidth = box.doubleStroke ? sw / 3 : sw;
-  applyLineDash(ctx, box.dashStyle, ctx.lineWidth);
-  if (!box.doubleStroke) {
-    ctx.stroke();
-    return;
-  }
-  for (const inset of [-sw / 3, sw / 3]) {
-    const width = box.width - inset * 2,
-      height = box.height - inset * 2;
-    if (width <= 0 || height <= 0) continue;
-    trace(ctx, { ...box, x: box.x + inset, y: box.y + inset, width, height });
-    ctx.stroke();
-  }
+  withPptxStrokeGeometry(ctx, box, (widthScale) => {
+    ctx.strokeStyle = box.strokeGradient
+      ? resolveLinearGradientFill(ctx, box.strokeGradient, box.x, box.y, box.width, box.height, box)
+      : strokeColor;
+    ctx.lineWidth = (box.doubleStroke ? sw / 3 : sw) * widthScale;
+    applyLineDash(ctx, box.dashStyle, ctx.lineWidth);
+    if (!box.doubleStroke) {
+      ctx.stroke();
+      return;
+    }
+    for (const inset of [-sw / 3, sw / 3]) {
+      const width = box.width - inset * 2,
+        height = box.height - inset * 2;
+      if (width <= 0 || height <= 0) continue;
+      trace(ctx, { ...box, x: box.x + inset, y: box.y + inset, width, height });
+      ctx.stroke();
+    }
+  });
 }
 
 function drawCustomShapeBackground(
