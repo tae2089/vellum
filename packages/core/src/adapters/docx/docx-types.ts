@@ -328,31 +328,7 @@ export interface DocxStyleDef {
   isDefault?: boolean;
 }
 
-export interface DocxTableStyleRegion {
-  shading?: string;
-  bold?: boolean;
-  italic?: boolean;
-  color?: string;
-  fontSize?: number;
-  borderColor?: string;
-  borderSizePt?: number;
-  align?: DocxAlign;
-  vAlign?: "top" | "center" | "bottom";
-}
-
-export interface DocxTableStyleDef {
-  id: string;
-  basedOn?: string;
-  /** What a paragraph style chain sets itself, without document defaults (default style if null). */
-  paragraphStyle?: (styleId: string | null) => DocxStyleDef | undefined;
-  shading?: string;
-  borderColor?: string;
-  borderSizePt?: number;
-  /** Formatting the style body gives every cell. */
-  whole?: DocxTableStyleRegion;
-  firstRow?: DocxTableStyleRegion;
-  band1H?: DocxTableStyleRegion;
-}
+export type { DocxTableStyleDef, DocxTableStyleRegion } from "./docx-table/style-types.js";
 
 export interface DocxParsedDocument {
   title: string;

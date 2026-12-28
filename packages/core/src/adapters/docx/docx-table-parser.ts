@@ -8,8 +8,8 @@ import { isVisibleRow } from "./docx-row-visibility.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
 import {
   cellParagraphStyle,
+  cellRegion,
   parseTableLookFlags,
-  rowRegion,
   type TableLook,
 } from "./docx-table/table-style.js";
 import {
@@ -263,9 +263,15 @@ function parseTableRow(
   look: TableLook,
   tctx: TableParseCtx,
 ): DocxTableCell[] {
-  const region = rowRegion(tctx.tblStyle, look, r);
   let colIdx = gridBefore;
   const cells = horizontalCells(trBody).map((tc) => {
+    const region = cellRegion(tctx.tblStyle, look, {
+      row: r,
+      lastRow: tctx.lastRowIdx,
+      colStart: colIdx,
+      colEnd: colIdx + tc.colSpan,
+      totalCols: tctx.totalCols,
+    });
     const cell = parseTableCell(tc.body, tc.colSpan, r, colIdx, region, tctx);
     colIdx += cell.colSpan;
     return cell;
