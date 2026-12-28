@@ -43,7 +43,8 @@ export function parseRunContent(
     start = obj.end;
     // A group is read as a whole: its first picture must not stand for all of it (#3431).
     const group = obj.full.includes("<wpg:wgp") ? extractShapeFromRun(obj.full, ctx.rels) : null;
-    const drawing = group ?? linkedImage(obj, ctx, hyperlink) ?? extractShapeFromRun(obj.full);
+    const drawing =
+      group ?? linkedImage(obj, ctx, hyperlink) ?? extractShapeFromRun(obj.full, ctx.rels);
     const chart = extractChartFromRun(obj.body, ctx.rels, ctx.charts);
     if (chart) target.push(chart);
     if (!drawing) continue;

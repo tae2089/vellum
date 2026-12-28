@@ -41,11 +41,17 @@ function alignEquation(xml: string): string {
 
 /**
  * A link inside a text box would otherwise split the paragraph around it and break the box
- * apart (#2596). The box keeps the text; the link itself is not carried into shapes yet.
+ * apart (#2596). Its runs carry the relationship instead, for the box to read (#3425).
  */
 function unwrapTextboxLinks(xml: string): string {
   return xml.replace(/<w:txbxContent>[\s\S]*?<\/w:txbxContent>/g, (box) =>
-    box.replace(/<\/?w:hyperlink\b[^>]*>/g, ""),
+    box
+      .replace(
+        /<w:hyperlink\b[^>]*\br:id="([^"]*)"[^>]*>([\s\S]*?)<\/w:hyperlink>/g,
+        (_, id: string, runs: string) =>
+          runs.replace(/<w:r(?:\s[^>]*)?>/g, (open) => `${open}<w:boxLink r:id="${id}"/>`),
+      )
+      .replace(/<\/?w:hyperlink\b[^>]*>/g, ""),
   );
 }
 
