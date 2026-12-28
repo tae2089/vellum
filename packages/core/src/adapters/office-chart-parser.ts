@@ -1,4 +1,5 @@
 import { decodeXmlEntities } from "../xml-entities.js";
+import { parseSeriesOrder, sortOrderedSeries } from "./office-chart/series-order.js";
 import {
   extractDirectSpPrColor,
   extractFormatCode,
@@ -45,6 +46,7 @@ export interface OoxmlChartAxis {
 
 export interface OoxmlChartSeries {
   name: string;
+  order?: number;
   categories: string[];
   values: number[];
   /** Per-series plot type for combo charts (`c:barChart` + `c:lineChart`) (#1027). */
@@ -244,6 +246,7 @@ function parseSingleSeries(
   isSecondary: boolean,
   plotShowVal: boolean | undefined,
 ): OoxmlChartSeries {
+  const order = parseSeriesOrder(serXml);
   const txBlock = extractFirstTagBody(serXml, "c:tx");
   const name = txBlock ? (extractFirstTagBody(txBlock, "c:v")?.trim() ?? "Series") : "Series";
   const catBlock = extractFirstTagBody(serXml, "c:cat");
@@ -258,6 +261,7 @@ function parseSingleSeries(
   const categoryFormatCode = extractFormatCode(catBlock);
   return {
     name: decodeXmlEntities(name),
+    ...(order !== undefined ? { order } : {}),
     categories,
     values,
     seriesType,
@@ -330,7 +334,7 @@ function parsePlotsInArea(
     }
     series.push(...parsed);
   }
-  return { series, barDir, grouping, hasSecondaryAxis };
+  return { series: sortOrderedSeries(series), barDir, grouping, hasSecondaryAxis };
 }
 
 /**
