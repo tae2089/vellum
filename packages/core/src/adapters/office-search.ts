@@ -43,6 +43,42 @@ export function buildOfficeSearchRegex(query: string, options?: SearchOptions): 
   }
 }
 
+function sameSearchCoordinate(a: number, b: number): boolean {
+  return Math.abs(a - b) < 1e-8;
+}
+
+function touchingSearchRects(a: NormalizedRect, b: NormalizedRect): boolean {
+  const same = sameSearchCoordinate;
+  const across = same(a.top, b.top) && same(a.height, b.height);
+  const down = same(a.left, b.left) && same(a.width, b.width);
+  return (
+    (across && (same(a.left + a.width, b.left) || same(b.left + b.width, a.left))) ||
+    (down && (same(a.top + a.height, b.top) || same(b.top + b.height, a.top)))
+  );
+}
+
+/** Quarter-turned full lines are contiguous; diagonal glyph regions must remain separate. */
+function mergeTouchingSearchRects(areas: NormalizedRect[]): NormalizedRect[] {
+  if (areas.length < 2) return areas;
+  const merged: NormalizedRect[] = [];
+  for (const next of areas) {
+    const prev = merged.at(-1);
+    if (!prev || !touchingSearchRects(prev, next)) {
+      merged.push(next);
+      continue;
+    }
+    const left = Math.min(prev.left, next.left);
+    const top = Math.min(prev.top, next.top);
+    merged[merged.length - 1] = {
+      left,
+      top,
+      width: Math.max(prev.left + prev.width, next.left + next.width) - left,
+      height: Math.max(prev.top + prev.height, next.top + next.height) - top,
+    };
+  }
+  return merged;
+}
+
 function computeMatchSpanRects(
   span: TextSpan,
   matchStart: number,
@@ -50,9 +86,10 @@ function computeMatchSpanRects(
 ): NormalizedRect[] {
   const localStart = Math.max(0, matchStart - span.charStart);
   const localEnd = Math.min(span.text.length, matchEnd - span.charStart);
+  const wholeSpan = localStart === 0 && localEnd === span.text.length;
   const areas = searchRects(span, localStart, localEnd);
-  if (areas.length > 0) return areas;
-  if (localStart === 0 && localEnd === span.text.length) return [span.rect];
+  if (areas.length > 0) return wholeSpan ? mergeTouchingSearchRects(areas) : areas;
+  if (wholeSpan) return [span.rect];
   const [start, end] = searchOffsets(span, localStart, localEnd);
   return [
     {

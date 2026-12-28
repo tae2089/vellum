@@ -24,3 +24,23 @@ test("the full line of a turned PPTX box highlights along the letters #3459", as
   expect(last.y).toBeGreaterThan(first.y + 10);
   await captureSlide(page, info, 3459);
 });
+
+for (const [angle, transform] of [
+  [0, ""],
+  [90, 'rot="5400000"'],
+  [180, 'flipV="1"'],
+  [270, 'rot="16200000"'],
+] as const) {
+  test(`a whole line at ${angle}° keeps one continuous highlight #3459 #2484`, async ({ page }) => {
+    const box = textBox(160, 140, 280, 80, para(run("WORD", 'sz="3000"'))).replace(
+      "<a:xfrm>",
+      `<a:xfrm ${transform}>`,
+    );
+    await openSlide(page, box);
+    await button(page, "Search").click();
+    await page.locator(".search-input").fill("WORD");
+    await page.locator(".search-bar").getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.locator(".search-count")).toHaveText("1 / 1");
+    await expect(page.locator(".search-hit.active")).toHaveCount(1);
+  });
+}
