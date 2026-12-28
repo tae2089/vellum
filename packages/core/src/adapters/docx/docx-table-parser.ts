@@ -4,6 +4,7 @@ import { matchBalancedTags } from "../office-xml-balance.js";
 import { parseCellMargins, parseCellSpacing } from "./docx-cell-spacing.js";
 import { directProperty, horizontalCells } from "./docx-horizontal-merge.js";
 import { parseVMerge } from "./docx-notes.js";
+import { prepareParagraphXml } from "./docx-page/paragraph-xml.js";
 import { isVisibleRow } from "./docx-row-visibility.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
 import { contrastRuns } from "./docx-table/auto-contrast.js";
@@ -82,7 +83,8 @@ function collectCellBlocks(
       continue;
     }
     const { override, format } = styleFor(p.full);
-    for (const blk of parseBlocks(p.full, override)) {
+    // Cell paragraphs get the same rewrites as body paragraphs (#3422).
+    for (const blk of parseBlocks(prepareParagraphXml(p.full), override)) {
       if (blk.kind === "paragraph") {
         paragraphs.push(styledParagraph(blk, format, fill));
       } else if (isCellMediaBlock(blk))
