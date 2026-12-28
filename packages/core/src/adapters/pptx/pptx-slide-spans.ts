@@ -3,7 +3,12 @@ import { registerSearchRects, registerSearchWidths, runOffsets } from "../office
 import { tableTabSearchOffsets } from "./pptx-shape/table-tab-offsets.js";
 import { pushPptxTableSpans } from "./pptx-table-render.js";
 import { measurePptxRunText } from "./pptx-text-layout.js";
-import { getPptxSpanMeasurer, transformPptxLineRect } from "./pptx-text-render.js";
+import {
+  computeJustifyExtraGap,
+  getPptxSpanMeasurer,
+  paintedLineWidth,
+  transformPptxLineRect,
+} from "./pptx-text-render.js";
 import type { PptxSlide, PptxTextBox } from "./pptx-types.js";
 import { textRotation } from "./pptx-word-art.js";
 import { layoutPptxTextBoxLines, type PptxLaidOutLine } from "./pptx-wrap.js";
@@ -14,15 +19,20 @@ function lineSearchOffsets(
   measurer: ReturnType<typeof getPptxSpanMeasurer>,
 ) {
   const offsets = [0];
+  const gap = computeJustifyExtraGap(line);
+  const painted = paintedLineWidth(line);
   let x = 0;
   for (const run of line.runs) {
     if (line.positioned) x = run.x;
     const size = run.baseline ? run.fontSize * 0.65 : run.fontSize;
     const xs = runOffsets(run.text, (ch) => measurePptxRunText(ch, size, run, measurer));
     if (xs.length !== run.text.length + 1) return [];
-    for (let i = 1; i < xs.length; i++)
-      offsets.push(Math.min(1, (x + xs[i] * run.width) / line.width));
-    x += run.width;
+    let widened = 0;
+    for (let i = 1; i < xs.length; i++) {
+      if (run.text[i - 1] === " ") widened += gap;
+      offsets.push(Math.min(1, (x + (xs[i] ?? 0) * run.width + widened) / painted));
+    }
+    x += run.width + widened;
   }
   const start = line.text.length - line.text.trimStart().length;
   return offsets.slice(start, start + span.text.length + 1);
@@ -38,9 +48,10 @@ function turnedRects(
   end: number,
 ) {
   return offsets.slice(start, end).flatMap((from, i) => {
-    const width = ((offsets[start + i + 1] ?? from) - from) * line.width;
+    const painted = paintedLineWidth(line);
+    const width = ((offsets[start + i + 1] ?? from) - from) * painted;
     if (width <= 0) return [];
-    const x = line.x + from * line.width;
+    const x = line.x + from * painted;
     const r = transformPptxLineRect(x, line.y, width, line.height, box);
     return {
       left: r.x / page.width,
@@ -113,7 +124,8 @@ export function buildPptxSlideSpans(
 
   for (const box of slide.textBoxes) {
     for (const line of layoutPptxTextBoxLines(box, measurer)) {
-      const r = transformPptxLineRect(line.x, line.y, Math.max(1, line.width), line.height, box);
+      const width = Math.max(1, paintedLineWidth(line));
+      const r = transformPptxLineRect(line.x, line.y, width, line.height, box);
       const span = pushSpan(
         line.text,
         r.x,
