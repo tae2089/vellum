@@ -296,10 +296,15 @@ export function mergeRunFontsWithFallback(
   };
 }
 
-/** Parses `<a:rPr spc="..."/>` (hundredths of a point) into scaled points (#1671). */
-export function parseLetterSpacingPt(header: string, fontScale: number): number | undefined {
-  const spcRaw = Number.parseInt(getXmlAttr(header, "spc") ?? "", 10);
-  return Number.isFinite(spcRaw) && spcRaw !== 0 ? (spcRaw / 100) * fontScale : undefined;
+/** Underline, strike, baseline, spacing and paint that a run takes from its list level. */
+export function inheritedDecor(level: PptxLevelStyle, fontScale: number) {
+  return {
+    ...(level.underline ? { underline: true } : {}),
+    ...(level.strike ? { strike: true } : {}),
+    ...(level.baseline ? { baseline: level.baseline } : {}),
+    ...(level.letterSpacingPt ? { letterSpacingPt: level.letterSpacingPt * fontScale } : {}),
+    ...(level.paint ? { paint: level.paint } : {}),
+  };
 }
 
 export function buildInheritedRunStyle(
@@ -310,6 +315,7 @@ export function buildInheritedRunStyle(
     fontSize: (fallback.fontSize ?? 16) * fontScale,
     bold: Boolean(fallback.bold),
     ...(fallback.italic ? { italic: true } : {}),
+    ...inheritedDecor(fallback, fontScale),
     ...(fallback.fontFamily ? { fontFamily: fallback.fontFamily } : {}),
     ...(fallback.eastAsiaFont ? { eastAsiaFont: fallback.eastAsiaFont } : {}),
     ...(fallback.csFont ? { csFont: fallback.csFont } : {}),

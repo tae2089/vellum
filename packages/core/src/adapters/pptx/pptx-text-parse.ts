@@ -16,35 +16,20 @@ import {
   toPptxBulletResult,
 } from "./pptx-bullet-utils.js";
 import { parsePptxRunLink } from "./pptx-links.js";
-import { appendRunText, readRunPaint } from "./pptx-run-paint.js";
+import { appendRunText, inheritRunPaint, readRunPaint } from "./pptx-run-paint.js";
+import { parseRunDecor } from "./pptx-text/level-style.js";
 import { resolveParaLayoutProps } from "./pptx-text/para-layout.js";
 import {
   buildInheritedRunStyle,
   extractPptxMathText,
+  inheritedDecor,
   mergeRunFontsWithFallback,
-  parseLetterSpacingPt,
   resolveInlineMathAlternateContent,
   resolveRunColorNoHighlight,
 } from "./pptx-text-layout.js";
 import { type PptxLevelStyle, parseXmlBool } from "./pptx-text-styles.js";
 import type { PptxThemeColors } from "./pptx-theme.js";
 import type { PptxParagraph, PptxRun } from "./pptx-types.js";
-
-function parseRunFlags(header: string, fallbackBold: boolean, fallbackItalic: boolean) {
-  const bold = parseXmlBool(getXmlAttr(header, "b")) ?? fallbackBold;
-  const italic = parseXmlBool(getXmlAttr(header, "i")) ?? fallbackItalic;
-  const uAttr = getXmlAttr(header, "u");
-  const sAttr = getXmlAttr(header, "strike");
-  const blRaw = Number.parseInt(getXmlAttr(header, "baseline") ?? "", 10);
-  return {
-    bold,
-    italic,
-    underline: Boolean(uAttr && uAttr !== "none"),
-    strike: Boolean(sAttr && sAttr !== "noStrike"),
-    baseline: Number.isFinite(blRaw) && blRaw !== 0 ? blRaw : undefined,
-    capAll: getXmlAttr(header, "cap")?.toLowerCase() === "all",
-  };
-}
 
 function pickRunColor(
   explicit: string | null,
@@ -67,33 +52,33 @@ function parseRunStyle(
   const baseFont = (fallback.fontSize ?? 16) * fontScale;
   const rPr = matchTagBlocks(runBody, "a:rPr")[0];
   if (!rPr) {
-    return { style: buildInheritedRunStyle(fallback, fontScale), capAll: false };
+    return { style: buildInheritedRunStyle(fallback, fontScale), capAll: Boolean(fallback.capAll) };
   }
   const sz = Number.parseInt(getXmlAttr(rPr.header, "sz") ?? "0", 10);
   const fontSize = sz > 0 ? (sz / 100) * fontScale : baseFont;
-  const letterSpacingPt = parseLetterSpacingPt(rPr.header, fontScale);
-  const flags = parseRunFlags(rPr.header, Boolean(fallback.bold), Boolean(fallback.italic));
+  const bold = parseXmlBool(getXmlAttr(rPr.header, "b")) ?? Boolean(fallback.bold);
+  const italic = parseXmlBool(getXmlAttr(rPr.header, "i")) ?? Boolean(fallback.italic);
+  const level = { ...fallback, ...parseRunDecor(rPr.header) };
   const colors = resolveRunColorNoHighlight(rPr.body, theme);
   const link = parsePptxRunLink(rPr.body, rels);
   const hasLink = Boolean(link.hyperlink || link.destSlidePath);
+  const own = readRunPaint(rPr.header, rPr.body, theme).paint;
   return {
     style: {
       fontSize,
-      bold: flags.bold,
-      ...readRunPaint(rPr.header, rPr.body, theme),
-      ...(flags.italic ? { italic: true } : {}),
-      ...(flags.underline || hasLink ? { underline: true } : {}),
-      ...(flags.strike ? { strike: true } : {}),
-      ...(flags.baseline !== undefined ? { baseline: flags.baseline } : {}),
+      bold,
+      ...(italic ? { italic: true } : {}),
+      ...inheritedDecor({ ...level, paint: undefined }, fontScale),
+      ...inheritRunPaint(own, fallback.paint, Boolean(colors.color)),
+      ...(hasLink ? { underline: true } : {}),
       ...(colors.highlightColor ? { highlightColor: colors.highlightColor } : {}),
       ...mergeRunFontsWithFallback(rPr.body, theme, fallback),
-      ...(letterSpacingPt !== undefined ? { letterSpacingPt } : {}),
       ...(link.tooltip ? { tooltip: link.tooltip } : {}),
       ...(link.hyperlink ? { hyperlink: link.hyperlink } : {}),
       ...(link.destSlidePath ? { destSlidePath: link.destSlidePath } : {}),
       color: pickRunColor(colors.color, hasLink, theme, fallback.color),
     },
-    capAll: flags.capAll,
+    capAll: Boolean(level.capAll),
   };
 }
 
