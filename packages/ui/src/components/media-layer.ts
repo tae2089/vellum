@@ -1,24 +1,9 @@
-import type { PageInfo, Rotation, VellumLocale } from "@vellum/core";
+import { getMessages, type PageInfo, type Rotation, type VellumLocale } from "@vellum/core";
 import { css, html, LitElement, nothing } from "lit";
 import { elementStyle, rectStyle } from "../styles/element-style.js";
 import { rotateNormalizedRect } from "./form-layer.js";
 
 type Clip = NonNullable<PageInfo["media"]>[number];
-
-const TEXT = {
-  en: {
-    audio: "Play sound: {title}",
-    video: "Play video: {title}",
-    close: "Close player",
-    failed: "This clip cannot be played.",
-  },
-  ko: {
-    audio: "소리 재생: {title}",
-    video: "동영상 재생: {title}",
-    close: "재생기 닫기",
-    failed: "이 파일은 재생할 수 없습니다.",
-  },
-} as const;
 
 /**
  * The sound and video of one page (#3381). Nothing is read until a button is pressed; the
@@ -127,7 +112,7 @@ class VellumPageMedia extends LitElement {
   }
 
   private clip(clip: Clip, index: number) {
-    const text = TEXT[this.locale] ?? TEXT.en;
+    const text = getMessages(this.locale).ui;
     const { width, height } = this.page;
     // Without a poster the clips are listed up from the lower left corner.
     const rect = clip.rect
@@ -139,7 +124,8 @@ class VellumPageMedia extends LitElement {
         }
       : { left: 0.02, top: 0.9 - index * 0.09, width: 0.5, height: 0.08 };
     const url = this.playing.get(clip.id);
-    const label = text[clip.kind].replace("{title}", clip.title);
+    const play = clip.kind === "video" ? text.mediaPlayVideo : text.mediaPlayAudio;
+    const label = (play ?? "{title}").replace("{title}", clip.title);
     return html`
       <div class="clip" data-clip=${clip.id} ${elementStyle(rectStyle(rotateNormalizedRect(rect, this.rotation)))}
         @pointerdown=${(e: Event) => e.stopPropagation()} @click=${(e: Event) => e.stopPropagation()}
@@ -147,11 +133,11 @@ class VellumPageMedia extends LitElement {
           e.stopPropagation();
           if (e.key === "Escape") this.stop(clip.id);
         }}>
-        ${this.failed.has(clip.id) ? html`<p role="alert">${text.failed}</p>` : nothing}
+        ${this.failed.has(clip.id) ? html`<p role="alert">${text.mediaFailed}</p>` : nothing}
         ${
           url
             ? html`${this.player(clip, url)}
-              <button type="button" @click=${() => this.stop(clip.id)}>${text.close}</button>`
+              <button type="button" @click=${() => this.stop(clip.id)}>${text.mediaClose}</button>`
             : html`<button type="button" title=${label} @click=${() => this.start(clip)}>▶ ${label}</button>`
         }
       </div>

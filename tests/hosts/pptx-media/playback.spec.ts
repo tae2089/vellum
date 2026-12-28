@@ -67,3 +67,19 @@ test("PPTX internal sound plays only when asked and is released #3381", async ({
   expect(await urls(p)).toMatchObject({ made: 1 });
   expect((await urls(p)).released).toBeGreaterThanOrEqual(1);
 });
+
+test("PPTX media buttons speak the viewer's language #3381", async ({ page: p }) => {
+  const xml =
+    '<p:pic><p:nvPicPr><p:cNvPr id="3" name="Chime"/><p:nvPr><a:audioFile r:link="sound"/></p:nvPr></p:nvPicPr><p:spPr><a:xfrm><a:off x="508000" y="508000"/><a:ext cx="3048000" cy="1524000"/></a:xfrm></p:spPr></p:pic>';
+  await openSlide(p, xml, {
+    "ppt/media/a.wav": wav(),
+    "ppt/slides/_rels/slide1.xml.rels": Buffer.from(
+      '<Relationships><Relationship Id="sound" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/audio" Target="../media/a.wav"/></Relationships>',
+    ),
+  });
+  await expect(p.getByRole("button", { name: "Play sound: Chime" })).toBeVisible();
+  await p.locator("vellum-viewer").evaluate((viewer: HTMLElement & { locale?: string }) => {
+    viewer.locale = "ko";
+  });
+  await expect(p.getByRole("button", { name: "소리 재생: Chime" })).toBeVisible();
+});
