@@ -234,6 +234,17 @@ function parseBarOverlap(plotXml: string): number | undefined {
   return value >= -100 && value <= 100 ? value : undefined;
 }
 
+function readPlotGrouping(xml: string): string | undefined {
+  return /<c:grouping\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(xml)?.[1];
+}
+
+function readSingleLineGrouping(plots: ReturnType<typeof matchBalancedTags>): string | undefined {
+  const first = plots[0];
+  return plots.length === 1 && first?.tag === "c:lineChart"
+    ? readPlotGrouping(first.body)
+    : undefined;
+}
+
 function parsePlotsInArea(
   plots: ReturnType<typeof matchBalancedTags>,
   secondaryAxIds: Set<string>,
@@ -247,14 +258,14 @@ function parsePlotsInArea(
   const series: OoxmlChartSeries[] = [];
   const isCombo = plots.length > 1;
   let barDir: string | undefined;
-  let grouping: string | undefined;
+  let grouping = readSingleLineGrouping(plots);
   let hasSecondaryAxis = false;
 
   for (const plot of plots) {
     const mapped = mapPlotTagToType(plot.tag);
     if (plot.tag === "c:barChart") {
       barDir = /<c:barDir\b[^>]*\bval="([^"]+)"/.exec(plot.body)?.[1];
-      grouping = /<c:grouping\b[^>]*\bval="([^"]+)"/.exec(plot.body)?.[1];
+      grouping = readPlotGrouping(plot.body);
     }
     const isSecondary =
       secondaryAxIds.size > 0 && extractAxIds(plot.body).some((id) => secondaryAxIds.has(id));

@@ -1,4 +1,5 @@
 import { categoryPointX, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
+import { lineSeriesForAxis, stackChartLines } from "./office-chart/line-stack.js";
 import {
   type CategoryLabelLayout,
   computeAxisRange,
@@ -23,6 +24,7 @@ export interface IndexedChartSeries {
   series: OoxmlChartSeries;
   colorIndex: number;
   spanBlanks?: true;
+  plotValues?: number[];
 }
 
 export interface ChartBarRect {
@@ -52,6 +54,7 @@ export interface ChartLinePoint {
   x: number;
   y: number;
   v: number;
+  rawV: number;
 }
 
 export interface ChartPieSlice {
@@ -203,10 +206,16 @@ export function resolveChartCartesianPlan(chart: OoxmlChart): ChartCartesianPlan
   const indexed = chart.series.map((series, colorIndex) =>
     withDisplayedBlanks(chart, series, colorIndex),
   );
-  const primary = indexed.filter((it) => it.series.axis !== "secondary");
-  const secondary = indexed.filter((it) => it.series.axis === "secondary");
-  const pSeries = primary.length > 0 ? primary.map((it) => it.series) : chart.series;
-  const sSeries = secondary.map((it) => it.series);
+  const stackLines =
+    stacked &&
+    chart.type === "line" &&
+    indexed.every(({ series }) => (series.seriesType ?? chart.type) === "line");
+  const prepare = (items: IndexedChartSeries[]) =>
+    stackLines ? stackChartLines(items, percentStacked) : items;
+  const primary = prepare(indexed.filter((it) => it.series.axis !== "secondary"));
+  const secondary = prepare(indexed.filter((it) => it.series.axis === "secondary"));
+  const pSeries = primary.length > 0 ? primary.map(lineSeriesForAxis) : chart.series;
+  const sSeries = secondary.map(lineSeriesForAxis);
   const primaryRange = computeAxisRange(
     pSeries,
     stacked,
@@ -258,7 +267,7 @@ export function computeLineSegments(
   midCategory = false,
   reversed = false,
 ): ChartLinePoint[][] {
-  const values = item.series.values;
+  const values = item.plotValues ?? item.series.values;
   if (values.length === 0) return [];
   const slotCount = Math.max(values.length, catCount);
   const segments: ChartLinePoint[][] = [];
@@ -278,6 +287,7 @@ export function computeLineSegments(
       x: categoryPointX(plot, i, slotCount, midCategory, reversed),
       y: valueAxisCoordinate(plot, range, v, false),
       v,
+      rawV: item.series.values[i] ?? v,
     });
   }
   if (current.length > 0) segments.push(current);
