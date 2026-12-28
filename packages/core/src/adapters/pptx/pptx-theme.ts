@@ -17,6 +17,7 @@ import {
 import { parseGradientPath, parseGradientTiling } from "./pptx-gradient-path.js";
 import { parseDrawingPercent } from "./pptx-shape/drawing-percent.js";
 import { linearToSrgb, parseScrgbChannels, srgbToLinear } from "./pptx-shape/linear-color.js";
+import { type PictureTile, parseBlipFillTile } from "./pptx-shape/picture-tile.js";
 import { resolveSystemColor } from "./pptx-shape/system-color.js";
 import type { PptxGradientFill, PptxGradientStop, PptxPatternFill } from "./pptx-types.js";
 
@@ -348,6 +349,7 @@ export interface PptxBackgroundStyle {
   color?: string;
   gradient?: PptxGradientFill;
   imagePath?: string;
+  imageTile?: PictureTile;
 }
 
 /** Extracts slide/layout/master background solid color, gradient, or picture fill (#1456, #1475). */
@@ -362,7 +364,7 @@ export function parseSlideBackgroundRich(
   if (bgPr) {
     if (matchTagBlocks(bgPr.body, "a:noFill").length > 0) return null;
     const imagePath = parseBlipFillImagePath(bgPr.body, rels);
-    if (imagePath) return { imagePath };
+    if (imagePath) return { imagePath, imageTile: parseBlipFillTile(bgPr.body) };
     const solid = matchTagBlocks(bgPr.body, "a:solidFill")[0];
     if (solid) {
       const color = resolveDrawingColor(solid.body, theme);

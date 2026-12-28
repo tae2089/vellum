@@ -1,5 +1,6 @@
 import { extendedShape } from "./pptx-extra-presets.js";
 import { resolveLinearGradientFill } from "./pptx-gradient-path.js";
+import { paintImageTile } from "./pptx-shape/picture-tile.js";
 
 export { resolveLinearGradientFill };
 
@@ -295,6 +296,7 @@ export function applyLineDash(
 }
 
 export { drawImageWithSrcRect } from "./pptx-shape/picture-paint.js";
+export { paintTiledPicture } from "./pptx-shape/picture-tile.js";
 
 /** Paint the picture shape's own fill independently of the image alpha or crop. */
 export function paintPictureBackground(ctx: CanvasRenderingContext2D, image: PptxImage): void {
@@ -330,8 +332,12 @@ export function drawSlideBackground(
   bitmapByPath: Map<string, ImageBitmap | null>,
 ): void {
   const bgBmp = slide.backgroundImagePath ? bitmapByPath.get(slide.backgroundImagePath) : undefined;
-  if (bgBmp) ctx.drawImage(bgBmp, 0, 0, pres.slideWidthPt, pres.slideHeightPt);
-  else if (slide.backgroundGradient) {
+  if (bgBmp) {
+    const frame = { x: 0, y: 0, width: pres.slideWidthPt, height: pres.slideHeightPt };
+    if (!paintImageTile(ctx, bgBmp, frame, slide.backgroundImageTile)) {
+      ctx.drawImage(bgBmp, 0, 0, frame.width, frame.height);
+    }
+  } else if (slide.backgroundGradient) {
     ctx.fillStyle = resolveLinearGradientFill(
       ctx,
       slide.backgroundGradient,

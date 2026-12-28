@@ -3,6 +3,7 @@ import type { OoxmlChart } from "../office-charts-omml.js";
 import type { PptxResolvedLink } from "./pptx-links.js";
 import type { RunPaint } from "./pptx-run-paint.js";
 import type { PptxLineEndSize } from "./pptx-shape/line-marker.js";
+import type { PictureTile } from "./pptx-shape/picture-tile.js";
 import type { PptxTablePalette } from "./pptx-shape/table-styles.js";
 import type { BodyTextOptions } from "./pptx-word-art.js";
 
@@ -115,6 +116,7 @@ export interface PptxTextBox extends PptxResolvedLink {
   fillGradient?: PptxGradientFill;
   fillPattern?: PptxPatternFill;
   fillImagePath?: string;
+  fillImageTile?: PictureTile;
   strokeColor?: string;
   strokeGradient?: PptxGradientFill;
   doubleStroke?: boolean;
@@ -268,6 +270,7 @@ export interface PptxSlide {
   backgroundColor: string;
   backgroundGradient?: PptxGradientFill;
   backgroundImagePath?: string;
+  backgroundImageTile?: PictureTile;
   textBoxes: PptxTextBox[];
   images: PptxImage[];
   tables: PptxTable[];

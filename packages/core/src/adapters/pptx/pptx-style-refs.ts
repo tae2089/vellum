@@ -3,6 +3,7 @@ import { resolveOfficeAlternates } from "../office-alternates.js";
 import { parseCustomGeom } from "./pptx-custom-geom.js";
 import { emuToPt } from "./pptx-helpers.js";
 import { parseDashStyle } from "./pptx-shape/line-dash.js";
+import { type PictureTile, parseBlipFillTile } from "./pptx-shape/picture-tile.js";
 import {
   type PptxThemeColors,
   parseBlipFillImagePath,
@@ -23,6 +24,7 @@ export interface GroupFillContext {
   fillGradient?: PptxGradientFill;
   fillPattern?: PptxPatternFill;
   fillImagePath?: string;
+  fillImageTile?: PictureTile;
 }
 
 export function stripPptxAlternateContent(xml: string): string {
@@ -237,6 +239,7 @@ function resolveFillFromBody(
   if (hasExplicitNoFill) return null;
   const fillGradient = parseGradientFill(spPrBody, theme);
   const fillImagePath = parseBlipFillImagePath(spPrBody, rels);
+  const fillImageTile = fillImagePath ? parseBlipFillTile(spPrBody) : undefined;
   const patt = parsePatternFill(spPrBody, theme);
   const solid = extractSolidFillColor(spPrBody, theme);
   const fillColor = solid ?? fillGradient?.stops[0]?.color ?? patt?.blendedColor;
@@ -246,6 +249,7 @@ function resolveFillFromBody(
     ...(fillGradient ? { fillGradient } : {}),
     ...(patt ? { fillPattern: patt.pattern } : {}),
     ...(fillImagePath ? { fillImagePath } : {}),
+    ...(fillImageTile ? { fillImageTile } : {}),
   };
 }
 
@@ -288,11 +292,7 @@ export function parseShapeFillStroke(
   theme: PptxThemeColors,
   rels?: ReadonlyMap<string, string>,
   groupFill?: GroupFillContext | null,
-): {
-  fillColor?: string;
-  fillGradient?: PptxGradientFill;
-  fillPattern?: PptxPatternFill;
-  fillImagePath?: string;
+): GroupFillContext & {
   strokeColor?: string;
   strokeGradient?: PptxGradientFill;
   doubleStroke?: boolean;
