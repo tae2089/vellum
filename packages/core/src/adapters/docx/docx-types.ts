@@ -163,6 +163,8 @@ export interface DocxTableRowHeight {
 export interface DocxTableFloatProps {
   xPt: number;
   yPt: number;
+  /** `w:tblpYSpec`, likewise instead of `yPt`; "inline" keeps the distance. */
+  ySpec?: "top" | "center" | "bottom" | "inside" | "outside";
   /** `w:tblpXSpec`: aligns the table in its anchor area instead of `xPt` (#2704). */
   xSpec?: "left" | "center" | "right" | "inside" | "outside";
   horzAnchor?: "page" | "margin" | "text";

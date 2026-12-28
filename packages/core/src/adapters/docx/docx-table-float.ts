@@ -30,6 +30,27 @@ export function floatOriginX(
   return left + Math.max(0, width - tableWidth) * share;
 }
 
+/**
+ * Top of a floating table. `tblpYSpec` aligns it in the margins, or on the page
+ * taking the margins as equal; next to text it has no meaning (#2704).
+ */
+export function floatOriginY(
+  floating: DocxTableFloatProps,
+  area: { marginTop: number; bottomLimit: number; getY: () => number },
+  tableHeight: number,
+): number {
+  const onText = floating.vertAnchor === "text";
+  const top = floating.vertAnchor === "page" ? 0 : onText ? area.getY() : area.marginTop;
+  const { ySpec } = floating;
+  if (!ySpec || onText) return top + floating.yPt;
+  const height =
+    floating.vertAnchor === "page"
+      ? area.bottomLimit + area.marginTop
+      : area.bottomLimit - area.marginTop;
+  const share = ySpec === "center" ? 0.5 : ySpec === "bottom" || ySpec === "outside" ? 1 : 0;
+  return top + Math.max(0, height - tableHeight) * share;
+}
+
 /** Computes the padded bounding rect for a floating table so body text avoids overlapping it (#1706). */
 export function buildFloatTableRect(
   originX: number,
