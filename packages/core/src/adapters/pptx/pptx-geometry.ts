@@ -303,7 +303,7 @@ export function resolveLinearGradientFill(
 ): string | CanvasGradient | CanvasPattern {
   const first = grad.stops[0]?.color ?? "#cbd5e1";
   if (typeof ctx.createLinearGradient !== "function" || grad.stops.length < 2) return first;
-  if (grad.path) return gradientPattern(ctx, grad, x, y, w, h) ?? first;
+  if (grad.path || grad.tileRect) return gradientPattern(ctx, grad, x, y, w, h) ?? first;
   const rad = (grad.angleDeg * Math.PI) / 180;
   const dx = Math.cos(rad);
   const dy = Math.sin(rad);

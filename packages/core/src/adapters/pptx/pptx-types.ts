@@ -65,6 +65,8 @@ export interface PptxGradientStop {
 }
 
 export interface PptxGradientFill {
+  tileRect?: { l: number; t: number; r: number; b: number };
+  flip?: "x" | "y" | "xy";
   path?: { kind: "circle" | "rect"; l: number; t: number; r: number; b: number };
   angleDeg: number;
   stops: PptxGradientStop[];

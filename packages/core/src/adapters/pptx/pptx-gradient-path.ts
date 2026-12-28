@@ -1,4 +1,5 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { parseDrawingPercent } from "./pptx-shape/drawing-percent.js";
 import type { PptxGradientFill } from "./pptx-types.js";
 
 export function parseGradientPath(xml: string): Pick<PptxGradientFill, "path"> {
@@ -13,6 +14,19 @@ export function parseGradientPath(xml: string): Pick<PptxGradientFill, "path"> {
     return Number.isFinite(n) ? n : 0.5;
   }
   return { path: { kind, l: ratio("l"), t: ratio("t"), r: ratio("r"), b: ratio("b") } };
+}
+
+export function parseGradientTiling(
+  header: string,
+  body: string,
+): Pick<PptxGradientFill, "tileRect" | "flip"> {
+  const rawFlip = getXmlAttr(header, "flip");
+  const flip = rawFlip === "x" || rawFlip === "y" || rawFlip === "xy" ? rawFlip : undefined;
+  const node = matchTagBlocks(body, "a:tileRect")[0];
+  const ratio = (side: string) => parseDrawingPercent(getXmlAttr(node?.header ?? "", side)) ?? 0;
+  const rect = { l: ratio("l"), t: ratio("t"), r: ratio("r"), b: ratio("b") };
+  const rectValid = Object.values(rect).some(Boolean) && rect.l + rect.r < 1 && rect.t + rect.b < 1;
+  return { ...(flip ? { flip } : {}), ...(rectValid ? { tileRect: rect } : {}) };
 }
 
 function distance(value: number, from: number, to: number) {
@@ -31,7 +45,30 @@ export function gradientPosition(
   return Math.min(1, path.kind === "rect" ? Math.max(dx, dy) : Math.hypot(dx, dy));
 }
 
-// Bake a bounded pattern in local coordinates, including any off-center focus.
+function tileCoordinate(value: number, start: number, length: number, flip: boolean): number {
+  const scaled = (value - start) / length;
+  const index = Math.floor(scaled);
+  const remainder = scaled - index;
+  return flip && index % 2 !== 0 ? 1 - remainder : remainder;
+}
+
+function gradientSampler(grad: PptxGradientFill, w: number, h: number) {
+  const { path, tileRect: rect, flip } = grad;
+  const tw = rect ? 1 - rect.l - rect.r : 1;
+  const th = rect ? 1 - rect.t - rect.b : 1;
+  const angle = (grad.angleDeg * Math.PI) / 180;
+  const dx = Math.cos(angle) * w * tw;
+  const dy = Math.sin(angle) * h * th;
+  const extent = Math.abs(dx) + Math.abs(dy);
+  return (x: number, y: number) => {
+    const u = rect ? tileCoordinate(x, rect.l, tw, Boolean(flip?.includes("x"))) : x;
+    const v = rect ? tileCoordinate(y, rect.t, th, Boolean(flip?.includes("y"))) : y;
+    if (path) return gradientPosition(path, u, v);
+    return Math.max(0, Math.min(1, 0.5 + ((u - 0.5) * dx + (v - 0.5) * dy) / extent));
+  };
+}
+
+// Bake a bounded pattern in local coordinates, including tiling and any off-center focus.
 // Use Canvas to interpolate the original stops, preserving their alpha channels.
 export function gradientPattern(
   ctx: CanvasRenderingContext2D,
@@ -41,7 +78,8 @@ export function gradientPattern(
   w: number,
   h: number,
 ) {
-  if (!grad.path || w <= 0 || h <= 0 || typeof ctx.createPattern !== "function") return;
+  if (w <= 0 || h <= 0 || typeof ctx.createPattern !== "function") return;
+  if (typeof OffscreenCanvas === "undefined" && typeof document === "undefined") return;
   const size = 256;
   const tile =
     typeof OffscreenCanvas !== "undefined"
@@ -56,9 +94,10 @@ export function gradientPattern(
   g.fillRect(0, 0, size, 1);
   const source = g.getImageData(0, 0, size, 1).data;
   const out = g.createImageData(size, size);
+  const sample = gradientSampler(grad, w, h);
   for (let row = 0; row < size; row++) {
     for (let col = 0; col < size; col++) {
-      const value = gradientPosition(grad.path, (col + 0.5) / size, (row + 0.5) / size);
+      const value = sample((col + 0.5) / size, (row + 0.5) / size);
       const from = 4 * Math.round(value * (size - 1));
       const offset = (row * size + col) * 4;
       for (let channel = 0; channel < 4; channel++)
