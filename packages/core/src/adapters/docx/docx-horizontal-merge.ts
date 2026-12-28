@@ -21,6 +21,8 @@ export function horizontalCells(row: string) {
   let merging = false;
   for (const tc of matchTagBlocks(row, "w:tc")) {
     const props = directProperty(tc.body, "w:tcPr", "w:tbl");
+    // A cell deleted under change tracking is not part of the shown table (#2828).
+    if (matchTagBlocks(props, "w:cellDel").length > 0) continue;
     const grid = matchTagBlocks(props, "w:gridSpan")[0];
     const raw = grid ? getXmlAttr(grid.header, "w:val") : null;
     const span = checkedSpan(Math.max(1, Number.parseInt(raw ?? "1", 10) || 1));
