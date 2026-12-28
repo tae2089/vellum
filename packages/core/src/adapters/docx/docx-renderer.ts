@@ -172,7 +172,12 @@ function drawVerticalCellLines(
   ctx.rotate((turn * Math.PI) / 2);
   const baseLineY = cell.lines[0]?.y ?? cell.y + 6;
   for (const line of cell.lines) {
-    drawStyledLine(ctx, { ...line, x: 0, y: line.y - baseLineY }, fontOptions, turn === 1);
+    drawStyledLine(
+      ctx,
+      { ...line, x: 0, y: line.y - baseLineY },
+      fontOptions,
+      turn === 1 && !cell.sideways,
+    );
   }
   ctx.restore();
 }
@@ -216,6 +221,13 @@ function paintShape(
   drawShape(ctx, shape);
   if (!shape.lines) return;
   ctx.save();
+  if (shape.rot) {
+    const cx = shape.x + shape.width / 2;
+    const cy = shape.y + shape.height / 2;
+    ctx.translate(cx, cy);
+    ctx.rotate((shape.rot * Math.PI) / 180);
+    ctx.translate(-cx, -cy);
+  }
   ctx.beginPath();
   ctx.rect(shape.x, shape.y, shape.width, shape.height);
   ctx.clip();

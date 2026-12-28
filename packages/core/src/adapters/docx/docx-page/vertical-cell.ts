@@ -5,17 +5,17 @@ import { estimateTextWidth } from "../docx-metrics.js";
 import { isVerticalTextDirection } from "../docx-table-borders.js";
 import type { PositionedRun } from "../docx-wrap.js";
 
-const CELL_PAD = 6;
+export const VERTICAL_CELL_PAD = 6;
 
 /** Where the text of a vertical cell starts and which quarter turn it takes. */
 export function verticalFrame(cell: LayoutCell): { x: number; y: number; turn: 1 | -1 } {
   if (cell.textDirection === "btLr")
-    return { x: cell.x + CELL_PAD, y: cell.y + cell.height - CELL_PAD, turn: -1 };
+    return { x: cell.x + VERTICAL_CELL_PAD, y: cell.y + cell.height - VERTICAL_CELL_PAD, turn: -1 };
   const inset =
     cell.textDirection === "tbRl"
-      ? cell.width - CELL_PAD
-      : CELL_PAD + (cell.lines[0]?.height ?? 14);
-  return { x: cell.x + inset, y: cell.y + CELL_PAD, turn: 1 };
+      ? cell.width - VERTICAL_CELL_PAD
+      : VERTICAL_CELL_PAD + (cell.lines[0]?.height ?? 14);
+  return { x: cell.x + inset, y: cell.y + VERTICAL_CELL_PAD, turn: 1 };
 }
 
 /** The spans one cell line added to its page. */
@@ -85,9 +85,10 @@ function turnLine(cell: LayoutCell, line: LayoutLine, { page, from, to }: LineSp
 export function turnVerticalCells(
   pages: DocxLayoutPage[],
   recorded: Map<LayoutLine, LineSpans>,
+  cellsOf: (page: DocxLayoutPage) => LayoutCell[] = (page) => page.cells,
 ): void {
   const work = pages.flatMap((page) =>
-    page.cells
+    cellsOf(page)
       .filter((cell) => isVerticalTextDirection(cell.textDirection))
       .flatMap((cell) => cell.lines.map((line) => ({ cell, line, at: recorded.get(line) }))),
   );

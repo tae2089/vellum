@@ -12,6 +12,7 @@ import {
 } from "../docx-xml.js";
 import { resolveBodyFields } from "./body-fields.js";
 import { expandGroup } from "./shape-group.js";
+import { VERTICAL_CELL_PAD } from "./vertical-cell.js";
 
 const TABLE_MARK = "\uE00E";
 
@@ -20,6 +21,10 @@ export interface TextboxContent {
   paragraphs: DocxParagraph[];
   insets: { left: number; top: number; right: number; bottom: number };
   anchor: "t" | "ctr" | "b";
+  /** `vert` of the box: the text runs down or up the shape. `sideways` turns Hangul too. */
+  vertical?: { direction: "tbRl" | "btLr"; sideways: boolean };
+  /** `wordArtVert`. */
+  stacked?: boolean;
   /** `a:spAutoFit`: the shape is as tall as its text. */
   autoFit?: boolean;
   /** The XML of this box's own tables, in order, and what the body parser made of it (#2596). */
@@ -92,7 +97,13 @@ export function parseTextbox(wsp: string, color?: string): TextboxContent | unde
     return (emu === null ? fallback : Number(emu) || 0) / 12700;
   };
   const anchor = getXmlAttr(bodyPr, "anchor");
+  const vert = getXmlAttr(bodyPr, "vert");
+  const turned = vert === "eaVert" || vert === "vert";
+  const direction = vert === "vert270" ? "btLr" : turned ? "tbRl" : undefined;
   return {
+    ...(direction ? { vertical: { direction, sideways: vert === "vert" } } : {}),
+    // Letters stacked upright stay the one-line label of the shape, drawn down it.
+    ...(vert === "wordArtVert" ? { stacked: true } : {}),
     paragraphs,
     tableXml,
     insets: {
@@ -138,6 +149,8 @@ function placeTable(
  * body parser has attached them.
  */
 export function autoFitHeight(textbox: TextboxContent, width: number): number {
+  // Vertical text grows sideways: the height of the shape stays.
+  if (textbox.vertical) return 0;
   // The content is laid out on a scratch page: only where it ends matters.
   const page = { images: [] } as unknown as DocxLayoutPage;
   const shape = { x: 0, y: 0, width, height: 0 } as LayoutShape;
@@ -173,20 +186,61 @@ function textboxContent(page: DocxLayoutPage, shape: LayoutShape, textbox: Textb
   return { lines, cells };
 }
 
-/** Wraps the text of every upright text box into lines inside its shape (#2594). */
+/** Lays vertical text out along the height of the shape, as one borderless turned cell (#3414). */
+function verticalContent(shape: LayoutShape, textbox: TextboxContent): LayoutCell {
+  const { insets, anchor, vertical } = textbox;
+  const direction = vertical?.direction ?? "tbRl";
+  const x = shape.x + insets.left;
+  const y = shape.y + insets.top;
+  const width = Math.max(1, shape.width - insets.left - insets.right);
+  const height = Math.max(1, shape.height - insets.top - insets.bottom);
+  const lines: LayoutLine[] = [];
+  let used = 0;
+  for (const block of textbox.paragraphs) {
+    used += block.spaceBefore;
+    const laid = layoutParagraphIntoLines(block, 0, used, height);
+    // A turned line is drawn from the start of its column: alignment and indent go into its runs.
+    for (const line of laid.lines) {
+      const runs = line.runs.map((run) => ({ ...run, x: run.x + line.x }));
+      lines.push({ ...line, x: 0, runs });
+    }
+    used += laid.totalHeight + block.spaceAfter;
+  }
+  const free = Math.max(0, width - used);
+  const shift = anchor === "ctr" ? free / 2 : anchor === "b" ? free : 0;
+  const pad = VERTICAL_CELL_PAD;
+  return {
+    x: x - pad + (direction === "tbRl" ? -shift : shift),
+    y: y - pad,
+    width: width + 2 * pad,
+    height: height + 2 * pad,
+    borders: {},
+    textDirection: direction,
+    ...(vertical?.sideways ? { sideways: true } : {}),
+    lines,
+  };
+}
+
+/** Wraps the text of every text box into lines inside its shape (#2594). */
 export function layoutTextboxes(pages: DocxLayoutPage[]): void {
   for (const page of pages) {
     page.shapes = page.shapes.flatMap(expandGroup);
     for (const shape of page.shapes) {
       const textbox = (shape as LayoutShape & { textbox?: TextboxContent }).textbox;
-      if (!textbox || shape.rot || shape.vertical) continue;
+      if (!textbox || textbox.stacked) continue;
       const context = {
         pageNumber: page.displayPageNumber ?? page.pageIndex + 1,
         totalPages: pages.length,
         format: page.pageSetup?.pageNumberFormat,
       };
-      const { lines, cells } = textboxContent(page, shape, textbox);
-      shape.lines = lines.map((line) => resolveBodyFields(line, context));
+      // Tables are not turned: a vertical box that holds one stays upright.
+      const { lines, cells } =
+        textbox.vertical && !textbox.tables?.length
+          ? { lines: [], cells: [verticalContent(shape, textbox)] }
+          : textboxContent(page, shape, textbox);
+      const resolve = (line: LayoutLine) => resolveBodyFields(line, context);
+      shape.lines = lines.map(resolve);
+      for (const cell of cells) cell.lines = cell.lines.map(resolve);
       if (cells.length) shape.cells = cells;
     }
   }

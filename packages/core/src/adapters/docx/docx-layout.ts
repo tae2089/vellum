@@ -28,6 +28,7 @@ import { pageSetupFor } from "./docx-page/mirror-margins.js";
 import type { PageNotes } from "./docx-page/note-restart.js";
 import { borderSpace, boxFragments } from "./docx-page/paragraph-decor.js";
 import { layoutTextboxes } from "./docx-page/textbox.js";
+import { addShapeText } from "./docx-page/turned-textbox.js";
 import { type LineSpans, turnVerticalCells } from "./docx-page/vertical-cell.js";
 import { indexPageFields } from "./docx-page-fields.js";
 import { applyDropCapBlock, layoutFrame } from "./docx-paragraph-frame.js";
@@ -278,15 +279,6 @@ function dispatchDocxBlock(st: LayoutState, index: number): void {
   recordMaxY(st);
 }
 
-/** The lines of text boxes, their tables, and the header and footer. */
-function detachedLines(page: DocxLayoutPage): LayoutLine[] {
-  const boxed = page.shapes.flatMap((shape) => [
-    ...(shape.cells ?? []).flatMap((cell) => cell.lines),
-    ...(shape.lines ?? []),
-  ]);
-  return [...boxed, ...(page.headerFooter ?? []).flatMap(textChunks)];
-}
-
 /** Text boxes and headers follow the body, so that body offsets stay as they were (#2590). */
 function addDetachedText(
   pages: DocxLayoutPage[],
@@ -296,8 +288,11 @@ function addDetachedText(
   for (const page of pages) {
     page.headerFooter = headerFooterLines(page, doc, pages.length);
     const textCursor = { value: page.fullText.length };
-    for (const line of detachedLines(page))
+    const add = (line: LayoutLine) => {
       page.fullText += pushLineArtifacts(page, line, textCursor, linkCounter);
+    };
+    addShapeText(page, add);
+    for (const line of (page.headerFooter ?? []).flatMap(textChunks)) add(line);
   }
 }
 
