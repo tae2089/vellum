@@ -63,10 +63,13 @@ for (const [rotate, text] of [
     await p.goto("/");
     await p.locator("#file-picker").setInputFiles(path);
     await expect(button(p, "Page 1")).toBeVisible();
-    // The words run across the page, not down it.
-    await expect.poll(async () => (await inkBox(p)).wide).toBeGreaterThan(15);
-    const box = await inkBox(p);
-    expect(box.wide).toBeGreaterThan(box.tall * 2);
+    // The words run across the page, not down it. The thumbnail may still be painting.
+    await expect
+      .poll(async () => {
+        const box = await inkBox(p);
+        return box.wide > 15 && box.wide > box.tall * 2;
+      })
+      .toBe(true);
     await captureSheet(p, info, 3555);
   });
 }
