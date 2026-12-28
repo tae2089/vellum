@@ -21,6 +21,7 @@ import {
 import { parseWithLinkTooltip } from "./docx-para/link-tooltip.js";
 import { isSuppressedParagraphMark } from "./docx-para/paragraph-mark.js";
 import { buildParagraphMeta } from "./docx-para/paragraph-meta.js";
+import { stripPreviousFormatting } from "./docx-para/property-revisions.js";
 import { paragraphAutoSpace } from "./docx-para/relative-spacing.js";
 import { readDefaultTabStop } from "./docx-position-tabs.js";
 import { rubyRunXml } from "./docx-ruby.js";
@@ -268,7 +269,7 @@ export async function parseDocxArchive(
   const { media, charts } = await readDocxMediaAndCharts(entries, bytes, budget, sharedWarnings);
   const rels = relsXml ? parseRelationships(relsXml) : new Map<string, DocxRelationship>();
   const ps: ReturnType<typeof parseStylesWithDefaults> = stylesXml
-    ? parseStylesWithDefaults(applyDocxTheme(stylesXml, themeXml))
+    ? parseStylesWithDefaults(applyDocxTheme(stripPreviousFormatting(stylesXml), themeXml))
     : { styles: new Map(), tableStyles: new Map(), docDefaults: { headingLevel: null } };
   const ctx: ParseContext = {
     rels,
@@ -286,9 +287,15 @@ export async function parseDocxArchive(
   };
   const selected = stripAlternateContentFallbacks(applyDocxTheme(docXml, themeXml));
   const rawBodyXml = matchTagBlocks(selected, "w:body")[0]?.body ?? selected;
-  const bodyXml = dropDeletedContent(
-    await expandDocxAltChunks(rawBodyXml, bytes, byName, rels, budget, ctx.warnings),
+  const expandedBody = await expandDocxAltChunks(
+    rawBodyXml,
+    bytes,
+    byName,
+    rels,
+    budget,
+    ctx.warnings,
   );
+  const bodyXml = dropDeletedContent(stripPreviousFormatting(expandedBody));
   const lastSect = matchTagBlocks(bodyXml, "w:sectPr").at(-1);
   const sectSetup = parseSectPrElement(lastSect?.body ?? "");
   const wasmReady = await waitForOfficeWasmReady();
