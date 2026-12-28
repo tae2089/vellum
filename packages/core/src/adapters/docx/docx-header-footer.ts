@@ -12,6 +12,7 @@ import { markPageBorders } from "./docx-page/page-borders.js";
 import { formatPageNumber } from "./docx-page/page-number-format.js";
 import { themeShapes } from "./docx-page/shape-colors.js";
 import { stripAlternateContentFallbacks } from "./docx-run-parser.js";
+import { moveGutterToTop } from "./docx-table/gutter.js";
 import type { DocxAlign, DocxPageSetup, DocxRelationship } from "./docx-types.js";
 import {
   getXmlAttr,
@@ -299,10 +300,9 @@ export async function applySectionHeadersFooters(
   rels: Map<string, DocxRelationship>,
   budget: ZipReadBudget,
 ): Promise<void> {
-  markMirrorMargins(
-    settingsXml,
-    sections.map((sec) => sec.pageSetup),
-  );
+  const setups = sections.map((sec) => sec.pageSetup);
+  markMirrorMargins(settingsXml, setups);
+  moveGutterToTop(settingsXml, setups);
   markNoteSettings(settingsXml, sections);
   markPageBorders(sections);
   markDocGrid(sections);
