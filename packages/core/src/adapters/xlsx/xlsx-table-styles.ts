@@ -8,7 +8,8 @@ import type {
   XlsxTableStyleElements,
 } from "./xlsx-types.js";
 
-type ElementType = keyof XlsxTableStyleElements;
+/** The elements an ordinary table paints; pivot subtotals are drawn by pivot tables alone. */
+type ElementType = Exclude<keyof XlsxTableStyleElements, `${string}Subtotal${string}`>;
 type EdgeName = "top" | "right" | "bottom" | "left";
 
 /** Elements from weakest to strongest; later ones override earlier ones (ECMA-376 18.18.93). */
@@ -27,7 +28,12 @@ const ELEMENT_ORDER: readonly ElementType[] = [
   "firstTotalCell",
   "lastTotalCell",
 ];
-const KNOWN_ELEMENTS = new Set<string>(ELEMENT_ORDER);
+/** Pivot subtotal elements are kept for pivot tables; ordinary tables never paint them (#2495). */
+const PIVOT_ELEMENTS = ["first", "second", "third"].flatMap((level) => [
+  `${level}SubtotalRow`,
+  `${level}SubtotalColumn`,
+]);
+const KNOWN_ELEMENTS = new Set<string>([...ELEMENT_ORDER, ...PIVOT_ELEMENTS]);
 
 /** Reads the workbook's own `<tableStyles>`, resolving each element to its dxf formatting. */
 export function parseTableStyleCatalog(
@@ -42,8 +48,10 @@ export function parseTableStyleCatalog(
     if (name) custom.set(decodeXmlEntities(name).toLowerCase(), parseTableStyle(style.body, dxfs));
   }
   const defaultName = root ? getXmlAttr(root.header, "defaultTableStyle") : null;
+  const defaultPivotName = root ? getXmlAttr(root.header, "defaultPivotStyle") : null;
   return {
     custom,
+    ...(defaultPivotName ? { defaultPivotName: decodeXmlEntities(defaultPivotName) } : {}),
     ...(defaultName ? { defaultName: decodeXmlEntities(defaultName) } : {}),
     ...(normalColor ? { normalColor } : {}),
   };
@@ -55,7 +63,7 @@ function parseTableStyle(body: string, dxfs: readonly XlsxDxfStyle[]): XlsxTable
   for (const block of matchTagBlocks(body, "tableStyleElement")) {
     const type = getXmlAttr(block.header, "type") ?? "";
     if (!KNOWN_ELEMENTS.has(type)) continue;
-    const key = type as ElementType;
+    const key = type as keyof XlsxTableStyleElements;
     const size = Number.parseInt(getXmlAttr(block.header, "size") ?? "1", 10);
     if (size > 1) stripeSizes[key] = size;
     const dxf = dxfs[Number.parseInt(getXmlAttr(block.header, "dxfId") ?? "", 10)];
