@@ -7,10 +7,11 @@ import { paintPicture } from "../office-picture.js";
 import { drawShape } from "./docx-drawing-shape.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { drawLineNumbers } from "./docx-line-numbers.js";
-import { getEffectiveFontSize } from "./docx-metrics.js";
+import { estimateTextWidth, getEffectiveFontSize } from "./docx-metrics.js";
 import { headerFooterLines } from "./docx-page/header-footer-lines.js";
 import { drawListMarker, lineBaseline, runBaseline } from "./docx-page/list-marker.js";
 import { drawBorderLine, pageBorderPlan } from "./docx-page/page-borders.js";
+import { drawUpright } from "./docx-page/upright-text.js";
 import { verticalFrame } from "./docx-page/vertical-cell.js";
 import { drawParagraphBoxes, drawRunDecoration, drawRunTextAndMarks } from "./docx-run-draw.js";
 import { drawCellBordersCanvas, isVerticalTextDirection } from "./docx-table-borders.js";
@@ -37,10 +38,31 @@ function formatCanvasFont(
   return `${fontStyle} ${fontWeight} ${effSize}px ${stack}`;
 }
 
+function paintRunText(
+  ctx: CanvasRenderingContext2D,
+  run: LayoutLine["runs"][number],
+  x: number,
+  y: number,
+  size: number,
+  upright: boolean,
+): void {
+  const link = Boolean(run.hyperlink);
+  if (!upright) {
+    drawRunTextAndMarks(ctx, run, x, y, size, link);
+    return;
+  }
+  drawUpright(ctx, run.text, x, y, size, (text, at) => {
+    const width = estimateTextWidth(text, run.style);
+    drawRunTextAndMarks(ctx, { ...run, text, width }, at, y, size, link);
+    return width;
+  });
+}
+
 function drawStyledLine(
   ctx: CanvasRenderingContext2D,
   line: LayoutLine,
   fontOptions?: DocxFontRenderOptions,
+  upright = false,
 ): void {
   // Share a single alphabetic baseline across mixed font sizes and smallCaps (#1581).
   const baselineY = lineBaseline(line);
@@ -62,7 +84,7 @@ function drawStyledLine(
     const effSize = getEffectiveFontSize(style);
     const ry = runBaseline(run, baselineY);
     ctx.font = formatCanvasFont(style, fontOptions);
-    drawRunTextAndMarks(ctx, run, rx, ry, effSize, Boolean(run.hyperlink));
+    paintRunText(ctx, run, rx, ry, effSize, upright);
     if (style.ruby && run.width > 0) {
       const rt = style.ruby;
       ctx.save();
@@ -144,7 +166,7 @@ function drawVerticalCellLines(
   ctx.rotate((turn * Math.PI) / 2);
   const baseLineY = cell.lines[0]?.y ?? cell.y + 6;
   for (const line of cell.lines) {
-    drawStyledLine(ctx, { ...line, x: 0, y: line.y - baseLineY }, fontOptions);
+    drawStyledLine(ctx, { ...line, x: 0, y: line.y - baseLineY }, fontOptions, turn === 1);
   }
   ctx.restore();
 }
