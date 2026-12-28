@@ -2,7 +2,13 @@ import { layoutParagraphIntoLines } from "../docx-layout-extras.js";
 import type { DocxLayoutPage, LayoutCell, LayoutLine, LayoutShape } from "../docx-layout-types.js";
 import { type ParagraphFieldFrame, parseSingleRunBody } from "../docx-run-parser.js";
 import { layoutDocxTable } from "../docx-table-layout.js";
-import type { DocxParagraph, DocxRelationship, DocxRun, DocxTable } from "../docx-types.js";
+import type {
+  DocxImageBlock,
+  DocxParagraph,
+  DocxRelationship,
+  DocxRun,
+  DocxTable,
+} from "../docx-types.js";
 import {
   getXmlAttr,
   matchTagBlocks,
@@ -37,7 +43,15 @@ export interface TextboxContent {
   tables?: DocxTable[];
 }
 
-function paragraph(xml: string, color?: string, rels?: Rels): DocxParagraph {
+/** Reads the picture of a run inside the box. */
+type ReadPicture = (runXml: string) => DocxImageBlock | null;
+
+function paragraph(
+  xml: string,
+  color?: string,
+  rels?: Rels,
+  readPicture?: ReadPicture,
+): DocxParagraph {
   const pPr = matchTagBlocks(xml, "w:pPr")[0]?.body ?? "";
   const spacing = matchTagBlocks(pPr, "w:spacing")[0]?.header ?? "";
   const points = (name: string) => (Number(getXmlAttr(spacing, name)) || 0) / 20;
@@ -48,6 +62,8 @@ function paragraph(xml: string, color?: string, rels?: Rels): DocxParagraph {
     const style = parseRunStyle(rPr, color ? { headingLevel: null, color } : undefined);
     const id = /<w:boxLink r:id="([^"]*)"\/>/.exec(run.body)?.[1];
     parseSingleRunBody(run.body, style, rels?.get(id ?? "")?.target, () => runs, [], fields);
+    const picture = run.body.includes("<a:blip") ? readPicture?.(run.full) : null;
+    if (picture) runs.push({ text: "", style: { ...style, inline: picture } });
   }
   // Without explicit stops a tab moves to the next half inch.
   const tabs = runs.some((run) => run.text.includes("\t"))
@@ -72,7 +88,7 @@ function splitAtBreaks(block: DocxParagraph): DocxParagraph[] {
   for (const run of block.runs) {
     for (const [i, text] of run.text.split("\n").entries()) {
       if (i) lines.push([]);
-      if (text) lines.at(-1)?.push({ ...run, text });
+      if (text || run.style.inline) lines.at(-1)?.push({ ...run, text });
     }
   }
   return lines.map((runs, i) => ({
@@ -85,7 +101,12 @@ function splitAtBreaks(block: DocxParagraph): DocxParagraph[] {
 
 /** Reads the paragraphs of a `wps:txbx`. */
 /** `color` is the text color of the shape style, for runs that set none. */
-export function parseTextbox(wsp: string, color?: string, rels?: Rels): TextboxContent | undefined {
+export function parseTextbox(
+  wsp: string,
+  color?: string,
+  rels?: Rels,
+  readPicture?: ReadPicture,
+): TextboxContent | undefined {
   const content = matchTagBlocks(wsp, "w:txbxContent")[0]?.body;
   if (!content) return undefined;
   // Each table leaves a marker paragraph; the parsed tables are attached by the body parser.
@@ -94,7 +115,7 @@ export function parseTextbox(wsp: string, color?: string, rels?: Rels): TextboxC
   for (const [i, table] of tableXml.entries())
     body = body.replace(table, () => `<w:p><w:r><w:t>${TABLE_MARK}${i}</w:t></w:r></w:p>`);
   const paragraphs = matchTagBlocks(body, "w:p").flatMap((p) =>
-    splitAtBreaks(paragraph(p.body, color, rels)),
+    splitAtBreaks(paragraph(p.body, color, rels, readPicture)),
   );
   if (!paragraphs.some((p) => p.runs.length)) return undefined;
   const bodyPr = /<wps:bodyPr\b[^>]*>/.exec(wsp)?.[0] ?? "";
@@ -201,10 +222,19 @@ function textboxContent(page: DocxLayoutPage, shape: LayoutShape, textbox: Textb
   return { lines, cells };
 }
 
+function hasPicture({ paragraphs, tableXml }: TextboxContent): boolean {
+  return (
+    paragraphs.some((p) => p.runs.some((run) => run.style.inline)) ||
+    tableXml.some((table) => table.includes("<a:blip"))
+  );
+}
+
 /** The lines and cells of a box: upright, turned a quarter, or its letters stacked. */
 function boxContent(page: DocxLayoutPage, shape: LayoutShape, textbox: TextboxContent) {
-  if (textbox.stacked) return { lines: stackedContent(shape, textbox), cells: [] };
   const upright = (box: LayoutShape, content: TextboxContent) => textboxContent(page, box, content);
+  // Pictures are not turned: a vertical box that holds one stays upright, so that none is lost.
+  if (hasPicture(textbox)) return upright(shape, textbox);
+  if (textbox.stacked) return { lines: stackedContent(shape, textbox), cells: [] };
   if (textbox.vertical) return { lines: [], cells: verticalContent(shape, textbox, upright) };
   return upright(shape, textbox);
 }
