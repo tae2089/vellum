@@ -1,7 +1,10 @@
+import { decodeItems, type MathItem } from "../../office-math/items.js";
 import { getXmlAttr, isOnValue, matchTagBlocks, normalizeHexColor } from "../docx-xml.js";
 
 /** Run formatting that only drawing uses; the parser just carries it. */
 export interface DocxRunEffects {
+  /** A formula drawn with stacked fractions in place of its linear text (#3406). */
+  math?: MathItem[];
   /** The run names its font itself, so line height may be measured with it (#3405). */
   measureLineFont?: boolean;
   /** `w:rFonts w:hAnsi` where it differs from the ASCII font: characters beyond ASCII (#3450). */
@@ -74,10 +77,13 @@ export function parseRunEffects(rPr: string): DocxRunEffects {
   const shadingPattern = parsePattern(rPr);
   const glow = parseGlow(rPr);
   const eastAsianLayout = parseEastAsianLayout(rPr);
+  const stacked = matchTagBlocks(rPr, "w:vellumMath")[0]?.header ?? "";
+  const math = decodeItems(getXmlAttr(stacked, "w:val") ?? "");
   return {
     ...(shadingPattern ? { shadingPattern } : {}),
     ...(textFillColor ? { textFillColor } : {}),
     ...(glow ? { glow } : {}),
     ...(eastAsianLayout ? { eastAsianLayout } : {}),
+    ...(math ? { math } : {}),
   };
 }

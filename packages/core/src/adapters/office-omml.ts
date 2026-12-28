@@ -42,7 +42,8 @@ const UNSUPPORTED_OMML_TAGS = [
   "m:sPre",
 ] as const;
 
-const SEQUENCE_TAGS = [
+/** The elements that stand side by side in an equation. */
+export const SEQUENCE_TAGS = [
   "m:f",
   "m:sSubSup",
   "m:sSup",
