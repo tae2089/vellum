@@ -3,17 +3,19 @@ import type { DocxRun } from "../docx-types.js";
 
 type Script = "ascii" | "hAnsi" | "eastAsia";
 
-function scriptOf(char: string, last: Script): Script {
-  if (/\s/.test(char)) return last;
-  const code = char.codePointAt(0) ?? 0;
-  if (isCjkCodePoint(code)) return "eastAsia";
-  return code < 0x80 ? "ascii" : "hAnsi";
+/** The slot of one grapheme: a letter with a combining mark is not plain ASCII. */
+function scriptOf(grapheme: string, last: Script): Script {
+  if (/\s/.test(grapheme)) return last;
+  if (isCjkCodePoint(grapheme.codePointAt(0) ?? 0)) return "eastAsia";
+  return [...grapheme].some((char) => (char.codePointAt(0) ?? 0) >= 0x80) ? "hAnsi" : "ascii";
 }
+
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** Text split where it changes the font slot it takes; spaces do not switch. */
 function scriptPieces(text: string, slots: ReadonlySet<Script>) {
   const pieces: Array<{ text: string; script: Script }> = [];
-  for (const char of text) {
+  for (const { segment: char } of GRAPHEMES.segment(text)) {
     const last = pieces.at(-1);
     const found = scriptOf(char, last?.script ?? "ascii");
     const script = slots.has(found) ? found : "ascii";
