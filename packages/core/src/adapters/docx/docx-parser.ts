@@ -19,6 +19,7 @@ import {
   resolveDocxListMarker,
 } from "./docx-numbering.js";
 import { markBidiOverrideRuns, readBidiOverride } from "./docx-para/bidi-override.js";
+import { applyDocxFinalParagraphView } from "./docx-para/hidden-marks.js";
 import { parseWithLinkTooltip } from "./docx-para/link-tooltip.js";
 import { isSuppressedParagraphMark } from "./docx-para/paragraph-mark.js";
 import { buildParagraphMeta } from "./docx-para/paragraph-meta.js";
@@ -47,7 +48,6 @@ import {
 import { mergeRunCharStyle } from "./docx-style-props.js";
 import { parseStylesWithDefaults } from "./docx-styles.js";
 import { contrastPage } from "./docx-table/auto-contrast.js";
-import { dropDeletedContent } from "./docx-table/deleted-content.js";
 import { applyDocxTheme } from "./docx-table/theme.js";
 import { parseDocxTable } from "./docx-table-parser.js";
 import type {
@@ -299,7 +299,7 @@ export async function parseDocxArchive(
     budget,
     ctx.warnings,
   );
-  const bodyXml = dropDeletedContent(stripPreviousFormatting(expandedBody));
+  const bodyXml = applyDocxFinalParagraphView(stripPreviousFormatting(expandedBody), ctx);
   const lastSect = matchTagBlocks(bodyXml, "w:sectPr").at(-1);
   const sectSetup = parseSectPrElement(lastSect?.body ?? "");
   const wasmReady = await waitForOfficeWasmReady();

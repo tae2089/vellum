@@ -161,6 +161,41 @@ test("#2601 preserves logical text and stamps the nearest direction override acr
   expect(runs[2]?.style.directionOverride?.group).not.toBe(runs[0]?.style.directionOverride?.group);
 });
 
+test("#3373 inherited hidden paragraph marks join only the visible text", async () => {
+  const styles =
+    '<w:styles><w:style w:type="paragraph" w:styleId="Hidden"><w:rPr><w:vanish/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Child"><w:basedOn w:val="Hidden"/></w:style></w:styles>';
+  const row = (label: string, mark = "") =>
+    `<w:p><w:pPr><w:pStyle w:val="Child"/>${mark}</w:pPr><w:r><w:t>Must not leak</w:t></w:r><w:r><w:rPr><w:vanish w:val="0"/></w:rPr><w:t xml:space="preserve">${label}</w:t></w:r></w:p>`;
+  const plain = (label: string) => `<w:p><w:r><w:t>${label}</w:t></w:r></w:p>`;
+  const doc = await parseBody(
+    row("Left ") +
+      plain("right") +
+      row("Separate", '<w:rPr><w:vanish w:val="0"/></w:rPr>') +
+      plain("line"),
+    "",
+    "",
+    styles,
+  );
+  expect(
+    doc.blocks.map(
+      (block) => block.kind === "paragraph" && block.runs.map((run) => run.text).join(""),
+    ),
+  ).toEqual(["Left right", "Separate", "line"]);
+});
+
+test("#3373 respects a hidden default style on a paragraph without pPr", async () => {
+  const styles =
+    '<w:styles><w:style w:type="paragraph" w:default="1" w:styleId="Hidden"><w:rPr><w:vanish/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Visible"/></w:styles>';
+  const body =
+    '<w:p><w:r><w:rPr><w:vanish w:val="0"/></w:rPr><w:t xml:space="preserve">Left </w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val="Visible"/></w:pPr><w:r><w:t>right</w:t></w:r></w:p>';
+  const doc = await parseBody(body, "", "", styles);
+  expect(doc.blocks).toHaveLength(1);
+  const block = doc.blocks[0];
+  expect(block?.kind === "paragraph" && block.runs.map((run) => run.text).join("")).toBe(
+    "Left right",
+  );
+});
+
 test("#2659 a hidden paragraph mark joins the next paragraph, but a false mark and table boundary do not", async () => {
   const row = (text: string, markup = "") =>
     `<w:p>${markup}<w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
