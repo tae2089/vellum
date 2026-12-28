@@ -293,6 +293,8 @@ export interface ParagraphMeta {
   keepLines?: boolean;
   contextualSpacing?: boolean;
   kinsoku?: boolean;
+  wordWrap?: boolean;
+  listMarkerAlign?: DocxParagraph["listMarkerAlign"];
   frame?: DocxParagraph["frame"];
   dropCap?: DocxParagraph["dropCap"];
   shading?: string;
@@ -312,6 +314,7 @@ export function createParagraphFromMeta(
     pageBreakBefore,
     firstLineIndent,
     listMarker,
+    listMarkerAlign,
     dropCap,
     spaceBefore,
     headingLevel,
@@ -325,6 +328,7 @@ export function createParagraphFromMeta(
     spaceBefore: isFirst ? spaceBefore : 0,
     ...(isFirst && firstLineIndent !== 0 ? { firstLineIndent } : {}),
     ...(isFirst && listMarker ? { listMarker } : {}),
+    ...(isFirst && listMarker && listMarkerAlign ? { listMarkerAlign } : {}),
     ...(isFirst && pageBreakBefore ? { pageBreakBefore: true } : {}),
     ...(isFirst && dropCap ? { dropCap } : {}),
   };

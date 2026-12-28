@@ -106,6 +106,10 @@ export interface DocxParagraph {
   keepNext?: boolean;
   keepLines?: boolean;
   contextualSpacing?: boolean;
+  /** `false` lets Latin words break anywhere (`w:wordWrap`, #2697). */
+  wordWrap?: boolean;
+  /** Which edge of the list marker sits at its position (`w:lvlJc`, #2936). */
+  listMarkerAlign?: "left" | "center" | "right";
   /** East Asian line-break rules (`w:kinsoku`); on when undefined (#2887). */
   kinsoku?: boolean;
   dropCap?: { lines: number };
