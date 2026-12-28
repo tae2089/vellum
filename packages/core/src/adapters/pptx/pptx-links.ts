@@ -78,22 +78,56 @@ function showJumpIndex(jump: string, at: number, count: number): number | undefi
   return next >= 0 && next < count ? next : undefined;
 }
 
-function resolveJumpTarget(target: PptxResolvedLink, slides: SlideTargets): void {
+/**
+ * Master and layout shapes are one object on every slide that shows them, so a target is written
+ * to a copy that belongs to this slide (#2826).
+ */
+function withJumpTarget<T extends PptxResolvedLink>(target: T, slides: SlideTargets): T {
   const path = target.destSlidePath;
-  if (!path) return;
-  const idx = path.startsWith("jump:")
+  if (!path) return target;
+  const index = path.startsWith("jump:")
     ? showJumpIndex(path, slides.at, slides.count)
     : slides.byPath.get(path.toLowerCase());
-  if (idx !== undefined) target.destSlideIndex = idx;
+  const copy = { ...target };
+  delete copy.destSlideIndex;
+  if (index !== undefined) copy.destSlideIndex = index;
+  return copy;
 }
 
-function resolveRunsJumpTargets(
-  runs: PptxTextBox["paragraphs"][number]["runs"],
-  targets: SlideTargets,
-): void {
-  for (const run of runs ?? []) {
-    resolveJumpTarget(run, targets);
-  }
+/** Maps a list, keeping the list itself when no item changed. */
+function mapChanged<T>(items: T[], map: (item: T) => T): T[] {
+  const next = items.map(map);
+  return next.some((item, i) => item !== items[i]) ? next : items;
+}
+
+function paragraphsWithTargets(
+  paragraphs: PptxTextBox["paragraphs"],
+  slides: SlideTargets,
+): PptxTextBox["paragraphs"] {
+  return mapChanged(paragraphs, (paragraph) => {
+    if (!paragraph.runs) return paragraph;
+    const runs = mapChanged(paragraph.runs, (run) => withJumpTarget(run, slides));
+    return runs === paragraph.runs ? paragraph : { ...paragraph, runs };
+  });
+}
+
+function boxWithTargets(box: PptxTextBox, slides: SlideTargets): PptxTextBox {
+  const linked = withJumpTarget(box, slides);
+  const paragraphs = paragraphsWithTargets(linked.paragraphs, slides);
+  return paragraphs === linked.paragraphs ? linked : { ...linked, paragraphs };
+}
+
+function tableWithTargets(table: PptxTable, slides: SlideTargets): PptxTable {
+  if (!table.cells) return table;
+  const cells = mapChanged(table.cells, (row) =>
+    mapChanged(row, (cell) => {
+      const { paragraphs } = cell as PptxRichTableCell;
+      if (!paragraphs) return cell;
+      const next = paragraphsWithTargets(paragraphs, slides);
+      return next === paragraphs ? cell : { ...cell, paragraphs: next };
+    }),
+  );
+  return cells === table.cells ? table : { ...table, cells };
 }
 
 /** Resolves internal `destSlidePath` entries on all parsed slides to visible 0-based slide indices (#1597). */
@@ -103,25 +137,12 @@ export function resolvePptxSlideJumpTargets(
 ): void {
   for (const [at, slide] of slides.entries()) {
     const targets = { byPath: visibleIndexByPath, at, count: slides.length };
-    for (const img of slide.images) resolveJumpTarget(img, targets);
-    for (const table of slide.tables) resolveTableTargets(table, targets);
-    for (const box of slide.textBoxes) {
-      resolveJumpTarget(box, targets);
-      for (const para of box.paragraphs) {
-        resolveRunsJumpTargets(para.runs, targets);
-      }
-    }
+    slide.images = mapChanged(slide.images, (image) => withJumpTarget(image, targets));
+    slide.tables = mapChanged(slide.tables, (table) => tableWithTargets(table, targets));
+    slide.textBoxes = mapChanged(slide.textBoxes, (box) => boxWithTargets(box, targets));
   }
 }
 
-function resolveTableTargets(table: PptxTable, targets: SlideTargets): void {
-  for (const row of table.cells ?? []) {
-    for (const cell of row) {
-      for (const p of (cell as PptxRichTableCell).paragraphs ?? [])
-        resolveRunsJumpTargets(p.runs, targets);
-    }
-  }
-}
 function transformBoxRect(
   x: number,
   y: number,

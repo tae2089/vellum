@@ -18,7 +18,9 @@ const targets = (slideAt: number) => {
   const slides = [empty(), empty(), empty()];
   slides[slideAt]?.textBoxes.push({ paragraphs: [{ runs }] });
   resolvePptxSlideJumpTargets(slides as unknown as PptxSlide[], new Map());
-  return runs.map((run) => run.destSlideIndex);
+  // The resolved run is a copy that belongs to its slide.
+  const [box] = (slides as unknown as PptxSlide[])[slideAt]?.textBoxes ?? [];
+  return box?.paragraphs[0]?.runs?.map((run) => run.destSlideIndex);
 };
 
 describe("PPTX slide show jump links #2826", () => {
