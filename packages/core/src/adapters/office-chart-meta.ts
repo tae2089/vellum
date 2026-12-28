@@ -95,6 +95,34 @@ function parseLogBase(scaling: string): Pick<OoxmlChartAxis, "logBase"> {
   return logBase >= 2 && logBase <= 1000 ? { logBase } : {};
 }
 
+const DISPLAY_UNITS = new Map([
+  ["hundreds", 1e2],
+  ["thousands", 1e3],
+  ["tenThousands", 1e4],
+  ["hundredThousands", 1e5],
+  ["millions", 1e6],
+  ["tenMillions", 1e7],
+  ["hundredMillions", 1e8],
+  ["billions", 1e9],
+  ["trillions", 1e12],
+]);
+
+function parseValueAxisTicks(
+  body: string,
+): Pick<OoxmlChartAxis, "majorUnit" | "majorGridlines" | "displayUnit"> {
+  const majorUnit = Number(/<c:majorUnit\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(body)?.[1]);
+  const grid = /<c:majorGridlines\b/.test(body);
+  const units = matchBalancedTags(body, ["c:dispUnits"])[0]?.body ?? "";
+  const builtIn = /<c:builtInUnit\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(units)?.[1] ?? "";
+  const custom = Number(/<c:custUnit\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(units)?.[1]);
+  const divisor = DISPLAY_UNITS.get(builtIn) ?? custom;
+  return {
+    ...(Number.isFinite(majorUnit) && majorUnit > 0 ? { majorUnit } : {}),
+    ...(grid ? { majorGridlines: true } : {}),
+    ...(Number.isFinite(divisor) && divisor > 0 ? { displayUnit: divisor } : {}),
+  };
+}
+
 function parseSingleAxis(body: string): OoxmlChartAxis {
   const scaling = matchBalancedTags(body, ["c:scaling"])[0]?.body ?? "";
   const orientation = /<c:orientation\b[^>]*\bval\s*=\s*["'](minMax|maxMin)["']/.exec(scaling)?.[1];
@@ -118,6 +146,7 @@ function parseSingleAxis(body: string): OoxmlChartAxis {
     ...parseCrossBetween(body),
     ...parseTickLabelSkip(body),
     ...parseLogBase(scaling),
+    ...parseValueAxisTicks(body),
     ...(parseBoolTagVal(body, "c:delete") === true ? { deleted: true } : {}),
     ...(tickLblPos ? { tickLblPos } : {}),
     ...(orientation === "minMax" || orientation === "maxMin" ? { orientation } : {}),
@@ -142,7 +171,10 @@ function hasAxisMeta(ax: OoxmlChartAxis | undefined): ax is OoxmlChartAxis {
         ax.crossBetween !== undefined ||
         ax.deleted !== undefined ||
         ax.tickLblSkip !== undefined ||
-        ax.logBase !== undefined),
+        ax.logBase !== undefined ||
+        ax.majorUnit !== undefined ||
+        ax.majorGridlines !== undefined ||
+        ax.displayUnit !== undefined),
   );
 }
 
@@ -170,8 +202,8 @@ export function parseChartAxesMeta(
   }
   return {
     ...(hasAxisMeta(catAxis) ? { catAxis } : {}),
-    ...(hasAxisMeta(valAxis) ? { valAxis } : {}),
-    ...(hasAxisMeta(secondaryValAxis) ? { secondaryValAxis } : {}),
+    ...(valAxis ? { valAxis } : {}),
+    ...(secondaryValAxis ? { secondaryValAxis } : {}),
   };
 }
 

@@ -35,6 +35,9 @@ export interface OoxmlChartAxis {
   crossesAt?: number;
   crossBetween?: "between" | "midCat";
   logBase?: number;
+  majorUnit?: number;
+  majorGridlines?: true;
+  displayUnit?: number;
   deleted?: true;
   tickLblSkip?: number;
 }

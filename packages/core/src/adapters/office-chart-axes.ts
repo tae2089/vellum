@@ -4,7 +4,14 @@ import {
   valueAxisCoordinate,
 } from "./office-chart/axis-crossing.js";
 import { drawAxisLines } from "./office-chart/axis-lines.js";
-import { axisMidpoint, resolveLogRange } from "./office-chart/log-axis.js";
+import { resolveLogRange } from "./office-chart/log-axis.js";
+import {
+  drawValueGrid,
+  drawVerticalValueTicks,
+  fitLinearAxis,
+  formatValueAxisTick,
+  valueAxisTicks,
+} from "./office-chart/value-axis-ticks.js";
 import { formatChartNumber } from "./office-chart-format.js";
 import {
   AXIS_LABEL_FONT_SIZE,
@@ -24,6 +31,7 @@ export interface ValueRange {
   minVal: number;
   maxVal: number;
   logBase?: number;
+  majorStep?: number;
 }
 
 export interface PlotRect {
@@ -195,7 +203,13 @@ export function computeAxisRange(
       }
     }
   }
-  return applyAxisBounds(base, axisMeta);
+  const bounded = applyAxisBounds(base, axisMeta);
+  const automaticBar =
+    chartType === "bar" &&
+    !lineOnly &&
+    !stacked &&
+    (axisMeta?.min === undefined || axisMeta.max === undefined);
+  return fitLinearAxis(bounded, axisMeta, !percentStacked && automaticBar);
 }
 
 function drawVerticalAxisTitles(
@@ -247,27 +261,28 @@ export function drawVerticalAxes(
   const valueX = x + valueCrossing * w;
   const rightTicks = valueCrossing === 1 && !secondaryRange;
   const tickX = valueX + (rightTicks ? 4 : -4);
-  const pStep = (primaryRange.maxVal - primaryRange.minVal) / 2;
-  const pMid = axisMidpoint(primaryRange);
+  const ticks = valueAxisTicks(primaryRange);
+  drawValueGrid(ctx, plot, primaryRange, options?.valueAxis, false, ticks.values);
+  if (secondaryRange) {
+    drawValueGrid(
+      ctx,
+      plot,
+      secondaryRange,
+      options?.secondaryValueAxis,
+      false,
+      valueAxisTicks(secondaryRange).values,
+      false,
+    );
+  }
   ctx.fillStyle = "#475569";
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
   if (!options?.hideValueLabels) {
     ctx.textAlign = rightTicks ? "left" : "right";
-    ctx.fillText(
-      formatAxisTick(primaryRange.maxVal, percentStacked, options?.valFmt, pStep),
-      tickX,
-      y + 6,
-    );
-    ctx.fillText(
-      formatAxisTick(pMid, percentStacked, options?.valFmt, pStep),
-      tickX,
-      y + h / 2 + 3,
-    );
-    ctx.fillText(
-      formatAxisTick(primaryRange.minVal, percentStacked, options?.valFmt, pStep),
-      tickX,
-      y + h,
-    );
+    drawVerticalValueTicks(ctx, plot, primaryRange, ticks, tickX, {
+      axis: options?.valueAxis,
+      percentStacked,
+      fmt: options?.valFmt,
+    });
   }
 
   drawAxisLines(ctx, plot, {
@@ -277,20 +292,12 @@ export function drawVerticalAxes(
   });
 
   if (secondaryRange && !options?.hideSecondaryValueLabels) {
-    const sStep = (secondaryRange.maxVal - secondaryRange.minVal) / 2;
-    const sMid = axisMidpoint(secondaryRange);
     ctx.textAlign = "left";
-    ctx.fillText(
-      formatAxisTick(secondaryRange.maxVal, false, options?.secValFmt, sStep),
-      x + w + 4,
-      y + 6,
-    );
-    ctx.fillText(formatAxisTick(sMid, false, options?.secValFmt, sStep), x + w + 4, y + h / 2 + 3);
-    ctx.fillText(
-      formatAxisTick(secondaryRange.minVal, false, options?.secValFmt, sStep),
-      x + w + 4,
-      y + h,
-    );
+    drawVerticalValueTicks(ctx, plot, secondaryRange, valueAxisTicks(secondaryRange), x + w + 4, {
+      axis: options?.secondaryValueAxis,
+      percentStacked: false,
+      fmt: options?.secValFmt,
+    });
   }
 
   if (cats.length > 0 && !options?.hideCategoryLabels) {
@@ -327,32 +334,24 @@ export function drawHorizontalAxes(
     valueCrossing === undefined
       ? y + h
       : y + h * (options?.categoryOrientation === "maxMin" ? valueCrossing : 1 - valueCrossing);
+  const ticks = valueAxisTicks(range);
+  drawValueGrid(ctx, plot, range, options?.valueAxis, true, ticks.values);
   drawAxisLines(ctx, plot, {
     vertical: options?.categoryAxis?.deleted ? undefined : categoryX,
     horizontal: options?.valueAxis?.deleted ? undefined : valueY,
   });
 
-  const step = (range.maxVal - range.minVal) / 2;
-  const mid = axisMidpoint(range);
   ctx.fillStyle = "#475569";
   ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
   if (!options?.hideValueLabels) {
     ctx.textAlign = "center";
-    ctx.fillText(
-      formatAxisTick(range.minVal, percentStacked, options?.valFmt, step),
-      x,
-      valueY + 11,
-    );
-    ctx.fillText(
-      formatAxisTick(mid, percentStacked, options?.valFmt, step),
-      x + w / 2,
-      valueY + 11,
-    );
-    ctx.fillText(
-      formatAxisTick(range.maxVal, percentStacked, options?.valFmt, step),
-      x + w,
-      valueY + 11,
-    );
+    for (const value of ticks.values) {
+      ctx.fillText(
+        formatValueAxisTick(value, ticks.step, options?.valueAxis, percentStacked, options?.valFmt),
+        valueAxisCoordinate(plot, range, value, true),
+        valueY + 11,
+      );
+    }
   }
 
   drawHorizontalCategoryLabels(ctx, cats, plot, options);

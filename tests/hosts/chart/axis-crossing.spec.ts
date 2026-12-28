@@ -7,7 +7,7 @@ test("#2907 draws columns around an interior horizontal axis and value labels on
 }, info) => {
   const canvas = await openChart(
     page,
-    `<c:barChart>${chartSeries([4, 1, 3, 5])}</c:barChart><c:catAx><c:crossesAt val="2"/></c:catAx><c:valAx><c:crosses val="max"/></c:valAx>`,
+    `<c:barChart>${chartSeries([4, 1, 3, 5])}</c:barChart><c:catAx><c:crossesAt val="2"/></c:catAx><c:valAx><c:scaling><c:min val="0"/><c:max val="5"/></c:scaling><c:crosses val="max"/></c:valAx>`,
   );
   const marks = await canvas.evaluate((c: HTMLCanvasElement) => {
     const ctx = c.getContext("2d");
