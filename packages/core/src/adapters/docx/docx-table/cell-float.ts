@@ -4,9 +4,19 @@ import { mediaBox, type PlacedCellMedia } from "./cell-media.js";
 
 export type FloatingCellMedia = PlacedCellMedia & { anchor: DocxAnchor };
 
-/** A picture with `wp:anchor`, which takes no room of its own in the cell's flow. */
+/** A drawing with `wp:anchor`, which takes no room of its own in the cell's flow. */
 export function isFloatingMedia(block: PlacedCellMedia): block is FloatingCellMedia {
-  return block.kind === "image" && Boolean(block.floating && block.anchor);
+  if (block.kind === "image") return Boolean(block.floating && block.anchor);
+  return "anchor" in block && Boolean(block.anchor);
+}
+
+/** Text beside a drawing narrower than this goes under it instead. */
+const MIN_SIDE_PT = 36;
+
+/** `wp:positionV` measured from the paragraph or line; other anchors stay level with it. */
+function drop({ vertical }: DocxAnchor): number {
+  const own = vertical?.relative === "paragraph" || vertical?.relative === "line";
+  return own && !vertical?.align ? (vertical?.offset ?? 0) : 0;
 }
 
 export interface CellFloats {
@@ -45,12 +55,15 @@ export function cellFloats(left: number, width: number): CellFloats {
       const share = anchor.align === "center" ? 0.5 : anchor.align === "right" ? 1 : 0;
       const dx = anchor.align === "offset" ? anchor.offset : room * share;
       const x = left + Math.max(0, Math.min(room, dx));
-      const top = y;
+      const top = Math.max(0, y + drop(anchor));
       const end = top + h + anchor.bottom;
       bottom = Math.max(bottom, top + h);
-      if (anchor.wrap === "square")
+      const beside = Math.max(x - anchor.left - left, left + width - (x + w + anchor.right));
+      const under =
+        anchor.wrap === "topBottom" || (anchor.wrap === "square" && beside < MIN_SIDE_PT);
+      if (anchor.wrap === "square" && !under)
         taken.push({ x: x - anchor.left, right: x + w + anchor.right, bottom: end });
-      return { x, y: top, width: w, height: h, textTop: anchor.wrap === "topBottom" ? end : y };
+      return { x, y: top, width: w, height: h, textTop: under ? end : y };
     },
   };
 }
