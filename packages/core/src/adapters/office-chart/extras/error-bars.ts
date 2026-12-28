@@ -8,6 +8,8 @@ import { parseChartLineAppearance } from "../line-appearance.js";
 import { type SeriesGeometry, seriesGeometry } from "./series-geometry.js";
 
 export interface ChartErrorBar {
+  /** A horizontal bar of a scatter series; other bars go along the values. */
+  horizontal?: boolean;
   side: "both" | "plus" | "minus";
   kind: "fixedVal" | "percentage" | "stdDev" | "stdErr" | "cust";
   amount: number;
@@ -54,13 +56,14 @@ function errorBarStyle(body: string): Pick<ChartErrorBar, "noEndCap" | "color" |
 
 function parseErrorBar(body: string): ChartErrorBar[] {
   const kind = value(body, "c:errValType") ?? "fixedVal";
-  if (value(body, "c:errDir") === "x" || !KINDS.has(kind)) return [];
+  if (!KINDS.has(kind)) return [];
   const side = value(body, "c:errBarType");
   const amount = Number.parseFloat(value(body, "c:val") ?? "");
   const plus = points(body, "c:plus");
   const minus = points(body, "c:minus");
   return [
     {
+      ...(value(body, "c:errDir") === "x" ? { horizontal: true } : {}),
       side: side === "plus" || side === "minus" ? side : "both",
       kind: kind as ChartErrorBar["kind"],
       amount: Number.isFinite(amount) ? amount : 1,
@@ -71,7 +74,7 @@ function parseErrorBar(body: string): ChartErrorBar[] {
   ];
 }
 
-/** Value-direction error bars of a series; `errDir="x"` bars are left to the notice. */
+/** The error bars of a series, in both directions. */
 export function parseErrorBars(serXml: string): ChartErrorBar[] {
   return matchBalancedTags(serXml, ["c:errBars"]).flatMap(({ body }) => parseErrorBar(body));
 }
@@ -122,14 +125,20 @@ function strokeBar(
   bar: ChartErrorBar,
   index: number,
 ): void {
-  const range = errorRange(bar, geometry.values, index);
+  const range = errorRange(bar, bar.horizontal ? geometry.xs : geometry.values, index);
   if (!range) return;
-  const along = geometry.category(index);
+  const coordinate = bar.horizontal ? geometry.along : geometry.value;
+  const along = bar.horizontal
+    ? geometry.value(geometry.values[index] ?? Number.NaN)
+    : geometry.category(index);
   // Stacking moves the drawn point away from its value; the bar moves with it.
-  const shift = geometry.tip(index) - geometry.value(geometry.values[index] ?? 0);
-  const [low, high] = [geometry.value(range.low) + shift, geometry.value(range.high) + shift];
+  const shift = bar.horizontal
+    ? 0
+    : geometry.tip(index) - geometry.value(geometry.values[index] ?? 0);
+  const [low, high] = [coordinate(range.low) + shift, coordinate(range.high) + shift];
+  const across = geometry.horizontal !== Boolean(bar.horizontal);
   const line = (a: number, b: number, c: number, d: number) => {
-    if (geometry.horizontal) {
+    if (across) {
       ctx.moveTo(b, a);
       ctx.lineTo(d, c);
     } else {
@@ -164,6 +173,8 @@ export function drawErrorBars(
     for (const bar of bars) {
       ctx.strokeStyle = bar.color ?? "#0f172a";
       ctx.lineWidth = bar.width ?? 1;
+      // A category axis has no numbers to reach along.
+      if (bar.horizontal && !geometry.numericX) continue;
       geometry.values.forEach((_, i) => {
         strokeBar(ctx, geometry, bar, i);
       });

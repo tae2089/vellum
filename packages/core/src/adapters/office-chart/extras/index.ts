@@ -60,14 +60,23 @@ export { parseChartUserShapes };
 
 export function parseChartExtras(_xml: string, plotArea: string): { extras?: ChartExtras } {
   const trendlines = perSeries(plotArea, "<c:trendline", parseTrendlines);
-  const errorBars = perSeries(plotArea, "<c:errBars", parseErrorBars);
+  // Horizontal bars are drawn on scatter charts only; elsewhere the notice stays for them.
+  const scatter = plotArea.includes("<c:scatterChart");
+  let flat = false;
+  const errorBars = perSeries(plotArea, "<c:errBars", (serXml) =>
+    parseErrorBars(serXml).filter((bar) => {
+      const drawn = scatter || !bar.horizontal;
+      flat ||= !drawn;
+      return drawn;
+    }),
+  );
   const dataTable = parseDataTable(plotArea);
   const handled = [
     ...(trendlines ? ["trendline"] : []),
-    ...(errorBars ? ["error bars"] : []),
+    ...(errorBars && !flat ? ["error bars"] : []),
     ...(dataTable ? ["data table"] : []),
   ];
-  if (!handled.length) return {};
+  if (!trendlines && !errorBars && !dataTable) return {};
   return {
     extras: {
       handled,

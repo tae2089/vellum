@@ -6,13 +6,19 @@ import type {
   IndexedChartSeries,
 } from "../../office-chart-geometry.js";
 import { resolveSeriesColor } from "../../office-chart-legend.js";
-import { categoryPointX, valueAxisCoordinate } from "../axis-crossing.js";
+import { axisValueFraction, categoryPointX, valueAxisCoordinate } from "../axis-crossing.js";
 import type { OoxmlChart } from "../chart-types.js";
 
 /** Where one plotted series lies: its categories along one axis and its values along the other. */
 export interface SeriesGeometry {
   horizontal: boolean;
   values: readonly number[];
+  /** Where each value lies along the other axis: its X value, or its category counted from 1. */
+  xs: readonly number[];
+  /** True when that axis is a number axis, as of a scatter chart. */
+  numericX: boolean;
+  /** Coordinate of such a position. */
+  along(x: number): number;
   color: string;
   /** Coordinate on the category axis of the (possibly fractional) zero-based category. */
   category(index: number): number;
@@ -78,6 +84,43 @@ function lineCategories(chart: OoxmlChart, plot: PlotRect): (index: number) => n
   return (index) => categoryPointX(plot, index, count, midCategory, reversed);
 }
 
+/** A scatter series lies by its X values on the number axis of its group (#3732). */
+function scatterGeometry(
+  plan: ChartCartesianPlan,
+  plot: PlotRect,
+  seriesIndex: number,
+): SeriesGeometry | undefined {
+  const groups = [
+    { items: plan.primaryScatters ?? [], range: plan.primaryRange },
+    { items: plan.secondaryScatters ?? [], range: plan.secondaryRange },
+  ];
+  const own = (item: IndexedChartSeries) => (item.series.index ?? item.colorIndex) === seriesIndex;
+  const found = groups.find(({ items }) => items.some(own));
+  const item = found?.items.find(own);
+  // Plans with more than one X axis list them as groups.
+  const grouped = plan as {
+    scatterXGroups?: Array<{ items: IndexedChartSeries[]; range: ValueRange }>;
+  };
+  const xRange =
+    grouped.scatterXGroups?.find((group) => group.items.some(own))?.range ?? plan.scatterXRange;
+  const range = found?.range;
+  if (!item || !range || !xRange) return undefined;
+  const xs = item.series.xValues ?? [];
+  const along = (x: number) => plot.x + axisValueFraction(xRange, x) * plot.w;
+  const value = (v: number) => valueAxisCoordinate(plot, range, v, false);
+  return {
+    horizontal: false,
+    numericX: true,
+    values: item.series.values,
+    xs,
+    along,
+    color: resolveSeriesColor(item.series, item.colorIndex),
+    category: (index) => along(xs[index] ?? Number.NaN),
+    value,
+    tip: (index) => value(item.series.values[index] ?? Number.NaN),
+  };
+}
+
 export function seriesGeometry(
   chart: OoxmlChart,
   plan: ChartCartesianPlan,
@@ -85,7 +128,7 @@ export function seriesGeometry(
   seriesIndex: number,
 ): SeriesGeometry | undefined {
   const found = findSeries(plan, seriesIndex);
-  if (!found) return undefined;
+  if (!found) return scatterGeometry(plan, plot, seriesIndex);
   const barred = found.bars ? barCategories(chart, plan, plot, found) : undefined;
   const category = found.bars ? barred?.category : lineCategories(chart, plot);
   if (!category) return undefined;
@@ -94,7 +137,10 @@ export function seriesGeometry(
   const drawn = found.item.plotValues ?? found.item.series.values;
   return {
     horizontal,
+    numericX: false,
     values: found.item.series.values,
+    xs: found.item.series.values.map((_, i) => i + 1),
+    along: (x) => category(x - 1),
     color: resolveSeriesColor(found.item.series, found.item.colorIndex),
     category,
     value,

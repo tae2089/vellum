@@ -47,3 +47,41 @@ describe("chart error bar placement #3392", () => {
     }
   });
 });
+
+describe("scatter error bars and trendlines #3732", () => {
+  const xml = `<c:scatterChart><c:ser><c:idx val="0"/><c:errBars><c:errDir val="x"/><c:errValType val="fixedVal"/><c:val val="1"/></c:errBars></c:ser></c:scatterChart>`;
+  const chart = {
+    type: "scatter",
+    series: [{ name: "s", index: 0, categories: [], values: [5, 7], xValues: [2, 8] }],
+  };
+
+  it("draws a horizontal bar around each X value", async () => {
+    const { drawChartExtras } = await import("../../src/adapters/office-chart/extras/index.js");
+    const { resolveChartCartesianPlan } = await import(
+      "../../src/adapters/office-chart-geometry.js"
+    );
+    const parsed = parseChartExtras("", xml);
+    expect(parsed.extras?.handled).toEqual(["error bars"]);
+    const segments: number[][] = [];
+    let from: number[] = [];
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (target, key) => {
+        if (key === "moveTo") return (x: number, y: number) => (from = [x, y]);
+        if (key === "lineTo") return (x: number, y: number) => segments.push([...from, x, y]);
+        return key in target ? target[key as string] : () => {};
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    const plot = { x: 0, y: 0, w: 100, h: 100 };
+    const full = { ...chart, ...parsed } as never;
+    drawChartExtras(ctx, full, resolveChartCartesianPlan(full), plot, {
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+    });
+    const level = segments.filter(([x1, y1, x2, y2]) => y1 === y2 && x1 !== x2);
+    expect(level).toHaveLength(2);
+    expect(level[0]?.[0]).toBeLessThan(level[0]?.[2] ?? 0);
+    expect(level[1]?.[0]).toBeGreaterThan(level[0]?.[2] ?? 100);
+  });
+});
