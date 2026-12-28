@@ -6,12 +6,17 @@ import type {
   DocxParagraphBorders,
 } from "./docx-types.js";
 
-function sameBorders(a: DocxParagraphBorders | undefined, b: DocxParagraphBorders) {
+export function sameParagraphBorders(a: DocxParagraphBorders | undefined, b: DocxParagraphBorders) {
   if (!a) return false;
   return (["top", "bottom", "left", "right", "between"] as const).every((key) => {
     const x = a[key],
       y = b[key];
-    return x?.style === y?.style && x?.sizePt === y?.sizePt && x?.color === y?.color;
+    return (
+      x?.style === y?.style &&
+      x?.sizePt === y?.sizePt &&
+      x?.color === y?.color &&
+      (x?.spacePt ?? 0) === (y?.spacePt ?? 0)
+    );
   });
 }
 
@@ -25,9 +30,14 @@ export function pushParagraphBox(
   previous?: DocxBlock,
 ): void {
   if (!boxPage.paraBoxes) boxPage.paraBoxes = [];
-  const leftEdge = block.indentLeft + Math.min(0, block.firstLineIndent ?? 0);
+  const borders = block.borders;
+  const leftEdge =
+    block.indentLeft + Math.min(0, block.firstLineIndent ?? 0) - (borders?.left?.spacePt ?? 0);
+  const rightEdge = effWidth - (block.indentRight ?? 0) + (borders?.right?.spacePt ?? 0);
+  const top = startY - 1 - (borders?.top?.spacePt ?? 0);
+  const bottom = endY + 1 + (borders?.bottom?.spacePt ?? 0);
   const boxX = colLeft + leftEdge;
-  const boxW = Math.max(40, effWidth - leftEdge - (block.indentRight ?? 0));
+  const boxW = Math.max(40, rightEdge - leftEdge);
   const last = boxPage.paraBoxes.at(-1);
   const joinsPrevious =
     block.borders &&
@@ -36,13 +46,13 @@ export function pushParagraphBox(
     last.borders === previous.borders &&
     last.x === boxX &&
     last.width === boxW &&
-    sameBorders(last.borders, block.borders);
+    sameParagraphBorders(last.borders, block.borders);
   boxPage.paraBoxes.push({
     ...(joinsPrevious ? { joinsPrevious: true } : {}),
     x: boxX,
-    y: startY - 1,
+    y: top,
     width: boxW,
-    height: endY - startY + 2,
+    height: bottom - top,
     ...(block.shading ? { shading: block.shading } : {}),
     ...(block.borders ? { borders: block.borders } : {}),
   });
