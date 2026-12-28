@@ -5,6 +5,7 @@ import {
   planLegendPlacement,
   reserveLegendColumn,
 } from "./office-chart/legend-placement.js";
+import { manualPlotWidth } from "./office-chart/manual-layout.js";
 import { chartNotice } from "./office-chart/plot-support.js";
 import { drawChartTitle, planChartTitle } from "./office-chart/title-layout.js";
 import {
@@ -93,9 +94,20 @@ function resolvePlotPadding(
   const horizontal = isHorizontalBar(chart);
   const baseSide = computeChartSidePadding(chart, isBoxedPlot, horizontal, hasSecondary);
   const ticks = plan ? reserveAxisTickPadding(ctx, chart, plan, baseSide, bounds.width) : baseSide;
-  const column = hasLegend ? legendColumnWidth(ctx, legendItems, bounds, chart.legendPos) : 0;
+  const column =
+    hasLegend && !chart.legendLayout
+      ? legendColumnWidth(ctx, legendItems, bounds, chart.legendPos)
+      : 0;
   const side = reserveLegendColumn(ticks, column, chart.legendPos);
-  const plotW = Math.max(20, bounds.width - side.padLeft - side.padRight);
+  const fallbackW = Math.max(20, bounds.width - side.padLeft - side.padRight);
+  const plotW = chart.plotLayout
+    ? manualPlotWidth(chart.plotLayout, bounds, {
+        x: bounds.x + side.padLeft,
+        y: 0,
+        w: fallbackW,
+        h: 0,
+      }).w
+    : fallbackW;
   const catLayout =
     isBoxedPlot && !horizontal && !hideTickLabels(chart.catAxis)
       ? planCategoryLabelLayout(

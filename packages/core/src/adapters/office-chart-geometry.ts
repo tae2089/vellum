@@ -1,5 +1,6 @@
 import { categoryPointX, valueAxisCoordinate } from "./office-chart/axis-crossing.js";
 import { lineSeriesForAxis, stackChartLines } from "./office-chart/line-stack.js";
+import { applyManualChartRect } from "./office-chart/manual-layout.js";
 import {
   type CategoryLabelLayout,
   computeAxisRange,
@@ -167,12 +168,12 @@ export function computeChartPlotRect(
   const padBot =
     computeChartBottomPadding(chart, isBoxedPlot, horizontal, hasLegend, bounds.height, catLayout) +
     (side?.legendExtraBottom ?? 0);
-  return {
+  return applyManualChartRect(chart.plotLayout, bounds, {
     x: bounds.x + padLeft,
     y: bounds.y + padTop,
     w: plotW,
     h: Math.max(20, bounds.height - padTop - padBot),
-  };
+  });
 }
 
 function resolveSeriesFmt(
