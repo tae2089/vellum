@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import { styleMathRuns } from "../../src/adapters/docx/docx-page/math-runs.js";
+
+const run = (text: string, mPr = "", wPr = "") =>
+  `<m:r>${mPr ? `<m:rPr>${mPr}</m:rPr>` : ""}${wPr ? `<w:rPr>${wPr}</w:rPr>` : ""}<m:t>${text}</m:t></m:r>`;
+const convert = (body: string) => {
+  const out = styleMathRuns(`<m:oMath>${body}</m:oMath>`);
+  return [...out.matchAll(/<w:r><w:rPr>(.*?)<\/w:rPr><w:t[^>]*>(.*?)<\/w:t><\/w:r>/g)].map((m) => [
+    m[2],
+    m[1],
+  ]);
+};
+
+describe("#2651 math run formatting", () => {
+  it("keeps color, size, plain text and double-struck letters", () => {
+    const red = '<w:color w:val="FF0000"/><w:sz w:val="40"/>';
+    expect(
+      convert(
+        run("x", "", red) + run("if", "<m:nor/>") + run("R", '<m:scr m:val="double-struck"/>'),
+      ),
+    ).toEqual([
+      ["x", `${red}<w:i/>`],
+      ["if", ""],
+      ["ℝ", "<w:i/>"],
+    ]);
+  });
+
+  it("gives structure characters the style around them", () => {
+    const red = '<w:color w:val="FF0000"/>';
+    const fraction = `<m:f><m:num>${run("a", "", red)}</m:num><m:den>${run("b", "", red)}</m:den></m:f>`;
+    expect(convert(fraction)).toEqual([["(a/b)", `${red}<w:i/>`]]);
+  });
+
+  it("leaves unstyled math to the parser", () => {
+    const plain = `<m:oMath>${run("x")}</m:oMath>`;
+    expect(styleMathRuns(plain)).toBe(plain);
+  });
+});
