@@ -1,6 +1,7 @@
 import { lineTextOffset, placeInline } from "./docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "./docx-layout.js";
 import { justifyPositionedRuns } from "./docx-metrics.js";
+import { addAutoScriptSpacing } from "./docx-para/auto-script-spacing.js";
 import { keepNextGroupHeight, paragraphSpacing } from "./docx-para/keep-next.js";
 import { alignLineText, applyLineBaseline } from "./docx-para/line-vertical.js";
 import {
@@ -228,7 +229,7 @@ export function layoutParagraphIntoLines(
   y: number,
   maxWidth: number,
 ): { lines: LayoutLine[]; totalHeight: number } {
-  const sourceRuns = splitSmallCapsRuns(para.runs);
+  const sourceRuns = addAutoScriptSpacing(splitSmallCapsRuns(para.runs), para);
   const { bars, tabs, runs } = positionTabs({ ...para, runs: sourceRuns }, maxWidth);
   if (para.runs.length === 0 && !para.listMarker) {
     const emptyHeight = computeDocxLineHeight(para.defaultFontSize ?? 11, para.lineSpacing);
