@@ -34,12 +34,35 @@ export interface DocxHeaderFooterSet {
   /** Tab stops per line of each text above (#2510). */
   tabs?: Partial<Record<"default" | "first" | "even", HeaderTab[][]>>;
   watermark?: DocxWatermark;
+  /** Some pictures, tables, borders or formatting of these parts are not shown (#2511). */
+  omitted?: boolean;
 }
 
 interface HeaderFooterEntry {
   text: string;
   align: DocxAlign;
   tabs?: HeaderTab[][];
+  omitted?: boolean;
+}
+
+/** Pictures, tables, borders and run formatting that the plain header text cannot carry. */
+function dropsContent(xml: string): boolean {
+  // A text watermark is a `w:pict` too, but it is drawn.
+  const content = xml.replace(
+    /<w:pict\b(?:(?!<\/w:pict>)[\s\S])*?<v:textpath[\s\S]*?<\/w:pict>/g,
+    "",
+  );
+  return /<w:(?:drawing|pict|object|tbl|pBdr|b|i|color|sz|u)\b/.test(content);
+}
+
+export function headerFooterWarnings(
+  setups: Iterable<{ headers?: DocxHeaderFooterSet; footers?: DocxHeaderFooterSet } | undefined>,
+): string[] {
+  for (const setup of setups) {
+    if (setup?.headers?.omitted || setup?.footers?.omitted)
+      return ["DOCX header or footer pictures, tables, borders and text formatting are not shown."];
+  }
+  return [];
 }
 
 /**
@@ -52,9 +75,10 @@ export function extractHeaderFooterEntry(
   rels?: ReadonlyMap<string, DocxRelationship>,
 ): HeaderFooterEntry {
   const clean = stripAlternateContentFallbacks(xml);
+  const lost = dropsContent(clean) ? { omitted: true } : {};
   const paras = matchTagBlocks(clean, "w:p");
   if (paras.length === 0) {
-    return { text: extractHeaderFragmentText(clean, rels), align: "left" };
+    return { text: extractHeaderFragmentText(clean, rels), align: "left", ...lost };
   }
   const lines: string[] = [];
   const tabs: HeaderTab[][] = [];
@@ -69,7 +93,7 @@ export function extractHeaderFooterEntry(
     tabs.push(t.includes("\t") ? headerTabStops(p.body, stylesXml) : []);
   }
   const text = lines.join("\n");
-  return { text, align, ...(text.includes("\t") ? { tabs } : {}) };
+  return { text, align, ...(text.includes("\t") ? { tabs } : {}), ...lost };
 }
 
 export function extractHeaderFooterTemplate(xml: string): string {
@@ -157,6 +181,14 @@ function mergeTabs(byType: Record<string, HeaderFooterEntry>, previous?: DocxHea
   return tabs.default || tabs.first || tabs.even ? tabs : undefined;
 }
 
+function omittedFlag(
+  byType: Record<string, HeaderFooterEntry>,
+  previous?: DocxHeaderFooterSet,
+): { omitted?: boolean } {
+  const omitted = Object.values(byType).some((e) => e.omitted) || previous?.omitted;
+  return omitted ? { omitted } : {};
+}
+
 function mergeHeaderFooterSet(
   byType: Record<string, HeaderFooterEntry>,
   hasTitlePg: boolean,
@@ -174,6 +206,7 @@ function mergeHeaderFooterSet(
   const evenAlign = evenEntry?.align ?? previous?.evenAlign;
   const effWatermark = watermark ?? previous?.watermark;
   const tabs = mergeTabs(byType, previous);
+  const lost = omittedFlag(byType, previous);
   return {
     defaultText: defEntry ? defEntry.text : (previous?.defaultText ?? ""),
     ...(defaultAlign ? { defaultAlign } : {}),
@@ -184,6 +217,7 @@ function mergeHeaderFooterSet(
     ...(hasTitlePg ? { differentFirstPage: true } : {}),
     ...(hasEvenOdd ? { differentOddEven: true } : {}),
     ...(tabs ? { tabs } : {}),
+    ...lost,
     ...(effWatermark ? { watermark: effWatermark } : {}),
   };
 }
