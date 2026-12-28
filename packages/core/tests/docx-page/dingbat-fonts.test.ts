@@ -22,3 +22,18 @@ describe("#3468 Webdings and Wingdings 2 and 3", () => {
     expect(symbolText("Arial", "abc")).toBeUndefined();
   });
 });
+
+describe("#3550 more picture-font characters", () => {
+  it("shows the spider and others that stayed boxes", () => {
+    expect(symbolFallback("Webdings", 0xf021)).toBe("🕷");
+    expect(symbolFallback("Webdings", 0xf0fc)).toBe("🌍");
+    expect(symbolFallback("Wingdings", 0xf043)).toBe("👍");
+    expect(symbolFallback("Wingdings", 0xf081)).toBe("①");
+  });
+
+  it("keeps the characters chosen before", () => {
+    expect(symbolFallback("Wingdings", 0xf0d8)).toBe("➢");
+    expect(symbolFallback("Wingdings", 0xf06c)).toBe("●");
+    expect(symbolFallback("Webdings", 0xf063)).toBe("□");
+  });
+});
