@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { captureTable } from "../docx-table-fixture";
+import { captureTable, paragraph } from "../docx-table-fixture";
 import {
   definition,
   instance,
@@ -24,4 +24,38 @@ test("DOCX list indent in inches equals its twip equivalent #2991", async ({ pag
   expect(inches).toBeDefined();
   expect(Math.abs((twips?.x ?? 0) - (inches?.x ?? 0))).toBeLessThan(2);
   await captureTable(page, info, 2991);
+});
+
+test("DOCX list markers hang to the left of aligned text and continuation lines #2839", async ({
+  page,
+}, info) => {
+  const numbering =
+    definition(
+      1,
+      '<w:lvl w:ilvl="0"><w:start w:val="7"/><w:numFmt w:val="upperRoman"/><w:pPr><w:ind w:left="1440" w:hanging="1440"/></w:pPr></w:lvl>',
+    ) + instance(1);
+  const comparison =
+    '<w:p><w:pPr><w:ind w:left="1440"/></w:pPr><w:r><w:t>Indented reference</w:t></w:r></w:p>';
+  const first = item(1, 0, "First body line").replace(
+    "</w:t>",
+    "</w:t><w:br/><w:t>Continuation line</w:t>",
+  );
+  await recordTextPaint(page);
+  await openNumbering(
+    page,
+    numbering,
+    paragraph("Left margin") + comparison + first + item(1, 0, "Second item"),
+  );
+  const paint = await readTextPaint(page);
+  const x = (label: string) => {
+    const point = paint.find(({ text }) => text === label);
+    expect(point, label).toBeDefined();
+    return point?.x ?? 0;
+  };
+  for (const marker of ["VII.", "VIII."])
+    expect(Math.abs(x(marker) - x("Left margin"))).toBeLessThan(2);
+  for (const body of ["First body line", "Continuation line", "Second item"]) {
+    expect(Math.abs(x(body) - x("Indented reference"))).toBeLessThan(2);
+  }
+  await captureTable(page, info, 2839);
 });

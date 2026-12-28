@@ -20,6 +20,7 @@ import {
   resolveDocxListMarker,
   resolveDocxListSuffix,
 } from "./docx-numbering.js";
+import { readFirstLineIndent } from "./docx-para/indent.js";
 import { isSuppressedParagraphMark, paragraphMarkFontSize } from "./docx-para/paragraph-mark.js";
 import { rubyRunXml } from "./docx-ruby.js";
 import { createDocxRunBudget, type DocxRunBudget } from "./docx-run-limits.js";
@@ -172,13 +173,6 @@ function resolveParagraphStyle(pPr: string, ctx: ParseContext) {
   return { styleId: styleId ?? ctx.defaultParagraphStyleId, styleDef };
 }
 
-function resolveFirstLineIndent(pPr: string, styleDef: DocxStyleDef): number {
-  const firstLinePt = readTwipsAttr(pPr, "w:ind", "w:firstLine", Number.NaN);
-  if (Number.isFinite(firstLinePt)) return firstLinePt;
-  const hangingPt = readTwipsAttr(pPr, "w:ind", "w:hanging", Number.NaN);
-  return Number.isFinite(hangingPt) ? -hangingPt : (styleDef.firstLineIndent ?? 0);
-}
-
 function buildParagraphMeta(
   pPr: string,
   ctx: ParseContext,
@@ -191,12 +185,9 @@ function buildParagraphMeta(
   const jc = matchTagBlocks(pPr, "w:jc")[0];
   const tabs = parseTabStops(pPr);
   const boxProps = parseParagraphBoxProps(pPr, styleDef);
-  const hasExplicitLeft = /w:(?:left|start)\s*=/i.test(
-    matchTagBlocks(pPr, "w:ind")[0]?.header ?? "",
-  );
-  const listIndent = !hasExplicitLeft
-    ? resolveDocxListIndent(pPr, styleDef, ctx.numbering)
-    : undefined;
+  const indHeader = matchTagBlocks(pPr, "w:ind")[0]?.header ?? "";
+  const hasExplicitLeft = /w:(?:left|start)\s*=/i.test(indHeader);
+  const listIndent = resolveDocxListIndent(pPr, styleDef, ctx.numbering);
   return {
     styleDef,
     meta: {
@@ -210,9 +201,10 @@ function buildParagraphMeta(
       spaceBefore: readTwipsAttr(pPr, "w:spacing", "w:before", styleDef.spaceBefore ?? 0),
       spaceAfter: readTwipsAttr(pPr, "w:spacing", "w:after", styleDef.spaceAfter ?? 6),
       ...boxProps,
-      indentLeft: listIndent ?? boxProps.indentLeft,
+      indentLeft: hasExplicitLeft ? boxProps.indentLeft : (listIndent?.left ?? boxProps.indentLeft),
       ...parseParaFlowFlags(pPr, styleDef),
-      firstLineIndent: resolveFirstLineIndent(pPr, styleDef),
+      firstLineIndent:
+        readFirstLineIndent(indHeader) ?? listIndent?.firstLine ?? styleDef.firstLineIndent ?? 0,
       ...(tabs ? { tabs } : {}),
       defaultFontSize: paragraphMarkFontSize(
         pPr,

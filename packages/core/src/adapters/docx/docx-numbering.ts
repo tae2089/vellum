@@ -4,6 +4,7 @@ import {
   DOCX_MAX_LVL_TEXT_LENGTH,
   formatNumValue,
 } from "./docx-numbering-fmt.js";
+import { readFirstLineIndent } from "./docx-para/indent.js";
 import type { DocxStyleDef } from "./docx-types.js";
 import { getXmlAttr, matchTagBlocks, parseMeasure } from "./docx-xml.js";
 
@@ -16,6 +17,7 @@ export interface DocxNumLevel {
   abstractNumId?: string;
   hasStartOverride?: boolean;
   indentLeft?: number;
+  firstLineIndent?: number;
   legal?: boolean;
   restart?: number;
   suffix?: "nothing" | "space" | "tab";
@@ -43,6 +45,17 @@ function parseLevelOptions(body: string, ilvl: number): Partial<DocxNumLevel> {
   };
 }
 
+function parseLevelIndents(lvlBody: string): Partial<DocxNumLevel> {
+  const pPrXml = matchTagBlocks(lvlBody, "w:pPr")[0]?.body ?? "";
+  const indHdr = matchTagBlocks(pPrXml, "w:ind")[0]?.header ?? "";
+  const leftRaw = parseMeasure(getXmlAttr(indHdr, "w:left") ?? getXmlAttr(indHdr, "w:start"));
+  const firstLineIndent = readFirstLineIndent(indHdr);
+  return {
+    ...(Number.isFinite(leftRaw) && leftRaw >= 0 ? { indentLeft: leftRaw / 20 } : {}),
+    ...(firstLineIndent !== undefined ? { firstLineIndent } : {}),
+  };
+}
+
 function parseSingleLevel(lvlBody: string, header: string): DocxNumLevel {
   const ilvlRaw = Number.parseInt(getXmlAttr(header, "w:ilvl") ?? "0", 10);
   const ilvl = Number.isFinite(ilvlRaw) && ilvlRaw >= 0 ? ilvlRaw : 0;
@@ -57,10 +70,6 @@ function parseSingleLevel(lvlBody: string, header: string): DocxNumLevel {
   );
   const start = Number.isFinite(startRaw) ? startRaw : 1;
   const defaultLvlText = numFmt === "bullet" ? "•" : `%${ilvl + 1}.`;
-  const pPrXml = matchTagBlocks(lvlBody, "w:pPr")[0]?.body ?? "";
-  const indHdr = matchTagBlocks(pPrXml, "w:ind")[0]?.header ?? "";
-  const leftRaw = parseMeasure(getXmlAttr(indHdr, "w:left") ?? getXmlAttr(indHdr, "w:start"));
-  const indentLeft = Number.isFinite(leftRaw) && leftRaw >= 0 ? leftRaw / 20 : undefined;
   const unclippedText = rawText ?? defaultLvlText;
   const lvlText = clampNumberingText(unclippedText, DOCX_MAX_LVL_TEXT_LENGTH);
   const lvlTextTruncated = lvlText.length < unclippedText.length;
@@ -71,7 +80,7 @@ function parseSingleLevel(lvlBody: string, header: string): DocxNumLevel {
     lvlText,
     ...(lvlTextTruncated ? { lvlTextTruncated: true } : {}),
     start,
-    ...(indentLeft !== undefined ? { indentLeft } : {}),
+    ...parseLevelIndents(lvlBody),
   };
 }
 
@@ -293,17 +302,19 @@ export function resolveDocxListMarker(
   return finalMarker;
 }
 
-/** Resolves effective list left indent from numbering level definitions (#1466). */
+/** Resolves the body and first-line indents inherited from the list level. */
 export function resolveDocxListIndent(
   pPr: string,
   styleDef: DocxStyleDef | undefined,
   numbering: DocxNumberingMap,
-): number | undefined {
+): { left?: number; firstLine?: number } | undefined {
   const ref = extractNumPr(pPr, styleDef);
   if (!ref) return undefined;
   const lvl = numbering.get(`${ref.numId}:${ref.ilvl}`) ?? numbering.get(ref.numId);
-  if (lvl?.indentLeft !== undefined) return lvl.indentLeft;
-  return ref.ilvl > 0 ? ref.ilvl * 18 : undefined;
+  return {
+    left: lvl?.indentLeft ?? (ref.ilvl > 0 ? ref.ilvl * 18 : undefined),
+    firstLine: lvl?.firstLineIndent,
+  };
 }
 
 export function resolveDocxListSuffix(
