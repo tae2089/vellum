@@ -6,12 +6,13 @@ import {
 } from "./pptx-bullet-utils.js";
 import { findDirectXmlChildren, getThemeFontScheme, parsePptxRunFonts } from "./pptx-font-utils.js";
 import { emuToPt } from "./pptx-helpers.js";
+import { type PptxParaSpacing, parseParaSpacing } from "./pptx-text/para-layout.js";
 import { parsePptxTabStops } from "./pptx-text-layout.js";
 import { type PptxThemeColors, resolveDrawingColor } from "./pptx-theme.js";
 import type { PptxBoxInsets, PptxParagraph, PptxTabStop, PptxTextBox } from "./pptx-types.js";
 import { type BodyTextOptions, bodyTextOptions } from "./pptx-word-art.js";
 
-export interface PptxLevelStyle extends PptxBulletStyleProps {
+export interface PptxLevelStyle extends PptxBulletStyleProps, PptxParaSpacing {
   fontSize?: number;
   bold?: boolean;
   italic?: boolean;
@@ -85,7 +86,10 @@ function parseSingleLevelStyle(
   theme: PptxThemeColors,
   rels?: ReadonlyMap<string, string>,
 ): PptxLevelStyle {
-  const out: PptxLevelStyle = { ...parseBulletStyleProps(body, theme, rels) };
+  const out: PptxLevelStyle = {
+    ...parseBulletStyleProps(body, theme, rels),
+    ...parseParaSpacing(body),
+  };
   const align = parseAlignAttr(getXmlAttr(header, "algn"));
   if (align) out.align = align;
   const marL = emuToPt(getXmlAttr(header, "marL"), -1);

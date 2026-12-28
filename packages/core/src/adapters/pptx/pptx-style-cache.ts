@@ -5,6 +5,7 @@ import { readZipEntryText } from "../office-zip.js";
 import { mergeBulletStyleProps, parseBulletStyleProps } from "./pptx-bullet-utils.js";
 import { emuToPt, findEntry } from "./pptx-helpers.js";
 import { parsePptxRels } from "./pptx-links.js";
+import { parseParaSpacing } from "./pptx-text/para-layout.js";
 import {
   buildPptxTextStyleCascade,
   type PptxLevelStyle,
@@ -106,7 +107,10 @@ function parseSingleLevelStyle(
   body: string,
   theme: PptxThemeColors,
 ): PptxLevelStyle {
-  const out: PptxLevelStyle = { ...parseBulletStyleProps(body, theme) };
+  const out: PptxLevelStyle = {
+    ...parseBulletStyleProps(body, theme),
+    ...parseParaSpacing(body),
+  };
   const align = parseAlignAttr(getXmlAttr(header, "algn"));
   if (align) out.align = align;
   const marL = emuToPt(getXmlAttr(header, "marL"), -1);
