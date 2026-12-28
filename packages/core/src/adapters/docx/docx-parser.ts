@@ -20,6 +20,7 @@ import {
   resolveDocxListMarker,
   resolveDocxListSuffix,
 } from "./docx-numbering.js";
+import { paragraphMarkFontSize } from "./docx-para/paragraph-mark.js";
 import { rubyRunXml } from "./docx-ruby.js";
 import { createDocxRunBudget, type DocxRunBudget } from "./docx-run-limits.js";
 import {
@@ -210,7 +211,10 @@ function buildParagraphMeta(
       ...parseParaFlowFlags(pPr, styleDef),
       firstLineIndent: resolveFirstLineIndent(pPr, styleDef),
       ...(tabs ? { tabs } : {}),
-      defaultFontSize: styleDef.fontSize ?? ctx.docDefaults.fontSize ?? 11,
+      defaultFontSize: paragraphMarkFontSize(
+        pPr,
+        styleDef.fontSize ?? ctx.docDefaults.fontSize ?? 11,
+      ),
       listSuffix: resolveDocxListSuffix(pPr, styleDef, ctx.numbering),
       listMarker: resolveDocxListMarker(
         pPr,
