@@ -1,3 +1,4 @@
+import { reserveAxisTitlePadding } from "./office-chart/axis-title-padding.js";
 import {
   type AxisDrawOptions,
   type CategoryLabelLayout,
@@ -10,6 +11,7 @@ import {
 } from "./office-chart-axes.js";
 import {
   type ChartBounds,
+  type ChartCartesianPlan,
   computeChartPlotRect,
   computeChartSidePadding,
   resolveChartCartesianPlan,
@@ -48,16 +50,13 @@ function resolvePlotPadding(
   hasLegend: boolean,
   hasSecondary: boolean,
   catFmt?: string,
+  plan?: ChartCartesianPlan,
 ): { plot: PlotRect; catLayout?: CategoryLabelLayout } {
   const isBoxedPlot = chart.type !== "pie" && chart.type !== "unsupported";
   const horizontal = isHorizontalBar(chart);
-  const { padLeft, padRight } = computeChartSidePadding(
-    chart,
-    isBoxedPlot,
-    horizontal,
-    hasSecondary,
-  );
-  const plotW = Math.max(20, bounds.width - padLeft - padRight);
+  const baseSide = computeChartSidePadding(chart, isBoxedPlot, horizontal, hasSecondary);
+  const side = plan ? reserveAxisTitlePadding(ctx, chart, plan, baseSide, bounds.width) : baseSide;
+  const plotW = Math.max(20, bounds.width - side.padLeft - side.padRight);
   const catLayout =
     isBoxedPlot && !horizontal && !hideTickLabels(chart.catAxis)
       ? planCategoryLabelLayout(
@@ -70,7 +69,7 @@ function resolvePlotPadding(
         )
       : undefined;
   return {
-    plot: computeChartPlotRect(chart, bounds, hasLegend, hasSecondary, catLayout),
+    plot: computeChartPlotRect(chart, bounds, hasLegend, hasSecondary, catLayout, side),
     ...(catLayout ? { catLayout } : {}),
   };
 }
@@ -139,8 +138,8 @@ function renderCartesianPlot(
   cats: readonly string[],
   catFmt: string | undefined,
   catLayout: CategoryLabelLayout | undefined,
+  plan: ChartCartesianPlan,
 ): void {
-  const plan = resolveChartCartesianPlan(chart);
   const axisOpts = buildAxisOptions(
     chart,
     bounds,
@@ -228,6 +227,10 @@ export function renderOoxmlChartToCanvas(
   const catSeries = chart.series.find((s) => s.categories.length > 0);
   const cats = catSeries?.categories ?? [];
   const catFmt = chart.catAxis?.numFmt ?? catSeries?.categoryFormatCode;
+  const plan =
+    chart.type === "pie" || chart.type === "unsupported"
+      ? undefined
+      : resolveChartCartesianPlan(chart);
   const { plot, catLayout } = resolvePlotPadding(
     ctx,
     chart,
@@ -236,6 +239,7 @@ export function renderOoxmlChartToCanvas(
     hasLegend,
     hasSecondary,
     catFmt,
+    plan,
   );
 
   ctx.save();
@@ -254,7 +258,8 @@ export function renderOoxmlChartToCanvas(
 
   if (chart.type === "unsupported") drawUnsupportedChart(ctx, chart, plot);
   else if (chart.type === "pie") renderPieSeries(ctx, chart, plot);
-  else renderCartesianPlot(ctx, chart, plot, bounds, hasLegend, cats, catFmt, catLayout);
+  else if (plan)
+    renderCartesianPlot(ctx, chart, plot, bounds, hasLegend, cats, catFmt, catLayout, plan);
   if (hasLegend) {
     const lx = chart.type === "pie" ? bounds.x + 12 : plot.x;
     const lw = chart.type === "pie" ? Math.max(20, bounds.width - 24) : plot.w;
