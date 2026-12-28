@@ -100,12 +100,25 @@ function legendRun(ctx: CanvasRenderingContext2D, item: ChartLegendItem, width: 
   };
 }
 
+export function measureLegendColumn(
+  ctx: CanvasRenderingContext2D,
+  items: readonly ChartLegendItem[],
+  maxWidth: number,
+): number {
+  ctx.save();
+  ctx.font = `400 ${LEGEND_FONT}px system-ui, sans-serif`;
+  const width = Math.max(20, ...items.map((item) => legendRun(ctx, item, maxWidth).width));
+  ctx.restore();
+  return Math.min(maxWidth, width);
+}
+
 /** Packs whole legend items left-to-right and wraps rather than truncating the list. */
 export function planChartLegend(
   ctx: CanvasRenderingContext2D,
   items: readonly ChartLegendItem[],
   width: number,
   maxRows = Infinity,
+  perRow = Infinity,
 ): LegendLayout {
   const rows: LegendRow[] = [];
   ctx.save();
@@ -113,7 +126,10 @@ export function planChartLegend(
   let row: LegendRow = { items: [], width: 0 };
   for (const item of items) {
     const run = legendRun(ctx, item, width);
-    if (row.items.length && row.width + ITEM_GAP + run.width > width) {
+    if (
+      row.items.length &&
+      (row.items.length === perRow || row.width + ITEM_GAP + run.width > width)
+    ) {
       rows.push(row);
       row = { items: [], width: 0 };
     }
