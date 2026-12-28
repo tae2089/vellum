@@ -363,7 +363,7 @@ export function justifyPositionedRuns(
   if (align !== "justify" || isLastLine || extra <= 0.5) return runs;
   const spaceCount = countSpaces(runs) - trailingSpaces;
   if (spaceCount <= 0) return runs;
-  const perSpace = Math.min(18, extra / spaceCount);
+  const perSpace = extra / spaceCount;
   const out: PositionedRun[] = [];
   const stretch = { shift: 0, remaining: spaceCount };
   for (const r of runs) splitRunForJustify(r, stretch, perSpace, out);
