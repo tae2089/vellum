@@ -149,7 +149,7 @@ function flushTabLine(st: TabWrapState): void {
   });
   st.curRuns = [];
   st.cursorX = 0;
-  st.maxFont = 11;
+  st.maxFont = 0;
 }
 
 function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): void {
@@ -255,6 +255,7 @@ function advanceTab(
     const unitW = Math.max(1.5, estimateTextWidth(leaderCh, run.style));
     const count = Math.floor(gap / unitW);
     if (count > 0) {
+      st.maxFont = Math.max(st.maxFont, run.style.fontSize);
       st.curRuns.push({
         text: leaderCh.repeat(Math.min(400, count)),
         x: st.cursorX + 1,
@@ -326,7 +327,7 @@ export function layoutTabbedParagraphLines(
     lines: [],
     curRuns: [],
     cursorX: 0,
-    maxFont: 11,
+    maxFont: 0,
     firstWidth: Math.max(40, firstWidth),
     restWidth: Math.max(40, restWidth),
     tabStopIdx: 0,

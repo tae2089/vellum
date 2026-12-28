@@ -207,7 +207,9 @@ describe("docx-parser", () => {
     const laid = layoutDocxDocument(doc);
     const page0 = laid.pages[0];
     expect(page0?.cells).toHaveLength(3); // 1 merged restart + 2 right-column cells
-    expect(page0?.cells[0]?.height).toBeGreaterThanOrEqual(44);
+    expect(page0?.cells[0]?.height).toBeCloseTo(
+      (page0?.cells[1]?.height ?? 0) + (page0?.cells[2]?.height ?? 0),
+    );
     expect(page0?.shapes).toHaveLength(1);
     expect(page0?.footnoteDividerY).toBeDefined();
     expect(page0?.fullText).toContain("각주 내용입니다");

@@ -1,6 +1,7 @@
 import { VellumError } from "../../errors.js";
 import { DOCX_MAX_TABLE_COLS } from "../office-limits.js";
 import type { LayoutCell, LayoutLine } from "./docx-layout.js";
+import { centerCellLines } from "./docx-table/cell-lines.js";
 import { isVerticalTextDirection } from "./docx-table-borders.js";
 import {
   emitRepeatedHeaderRows,
@@ -15,6 +16,9 @@ import { buildFloatTableRect } from "./docx-table-float.js";
 import type { DocxCellMargins, DocxTable } from "./docx-types.js";
 
 export type { TableLayoutCallbacks } from "./docx-table-emit.js";
+
+/** One default text line, for rows with neither content nor a height of their own. */
+const EMPTY_ROW_HEIGHT_PT = 16;
 
 function computeColWidths(table: DocxTable, contentWidth: number): number[] {
   const totalCols = Math.max(
@@ -84,7 +88,7 @@ function layoutCellContent(
     const para = cell.paragraphs[index];
     if (!para) continue;
     const laid = cb.layoutParagraph(para, startX + pad.left, cy, innerW);
-    lines.push(...laid.lines);
+    lines.push(...centerCellLines(laid.lines, isVertical));
     cy += laid.totalHeight;
   }
 
@@ -107,7 +111,8 @@ function buildPendingCell(
   explicitRowH: number | undefined,
   cb: TableLayoutCallbacks,
 ): PendingCell {
-  const pad = { top: cellPad, bottom: cellPad, left: cellPad, right: cellPad, ...cell.margins };
+  // Word's default cell margins are left and right only (#2848).
+  const pad = { top: 0, bottom: 0, left: cellPad, right: cellPad, ...cell.margins };
   const isVertical = isVerticalTextDirection(cell.textDirection);
   const { lines, media, nested, cy } = layoutCellContent(
     cell,
@@ -119,8 +124,10 @@ function buildPendingCell(
     cb,
   );
   const height = isVertical
-    ? Math.max(22, ...lines.map((l) => l.width + pad.top + pad.bottom))
-    : Math.max(22, cy + pad.bottom);
+    ? Math.max(0, ...lines.map((l) => (l.width || l.height) + pad.top + pad.bottom))
+    : cell.vMerge === "continue"
+      ? 0
+      : cy + pad.bottom;
   return {
     colStart,
     colSpan: cell.colSpan,
@@ -214,9 +221,11 @@ export function layoutDocxTable(table: DocxTable, cb: TableLayoutCallbacks): voi
       for (const line of pending.lines) line.tableCell = coordinates;
       return pending;
     });
-    const contentH = Math.max(...cells.map((c) => c.height), 22);
+    const minHeight = rh?.heightPt ?? 0;
+    const contentH =
+      Math.max(0, ...cells.map((c) => c.height)) || (minHeight > 0 ? 0 : EMPTY_ROW_HEIGHT_PT);
     const rowHeight =
-      rh?.rule === "exact" && rh.heightPt > 0 ? rh.heightPt : Math.max(contentH, rh?.heightPt ?? 0);
+      rh?.rule === "exact" && minHeight > 0 ? minHeight : Math.max(contentH, minHeight);
     return { rowHeight: rowHeight + gap, cells, gap };
   });
 
