@@ -1,5 +1,11 @@
 import { reserveAxisTickPadding } from "./office-chart/axis-title-padding.js";
 import {
+  type LegendPlacement,
+  legendColumnWidth,
+  planLegendPlacement,
+  reserveLegendColumn,
+} from "./office-chart/legend-placement.js";
+import {
   type AxisDrawOptions,
   type CategoryLabelLayout,
   drawHorizontalAxes,
@@ -21,9 +27,6 @@ import { reserveRotatedCategoryPadding } from "./office-chart-labels.js";
 import {
   type ChartLegendItem,
   drawChartLegend,
-  LEGEND_ROW_HEIGHT,
-  type LegendLayout,
-  planChartLegend,
   resolveLegendItems,
   shouldShowLegend,
 } from "./office-chart-legend.js";
@@ -61,11 +64,13 @@ function resolvePlotPadding(
   catFmt?: string,
   plan?: ChartCartesianPlan,
   legendItems: readonly ChartLegendItem[] = [],
-): { plot: PlotRect; catLayout?: CategoryLabelLayout; legendLayout?: LegendLayout } {
+): { plot: PlotRect; catLayout?: CategoryLabelLayout; legendPlacement?: LegendPlacement } {
   const isBoxedPlot = chart.type !== "pie" && chart.type !== "unsupported";
   const horizontal = isHorizontalBar(chart);
   const baseSide = computeChartSidePadding(chart, isBoxedPlot, horizontal, hasSecondary);
-  const side = plan ? reserveAxisTickPadding(ctx, chart, plan, baseSide, bounds.width) : baseSide;
+  const ticks = plan ? reserveAxisTickPadding(ctx, chart, plan, baseSide, bounds.width) : baseSide;
+  const column = hasLegend ? legendColumnWidth(ctx, legendItems, bounds, chart.legendPos) : 0;
+  const side = reserveLegendColumn(ticks, column, chart.legendPos);
   const plotW = Math.max(20, bounds.width - side.padLeft - side.padRight);
   const catLayout =
     isBoxedPlot && !horizontal && !hideTickLabels(chart.catAxis)
@@ -80,19 +85,23 @@ function resolvePlotPadding(
         )
       : undefined;
   const finalSide = reserveRotatedCategoryPadding(catLayout, side, bounds.width);
-  const legendWidth = isBoxedPlot
-    ? bounds.width - finalSide.padLeft - finalSide.padRight
-    : bounds.width - 24;
-  const maxLegendRows = Math.max(1, Math.floor((bounds.height * 0.42) / LEGEND_ROW_HEIGHT));
-  const legendLayout = hasLegend
-    ? planChartLegend(ctx, legendItems, Math.max(20, legendWidth), maxLegendRows)
+  const legendPlacement = hasLegend
+    ? planLegendPlacement(ctx, chart, bounds, legendItems, finalSide, column)
     : undefined;
   return {
-    ...(legendLayout ? { legendLayout } : {}),
-    plot: computeChartPlotRect(chart, bounds, hasLegend, hasSecondary, catLayout, {
-      ...finalSide,
-      legendExtraBottom: legendLayout?.extraBottom ?? 0,
-    }),
+    ...(legendPlacement ? { legendPlacement } : {}),
+    plot: computeChartPlotRect(
+      chart,
+      bounds,
+      legendPlacement?.extraBottom !== undefined,
+      hasSecondary,
+      catLayout,
+      {
+        ...finalSide,
+        legendExtraBottom: legendPlacement?.extraBottom ?? 0,
+        legendExtraTop: legendPlacement?.extraTop ?? 0,
+      },
+    ),
     ...(catLayout ? { catLayout } : {}),
   };
 }
@@ -262,7 +271,7 @@ export function renderOoxmlChartToCanvas(
     chart.type === "pie" || chart.type === "unsupported"
       ? undefined
       : resolveChartCartesianPlan(chart);
-  const { plot, catLayout, legendLayout } = resolvePlotPadding(
+  const { plot, catLayout, legendPlacement } = resolvePlotPadding(
     ctx,
     chart,
     cats,
@@ -296,17 +305,16 @@ export function renderOoxmlChartToCanvas(
       chart,
       plot,
       bounds,
-      hasLegend,
+      legendPlacement?.extraBottom !== undefined,
       cats,
       catFmt,
       catLayout,
       plan,
-      legendLayout?.extraBottom,
+      legendPlacement?.extraBottom,
     );
-  if (hasLegend) {
-    const lx = chart.type === "pie" ? bounds.x + 12 : plot.x;
-    const lw = chart.type === "pie" ? Math.max(20, bounds.width - 24) : plot.w;
-    drawChartLegend(ctx, legendItems, lx, bounds.y + bounds.height - 10, lw, legendLayout);
+  if (legendPlacement) {
+    const { layout, x, w, lastRowY } = legendPlacement;
+    drawChartLegend(ctx, legendItems, x, lastRowY, w, layout);
   }
   ctx.restore();
 }

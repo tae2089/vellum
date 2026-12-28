@@ -147,11 +147,11 @@ export function computeChartPlotRect(
   hasLegend: boolean,
   hasSecondary: boolean,
   catLayout?: CategoryLabelLayout,
-  side?: { padLeft: number; padRight: number; legendExtraBottom?: number },
+  side?: { padLeft: number; padRight: number; legendExtraBottom?: number; legendExtraTop?: number },
 ): PlotRect {
   const isBoxedPlot = chart.type !== "pie" && chart.type !== "unsupported";
   const horizontal = isHorizontalBar(chart);
-  const padTop = chart.title ? 24 : 12;
+  const padTop = (chart.title ? 24 : 12) + (side?.legendExtraTop ?? 0);
   const { padLeft, padRight } =
     side ?? computeChartSidePadding(chart, isBoxedPlot, horizontal, hasSecondary);
   const plotW = Math.max(20, bounds.width - padLeft - padRight);
