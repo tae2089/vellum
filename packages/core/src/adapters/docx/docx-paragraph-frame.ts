@@ -124,21 +124,40 @@ function place(st: LayoutState, block: DocxParagraph, frame: DocxParagraphFrame,
   return open;
 }
 
-/** Positioned paragraphs reserve a wrap rectangle but do not advance the body cursor. */
-export function layoutFrame(
+/** The frame the next paragraph goes into: the open one, unless it would pass a page's height. */
+function frameFor(
   st: LayoutState,
   block: DocxParagraph,
   frame: DocxParagraphFrame,
   left: number,
-  previous?: DocxBlock,
-) {
+  previous: DocxBlock | undefined,
+  advance: () => void,
+): OpenFrame {
   const page = st.current;
   const last = openFrames.get(page);
   const joins =
     last !== undefined &&
     last.block === previous &&
     JSON.stringify(last.block.frame) === JSON.stringify(frame);
-  const open = joins ? last : place(st, block, frame, left);
+  if (!joins) return place(st, block, frame, left);
+  const { totalHeight } = layoutParagraphIntoLines(block, last.x, last.bottom, last.width);
+  if (last.bottom - last.y + totalHeight <= page.height) return last;
+  // It goes on in a frame of its own on the next page (#3467).
+  while (st.current === page) advance();
+  return place(st, block, frame, left);
+}
+
+/** Positioned paragraphs reserve a wrap rectangle but do not advance the body cursor. */
+export function layoutFrame(
+  st: LayoutState,
+  block: DocxParagraph,
+  frame: DocxParagraphFrame,
+  left: number,
+  previous: DocxBlock | undefined,
+  advance: () => void,
+) {
+  const open = frameFor(st, block, frame, left, previous, advance);
+  const page = st.current;
   open.block = block;
   const laid = layoutParagraphIntoLines(block, open.x, open.bottom, open.width);
   open.bottom += laid.totalHeight;
