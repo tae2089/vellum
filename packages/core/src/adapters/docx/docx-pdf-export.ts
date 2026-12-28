@@ -7,6 +7,7 @@ import {
   hexToRgb01,
   type PdfImageLayer,
   pushColumnRulesPdf,
+  pushEachClipped,
   pushFootnoteDividerPdf,
   pushImagesPdf,
   pushLineNumbersPdf,
@@ -251,16 +252,13 @@ function buildPageStream(
   pushParagraphBoxesPdf(cmds, page.paraBoxes, page.height);
   pushColumnRulesPdf(cmds, page.columnRules, page.height);
   for (const cell of page.cells) drawCellCmds(cmds, cell, page.height, ctx);
-  for (const shape of page.shapes) drawShapeCmds(cmds, shape, page.height, ctx);
-  for (const ch of page.charts ?? []) {
-    drawChartCmdsPdf(
-      cmds,
-      ch,
-      page.height,
-      (raw) => encodePdfTextRun(raw, ctx),
-      (msg) => pushUniqueDocWarning(doc, msg),
-    );
-  }
+  const note = (msg: string) => pushUniqueDocWarning(doc, msg);
+  pushEachClipped(cmds, page.shapes, page.height, (shape) =>
+    drawShapeCmds(cmds, shape, page.height, ctx),
+  );
+  pushEachClipped(cmds, page.charts ?? [], page.height, (ch) =>
+    drawChartCmdsPdf(cmds, ch, page.height, (raw) => encodePdfTextRun(raw, ctx), note),
+  );
   pushFootnoteDividerPdf(cmds, page, page.pageSetup ?? doc.pageSetup);
   draw(page.lines);
   pushLineNumbersPdf(cmds, page, page.pageSetup ?? doc.pageSetup);

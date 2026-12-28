@@ -145,6 +145,37 @@ export type PdfImageLayer = "under" | "behind" | "front";
 const layerOf = (image: LayoutImage & { underText?: boolean }): PdfImageLayer =>
   image.underText ? "under" : image.behindDoc ? "behind" : "front";
 
+type PdfClip = { x: number; y: number; width: number; height: number };
+
+/** Writes what `draw` adds inside `clip`, as the screen cuts a drawing at an exact row (#3486). */
+function pushClippedPdf(
+  cmds: string[],
+  clip: PdfClip | undefined,
+  pageH: number,
+  draw: () => void,
+): void {
+  if (!clip) {
+    draw();
+    return;
+  }
+  const y = (pageH - clip.y - clip.height).toFixed(2);
+  cmds.push(
+    `q ${clip.x.toFixed(2)} ${y} ${clip.width.toFixed(2)} ${clip.height.toFixed(2)} re W n`,
+  );
+  draw();
+  cmds.push("Q");
+}
+
+/** Draws each item, cut at its own `clip` when it has one. */
+export function pushEachClipped<T extends { clip?: PdfClip }>(
+  cmds: string[],
+  items: readonly T[],
+  pageH: number,
+  draw: (item: T) => void,
+): void {
+  for (const item of items) pushClippedPdf(cmds, item.clip, pageH, () => draw(item));
+}
+
 export function pushImagesPdf(
   cmds: string[],
   images: readonly LayoutImage[],
@@ -155,22 +186,24 @@ export function pushImagesPdf(
 ): void {
   for (const img of images) {
     if (layerOf(img) !== layer) continue;
-    const y = pageH - img.y - img.height;
-    const name = names.get(img.mediaPath);
-    if (name)
-      cmds.push(
-        `q ${img.width.toFixed(2)} 0 0 ${img.height.toFixed(2)} ${img.x.toFixed(2)} ${y.toFixed(2)} cm /${name} Do Q`,
-      );
-    else
-      drawMissingImagePdfPlaceholder(
-        cmds,
-        img.x,
-        y,
-        img.width,
-        img.height,
-        img.mediaPath,
-        escapeAscii,
-      );
+    pushClippedPdf(cmds, img.clip, pageH, () => {
+      const y = pageH - img.y - img.height;
+      const name = names.get(img.mediaPath);
+      if (name)
+        cmds.push(
+          `q ${img.width.toFixed(2)} 0 0 ${img.height.toFixed(2)} ${img.x.toFixed(2)} ${y.toFixed(2)} cm /${name} Do Q`,
+        );
+      else
+        drawMissingImagePdfPlaceholder(
+          cmds,
+          img.x,
+          y,
+          img.width,
+          img.height,
+          img.mediaPath,
+          escapeAscii,
+        );
+    });
   }
 }
 
