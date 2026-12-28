@@ -29,6 +29,7 @@ import { appendDrawingLinks } from "./xlsx-overlays.js";
 import { applyXlsxFrozenPanePages } from "./xlsx-page/frozen-pane.js";
 import { paginateXlsxForPrint, type XlsxPaperPage } from "./xlsx-page/print-pagination.js";
 import { buildSheetPages, type SheetPageState } from "./xlsx-page/sheet-pages.js";
+import { xlsxViewerFontStack } from "./xlsx-page/viewer-font-stack.js";
 import { buildXlsxPageLinks } from "./xlsx-page-links.js";
 import {
   buildXlsxPageSpans,
@@ -124,6 +125,9 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         page.rowEnd,
         page.colLayout,
         page.bucketCells,
+        undefined,
+        undefined,
+        xlsxViewerFontStack(this.mappedFont),
       );
     }
     if (!page.spans || page.fullText === null) {
@@ -168,11 +172,12 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       const outline: DocumentInfo["outline"] = [];
       const nextPages: SheetPageState[] = [];
       const layoutBudget = createXlsxLayoutBudget(this.layoutLimits);
+      const fontStack = xlsxViewerFontStack(nextFont);
       for (let sIdx = 0; sIdx < wb.sheets.length; sIdx++) {
         const sheet = wb.sheets[sIdx];
         if (!sheet) continue;
         outline.push({ title: sheet.name, pageIndex: nextPages.length, children: [] });
-        nextPages.push(...buildSheetPages(sheet, sIdx, layoutBudget));
+        nextPages.push(...buildSheetPages(sheet, sIdx, layoutBudget, fontStack));
       }
 
       const clamped = clampDocumentPages(
