@@ -13,6 +13,18 @@ export function borderSpace(
   return JSON.stringify(neighbor.borders) === JSON.stringify(block.borders) ? 0 : space;
 }
 
+/** Whether a line of the part runs past a box `width` wide, as lines below a float do (#3412). */
+function sticksOut(part: Fragment, width: number): boolean {
+  const right = part.left + width + 0.5;
+  return part.page.lines.some(
+    (line) =>
+      line.y >= part.top - 0.5 &&
+      line.y < part.bottom &&
+      line.columnX === part.left &&
+      line.runs.some((run) => line.x + run.x + run.width > right),
+  );
+}
+
 /** One shading and border box for each part of a paragraph (#2954). */
 export function boxFragments(
   block: DocxParagraph,
@@ -22,9 +34,10 @@ export function boxFragments(
 ): void {
   if (!block.shading && !block.borders) return;
   for (const [i, part] of fragments.entries()) {
-    // A float beside the first part narrows its box; later parts take their column.
+    // A float beside the first part narrows its box while its text stays beside it; later
+    // parts take their column.
     const first = part.page === start.page && part.left === start.left;
-    const width = first ? start.width : part.width;
+    const width = first && !sticksOut(part, start.width) ? start.width : part.width;
     const prev = i ? undefined : prevBlock;
     pushParagraphBox(part.page, block, part.left, width, part.top, part.bottom, prev);
   }
