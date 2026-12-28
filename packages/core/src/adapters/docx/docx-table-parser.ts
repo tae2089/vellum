@@ -194,6 +194,17 @@ function resolveCellBorderFields(
   };
 }
 
+/** A cell's own "no fill" beats the table style's colour (#2776). */
+function cellShading(tcPr: string, inherited: string | undefined): string | undefined {
+  const shd = matchTagBlocks(tcPr, "w:shd")[0];
+  if (!shd) return inherited;
+  const fill = getXmlAttr(shd.header, "w:fill")?.toLowerCase();
+  const pattern = getXmlAttr(shd.header, "w:val")?.toLowerCase();
+  if (pattern === "nil") return undefined;
+  if ((fill === "auto" || fill === "none") && (!pattern || pattern === "clear")) return undefined;
+  return normalizeHexColor(fill ?? null) ?? inherited;
+}
+
 function parseTableCell(
   tcXml: string,
   colSpan: number,
@@ -203,10 +214,7 @@ function parseTableCell(
   tctx: TableParseCtx,
 ): DocxTableCell {
   const tcPr = directProperty(tcXml, "w:tcPr", "w:tbl");
-  const shdBlock = matchTagBlocks(tcPr, "w:shd")[0];
-  const explicitShading =
-    normalizeHexColor(shdBlock ? getXmlAttr(shdBlock.header, "w:fill") : null) ?? undefined;
-  const shading = explicitShading ?? region?.shading ?? tctx.tblStyle?.shading;
+  const shading = cellShading(tcPr, region?.shading ?? tctx.tblStyle?.shading);
   const { borders, borderColor, borderSizePt } = resolveCellBorderFields(
     tcPr,
     rowIdx,
