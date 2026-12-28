@@ -21,12 +21,14 @@ export function appendFlattenedStamp(
   pageInfo: PageInfo,
   annotation: Annotation,
   objects: number[],
+  target: "page" | "annotation" = "page",
 ): void {
   const { kind, color } = annotation;
   if (kind.type !== "stamp" || !pdfium._FPDFPageObj_Transform) throw stampError();
   const frame = displayFrame(pdfium, page, pageInfo, annotation.rect);
   const { width, height, cx, cy } = frame;
-  const angle = Math.atan2(frame.sin, frame.cos) + TILT;
+  // An annotation's appearance is cut at its rectangle, which the tilted corners would leave.
+  const angle = Math.atan2(frame.sin, frame.cos) + (target === "page" ? TILT : 0);
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
   const stroke = Math.min(2.5, width / 6, height / 6);
