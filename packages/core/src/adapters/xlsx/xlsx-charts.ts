@@ -1,3 +1,4 @@
+import { documentWarnings } from "../../document-warnings.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { resolveChartTheme } from "../office-chart/theme-fill.js";
 import { parseOoxmlChartXml } from "../office-charts-omml.js";
@@ -37,6 +38,17 @@ function findEntry(entries: ZipEntryMeta[], target: string): ZipEntryMeta | unde
   return entries.find((e) => e.name.toLowerCase() === lower);
 }
 
+function hasSmartArt(anchor: string): boolean {
+  return matchTagBlocks(anchor, "graphicData").some(({ header, body }) => {
+    const uri = getXmlAttr(header, "uri");
+    return (
+      uri === "http://schemas.openxmlformats.org/drawingml/2006/diagram" ||
+      uri === "http://purl.oclc.org/ooxml/drawingml/diagram" ||
+      matchTagBlocks(body, "dgm:relIds").length > 0
+    );
+  });
+}
+
 async function parseSingleChartAnchor(
   bytes: Uint8Array,
   entries: ZipEntryMeta[],
@@ -46,7 +58,7 @@ async function parseSingleChartAnchor(
   budget: ZipReadBudget,
 ): Promise<{ chart?: XlsxSheetChart; warning?: string }> {
   const chartTag = /<(?:c:)?chart\b[^>]*>/.exec(anchorBody);
-  if (!chartTag) return {};
+  if (!chartTag && (!anchorBody.includes("graphicData") || !hasSmartArt(anchorBody))) return {};
   const base = {
     ...geom,
     toCol:
@@ -58,6 +70,11 @@ async function parseSingleChartAnchor(
         ? geom.toRow
         : Math.min(XLSX_MAX_ROWS - 1, Math.max(geom.fromRow + 4, geom.toRow)),
   };
+  if (!chartTag)
+    return {
+      chart: { ...base, chart: null, fallbackLabel: "Unsupported SmartArt" },
+      warning: documentWarnings.xlsxSmartArt,
+    };
   const rId = getXmlAttr(chartTag[0], "r:id");
   const chartPath = rId ? drawRels.get(rId) : undefined;
   const chartEntry = chartPath ? findEntry(entries, chartPath) : undefined;
