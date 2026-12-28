@@ -93,6 +93,7 @@ export interface PdfiumModule {
   ): number;
   _FPDFPage_Delete(doc: number, pageIndex: number): void;
   _FPDFPage_GetRotation(page: number): number;
+  _FPDFText_GetCharAngle?(textPage: number, index: number): number;
   _FPDFPage_SetRotation(page: number, rotate: number): void;
   _FPDF_MovePages(
     doc: number,

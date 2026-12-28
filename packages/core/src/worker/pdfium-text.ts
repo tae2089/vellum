@@ -1,5 +1,6 @@
 import type { PageTextContent, TextSpan } from "../types.js";
 import { pdfRectToNormalized } from "./pdfium-coords.js";
+import { spanAngle } from "./pdfium-text-angle.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
@@ -132,6 +133,7 @@ export function extractPageText(
   const boxPtr = checkedMalloc(pdfium, 32, "char box buffer");
   const chars: RawCharBox[] = [];
   let fullText = "";
+  let grouped: TextSpan[] = [];
 
   try {
     const count = pdfium._FPDFText_CountChars(textPage);
@@ -172,6 +174,11 @@ export function extractPageText(
         fontSize: boxHeight > rawFontSize * 1.15 ? boxHeight : rawFontSize,
       });
     }
+    const quarters = pdfium._FPDFPage_GetRotation?.(page) ?? 0;
+    grouped = groupCharsIntoSpans(chars, pageWidth, pageHeight).map((span) => {
+      const angle = spanAngle(pdfium, textPage, span.charStart, quarters);
+      return angle ? { ...span, angle } : span;
+    });
   } finally {
     pdfium._free(boxPtr);
     pdfium._FPDFText_ClosePage(textPage);
@@ -182,7 +189,7 @@ export function extractPageText(
     pageWidth,
     pageHeight,
     fullText,
-    spans: groupCharsIntoSpans(chars, pageWidth, pageHeight).map((span) => {
+    spans: grouped.map((span) => {
       const pdfLeft = span.rect.left * pageWidth;
       const pdfTop = pageHeight - span.rect.top * pageHeight;
       const pdfRight = (span.rect.left + span.rect.width) * pageWidth;

@@ -49,6 +49,25 @@ export function measureTextWidthPx(text: string, fontSizePx: number): number {
   return ctx.measureText(text).width;
 }
 
+/** A line on a turned page: laid out along its own direction, then turned about its centre (#2589). */
+function turnedBox(
+  rect: NormalizedRect,
+  widthPx: number,
+  heightPx: number,
+  angle: number,
+  scaleX: number,
+) {
+  return {
+    left: `${((rect.left + rect.width / 2) * 100).toFixed(4)}%`,
+    top: `${((rect.top + rect.height / 2) * 100).toFixed(4)}%`,
+    width: `${widthPx.toFixed(2)}px`,
+    height: `${heightPx.toFixed(2)}px`,
+    // The layer's spans grow from their top left corner, so centre before turning.
+    "transform-origin": "0 0",
+    transform: `rotate(${angle}deg) scaleX(${scaleX}) translate(-50%, -50%)`,
+  };
+}
+
 export function renderTextLayer(
   content: PageTextContent | undefined,
   zoom: number,
@@ -79,8 +98,10 @@ export function renderTextLayer(
     <div class="text-layer" part="text-layer" data-rotation=${rotation} ${elementStyle(layerStyle)}>
       ${spans.map((span) => {
         const { rect } = span;
-        const textExtentH = rect.height * pageHPx;
-        const textExtentW = rect.width * pageWPx;
+        const { angle } = span as TextSpan & { angle?: number };
+        const sideways = angle === 90 || angle === 270;
+        const textExtentH = sideways ? rect.width * pageWPx : rect.height * pageHPx;
+        const textExtentW = sideways ? rect.height * pageHPx : rect.width * pageWPx;
         const baseFontPx =
           textExtentH > 0
             ? Math.max(span.fontSize * zoom, textExtentH * 0.85)
@@ -98,7 +119,10 @@ export function renderTextLayer(
           "font-size": `${fontSize.toFixed(2)}px`,
           transform: scaleX !== 1 ? `scaleX(${scaleX})` : undefined,
         };
-        return html`<span ${elementStyle(style)}>${span.text}</span>`;
+        const placed = angle
+          ? { ...style, ...turnedBox(rect, textExtentW / scaleX, textExtentH, angle, scaleX) }
+          : style;
+        return html`<span ${elementStyle(placed)}>${span.text}</span>`;
       })}
     </div>
   `;
