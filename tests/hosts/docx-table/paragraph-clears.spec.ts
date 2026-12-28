@@ -11,7 +11,9 @@ const para = (extra: string) =>
 test("DOCX nil border and auto fill clear the paragraph style #2770", async ({ page: p }, info) => {
   const canvas = await openDocx(
     p,
-    para("") + "<w:p/>" + para('<w:pBdr><w:top w:val="nil"/></w:pBdr><w:shd w:val="clear" w:fill="auto"/>'),
+    para("") +
+      "<w:p/>" +
+      para('<w:pBdr><w:top w:val="nil"/></w:pBdr><w:shd w:val="clear" w:fill="auto"/>'),
     styles,
   );
   await captureTable(p, info, 2770);
