@@ -45,6 +45,7 @@ function paintShapeFill(
       box.y,
       box.width,
       box.height,
+      box,
     );
     ctx.fill();
   } else if (box.fillPattern) {
@@ -68,7 +69,7 @@ function paintShapeStroke(
   if (!box.strokeColor) return;
   const sw = box.strokeWidth ?? 1;
   ctx.strokeStyle = box.strokeGradient
-    ? resolveLinearGradientFill(ctx, box.strokeGradient, box.x, box.y, box.width, box.height)
+    ? resolveLinearGradientFill(ctx, box.strokeGradient, box.x, box.y, box.width, box.height, box)
     : box.strokeColor;
   ctx.lineWidth = box.doubleStroke ? sw / 3 : sw;
   applyLineDash(ctx, box.dashStyle, ctx.lineWidth);
