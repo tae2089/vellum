@@ -272,7 +272,7 @@ export function extractShapeFromRun(
     ...(stroke ? { stroke } : {}),
     ...(text ? { text } : {}),
   };
-  const textbox = parseTextbox(wsp.body, textColor);
+  const textbox = parseTextbox(wsp.body, textColor, rels);
   // An unpainted floating box grows to its table, so that no row is cut off (#3546).
   if (textbox?.tableXml.length && !fill && !stroke && runXml.includes("<wp:anchor"))
     textbox.autoFit = true;

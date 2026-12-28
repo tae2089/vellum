@@ -2,7 +2,7 @@ import { layoutParagraphIntoLines } from "../docx-layout-extras.js";
 import type { DocxLayoutPage, LayoutCell, LayoutLine, LayoutShape } from "../docx-layout-types.js";
 import { type ParagraphFieldFrame, parseSingleRunBody } from "../docx-run-parser.js";
 import { layoutDocxTable } from "../docx-table-layout.js";
-import type { DocxParagraph, DocxRun, DocxTable } from "../docx-types.js";
+import type { DocxParagraph, DocxRelationship, DocxRun, DocxTable } from "../docx-types.js";
 import {
   getXmlAttr,
   matchTagBlocks,
@@ -15,6 +15,8 @@ import { contrastTextbox } from "./dark-page.js";
 import { localizeMonths } from "./month-name.js";
 import { expandGroup } from "./shape-group.js";
 import { verticalContent } from "./vertical-textbox.js";
+
+type Rels = ReadonlyMap<string, DocxRelationship>;
 
 const TABLE_MARK = "\uE00E";
 
@@ -34,7 +36,7 @@ export interface TextboxContent {
   tables?: DocxTable[];
 }
 
-function paragraph(xml: string, color?: string): DocxParagraph {
+function paragraph(xml: string, color?: string, rels?: Rels): DocxParagraph {
   const pPr = matchTagBlocks(xml, "w:pPr")[0]?.body ?? "";
   const spacing = matchTagBlocks(pPr, "w:spacing")[0]?.header ?? "";
   const points = (name: string) => (Number(getXmlAttr(spacing, name)) || 0) / 20;
@@ -43,7 +45,8 @@ function paragraph(xml: string, color?: string): DocxParagraph {
   for (const run of matchTagBlocks(xml, "w:r")) {
     const rPr = matchTagBlocks(run.body, "w:rPr")[0]?.body ?? "";
     const style = parseRunStyle(rPr, color ? { headingLevel: null, color } : undefined);
-    parseSingleRunBody(run.body, style, undefined, () => runs, [], fields);
+    const id = /<w:boxLink r:id="([^"]*)"\/>/.exec(run.body)?.[1];
+    parseSingleRunBody(run.body, style, rels?.get(id ?? "")?.target, () => runs, [], fields);
   }
   // Without explicit stops a tab moves to the next half inch.
   const tabs = runs.some((run) => run.text.includes("\t"))
@@ -81,7 +84,7 @@ function splitAtBreaks(block: DocxParagraph): DocxParagraph[] {
 
 /** Reads the paragraphs of a `wps:txbx`. */
 /** `color` is the text color of the shape style, for runs that set none. */
-export function parseTextbox(wsp: string, color?: string): TextboxContent | undefined {
+export function parseTextbox(wsp: string, color?: string, rels?: Rels): TextboxContent | undefined {
   const content = matchTagBlocks(wsp, "w:txbxContent")[0]?.body;
   if (!content) return undefined;
   // Each table leaves a marker paragraph; the parsed tables are attached by the body parser.
@@ -90,7 +93,7 @@ export function parseTextbox(wsp: string, color?: string): TextboxContent | unde
   for (const [i, table] of tableXml.entries())
     body = body.replace(table, () => `<w:p><w:r><w:t>${TABLE_MARK}${i}</w:t></w:r></w:p>`);
   const paragraphs = matchTagBlocks(body, "w:p").flatMap((p) =>
-    splitAtBreaks(paragraph(p.body, color)),
+    splitAtBreaks(paragraph(p.body, color, rels)),
   );
   if (!paragraphs.some((p) => p.runs.length)) return undefined;
   const bodyPr = /<wps:bodyPr\b[^>]*>/.exec(wsp)?.[0] ?? "";
