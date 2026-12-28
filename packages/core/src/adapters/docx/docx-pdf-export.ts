@@ -375,7 +375,7 @@ export async function exportDocxLayoutToPdf(
     if (!ctx.useCanvasRaster) {
       pushUniqueDocWarning(doc, "PDF export: no embedded CJK font available for non-ASCII text.");
     }
-    objects[f2PlaceholderIdx] = buildFallbackCjkFontPdf(addTextObj, encoder);
+    objects[f2PlaceholderIdx] = buildFallbackCjkFontPdf(addTextObj, encoder, ctx.useCanvasRaster);
   }
   if (ctx.missingChars.size > 0) {
     pushUniqueDocWarning(
