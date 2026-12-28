@@ -11,8 +11,9 @@ export type PlacedCellMedia = DocxCellMediaBlock & {
   before?: number;
 };
 
+/** A block may already carry the indent its paragraph takes from a style (#3374). */
 export function placeInParagraph(
-  block: DocxCellMediaBlock,
+  block: PlacedCellMedia,
   paragraphXml: string,
   styleAlign: DocxAlign | undefined,
 ): PlacedCellMedia {
@@ -20,17 +21,18 @@ export function placeInParagraph(
   const header = matchTagBlocks(pPr, "w:ind")[0]?.header ?? "";
   const points = (name: string, other: string) => {
     const twips = parseMeasure(getXmlAttr(header, name) ?? getXmlAttr(header, other));
-    return Number.isFinite(twips) ? twips / 20 : 0;
+    return Number.isFinite(twips) ? twips / 20 : undefined;
   };
   const jc = getXmlAttr(matchTagBlocks(pPr, "w:jc")[0]?.header ?? "", "w:val");
   const align = ("align" in block ? block.align : undefined) ?? parseAlign(jc) ?? styleAlign;
-  const indentPt = points("w:left", "w:start");
-  const indentRightPt = points("w:right", "w:end");
+  // What the paragraph states itself wins over what came with the block.
+  const indentPt = points("w:left", "w:start") ?? block.indentPt;
+  const indentRightPt = points("w:right", "w:end") ?? block.indentRightPt;
   return {
     ...block,
     ...(align ? { align } : {}),
-    ...(indentPt ? { indentPt } : {}),
-    ...(indentRightPt ? { indentRightPt } : {}),
+    ...(indentPt === undefined ? {} : { indentPt }),
+    ...(indentRightPt === undefined ? {} : { indentRightPt }),
   };
 }
 
