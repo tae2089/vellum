@@ -298,6 +298,7 @@ export function applyLineDash(
 export { applyPptxPathFill } from "./pptx-custom-geom.js";
 export { drawImageWithSrcRect } from "./pptx-shape/picture-paint.js";
 export { paintTiledPicture } from "./pptx-shape/picture-tile.js";
+export { withPptxShapeShadow } from "./pptx-shape/shape-shadow.js";
 export { withPptxStrokeGeometry } from "./pptx-shape/stroke-geometry.js";
 
 /** Paint the picture shape's own fill independently of the image alpha or crop. */

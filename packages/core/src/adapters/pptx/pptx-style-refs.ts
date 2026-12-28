@@ -4,7 +4,9 @@ import { parseCustomGeom } from "./pptx-custom-geom.js";
 import { emuToPt } from "./pptx-helpers.js";
 import { parseDashStyle } from "./pptx-shape/line-dash.js";
 import { type PictureTile, parseBlipFillTile } from "./pptx-shape/picture-tile.js";
+import type { PptxShadow } from "./pptx-shape/shape-shadow.js";
 import { parseStrokeGeometry, type StrokeGeometry } from "./pptx-shape/stroke-geometry.js";
+import { type PptxStyleRefs, parsePStyleRefs } from "./pptx-shape/style-matrix-ref.js";
 import {
   type PptxThemeColors,
   parseBlipFillImagePath,
@@ -19,6 +21,8 @@ import type {
   PptxGradientFill,
   PptxPatternFill,
 } from "./pptx-types.js";
+
+export { type PptxStyleRefs, parsePStyleRefs };
 
 export interface GroupFillContext {
   fillColor?: string;
@@ -78,35 +82,6 @@ export function parseTransformMeta(xml: string): PptxTransformMeta {
     ...(rot !== undefined ? { rot } : {}),
     ...(flipH ? { flipH: true } : {}),
     ...(flipV ? { flipV: true } : {}),
-  };
-}
-
-export interface PptxStyleRefs {
-  fillColor?: string;
-  strokeColor?: string;
-  fontColor?: string;
-}
-
-/** Resolves `<p:style>` `a:fillRef`, `a:lnRef`, and `a:fontRef` theme colors when `idx > 0`. (#668) */
-export function parsePStyleRefs(spXml: string, theme: PptxThemeColors): PptxStyleRefs {
-  const styleBlock = matchTagBlocks(spXml, "p:style")[0];
-  if (!styleBlock) return {};
-  const resolveRef = (tag: string, requirePositiveIdx: boolean): string | undefined => {
-    const ref = matchTagBlocks(styleBlock.body, tag)[0];
-    if (!ref) return undefined;
-    if (requirePositiveIdx) {
-      const idx = Number.parseInt(getXmlAttr(ref.header, "idx") ?? "0", 10);
-      if (!Number.isFinite(idx) || idx <= 0) return undefined;
-    }
-    return resolveDrawingColor(ref.body, theme) ?? undefined;
-  };
-  const fillColor = resolveRef("a:fillRef", true);
-  const strokeColor = resolveRef("a:lnRef", true);
-  const fontColor = resolveRef("a:fontRef", false);
-  return {
-    ...(fillColor ? { fillColor } : {}),
-    ...(strokeColor ? { strokeColor } : {}),
-    ...(fontColor ? { fontColor } : {}),
   };
 }
 
@@ -275,7 +250,7 @@ function resolveShapeFillProps(
   hasExplicitNoFill: boolean,
   theme: PptxThemeColors,
   rels: ReadonlyMap<string, string> | undefined,
-  styleFillColor: string | undefined,
+  refs: PptxStyleRefs,
   groupFill: GroupFillContext | null | undefined,
 ): GroupFillContext {
   if (hasExplicitNoFill) return {};
@@ -284,7 +259,13 @@ function resolveShapeFillProps(
   }
   const own = resolveFillFromBody(spPrBody, false, theme, rels);
   if (own) return own;
-  return styleFillColor ? { fillColor: styleFillColor } : {};
+  const format = refs.fillFormat;
+  if (format) {
+    const noFill = matchTagBlocks(format.xml, "a:noFill").length > 0;
+    const inherited = resolveFillFromBody(format.xml, noFill, format.theme, undefined);
+    if (inherited || noFill) return inherited ?? {};
+  }
+  return refs.fillColor ? { fillColor: refs.fillColor } : {};
 }
 
 /** Resolves fill, gradient, pattern, group fill, custom geom, stroke, dash style, preset geometry, and font color reference. */
@@ -295,6 +276,7 @@ export function parseShapeFillStroke(
   groupFill?: GroupFillContext | null,
 ): GroupFillContext & {
   strokeGeometry?: StrokeGeometry;
+  shadow?: PptxShadow;
   strokeColor?: string;
   strokeGradient?: PptxGradientFill;
   doubleStroke?: boolean;
@@ -318,15 +300,9 @@ export function parseShapeFillStroke(
   const hasExplicitNoFill = matchTagBlocks(spPrBody, "a:noFill").length > 0;
   const styleRefs = parsePStyleRefs(spXml, theme);
   return {
-    ...resolveShapeFillProps(
-      spPrBody,
-      hasExplicitNoFill,
-      theme,
-      rels,
-      styleRefs.fillColor,
-      groupFill,
-    ),
-    ...shapeStroke(ln, theme, styleRefs.strokeColor),
+    ...resolveShapeFillProps(spPrBody, hasExplicitNoFill, theme, rels, styleRefs, groupFill),
+    ...resolveShapeStroke(ln, theme, styleRefs),
+    ...(styleRefs.shadow ? { shadow: styleRefs.shadow } : {}),
     ...(shapeType ? { shapeType } : {}),
     ...presetAdjustments(prstBlock?.body),
     ...(customGeom ? { customGeom } : {}),
@@ -349,10 +325,27 @@ export function presetAdjustments(xml?: string) {
   return Object.keys(adjustments).length ? { adjustments } : {};
 }
 
+type Outline = ReturnType<typeof matchTagBlocks>[number];
+
+function resolveShapeStroke(ln: Outline | undefined, theme: PptxThemeColors, refs: PptxStyleRefs) {
+  const format = refs.lineFormat;
+  if (!format) return shapeStroke(ln, theme, refs.strokeColor);
+  const styleLine = matchTagBlocks(format.xml, "a:ln")[0];
+  const inherited = shapeStroke(styleLine, format.theme, refs.strokeColor);
+  if (!ln) return inherited;
+  if (matchTagBlocks(ln.body, "a:noFill").length) return {};
+  const direct = shapeStroke(ln, theme, inherited.strokeColor, inherited.strokeWidth);
+  const result = { ...inherited, ...direct };
+  if (matchTagBlocks(ln.body, "a:solidFill").length) delete result.strokeGradient;
+  if (matchTagBlocks(ln.body, "a:prstDash").length && !direct.dashStyle) delete result.dashStyle;
+  return result;
+}
+
 function shapeStroke(
   ln: ReturnType<typeof matchTagBlocks>[number] | undefined,
   theme: PptxThemeColors,
   fallback?: string,
+  inheritedWidth = 1,
 ) {
   const hasExplicitLnNoFill = ln ? matchTagBlocks(ln.body, "a:noFill").length > 0 : false;
 
@@ -366,7 +359,9 @@ function shapeStroke(
   const lnW = ln ? emuToPt(getXmlAttr(ln.header, "w"), 0) : 0;
   const dashStyle = parseDashStyle(ln?.body);
   return {
-    ...(strokeColor ? { strokeColor, strokeWidth: lnW > 0 ? Math.max(0.5, lnW) : 1 } : {}),
+    ...(strokeColor
+      ? { strokeColor, strokeWidth: lnW > 0 ? Math.max(0.5, lnW) : inheritedWidth }
+      : {}),
     ...(strokeGradient ? { strokeGradient } : {}),
     ...(doubleStroke ? { doubleStroke: true } : {}),
     ...(strokeGeometry ? { strokeGeometry } : {}),

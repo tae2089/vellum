@@ -4,6 +4,7 @@ import type { PptxResolvedLink } from "./pptx-links.js";
 import type { RunPaint } from "./pptx-run-paint.js";
 import type { PptxLineEndSize } from "./pptx-shape/line-marker.js";
 import type { PictureTile } from "./pptx-shape/picture-tile.js";
+import type { PptxShadow } from "./pptx-shape/shape-shadow.js";
 import type { StrokeGeometry } from "./pptx-shape/stroke-geometry.js";
 import type { PptxTablePalette } from "./pptx-shape/table-styles.js";
 import type { BodyTextOptions } from "./pptx-word-art.js";
@@ -109,6 +110,7 @@ export type PptxDashStyle = string | readonly number[];
 
 export interface PptxTextBox extends PptxResolvedLink {
   strokeGeometry?: StrokeGeometry;
+  shadow?: PptxShadow;
   x: number;
   y: number;
   width: number;
