@@ -1,7 +1,7 @@
 import { decodeXmlEntities } from "../xml-entities.js";
 import {
-  extractAxIds,
-  readScatterXAxisId,
+  plotAxisBinding,
+  readScatterXAxisIds,
   resolveOrthogonalValAxIds,
   resolveSecondaryValAxIds,
 } from "./office-chart/axis-linkage.js";
@@ -294,13 +294,17 @@ function parsePlotsInArea(
       barDir = /<c:barDir\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(plot.body)?.[1];
       grouping = readPlotGrouping(plot.body);
     }
-    const isSecondary =
-      secondaryAxIds.size > 0 && extractAxIds(plot.body).some((id) => secondaryAxIds.has(id));
+    const { isSecondary, scatterXId } = plotAxisBinding(
+      plot.body,
+      mapped.type === "scatter",
+      secondaryAxIds,
+    );
     const parsed = parseSeriesInBlock(plot.body, mapped.type, budget, isSecondary);
     const overlap = mapped.type === "bar" ? parseBarOverlap(plot.body) : undefined;
-    if (isSecondary && parsed.length > 0) hasSecondaryAxis = true;
+    hasSecondaryAxis ||= isSecondary && parsed.length > 0;
     for (const item of parsed) {
       if (!isCombo) delete item.seriesType;
+      if (scatterXId) item.scatterXId = scatterXId;
       if (overlap !== undefined) item.barOverlap = overlap;
     }
     series.push(...parsed);
@@ -309,19 +313,19 @@ function parsePlotsInArea(
 }
 
 function describeChartPlots(plotArea: string, plots: ReturnType<typeof matchBalancedTags>) {
-  const scatterXId = readScatterXAxisId(plots);
+  const scatterXIds = readScatterXAxisIds(plots);
   if (horizontalComboPlots(plots))
     return {
       first: mapPlotTagToType("c:barChart"),
       secondaryValAxIds: resolveOrthogonalValAxIds(plotArea, plots),
-      scatterXId,
+      scatterXIds,
     };
   return {
     first: mapPlotTagToType(
       (plots.find(({ tag }) => tag !== "c:scatterChart") ?? plots[0])?.tag ?? "",
     ),
-    secondaryValAxIds: resolveSecondaryValAxIds(plotArea, scatterXId),
-    scatterXId,
+    secondaryValAxIds: resolveSecondaryValAxIds(plotArea, scatterXIds),
+    scatterXIds,
   };
 }
 
@@ -346,10 +350,10 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
       series: [],
     };
   }
-  const { first, secondaryValAxIds, scatterXId } = describeChartPlots(plotArea, plots);
+  const { first, secondaryValAxIds, scatterXIds } = describeChartPlots(plotArea, plots);
   try {
     const parsed = parsePlotsInArea(plots, secondaryValAxIds);
-    const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds, scatterXId);
+    const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds, scatterXIds);
     const legendMeta = parseLegendMeta(xml);
     const plotLayout = parseManualChartLayout(plotArea);
     const extras = parseChartExtras(xml, plotArea);

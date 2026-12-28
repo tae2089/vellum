@@ -19,7 +19,9 @@ export function drawAdditionalCartesianPlots(
 }
 
 export function scatterAxisTopSpace(chart: OoxmlChart, plan?: ChartCartesianPlan): number {
-  return plan?.scatterXRange && chart.type !== "scatter" ? 14 : 0;
+  if (!plan?.scatterXRange) return 0;
+  const axes = plan.scatterXGroups?.length ?? 1;
+  return 14 * (chart.type === "scatter" ? axes - 1 : axes);
 }
 
 export function categorySeriesForPlot(chart: OoxmlChart, plan?: ChartCartesianPlan) {
