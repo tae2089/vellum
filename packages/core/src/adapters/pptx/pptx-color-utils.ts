@@ -259,7 +259,7 @@ export function resolveScrgbColor(
   return rgb ? toHex(...rgb) : null;
 }
 
-function parseColorRgba(color: string): [number, number, number, number] {
+export function parseColorRgba(color: string): [number, number, number, number] {
   const trimmed = color.trim();
   if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
     return [
