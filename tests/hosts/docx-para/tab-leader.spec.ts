@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { captureTable, openTable } from "../docx-table-fixture";
-import { readTextPaint, recordTextPaint } from "./paint-fixture";
+import { openDocxParts, readTextPaint, recordTextPaint } from "./paint-fixture";
 
 test("DOCX paints heavy and middle-dot tab leaders #2806", async ({ page }, info) => {
   const row = (leader: string, label: string) =>
@@ -26,4 +26,28 @@ test("DOCX paints heavy and middle-dot tab leaders #2806", async ({ page }, info
   );
   expect(count).toBeGreaterThan(40);
   await captureTable(page, info, 2806);
+});
+
+test("DOCX uses document default tab spacing for column alignment #2613", async ({
+  page,
+}, info) => {
+  const row = (label: string, suffix: string) =>
+    `<w:p><w:r><w:t>${label}</w:t><w:tab/><w:t>Second ${suffix}</w:t><w:tab/><w:t>Third ${suffix}</w:t></w:r></w:p>`;
+  await recordTextPaint(page);
+  await openDocxParts(page, row("Short", "A") + row("Longer text", "B"), {
+    "word/settings.xml": '<w:settings><w:defaultTabStop w:val="1440"/></w:settings>',
+  });
+  const paint = await readTextPaint(page);
+  const x = (label: string) => {
+    const point = paint.find(({ text }) => text === label);
+    expect(point, label).toBeDefined();
+    return point?.x ?? 0;
+  };
+  const firstGap = x("Second A") - x("Short");
+  const secondGap = x("Third A") - x("Second A");
+  expect(firstGap).toBeGreaterThan(60);
+  expect(Math.abs(firstGap - secondGap)).toBeLessThan(2);
+  expect(Math.abs(x("Second A") - x("Second B"))).toBeLessThan(2);
+  expect(Math.abs(x("Third A") - x("Third B"))).toBeLessThan(2);
+  await captureTable(page, info, 2613);
 });

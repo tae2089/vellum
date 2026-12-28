@@ -25,6 +25,7 @@ interface ParagraphMetaContext {
   styles: ReadonlyMap<string, DocxStyleDef>;
   docDefaults: DocxStyleDef;
   defaultParagraphStyleId?: string;
+  defaultTabStopPt: number;
   numbering: DocxNumberingMap;
 }
 
@@ -86,6 +87,7 @@ export function buildParagraphMeta(
       ),
       ...flow,
       ...(tabs ? { tabs } : {}),
+      defaultTabStopPt: ctx.defaultTabStopPt,
       defaultFontSize,
       listSuffix: resolveDocxListSuffix(pPr, styleDef, ctx.numbering),
       listMarkerAlign: listIndent?.markerAlign,

@@ -235,21 +235,19 @@ export function layoutParagraphIntoLines(
   const rightIndent = para.indentRight ?? 0;
   const restWidth = Math.max(40, maxWidth - baseIndent - rightIndent);
   const firstWidth = Math.max(40, maxWidth - firstIndent - rightIndent);
-  const tabbed =
-    tabs.length || runs !== para.runs
-      ? layoutTabbedParagraphLines(
-          runs,
-          tabs,
-          firstIndent,
-          baseIndent,
-          firstWidth,
-          restWidth,
-          para.lineSpacing,
-          undefined,
-          para.kinsoku,
-          para.wordWrap,
-        )
-      : null;
+  const tabbed = layoutTabbedParagraphLines(
+    runs,
+    tabs,
+    firstIndent,
+    baseIndent,
+    firstWidth,
+    restWidth,
+    para.lineSpacing,
+    undefined,
+    para.kinsoku,
+    para.wordWrap,
+    para.defaultTabStopPt,
+  );
   const wrapped =
     tabbed ??
     wrapRuns(para.runs, restWidth, firstWidth, para.lineSpacing, para.kinsoku, para.wordWrap);

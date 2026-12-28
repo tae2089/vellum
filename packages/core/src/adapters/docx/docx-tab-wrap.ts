@@ -132,6 +132,7 @@ interface TabWrapState {
   metrics?: DocxTabLayoutMetrics;
   kinsoku: boolean;
   wordWrap: boolean;
+  defaultTabStopPt: number;
 }
 
 function activeMaxWidth(st: TabWrapState): number {
@@ -155,6 +156,8 @@ function pushFrag(st: TabWrapState, text: string, width: number, run: DocxRun): 
   const last = st.curRuns.at(-1);
   if (
     last &&
+    text !== "\t" &&
+    last.text !== "\t" &&
     Math.abs(last.x + last.width - st.cursorX) < 0.01 &&
     last.style === run.style &&
     last.bookmarks === run.bookmarks &&
@@ -240,7 +243,12 @@ function advanceTab(
 ): void {
   const stop = run.resolvedTab ?? findNextTabStop(st, tabs, lineStartOffset + st.cursorX + 0.5);
   if (!stop) {
-    st.cursorX += run.style.fontSize * 1.6;
+    const absoluteX = lineStartOffset + st.cursorX;
+    const interval = st.defaultTabStopPt;
+    const next = Math.max(1, Math.floor((absoluteX + 1e-6) / interval) + 1);
+    const target = next * interval - lineStartOffset;
+    pushFrag(st, "\t", target - st.cursorX, run);
+    st.cursorX = target;
     return;
   }
   const alignShift = measureSegmentForAlign(runs, nextRunIdx, nextOffset, stop.align, st.metrics);
@@ -309,12 +317,9 @@ export function layoutTabbedParagraphLines(
   metrics?: DocxTabLayoutMetrics,
   kinsoku = true,
   wordWrap = true,
+  defaultTabStopPt = 36,
 ): Array<{ runs: PositionedRun[]; width: number; height: number }> | null {
-  if (
-    !runs.some((r) => r.text.includes("\t")) ||
-    (tabs.length === 0 && !runs.some((r) => r.resolvedTab))
-  )
-    return null;
+  if (!runs.some((r) => r.text.includes("\t"))) return null;
   if (runs.some((r) => r.text.includes("\n") || r.style.inline)) return null;
   const sortedTabs = ensureSortedTabs(tabs);
   const st: TabWrapState = {
@@ -328,6 +333,8 @@ export function layoutTabbedParagraphLines(
     lastTabAbsX: Number.NEGATIVE_INFINITY,
     kinsoku,
     wordWrap,
+    defaultTabStopPt:
+      Number.isFinite(defaultTabStopPt) && defaultTabStopPt >= 0.05 ? defaultTabStopPt : 36,
     ...(lineSpacing ? { lineSpacing } : {}),
     ...(metrics ? { metrics } : {}),
   };
