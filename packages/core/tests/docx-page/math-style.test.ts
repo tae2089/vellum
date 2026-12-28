@@ -7,7 +7,8 @@ const convert = (body: string) => {
   const out = styleMathRuns(`<m:oMath>${body}</m:oMath>`);
   return [...out.matchAll(/<w:r><w:rPr>(.*?)<\/w:rPr><w:t[^>]*>(.*?)<\/w:t><\/w:r>/g)].map((m) => [
     m[2],
-    m[1],
+    // Fraction runs also carry their layout for the renderer (#3406), which is not style.
+    m[1]?.replace(/<w:vellumMath[^>]*>/g, ""),
   ]);
 };
 
