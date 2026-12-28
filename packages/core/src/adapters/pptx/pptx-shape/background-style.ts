@@ -8,7 +8,11 @@ import {
 } from "../pptx-theme.js";
 import type { PptxGradientFill, SlideBackgroundFill } from "../pptx-types.js";
 import { type PictureTile, parseBlipFillTile } from "./picture-tile.js";
-import { readThemeStyle, themeWithPlaceholder } from "./theme-style-matrix.js";
+import {
+  readThemeStyle,
+  readThemeStyleRelationships,
+  themeWithPlaceholder,
+} from "./theme-style-matrix.js";
 
 export interface PptxBackgroundStyle {
   color?: string;
@@ -60,7 +64,9 @@ export function parseSlideBackgroundRich(
   const color = resolveDrawingColor(ref.body, theme);
   const idx = Number(getXmlAttr(ref.header, "idx"));
   const style = readThemeStyle(theme, idx >= 1001 ? "background" : "fill", idx);
-  const resolved = style ? backgroundFill(style, themeWithPlaceholder(theme, color)) : null;
+  const resolved = style
+    ? backgroundFill(style, themeWithPlaceholder(theme, color), readThemeStyleRelationships(theme))
+    : null;
   return resolved ?? (color ? { color } : null);
 }
 

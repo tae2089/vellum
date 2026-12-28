@@ -11,9 +11,17 @@ const lists = {
 } as const;
 
 type Kind = keyof typeof lists;
-const formats = new WeakMap<PptxThemeColors, ReadonlyMap<Kind, readonly string[]>>();
+interface ThemeFormat {
+  entries: ReadonlyMap<Kind, readonly string[]>;
+  rels: ReadonlyMap<string, string> | undefined;
+}
+const formats = new WeakMap<PptxThemeColors, ThemeFormat>();
 
-export function registerThemeStyleMatrix(theme: PptxThemeColors, xml: string): void {
+export function registerThemeStyleMatrix(
+  theme: PptxThemeColors,
+  xml: string,
+  rels?: ReadonlyMap<string, string>,
+): void {
   const matrix = matchTagBlocks(xml, "a:fmtScheme")[0];
   if (!matrix) return;
   const entries = new Map<Kind, readonly string[]>();
@@ -26,7 +34,7 @@ export function registerThemeStyleMatrix(theme: PptxThemeColors, xml: string): v
         matchBalancedTags(list.body, members).map((node) => node.full),
       );
   }
-  formats.set(theme, entries);
+  formats.set(theme, { entries, rels });
 }
 
 export function copyThemeStyleMatrix(source: PptxThemeColors, target: PptxThemeColors): void {
@@ -43,7 +51,13 @@ export function readThemeStyle(
   if (!Number.isInteger(idx)) return undefined;
   const offset = kind === "background" ? 1001 : 1;
   if (idx < offset) return undefined;
-  return formats.get(theme)?.get(kind)?.[idx - offset];
+  return formats.get(theme)?.entries.get(kind)?.[idx - offset];
+}
+
+export function readThemeStyleRelationships(
+  theme: PptxThemeColors,
+): ReadonlyMap<string, string> | undefined {
+  return formats.get(theme)?.rels;
 }
 
 export function themeWithPlaceholder(

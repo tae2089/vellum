@@ -214,7 +214,11 @@ export function resolveSlideColorMap(master: PptxThemeColors, slideXml: string, 
 }
 
 /** Parses `ppt/theme/themeN.xml` `<a:clrScheme>` and master `<p:clrMap>` into a lowercase color lookup. */
-export function parseThemeColors(themeXml: string, masterXml?: string): PptxThemeColors {
+export function parseThemeColors(
+  themeXml: string,
+  masterXml?: string,
+  rels?: ReadonlyMap<string, string>,
+): PptxThemeColors {
   const theme: PptxThemeColors = new Map(DEFAULT_THEME_COLORS);
   const defined = new Set<string>();
   definedThemeSlots.set(theme, defined);
@@ -236,7 +240,7 @@ export function parseThemeColors(themeXml: string, masterXml?: string): PptxThem
   }
   const masterMap = masterXml ? matchTagBlocks(masterXml, "p:clrMap")[0]?.header : undefined;
   setThemeFontScheme(theme, parsePptxFontScheme(themeXml));
-  registerThemeStyleMatrix(theme, themeXml);
+  registerThemeStyleMatrix(theme, themeXml, rels);
   return applyColorMap(theme, theme, masterMap ?? "", true);
 }
 
