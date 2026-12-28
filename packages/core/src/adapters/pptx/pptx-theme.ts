@@ -22,6 +22,13 @@ import type { PptxGradientFill, PptxGradientStop, PptxPatternFill } from "./pptx
 export { getThemeFontScheme, type PptxFontScheme, type PptxThemeFontGroup };
 
 export type PptxThemeColors = Map<string, string>;
+const definedThemeSlots = new WeakMap<PptxThemeColors, ReadonlySet<string>>();
+
+/** Returns a document-defined color rather than the synthetic fallback palette. */
+export function getDefinedThemeColor(theme: PptxThemeColors, slot: string): string | undefined {
+  const defined = definedThemeSlots.get(theme);
+  return defined && !defined.has(slot) ? undefined : theme.get(slot);
+}
 
 const DEFAULT_THEME_COLORS: ReadonlyArray<readonly [string, string]> = [
   ["dk1", "#0f172a"],
@@ -162,6 +169,8 @@ function parseColorMap(masterXml: string | undefined, theme: PptxThemeColors): v
 /** Parses `ppt/theme/themeN.xml` `<a:clrScheme>` and master `<p:clrMap>` into a lowercase color lookup. */
 export function parseThemeColors(themeXml: string, masterXml?: string): PptxThemeColors {
   const theme: PptxThemeColors = new Map(DEFAULT_THEME_COLORS);
+  const defined = new Set<string>();
+  definedThemeSlots.set(theme, defined);
   const scheme = matchTagBlocks(themeXml, "a:clrScheme")[0];
   if (scheme) {
     const slotPattern =
@@ -171,7 +180,10 @@ export function parseThemeColors(themeXml: string, masterXml?: string): PptxThem
       const slot = (m[1] ?? "").toLowerCase();
       const body = m[2] ?? "";
       const hex = resolveNonSchemeColor(body);
-      if (hex) theme.set(slot, hex);
+      if (hex) {
+        theme.set(slot, hex);
+        defined.add(slot);
+      }
       m = slotPattern.exec(scheme.body);
     }
   }
