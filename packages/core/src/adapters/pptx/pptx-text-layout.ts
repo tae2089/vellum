@@ -1,3 +1,4 @@
+import { graphemes } from "../../graphemes.js";
 import { decodeXmlEntities, getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { formatOmmlToPlainText, parseOmmlMath } from "../office-charts-omml.js";
 import { extractAllTagBodies, matchBalancedTags } from "../office-xml-balance.js";
@@ -43,6 +44,13 @@ export interface PptxPositionedRun {
   destSlideIndex?: number;
 }
 
+/** Counts what reads as one character: letter spacing goes between these (#3454). */
+export function countGraphemes(text: string): number {
+  let count = 0;
+  for (const _cluster of graphemes(text)) count += 1;
+  return count;
+}
+
 /** Counts Unicode code points without splitting surrogate pairs. */
 export function countCodePoints(text: string): number {
   let count = 0;
@@ -61,11 +69,7 @@ export function measurePptxRunText(
   const base = measure(text, fontSize, run.bold, run.italic, run.fontFamily, run.eastAsiaFont);
   const spacing = run.letterSpacingPt ?? 0;
   if (spacing === 0) return base;
-  let printable = 0;
-  for (const ch of text) {
-    if (ch !== "\n" && ch !== "\t") printable += 1;
-  }
-  return Math.max(0, base + printable * spacing);
+  return Math.max(0, base + countGraphemes(text.replace(/[\n\t]/g, "")) * spacing);
 }
 
 /** Parses `<a:tabLst><a:tab pos="..." algn="..."/></a:tabLst>` from a paragraph properties XML fragment (#1680). */

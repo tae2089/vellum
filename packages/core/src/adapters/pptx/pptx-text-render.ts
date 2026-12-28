@@ -1,8 +1,9 @@
+import { graphemes } from "../../graphemes.js";
 import { buildPptxFontStack } from "./pptx-font-utils.js";
 import { paintGlyph, paintTextFill, paintUnderline, type RunPaint } from "./pptx-run-paint.js";
 import type { PptxRichTableCell } from "./pptx-table-cell.js";
 import { drawEastAsianRun } from "./pptx-text/east-asian-run.js";
-import { countCodePoints } from "./pptx-text-layout.js";
+import { countCodePoints, countGraphemes } from "./pptx-text-layout.js";
 import type { PptxSlide, PptxTextBox } from "./pptx-types.js";
 import { textLayoutBox, textRotation, verticalTurn } from "./pptx-word-art.js";
 import {
@@ -93,11 +94,15 @@ function drawRunGlyphs(
   }
   const hasMeasure = typeof ctx.measureText === "function";
   const avgW = fallbackTotalW / Math.max(1, countCodePoints(text));
+  // Without letter spacing only the gaps move, so each word is left to the font. Otherwise the
+  // pieces are grapheme clusters: an emoji family or a flag is painted as one (#3454).
+  const pieces = spacing === 0 ? text.split(/( )/).filter(Boolean) : graphemes(text);
   let cx = x;
-  for (const ch of text) {
-    paintGlyph(ctx, paint, ch, cx, y);
-    cx += (hasMeasure ? ctx.measureText(ch).width : avgW) + spacing;
-    if (ch === " ") cx += extraSpacePerGap;
+  for (const piece of pieces) {
+    paintGlyph(ctx, paint, piece, cx, y);
+    const width = hasMeasure ? ctx.measureText(piece).width : avgW * countCodePoints(piece);
+    cx += width + spacing;
+    if (piece === " ") cx += extraSpacePerGap;
   }
 }
 
@@ -127,7 +132,7 @@ export function drawSingleRun(
   const w = Math.max(
     0,
     rawW +
-      spacing * countCodePoints(run.text) +
+      spacing * countGraphemes(run.text) +
       extraSpacePerGap * (run.text.match(/ /g)?.length ?? 0),
   );
   if (run.highlightColor) {
