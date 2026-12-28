@@ -61,7 +61,7 @@ test("XLSX arrow keeps its rotation, gradient and text style #2405", async ({ pa
   const shape = `<xdr:absoluteAnchor><xdr:pos x="952500" y="762000"/><xdr:ext cx="1905000" cy="952500"/>
  <xdr:sp><xdr:spPr><a:xfrm rot="5400000"/><a:prstGeom prst="rightArrow"/>
  <a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="0000FF"/></a:gs><a:gs pos="100000"><a:srgbClr val="00FF00"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill></xdr:spPr>
- <xdr:txBody><a:p><a:r><a:rPr b="1" sz="1350"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr><a:t>Arrow</a:t></a:r></a:p></xdr:txBody>
+ <xdr:txBody><a:bodyPr anchor="ctr"/><a:p><a:pPr algn="ctr"/><a:r><a:rPr b="1" sz="1350"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr><a:t>Arrow</a:t></a:r></a:p></xdr:txBody>
  </xdr:sp></xdr:absoluteAnchor>`;
   await p.goto("/");
   await p.locator("#file-picker").setInputFiles(drawing(shape));

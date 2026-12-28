@@ -291,6 +291,10 @@ export function drawSheetImages(ctx: CanvasRenderingContext2D, images: SheetImag
   }
 }
 
+function overlapsShape(left: number, top: number, width: number, height: number, b: PictureBounds) {
+  return left < b.x + b.width && left + width > b.x && top < b.y + b.height && top + height > b.y;
+}
+
 export function appendShapeSpans(
   sheet: XlsxSheet,
   layout: XlsxGridLayout,
@@ -310,9 +314,12 @@ export function appendShapeSpans(
     fullText += sh.text;
     for (const run of positionShapeRuns(sh, bounds, measure)) {
       const { text, width, height, x, y, fontSize, bold, italic } = run;
-      if (!text || width <= 0) continue;
+      if (!text.trim() || width <= 0) continue;
+      const left = x - width / 2;
+      const top = y - height / 2;
+      if (!overlapsShape(left, top, width, height, bounds)) continue;
       const charStart = start + run.offset;
-      const box = transformPptxLineRect(x - width / 2, y - height / 2, width, height, {
+      const box = transformPptxLineRect(left, top, width, height, {
         ...bounds,
         rot: sh.rot,
         paragraphs: [],
