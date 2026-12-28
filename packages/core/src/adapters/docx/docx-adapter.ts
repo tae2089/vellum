@@ -14,21 +14,36 @@ import type {
   SaveDocumentOptions,
   SearchOptions,
   SearchResult,
+  TextSpan,
 } from "../../types.js";
 import { parseAndLayoutDocxOffThread } from "../../worker/office-worker-client.js";
 import { clampDocumentPages } from "../canvas-limits.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { OfficeDocumentLoad } from "../office-document-load.js";
 import { searchOfficePages } from "../office-search.js";
-import { registerSearchWidths, runOffsets } from "../office-search-widths.js";
+import { registerSearchRects, registerSearchWidths, runOffsets } from "../office-search-widths.js";
 import { isZipBuffer } from "../office-zip.js";
 import { headerFooterWarnings, pageNumberFormatWarnings } from "./docx-header-footer.js";
 import type { DocxLayoutPage } from "./docx-layout.js";
 import { estimateTextWidth } from "./docx-metrics.js";
 import { readCommentThreads } from "./docx-page/comment-threads.js";
+import { isEastAsianBox } from "./docx-para/east-asian-layout.js";
+import { eastAsianRunSearchRects } from "./docx-para/east-asian-search.js";
 import { exportDocxLayoutToPdf } from "./docx-pdf-export.js";
 import { renderDocxPageToCanvas } from "./docx-renderer.js";
-import type { DocxParsedDocument } from "./docx-types.js";
+import type { DocxParsedDocument, DocxRunStyle } from "./docx-types.js";
+
+/** How a partial match of a span is boxed: rows of a turned or two-line run, else its width. */
+function registerSpanSearch(span: TextSpan, style: DocxRunStyle, page: DocxLayoutPage) {
+  if (isEastAsianBox(style))
+    registerSearchRects(span.rect, (start, end) =>
+      eastAsianRunSearchRects(span, style, page, start, end),
+    );
+  else
+    registerSearchWidths(span.rect, () =>
+      runOffsets(span.text, (ch) => estimateTextWidth(ch, style)),
+    );
+}
 
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -96,10 +111,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
       for (const page of pages) {
         for (const span of page.spans) {
           const style = page.searchStyles?.get(span.rect);
-          if (style)
-            registerSearchWidths(span.rect, () =>
-              runOffsets(span.text, (ch) => estimateTextWidth(ch, style)),
-            );
+          if (style) registerSpanSearch(span, style, page);
         }
         page.searchStyles?.clear();
       }
