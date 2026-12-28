@@ -124,9 +124,10 @@ function drawVerticalCellLinesPdf(
     const colOffset = line.y - baseLineY;
     for (const run of line.runs) {
       const effSize = getEffectiveFontSize(run.style);
-      const x = up
-        ? cell.x + pad + colOffset + effSize
-        : cell.x + cell.width - pad - colOffset - effSize;
+      // `acrossShift` moves the columns the way they stack, as the screen does (#3438).
+      const { acrossShift = 0 } = cell as LayoutCell & { acrossShift?: number };
+      const across = pad + colOffset + effSize + acrossShift;
+      const x = up ? cell.x + across : cell.x + cell.width - across;
       const y = up ? pageH - cell.y - cell.height + pad : pageH - cell.y - pad;
       // A turned frame, so Korean is drawn and made searchable as in upright lines (#2195). The
       // slight lean gives the invisible search text a width, without which PDFium drops it.

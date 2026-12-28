@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { DocxDocumentAdapter } from "../../src/adapters/docx/docx-adapter.js";
+import type { DocxLayoutPage } from "../../src/adapters/docx/docx-layout-types.js";
+import { exportDocxLayoutToPdf } from "../../src/adapters/docx/docx-pdf-export.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
+import type { DocxParsedDocument } from "../../src/adapters/docx/docx-types.js";
 import { decodeRawLatin1 } from "../../src/pdf-raw-latin1.js";
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -46,5 +49,44 @@ describe("#3490 vertical cell text stays inside its cell", () => {
 
   it("leaves an ordinary cell unclipped", async () => {
     expect(await exported("lrTb", "abc")).not.toContain("re W n");
+  });
+});
+
+describe("#3438 the alignment of a vertical cell across its width", () => {
+  const style = { fontSize: 12, color: "#000000", fontFamily: "sans-serif" };
+  async function turnedAt(textDirection: string, acrossShift?: number) {
+    const line = { x: 80, y: 80, width: 40, height: 16, align: "left" };
+    const page = {
+      pageIndex: 0,
+      width: 595,
+      height: 842,
+      lines: [],
+      cells: [
+        {
+          x: 72,
+          y: 72,
+          width: 100,
+          height: 100,
+          textDirection,
+          acrossShift,
+          lines: [{ ...line, runs: [{ text: "up", x: 0, width: 20, style }] }],
+        },
+      ],
+      images: [],
+      shapes: [],
+      spans: [],
+      links: [],
+      fullText: "",
+    } as unknown as DocxLayoutPage;
+    const doc = { media: new Map(), pageSetup: {}, title: "t", headerText: "", footerText: "" };
+    const pdf = decodeRawLatin1(
+      await exportDocxLayoutToPdf([page], doc as unknown as DocxParsedDocument),
+    );
+    return Number(/q 0 -?1 -?1 0 ([\d.]+) /.exec(pdf)?.[1]);
+  }
+
+  it("moves the columns the way they stack", async () => {
+    expect(await turnedAt("tbRl", 30)).toBe((await turnedAt("tbRl")) - 30);
+    expect(await turnedAt("btLr", 30)).toBe((await turnedAt("btLr")) + 30);
   });
 });
