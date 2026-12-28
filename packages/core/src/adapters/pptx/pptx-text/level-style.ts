@@ -1,5 +1,9 @@
 import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
-import { type PptxBulletStyleProps, parseBulletStyleProps } from "../pptx-bullet-utils.js";
+import {
+  mergeBulletStyleProps,
+  type PptxBulletStyleProps,
+  parseBulletStyleProps,
+} from "../pptx-bullet-utils.js";
 import { findDirectXmlChildren, parsePptxRunFonts } from "../pptx-font-utils.js";
 import { emuToPt } from "../pptx-helpers.js";
 import { type RunPaint, readRunPaint } from "../pptx-run-paint.js";
@@ -133,4 +137,16 @@ export function parseLstStyle(
     if (blk) map.set(lvl - 1, parseSingleLevelStyle(blk.header, blk.body, theme, rels));
   }
   return map;
+}
+
+export function mergeLevelMaps(
+  base: PptxLevelStyleMap,
+  override: PptxLevelStyleMap,
+): PptxLevelStyleMap {
+  const out: PptxLevelStyleMap = new Map(base);
+  for (const [k, v] of override) {
+    const prev = out.get(k);
+    out.set(k, prev ? mergeBulletStyleProps(prev, v) : v);
+  }
+  return out;
 }
