@@ -127,7 +127,7 @@ export function renderBarGroup(
     if (bar.strokeColor && bar.w > 0 && bar.h > 0) {
       ctx.save();
       ctx.strokeStyle = bar.strokeColor;
-      ctx.lineWidth = 1;
+      ctx.lineWidth = bar.strokeWidth ?? 1;
       ctx.strokeRect(bar.x, bar.y, bar.w, bar.h);
       ctx.restore();
     }
@@ -275,12 +275,20 @@ export function renderPieSeries(
   const series = chart.series[0];
   if (!geom || !series) return;
   const { cx, cy, radius, slices, valueFormatCode } = geom;
-  const labelEntries: Array<{ angle: number; label: string; light: boolean }> = [];
+  const labelEntries: Array<{
+    angle: number;
+    label: string;
+    light: boolean;
+    x: number;
+    y: number;
+  }> = [];
   for (const slice of slices) {
     ctx.fillStyle = slice.color;
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.arc(cx, cy, radius, slice.startAngle, slice.endAngle);
+    const x = cx + slice.offsetX;
+    const y = cy + slice.offsetY;
+    ctx.moveTo(x, y);
+    ctx.arc(x, y, radius, slice.startAngle, slice.endAngle);
     ctx.closePath();
     ctx.fill();
     if (slice.sliceAngle >= 0.18 && (series.showVal || series.dataLabels)) {
@@ -295,6 +303,8 @@ export function renderPieSeries(
           angle: slice.startAngle + slice.sliceAngle / 2,
           label: label.text,
           light: slice.light,
+          x,
+          y,
         });
     }
   }
@@ -304,8 +314,8 @@ export function renderPieSeries(
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (const entry of labelEntries) {
-      const lx = cx + Math.cos(entry.angle) * radius * 0.62;
-      const ly = cy + Math.sin(entry.angle) * radius * 0.62;
+      const lx = entry.x + Math.cos(entry.angle) * radius * 0.62;
+      const ly = entry.y + Math.sin(entry.angle) * radius * 0.62;
       ctx.fillStyle = entry.light ? "#0f172a" : "#ffffff";
       ctx.fillText(entry.label, lx, ly);
     }

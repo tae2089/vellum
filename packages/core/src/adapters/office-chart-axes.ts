@@ -47,6 +47,7 @@ export interface PlotRect {
 
 export interface AxisDrawOptions {
   catFmt?: string;
+  textColor?: string | undefined;
   valFmt?: string;
   secValFmt?: string;
   date1904?: boolean;
@@ -213,6 +214,11 @@ export function computeAxisRange(
   return fitLinearAxis(bounded, axisMeta, automatic, percentStacked);
 }
 
+function setAxisLabelStyle(ctx: CanvasRenderingContext2D, color: string | undefined): void {
+  ctx.fillStyle = color ?? "#475569";
+  ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
+}
+
 export function drawVerticalAxes(
   ctx: CanvasRenderingContext2D,
   cats: readonly string[],
@@ -244,8 +250,7 @@ export function drawVerticalAxes(
       false,
     );
   }
-  ctx.fillStyle = "#475569";
-  ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
+  setAxisLabelStyle(ctx, options?.textColor);
   if (!options?.hideValueLabels) {
     ctx.textAlign = rightTicks ? "left" : "right";
     drawVerticalValueTicks(ctx, plot, primaryRange, ticks, tickX, {
@@ -338,8 +343,7 @@ export function drawHorizontalAxes(
     horizontal: options?.valueAxis?.deleted ? undefined : valueY,
   });
 
-  ctx.fillStyle = "#475569";
-  ctx.font = `400 ${AXIS_LABEL_FONT_SIZE}px system-ui, sans-serif`;
+  setAxisLabelStyle(ctx, options?.textColor);
   if (!options?.hideValueLabels) {
     ctx.textAlign = "center";
     for (const value of ticks.values) {

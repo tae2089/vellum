@@ -174,6 +174,7 @@ export function drawChartLegend(
   centerY: number,
   maxWidth: number,
   layout = planChartLegend(ctx, items, maxWidth),
+  textColor = "#334155",
 ): void {
   if (items.length === 0) return;
   ctx.save();
@@ -189,7 +190,7 @@ export function drawChartLegend(
         ctx.fillStyle = item.color;
         ctx.fillRect(cx, rowY - SWATCH / 2, SWATCH, SWATCH);
       }
-      ctx.fillStyle = "#334155";
+      ctx.fillStyle = textColor;
       ctx.fillText(item.label, cx + SWATCH + SWATCH_GAP, rowY);
       cx += item.width + ITEM_GAP;
     }

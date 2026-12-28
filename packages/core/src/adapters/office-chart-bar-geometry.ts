@@ -41,16 +41,24 @@ function resolveBarPaint(
   item: IndexedChartSeries,
   catIdx: number,
   rawValue: number,
-): Pick<ChartBarRect, "color" | "strokeColor" | "noFill"> {
+): Pick<ChartBarRect, "color" | "strokeColor" | "strokeWidth" | "noFill"> {
   const pointColor = item.series.pointColors?.[catIdx];
   const paletteColor = item.series.varyColors
     ? resolvePointColor(item.series, catIdx)
     : resolveSeriesColor(item.series, item.colorIndex);
   const color = pointColor ?? paletteColor;
-  if (pointColor) return { color };
-  if (item.series.noFill) return { color, noFill: true };
-  const negative = rawValue < 0 ? item.series.negativeFillColor : undefined;
-  return negative ? { color: negative, strokeColor: color } : { color };
+  const negative =
+    !pointColor && !item.series.noFill && rawValue < 0 ? item.series.negativeFillColor : undefined;
+  const outline = item.series.barOutline;
+  const strokeColor =
+    !outline?.noStroke && outline?.strokeWidth !== 0
+      ? (outline?.strokeColor ?? (negative ? color : undefined))
+      : undefined;
+  return {
+    color: negative ?? color,
+    ...(!pointColor && item.series.noFill ? { noFill: true } : {}),
+    ...(strokeColor ? { strokeColor, strokeWidth: outline?.strokeWidth ?? 1 } : {}),
+  };
 }
 
 function makeSingleBarRect(
@@ -132,22 +140,24 @@ function clusterMetrics(
   overlap: number,
   stacked: boolean,
   reverse: boolean,
+  gapWidth?: number,
 ): Pick<BarGeometryParams, "barThickness" | "seriesStep" | "clusterInset"> {
+  const fill = gapWidth === undefined ? (stacked ? 0.64 : 0.72) : 100 / (100 + gapWidth);
   if (stacked) {
     return {
-      barThickness: Math.max(2, groupSize * 0.64),
+      barThickness: Math.max(gapWidth === undefined ? 2 : 1, groupSize * fill),
       seriesStep: 0,
-      clusterInset: groupSize * 0.18,
+      clusterInset: (groupSize * (1 - fill)) / 2,
     };
   }
   const seriesGaps = itemCount - 1;
   const stepRatio = 1 - overlap / 100;
-  const barThickness = (groupSize * 0.72) / (1 + seriesGaps * stepRatio);
+  const barThickness = (groupSize * fill) / (1 + seriesGaps * stepRatio);
   const seriesStep = barThickness * stepRatio;
   return {
     barThickness,
     seriesStep: reverse ? -seriesStep : seriesStep,
-    clusterInset: groupSize * 0.14 + (reverse ? seriesGaps * seriesStep : 0),
+    clusterInset: (groupSize * (1 - fill)) / 2 + (reverse ? seriesGaps * seriesStep : 0),
   };
 }
 
@@ -208,6 +218,7 @@ export function computeBarGroupGeometry(
       items[0]?.series.barOverlap ?? 0,
       stacked,
       reverseSeriesSlots,
+      items[0]?.series.gapWidth,
     ),
   };
   const bars: ChartBarRect[] = [];

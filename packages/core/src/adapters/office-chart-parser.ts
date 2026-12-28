@@ -13,6 +13,7 @@ import {
   selectSupportedChartPlots,
   unsupportedChartFeatures,
 } from "./office-chart/plot-support.js";
+import { parseBarGapWidth, parseChartSeriesAppearance } from "./office-chart/series-appearance.js";
 import { parseSeriesOrdering, sortOrderedSeries } from "./office-chart/series-order.js";
 import {
   applyDefaultChartStyle,
@@ -217,6 +218,7 @@ function parseSingleSeries(
     ...(isSecondary ? { axis: "secondary" as const } : {}),
     ...(xValues.length > 0 ? { xValues } : {}),
     ...paint,
+    ...parseChartSeriesAppearance(serXml, seriesType),
     ...(lineAppearance ? { lineAppearance } : {}),
     ...(seriesType === "bar" ? parseChartNegativeFill(serXml) : {}),
     ...(pointColors ? { pointColors } : {}),
@@ -241,6 +243,7 @@ function parseSeriesInBlock(
   }
   budget.seriesCount += serBlocks.length;
   const plotLabels = parseChartDataLabels(blockXml);
+  const gapWidth = parseBarGapWidth(blockXml, seriesType);
   const connector =
     seriesType === "line" || seriesType === "bar"
       ? parseChartConnector(blockXml, seriesType === "line" ? "c:dropLines" : "c:serLines")
@@ -250,6 +253,7 @@ function parseSeriesInBlock(
     ...parseSingleSeries(serXml, seriesType, budget, isSecondary, plotLabels),
     ...(varyColors ? { varyColors: true as const } : {}),
     ...(connector ? { connector } : {}),
+    ...(gapWidth !== undefined ? { gapWidth } : {}),
   }));
 }
 

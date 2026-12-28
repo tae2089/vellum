@@ -33,6 +33,7 @@ export interface IndexedChartSeries {
 export interface ChartBarRect {
   noFill?: boolean;
   strokeColor?: string;
+  strokeWidth?: number;
   categoryIndex: number;
   seriesIndex: number;
   x: number;
@@ -65,6 +66,8 @@ export interface ChartPieSlice {
   startAngle: number;
   endAngle: number;
   sliceAngle: number;
+  offsetX: number;
+  offsetY: number;
   color: string;
   rawValue: number;
   value: number;
@@ -320,18 +323,26 @@ export function computePieGeometry(chart: OoxmlChart, plot: PlotRect): ChartPieG
   if (total <= 0) return null;
   const cx = plot.x + plot.w / 2;
   const cy = plot.y + plot.h / 2;
-  const radius = Math.max(8, Math.min(plot.w, plot.h) / 2 - 4);
+  const explosions = values.map(
+    (_, i) => (series?.pointExplosions?.[i] ?? series?.explosion ?? 0) / 100,
+  );
+  const outerRadius = Math.max(8, Math.min(plot.w, plot.h) / 2 - 4);
+  const radius = outerRadius / (1 + Math.max(0, ...explosions));
   const slices: ChartPieSlice[] = [];
   let angle = ((chart.firstSliceAngle ?? 0) * Math.PI) / 180 - Math.PI / 2;
   for (let i = 0; i < values.length; i++) {
     const value = values[i] ?? 0;
     const sliceAngle = (value / total) * Math.PI * 2;
     const color = resolvePointColor(series, i);
+    const displacement = radius * (explosions[i] ?? 0);
+    const center = angle + sliceAngle / 2;
     slices.push({
       index: i,
       startAngle: angle,
       endAngle: angle + sliceAngle,
       sliceAngle,
+      offsetX: displacement * Math.cos(center),
+      offsetY: displacement * Math.sin(center),
       color,
       rawValue: rawValues[i] ?? value,
       value,
