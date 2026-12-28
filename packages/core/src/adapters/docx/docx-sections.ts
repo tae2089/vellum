@@ -337,10 +337,12 @@ export function buildOptionalDocxParts(
   footnotesXml: string,
   endnotesXml: string,
   warnings: string[],
+  /** The final view of a paragraph, hidden marks of styles included (#3713). */
+  view?: (body: string) => string,
 ) {
   return {
-    ...(footnotesXml ? { footnotes: parseFootnotesXml(footnotesXml, "w:footnote") } : {}),
-    ...(endnotesXml ? { endnotes: parseFootnotesXml(endnotesXml, "w:endnote") } : {}),
+    ...(footnotesXml ? { footnotes: parseFootnotesXml(footnotesXml, "w:footnote", view) } : {}),
+    ...(endnotesXml ? { endnotes: parseFootnotesXml(endnotesXml, "w:endnote", view) } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
