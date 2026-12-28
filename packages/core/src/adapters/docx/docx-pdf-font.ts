@@ -329,3 +329,48 @@ export function pushMathPdf(
   const canvas = new PdfMathCanvas(cmds, fill, write) as unknown as CanvasRenderingContext2D;
   mathBox(math, size, measure).paint(canvas, x, -baseline);
 }
+
+type EffectSink = {
+  pageXObjects: string[];
+  addStreamObj: (dict: string, data: Uint8Array) => number;
+};
+
+/**
+ * A form that draws the picture `name` with its opacity and grayscale, in the same unit square
+ * (#3752). The name to draw: the picture's own when it has neither, or cannot be found.
+ */
+export function pictureEffectPdf(
+  sink: EffectSink,
+  name: string,
+  style: { opacity?: number; gray?: boolean } | undefined,
+): string {
+  const { opacity = 1, gray = false } = style ?? {};
+  const image = sink.pageXObjects.find((ref) => ref.startsWith(`/${name} `));
+  if ((opacity >= 1 && !gray) || !image) return name;
+  const wrap = (inner: string, ops: string, states: string) => {
+    const body = new TextEncoder().encode(ops);
+    const resources = `<< /XObject << /I ${inner} >> /ExtGState << ${states} >> >>`;
+    const id = sink.addStreamObj(
+      `<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Group << /S /Transparency /I true >> /Resources ${resources} /Length ${body.byteLength} >>`,
+      body,
+    );
+    return { id, ref: `${id} 0 R` };
+  };
+  // A grey square in the Saturation blend takes the colour out and keeps the light. Opacity
+  // wraps that result, so that it fades the grey picture as a whole.
+  let drawn = image.slice(name.length + 2);
+  let id = 0;
+  if (gray)
+    ({ id, ref: drawn } = wrap(
+      drawn,
+      "/I Do /S gs 0.5 g 0 0 1 1 re f",
+      "/S << /BM /Saturation >>",
+    ));
+  if (opacity < 1) {
+    const alpha = Math.max(0, opacity).toFixed(3);
+    ({ id } = wrap(drawn, "/A gs /I Do", `/A << /ca ${alpha} /CA ${alpha} >>`));
+  }
+  const form = `Fx${sink.pageXObjects.length}`;
+  sink.pageXObjects.push(`/${form} ${id} 0 R`);
+  return form;
+}

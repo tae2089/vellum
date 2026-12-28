@@ -5,7 +5,7 @@ import type { LayoutImage, LayoutParagraphBox } from "./docx-layout-types.js";
 import { getRunDisplayText } from "./docx-metrics.js";
 import { drawBorderLine, pageBorderPlan } from "./docx-page/page-borders.js";
 import { borderEdgePdf, PdfShapeCanvas } from "./docx-pdf-chart.js";
-import { pushMathPdf } from "./docx-pdf-font.js";
+import { pictureEffectPdf, pushMathPdf } from "./docx-pdf-font.js";
 import type { DocxBorderEdge, DocxPageSetup } from "./docx-types.js";
 
 export { drawChartCmdsPdf, drawShapePathPdf } from "./docx-pdf-chart.js";
@@ -104,7 +104,6 @@ export function pushParagraphBoxesPdf(
   }
 }
 
-/** `under` sits below the header text, `behind` below the body, `front` above it. */
 export type PdfImageLayer = "under" | "behind" | "front";
 
 const layerOf = (image: LayoutImage & { underText?: boolean }): PdfImageLayer =>
@@ -131,7 +130,6 @@ function pushClippedPdf(
   cmds.push("Q");
 }
 
-/** Draws each item, cut at its own `clip` when it has one. */
 export function pushEachClipped<T extends { clip?: PdfClip }>(
   cmds: string[],
   items: readonly T[],
@@ -141,7 +139,6 @@ export function pushEachClipped<T extends { clip?: PdfClip }>(
   for (const item of items) pushClippedPdf(cmds, item.clip, pageH, () => draw(item));
 }
 
-/** One picture where it sits, cut at its `clip`. */
 /** Crop, turn, flips and outline as the screen paints them, `y` the box's bottom (#3557). */
 function pushStyledPicturePdf(cmds: string[], img: LayoutImage, y: number, name: string): void {
   const style = img.pictureStyle;
@@ -184,11 +181,14 @@ export function pushImagePdf(
   pageH: number,
   names: ReadonlyMap<string, string>,
   escapeAscii: (s: string) => string,
+  effects?: Parameters<typeof pictureEffectPdf>[0],
 ): void {
+  const withEffects = (name: string) =>
+    effects ? pictureEffectPdf(effects, name, img.pictureStyle) : name;
   pushClippedPdf(cmds, img.clip, pageH, () => {
     const y = pageH - img.y - img.height;
     const name = names.get(img.mediaPath);
-    if (name) pushStyledPicturePdf(cmds, img, y, name);
+    if (name) pushStyledPicturePdf(cmds, img, y, withEffects(name));
     else
       drawMissingImagePdfPlaceholder(
         cmds,
@@ -209,10 +209,12 @@ export function pushImagesPdf(
   names: ReadonlyMap<string, string>,
   layer: PdfImageLayer,
   escapeAscii: (s: string) => string,
+  effects?: Parameters<typeof pictureEffectPdf>[0],
 ): void {
   for (const img of images) {
     // A group's picture is painted in its turn among the group's shapes (#3431).
-    if (!img.grouped && layerOf(img) === layer) pushImagePdf(cmds, img, pageH, names, escapeAscii);
+    if (!img.grouped && layerOf(img) === layer)
+      pushImagePdf(cmds, img, pageH, names, escapeAscii, effects);
   }
 }
 
