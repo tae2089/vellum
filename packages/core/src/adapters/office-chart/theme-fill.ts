@@ -64,12 +64,18 @@ export function resolveChartTheme(
   chart: OoxmlChart,
   theme: ReadonlyMap<string, string>,
 ): OoxmlChart {
-  if (!chart.series.some((series) => series.schemeColor !== undefined)) return chart;
+  if (!chart.series.some((series) => series.schemeColor !== undefined || series.varyColors))
+    return chart;
+  const pointPalette = Array.from({ length: 6 }, (_, i) => theme.get(`accent${i + 1}`));
   return {
     ...chart,
     series: chart.series.map((series) => {
       const color = series.schemeColor ? theme.get(series.schemeColor) : undefined;
-      return color ? { ...series, color } : series;
+      return {
+        ...series,
+        ...(color ? { color } : {}),
+        ...(series.varyColors ? { pointPalette } : {}),
+      };
     }),
   };
 }
