@@ -111,6 +111,8 @@ function parseSingleLevelStyle(
   if (align) out.align = align;
   const marL = emuToPt(getXmlAttr(header, "marL"), -1);
   if (marL >= 0) out.marginLeft = marL;
+  const marR = emuToPt(getXmlAttr(header, "marR"), -1);
+  if (marR >= 0) out.marginRight = marR;
   const indentRaw = getXmlAttr(header, "indent");
   const indentNum = indentRaw !== null ? Number.parseInt(indentRaw, 10) : Number.NaN;
   if (Number.isFinite(indentNum)) out.indent = indentNum / 12700;

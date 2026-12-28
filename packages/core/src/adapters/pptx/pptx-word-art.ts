@@ -102,7 +102,8 @@ export function placeBodyText(
       line.x = Number.isFinite(right) ? right + 2 : frame.innerX;
       line.y = frame.startY;
     } else if (!line.hasTabs && (line.align === "distributed" || archHeight)) {
-      const width = Math.max(1, frame.colW - (line.x - frame.innerX));
+      const used = line.x - frame.innerX + (line.marginRight ?? 0);
+      const width = Math.max(1, frame.colW - used);
       distribute(line, width, measure, archHeight);
     }
     left = Math.min(left, line.x);
