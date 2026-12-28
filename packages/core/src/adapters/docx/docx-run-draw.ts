@@ -194,6 +194,24 @@ function drawScaledOrSpacedText(
   ctx.restore();
 }
 
+function drawRunBox(
+  ctx: CanvasRenderingContext2D,
+  run: LayoutLine["runs"][number],
+  rx: number,
+  ry: number,
+  effSize: number,
+): void {
+  const { style } = run;
+  const bgFill = style.highlight ?? style.shading;
+  if (bgFill) {
+    ctx.fillStyle = bgFill;
+    ctx.fillRect(rx, ry - effSize * 0.88, run.width, effSize * 1.18);
+  }
+  if (style.textBorder) {
+    strokeDocxRunBorder(ctx, style.textBorder, rx, ry - effSize * 0.88, run.width, effSize * 1.18);
+  }
+}
+
 /** Draws run text supporting `charScalePct`, `charSpacingPt`, `outline`, `textBorder`, and `emphasisMark` (#1583, #1708). */
 export function drawRunTextAndMarks(
   ctx: CanvasRenderingContext2D,
@@ -204,18 +222,16 @@ export function drawRunTextAndMarks(
   isLink: boolean,
 ): void {
   const { style } = run;
+  if (run.heavyTabLeader) {
+    ctx.fillStyle = style.color;
+    ctx.fillRect(rx, ry + effSize * 0.1, run.width, Math.max(1.25, effSize * 0.16));
+    return;
+  }
   const display = getRunDisplayText(run.text, style);
   const scaleX = style.charScalePct && style.charScalePct > 0 ? style.charScalePct / 100 : 1;
   const spacing = style.charSpacingPt ?? 0;
   const fillCol = isLink ? "#2563eb" : style.color;
-  const bgFill = style.highlight ?? style.shading;
-  if (bgFill) {
-    ctx.fillStyle = bgFill;
-    ctx.fillRect(rx, ry - effSize * 0.88, run.width, effSize * 1.18);
-  }
-  if (style.textBorder) {
-    strokeDocxRunBorder(ctx, style.textBorder, rx, ry - effSize * 0.88, run.width, effSize * 1.18);
-  }
+  drawRunBox(ctx, run, rx, ry, effSize);
   ctx.fillStyle = fillCol;
   ctx.strokeStyle = fillCol;
   ctx.lineWidth = Math.max(0.6, effSize / 20);
@@ -231,7 +247,8 @@ export function drawRunTextAndMarks(
       draw(-d, -d);
     }
     ctx.restore();
-    if (style.emboss || style.imprint) ctx.fillStyle = ctx.strokeStyle = bgFill ?? "#e5e7eb";
+    if (style.emboss || style.imprint)
+      ctx.fillStyle = ctx.strokeStyle = style.highlight ?? style.shading ?? "#e5e7eb";
   }
   draw(0, 0);
   drawEmphasisMarks(ctx, display, rx, ry, effSize, style);

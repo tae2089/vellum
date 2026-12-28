@@ -15,6 +15,7 @@ export interface PositionedRun {
   style: DocxRunStyle;
   hyperlink?: string;
   tooltip?: string;
+  heavyTabLeader?: boolean;
   bookmarks?: string[];
   footnoteRefId?: string;
   endnoteRefId?: string;
