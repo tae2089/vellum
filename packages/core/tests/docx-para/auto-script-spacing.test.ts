@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { layoutParagraphIntoLines } from "../../src/adapters/docx/docx-layout-extras.js";
+import { estimateTextWidth } from "../../src/adapters/docx/docx-metrics.js";
 import type { DocxParagraph } from "../../src/adapters/docx/docx-types.js";
 import { DEFAULT_RUN_STYLE } from "../../src/adapters/docx/docx-types.js";
 
@@ -28,3 +29,21 @@ test("#2548 default, DE and DN reserve spacing independently without inserting t
   expect((defaults?.width ?? 0) - noSpace).toBeCloseTo(11);
   expect(defaults?.runs.map((run) => run.text).join("")).toBe(text);
 });
+
+test.each([false, true])(
+  "#3372 trims only automatic advance at a physical line edge (tabs: %s)",
+  (tabbed) => {
+    const style = { ...DEFAULT_RUN_STYLE, fontSize: 20, charSpacingPt: 1 };
+    const label = "AAAAAAAA";
+    const text = `${label}한글${tabbed ? "\t끝" : ""}`;
+    const width = estimateTextWidth(label, style) + 8;
+    const layout = (autoSpaceDE: boolean) =>
+      layoutParagraphIntoLines({ ...paragraph, autoSpaceDE, runs: [{ text, style }] }, 0, 0, width);
+    const on = layout(true).lines[0];
+    const off = layout(false).lines[0];
+    expect(on?.runs.map(({ text }) => text).join("")).toBe(label);
+    expect(off?.runs.map(({ text }) => text).join("")).toBe(label);
+    expect(on?.width).toBeCloseTo(off?.width ?? 0);
+    expect(on?.runs.at(-1)?.style.charSpacingPt).toBe(1);
+  },
+);

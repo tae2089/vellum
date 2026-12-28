@@ -1,5 +1,6 @@
 import { estimateTextWidth } from "../docx-metrics.js";
 import type { DocxRun, DocxTabStop } from "../docx-types.js";
+import { scriptGapAfter } from "./auto-script-spacing.js";
 
 export interface DocxTabLayoutMetrics {
   scannedChars: number;
@@ -31,7 +32,8 @@ export function measureSegmentForAlign(
     const delimiter = stop.exec(run.text);
     const end = delimiter?.index ?? run.text.length;
     if (metrics) metrics.scannedChars += end - offset;
-    width += estimateTextWidth(run.text.slice(offset, end), run.style);
+    const text = run.text.slice(offset, end);
+    width += estimateTextWidth(text, run.style) + scriptGapAfter(run, text);
     if (delimiter) break;
   }
   return align === "center" ? width / 2 : width;
