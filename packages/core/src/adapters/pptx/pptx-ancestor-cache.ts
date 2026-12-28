@@ -5,6 +5,7 @@ import {
   type PptxTableStyleCatalog,
   readPptxTableStyleCatalog,
 } from "./pptx-shape/custom-table-style.js";
+import { readFillPictureRelationships } from "./pptx-shape/theme-background-rels.js";
 import {
   collectPlaceholderBoxes,
   type PlaceholderBoxMap,
@@ -37,7 +38,13 @@ export async function readTableStyles(
   rels: ReadonlyMap<string, string>,
 ): Promise<PptxTableStyleCatalog> {
   const path = relatedPart(relsXml, rels, "tableStyles") ?? "ppt/tableStyles.xml";
-  return readPptxTableStyleCatalog(await getCachedZipXml(bytes, entries, path, cache.xml, budget));
+  const xml = await getCachedZipXml(bytes, entries, path, cache.xml, budget);
+  const images = await readFillPictureRelationships(
+    path,
+    (target) => getCachedZipXml(bytes, entries, target, cache.xml, budget),
+    xml,
+  );
+  return readPptxTableStyleCatalog(xml, images);
 }
 
 export function emptyElements(): SlideElements {

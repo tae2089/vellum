@@ -1,16 +1,16 @@
 import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
 import { parsePptxRels } from "../pptx-links.js";
 
-/** Read image relationships relative to the chosen theme entry, not the slide or master. */
-export async function readThemeRelationships(
-  themePath: string | undefined,
+/** Read embedded picture relationships relative to the owning OOXML part. */
+export async function readFillPictureRelationships(
+  partPath: string | undefined,
   readXml: (path: string) => Promise<string>,
-  themeXml: string,
+  partXml: string,
 ): Promise<ReadonlyMap<string, string> | undefined> {
-  if (!themePath || !themeXml.includes("<a:blipFill")) return;
-  const split = themePath.lastIndexOf("/");
-  const dir = themePath.slice(0, split);
-  const name = themePath.slice(split + 1);
+  if (!partPath || !partXml.includes("<a:blipFill")) return;
+  const split = partPath.lastIndexOf("/");
+  const dir = partPath.slice(0, split);
+  const name = partPath.slice(split + 1);
   if (split < 0 || !name) return;
   const xml = await readXml(`${dir}/_rels/${name}.rels`);
   const rels = parsePptxRels(xml, dir);
@@ -26,3 +26,5 @@ export async function readThemeRelationships(
   }
   return rels;
 }
+
+export { readFillPictureRelationships as readThemeRelationships };

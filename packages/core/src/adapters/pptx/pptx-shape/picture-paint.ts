@@ -1,8 +1,12 @@
 import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
 import { resolvePatternFillStyle } from "../pptx-color-utils.js";
 import { resolveLinearGradientFill } from "../pptx-gradient-path.js";
-import type { PptxImage } from "../pptx-types.js";
+import type { PptxBox } from "../pptx-group.js";
+import { parseBlipOpacity, parseSrcRect } from "../pptx-style-refs.js";
+import { parseBlipFillImagePath } from "../pptx-theme.js";
+import type { PptxImage, PptxPictureBrush } from "../pptx-types.js";
 import { parseDrawingPercent } from "./drawing-percent.js";
+import { paintImageTile, parseBlipFillTile } from "./picture-tile.js";
 
 /** Choose background paint independently of the foreground bitmap and its crop. */
 export function pictureBackgroundStyle(ctx: CanvasRenderingContext2D, image: PptxImage) {
@@ -14,13 +18,52 @@ export function pictureBackgroundStyle(ctx: CanvasRenderingContext2D, image: Ppt
 }
 
 export function parsePictureFillRect(xml: string): PptxImage["fillRect"] {
-  const blip = matchTagBlocks(xml, "p:blipFill")[0]?.body ?? "";
-  const stretch = matchTagBlocks(blip, "a:stretch")[0]?.body ?? "";
+  return parseFillRect(matchTagBlocks(xml, "p:blipFill")[0]?.body ?? "");
+}
+
+function parseFillRect(xml: string): PptxImage["fillRect"] {
+  const stretch = matchTagBlocks(xml, "a:stretch")[0]?.body ?? "";
   const rect = matchTagBlocks(stretch, "a:fillRect")[0];
   if (!rect) return undefined;
   const side = (key: string) => parseDrawingPercent(getXmlAttr(rect.header, key)) ?? 0;
   const result = { l: side("l"), t: side("t"), r: side("r"), b: side("b") };
   return Object.values(result).some(Boolean) ? result : undefined;
+}
+
+export function parsePictureBrush(
+  xml: string,
+  rels?: ReadonlyMap<string, string>,
+): PptxPictureBrush | undefined {
+  const path = parseBlipFillImagePath(xml, rels);
+  if (!path || /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(path)) return;
+  return {
+    path,
+    tile: parseBlipFillTile(xml),
+    srcRect: parseSrcRect(xml),
+    fillRect: parseFillRect(xml),
+    opacity: parseBlipOpacity(xml),
+  };
+}
+
+/** Draws an embedded bitmap in the owning background's coordinates, independently of its foreground. */
+export function paintPictureBrush(
+  ctx: CanvasRenderingContext2D,
+  brush: PptxPictureBrush,
+  box: PptxBox,
+  bitmaps?: ReadonlyMap<string, ImageBitmap | null>,
+): boolean {
+  const bitmap = bitmaps?.get(brush.path);
+  if (!bitmap) return false;
+  ctx.save();
+  try {
+    if (brush.opacity !== undefined) ctx.globalAlpha *= brush.opacity;
+    if (!paintImageTile(ctx, bitmap, box, brush.tile)) {
+      drawImageWithSrcRect(ctx, bitmap, box.x, box.y, box.width, box.height, brush.srcRect, brush);
+    }
+    return true;
+  } finally {
+    ctx.restore();
+  }
 }
 
 /** Draws an image honoring large (`>50%`) and negative `<a:srcRect>` crop/inset values (#1475). */
@@ -62,7 +105,7 @@ export function drawImageWithSrcRect(
   width: number,
   height: number,
   crop: PptxImage["srcRect"],
-  picture?: PptxImage,
+  picture?: Pick<PptxImage, "fillRect">,
 ): void {
   const fill = picture?.fillRect;
   if (!fill) {

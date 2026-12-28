@@ -361,5 +361,5 @@ export function parseGraphicTable(
     ...(colWidths.some((w) => w > 0) ? { colWidths } : {}),
     ...(rowHeights.some((h) => h > 0) ? { rowHeights } : {}),
   };
-  return applyPptxTableStyle(table, properties.body, theme ?? FALLBACK_THEME, catalog);
+  return applyPptxTableStyle(table, properties.body, theme ?? FALLBACK_THEME, catalog, rels);
 }

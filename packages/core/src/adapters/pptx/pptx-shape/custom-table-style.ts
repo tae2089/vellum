@@ -1,19 +1,31 @@
 import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
 import { findDirectXmlChildren } from "../pptx-font-utils.js";
 import { cellPaint, parseTableBorder } from "../pptx-table-paint.js";
-import { type PptxThemeColors, parseGradientFill, resolveDrawingColor } from "../pptx-theme.js";
+import {
+  type PptxThemeColors,
+  parseGradientFill,
+  parsePatternFill,
+  resolveDrawingColor,
+} from "../pptx-theme.js";
 import type { PptxTable, PptxTableBorders, PptxTableCell } from "../pptx-types.js";
+import { parsePictureBrush } from "./picture-paint.js";
 import { parseThemeFormatRef } from "./style-matrix-ref.js";
 import { readThemeStyleRelationships } from "./theme-style-matrix.js";
 
 export type PptxTableStyleCatalog = ReadonlyMap<string, string>;
+type Relationships = ReadonlyMap<string, string>;
+const catalogRelationships = new WeakMap<PptxTableStyleCatalog, Relationships>();
 
-export function readPptxTableStyleCatalog(xml: string): PptxTableStyleCatalog {
+export function readPptxTableStyleCatalog(
+  xml: string,
+  rels?: Relationships,
+): PptxTableStyleCatalog {
   const styles = new Map<string, string>();
   for (const style of matchTagBlocks(xml, "a:tblStyle")) {
     const id = getXmlAttr(style.header, "styleId")?.trim().toUpperCase();
     if (id) styles.set(id, style.body);
   }
+  if (rels) catalogRelationships.set(styles, rels);
   return styles;
 }
 
@@ -187,8 +199,14 @@ function backgroundPaint(
   properties: string,
   style: string | undefined,
   theme: PptxThemeColors,
-): Pick<PptxTable, "backgroundColor" | "backgroundGradient"> {
-  const fill = findFill(properties) ?? styleBackgroundFill(style);
+  directRels?: Relationships,
+  styleRels?: Relationships,
+): Pick<
+  PptxTable,
+  "backgroundColor" | "backgroundGradient" | "backgroundImage" | "backgroundPattern"
+> {
+  const direct = findFill(properties);
+  const fill = direct ?? styleBackgroundFill(style);
   if (fill?.tag === "a:solidFill") {
     const color = resolveDrawingColor(fill.body, theme);
     if (color) return { backgroundColor: color };
@@ -200,6 +218,17 @@ function backgroundPaint(
     );
     if (gradient) return { backgroundGradient: gradient };
   }
+  if (fill?.tag === "a:blipFill") {
+    const image = parsePictureBrush(
+      `<a:blipFill>${fill.body}</a:blipFill>`,
+      direct ? directRels : styleRels,
+    );
+    if (image) return { backgroundImage: image };
+  }
+  if (fill?.tag === "a:pattFill") {
+    const pattern = parsePatternFill(`<a:pattFill ${fill.attrs}>${fill.body}</a:pattFill>`, theme);
+    if (pattern) return { backgroundPattern: pattern.pattern };
+  }
   return {};
 }
 
@@ -208,10 +237,12 @@ export function applyPptxTableStyle(
   tableProperties: string,
   theme: PptxThemeColors,
   catalog?: PptxTableStyleCatalog,
+  rels?: Relationships,
 ): PptxTable {
   const inline = matchTagBlocks(tableProperties, "a:tableStyle")[0];
   const xml = inline?.body ?? catalog?.get(table.tableStyleId?.trim().toUpperCase() ?? "");
-  table = { ...table, ...backgroundPaint(tableProperties, xml, theme) };
+  const styleRels = inline || !catalog ? rels : catalogRelationships.get(catalog);
+  table = { ...table, ...backgroundPaint(tableProperties, xml, theme, rels, styleRels) };
   if (xml === undefined || !table.cells) return table;
   const formats = new Map<Region, RegionFormat>();
   for (const name of regions) {

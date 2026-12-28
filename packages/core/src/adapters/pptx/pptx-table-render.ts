@@ -1,5 +1,7 @@
+import { resolvePatternFillStyle } from "./pptx-color-utils.js";
 import { resolveLinearGradientFill } from "./pptx-geometry.js";
 import { clampPptxTableSpan } from "./pptx-helpers.js";
+import { paintPictureBrush } from "./pptx-shape/picture-paint.js";
 import { type CellEdgeRole, drawCellBorders, getEdgeRole } from "./pptx-shape/table-borders.js";
 import {
   DEFAULT_TABLE_PALETTE,
@@ -98,6 +100,28 @@ function drawOneTableCell(
  * Renders a PPTX table applying per-cell fill, independent per-side borders, vertical
  * anchor/text, `firstRow`/`bandRow` table styles, and cell merges (#726, #1587, #1596).
  */
+function paintTableBackground(
+  ctx: CanvasRenderingContext2D,
+  table: PptxTable,
+  width: number,
+  height: number,
+  fallback: string | undefined,
+  bitmaps?: ReadonlyMap<string, ImageBitmap | null>,
+): void {
+  const { x, y, backgroundImage, backgroundGradient, backgroundPattern, backgroundColor } = table;
+  const bounds = { x, y, width, height };
+  if (backgroundImage && paintPictureBrush(ctx, backgroundImage, bounds, bitmaps)) return;
+  const background = backgroundGradient
+    ? resolveLinearGradientFill(ctx, backgroundGradient, x, y, width, height)
+    : backgroundPattern
+      ? resolvePatternFillStyle(ctx, backgroundPattern, backgroundPattern.bgColor)
+      : (backgroundColor ?? fallback);
+  if (background) {
+    ctx.fillStyle = background;
+    ctx.fillRect(x, y, width, height);
+  }
+}
+
 export function drawPptxTable(
   ctx: CanvasRenderingContext2D,
   table: PptxTable,
@@ -114,16 +138,15 @@ export function drawPptxTable(
       resolvePptxTablePalette(table.tableStyleId, table.tableStyleAccent));
   const width = sumSpan(colWs, 0, colWs.length, 60);
   const height = sumSpan(rowHs, 0, rowHs.length, 24);
-  const background = table.backgroundGradient
-    ? resolveLinearGradientFill(ctx, table.backgroundGradient, table.x, table.y, width, height)
-    : (table.backgroundColor ?? palette.tableFill);
-  if (background) {
-    ctx.fillStyle = background;
-    ctx.fillRect(table.x, table.y, width, height);
-  }
+  paintTableBackground(ctx, table, width, height, palette.tableFill, bitmapByPath);
   // A synthetic palette for unstyled cells must not hide an explicit table background.
-  const useFallbackFill =
-    !(table.backgroundColor || table.backgroundGradient) || palette !== DEFAULT_TABLE_PALETTE;
+  const explicit = [
+    table.backgroundColor,
+    table.backgroundGradient,
+    table.backgroundImage,
+    table.backgroundPattern,
+  ].some(Boolean);
+  const useFallbackFill = !explicit || palette !== DEFAULT_TABLE_PALETTE;
   ctx.textBaseline = "top";
   ctx.textAlign = "left";
   for (let r = 0; r < table.rows.length; r++) {
