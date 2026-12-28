@@ -5,7 +5,7 @@ import { resolveDateCategoryScale } from "./office-chart/date-categories.js";
 import type { ChartLineOverlay } from "./office-chart/horizontal-line-overlay.js";
 import { lineSeriesForAxis, stackChartLines } from "./office-chart/line-stack.js";
 import { applyManualChartRect, insetOuterChartPlot } from "./office-chart/manual-layout.js";
-import { chartNoticeName, isHorizontalLineCombo } from "./office-chart/plot-support.js";
+import { chartNoticeName, isHorizontalChartCombo } from "./office-chart/plot-support.js";
 import { prepareAreaSeries } from "./office-chart/plots/area.js";
 import { resolveScatterPlan, type ScatterXGroup } from "./office-chart/plots/scatter.js";
 import {
@@ -248,7 +248,7 @@ function withDisplayedBlanks(
 
 export function resolveChartCartesianPlan(chart: OoxmlChart): ChartCartesianPlan {
   // The common fallback used by PDF renders both series on vertical plot coordinates.
-  const horizontal = isHorizontalBar(chart) && !isHorizontalLineCombo(chart);
+  const horizontal = isHorizontalBar(chart) && !isHorizontalChartCombo(chart);
   const percentStacked = chart.grouping === "percentStacked";
   const stacked = isStackedGrouping(chart.grouping);
   const indexed = chart.series.map((series, colorIndex) =>

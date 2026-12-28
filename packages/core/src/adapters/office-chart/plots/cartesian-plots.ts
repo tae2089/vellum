@@ -1,7 +1,7 @@
 import type { AxisDrawOptions, PlotRect } from "../../office-chart-axes.js";
 import type { ChartCartesianPlan } from "../../office-chart-geometry.js";
 import type { OoxmlChart } from "../../office-chart-parser.js";
-import { drawChartAreas } from "./area.js";
+import { drawAreaPlots, drawChartAreas } from "./area.js";
 import { drawChartScatters } from "./scatter.js";
 import { drawChartUpDownBars } from "./up-down-bars.js";
 
@@ -13,6 +13,19 @@ export function drawAdditionalCartesianPlots(
   count: number,
   axis: AxisDrawOptions,
 ): void {
+  if (plan.verticalOverlay) {
+    const { x, y, w, h } = plot;
+    drawAreaPlots(
+      ctx,
+      plan.verticalOverlay.areas,
+      plan.verticalOverlay.range,
+      { x, y, w, h },
+      0,
+      chart.secondaryValAxis?.crossBetween === "midCat",
+      false,
+    );
+    return;
+  }
   drawChartAreas(ctx, plan, plot, count, axis);
   drawChartUpDownBars(ctx, plan, plot, count, axis);
   drawChartScatters(ctx, chart, plan, plot);

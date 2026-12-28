@@ -1,4 +1,5 @@
 import { matchBalancedTags } from "../office-xml-balance.js";
+import { isOverlayPlot } from "./plot-support.js";
 
 export function extractAxIds(block: string): string[] {
   const ids: string[] = [];
@@ -48,21 +49,30 @@ export function readScatterXAxisIds(plots: ReturnType<typeof matchBalancedTags>)
   return ids;
 }
 
+export function readBarAxisIds(plots: ReturnType<typeof matchBalancedTags>): Set<string> {
+  return new Set(
+    plots.filter(({ tag }) => tag === "c:barChart").flatMap(({ body }) => extractAxIds(body)),
+  );
+}
+
 export function resolveOrthogonalValAxIds(
   plotArea: string,
   plots: ReturnType<typeof matchBalancedTags>,
 ): Set<string> {
-  const bars = new Set(
-    plots.filter(({ tag }) => tag === "c:barChart").flatMap(({ body }) => extractAxIds(body)),
+  const bars = readBarAxisIds(plots);
+  const overlayIds = new Set(
+    plots
+      .filter(({ tag }) => isOverlayPlot(tag))
+      .flatMap(({ tag, body }) => extractAxIds(body).slice(tag === "c:scatterChart" ? 1 : 0)),
   );
-  const lines = new Set(
-    plots.filter(({ tag }) => tag === "c:lineChart").flatMap(({ body }) => extractAxIds(body)),
-  );
+  const scatterX = readScatterXAxisIds(plots);
   return new Set(
     matchBalancedTags(plotArea, ["c:valAx"]).flatMap(({ body }) => {
       const id = extractAxIds(body)[0];
       const vertical = /<c:axPos\b[^>]*\bval\s*=\s*["'][lr]["']/.test(body);
-      return id && !bars.has(id) && (lines.has(id) || vertical) ? [id] : [];
+      return id && !bars.has(id) && !scatterX.has(id) && (overlayIds.has(id) || vertical)
+        ? [id]
+        : [];
     }),
   );
 }

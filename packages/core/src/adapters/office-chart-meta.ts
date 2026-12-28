@@ -187,22 +187,21 @@ export function parseChartAxesMeta(
   plotArea: string,
   secondaryValAxIds: ReadonlySet<string>,
   scatterXIds: ReadonlySet<string>,
+  primaryValAxIds?: ReadonlySet<string>,
 ): Pick<OoxmlChart, "catAxis" | "valAxis" | "secondaryValAxis" | "scatterXAxis" | "scatterXAxes"> {
   const catAxis = readCategoryAxis(plotArea);
-  let valAxis: OoxmlChartAxis | undefined;
-  let secondaryValAxis: OoxmlChartAxis | undefined;
-  const scatterXAxes = new Map<string, OoxmlChartAxis>();
-  for (const axNode of matchBalancedTags(plotArea, ["c:valAx"])) {
-    const id = /<c:axId\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(axNode.body)?.[1];
-    const parsed = parseSingleAxis(axNode.body);
-    if (id && scatterXIds.has(id)) {
-      scatterXAxes.set(id, parsed);
-    } else if (id && secondaryValAxIds.has(id)) {
-      if (!secondaryValAxis) secondaryValAxis = parsed;
-    } else if (!valAxis) {
-      valAxis = parsed;
-    }
-  }
+  const valueAxes = matchBalancedTags(plotArea, ["c:valAx"]).map(({ body }) => ({
+    id: /<c:axId\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(body)?.[1] ?? "",
+    axis: parseSingleAxis(body),
+  }));
+  const scatterXAxes = new Map(
+    valueAxes.filter(({ id }) => scatterXIds.has(id)).map(({ id, axis }) => [id, axis]),
+  );
+  const yAxes = valueAxes.filter(({ id }) => !scatterXIds.has(id));
+  const secondaryValAxis = yAxes.find(({ id }) => secondaryValAxIds.has(id))?.axis;
+  const valAxis =
+    valueAxes.find(({ id }) => primaryValAxIds?.has(id))?.axis ??
+    yAxes.find(({ id }) => !secondaryValAxIds.has(id))?.axis;
   const scatterXAxis = scatterXAxes.get(scatterXIds.values().next().value ?? "");
   return {
     ...(hasAxisMeta(catAxis) ? { catAxis } : {}),
