@@ -21,6 +21,7 @@ import { assignLineNumbers } from "./docx-line-numbers.js";
 import { layoutDocxFootnotesAndEndnotes } from "./docx-notes-layout.js";
 import { layoutChartBlock, layoutImageBlock, layoutShapeBlock } from "./docx-page/block-layout.js";
 import { usesPageCount } from "./docx-page/body-fields.js";
+import { contrastNotes } from "./docx-page/dark-page.js";
 import { headerFooterLines, textChunks } from "./docx-page/header-footer-lines.js";
 import { reserveHeaderFooter } from "./docx-page/header-footer-space.js";
 import { emitLaidLines, resolveLine } from "./docx-page/line-flow.js";
@@ -357,6 +358,7 @@ function layoutPass(doc: DocxParsedDocument, totalPages: number): DocxLayoutResu
     applyPageVerticalAlign({ ...page, pageSetup: body }, body);
   }
   assignLineNumbers(st.pages, doc.pageSetup);
+  const body = new Set(st.pages.flatMap((page) => page.lines));
   layoutDocxFootnotesAndEndnotes(
     st.pages,
     st.textBuffers,
@@ -367,12 +369,13 @@ function layoutPass(doc: DocxParsedDocument, totalPages: number): DocxLayoutResu
     st.linkCounter,
     pushLineArtifacts,
   );
+  contrastNotes(st.pages, body, doc.pageBackground);
   for (let i = 0; i < st.pages.length; i++) {
     addPictureLinks(st.pages[i]);
     st.pages[i].fullText = st.textBuffers[i].join("");
   }
   turnVerticalCells(st.pages, st.cellSpans);
-  layoutTextboxes(st.pages);
+  layoutTextboxes(st.pages, doc.pageBackground);
   indexPageFields(st.pages, doc);
   addDetachedText(st.pages, doc, st.linkCounter);
   resolveBookmarks(st.pages);
