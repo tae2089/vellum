@@ -1,4 +1,5 @@
 import type { LayoutCell, LayoutLine } from "../docx-layout-types.js";
+import { sameParagraphBorders } from "../docx-paragraph-borders.js";
 import type { DocxBorderEdge, DocxParagraph, DocxTableBorderSide } from "../docx-types.js";
 import { centerCellLines } from "./cell-lines.js";
 
@@ -51,6 +52,26 @@ function addBox(boxes: LayoutCell[], box: LayoutCell): void {
   last.lines.push(...box.lines);
 }
 
+type Sides = { top: number; bottom: number; left: number; right: number };
+
+/**
+ * The room `w:space` puts between each border and the text (#3363). Paragraphs with the
+ * same borders share one box, which is spaced only at its ends.
+ */
+function borderSpace(paragraph: DocxParagraph, neighbours: Neighbours): Sides {
+  const { borders } = paragraph;
+  const joins = (other: DocxParagraph | undefined) =>
+    borders !== undefined && sameParagraphBorders(other?.borders, borders);
+  return {
+    top: joins(neighbours.previous) ? 0 : (borders?.top?.spacePt ?? 0),
+    bottom: joins(neighbours.next) ? 0 : (borders?.bottom?.spacePt ?? 0),
+    left: borders?.left?.spacePt ?? 0,
+    right: borders?.right?.spacePt ?? 0,
+  };
+}
+
+type Neighbours = { previous?: DocxParagraph; next?: DocxParagraph };
+
 /**
  * Lays one cell paragraph out below `top` with its spacing, fill and borders (#2597).
  * The space after a paragraph nobody gave one is left out, as the body default is
@@ -59,16 +80,23 @@ function addBox(boxes: LayoutCell[], box: LayoutCell): void {
 export function layoutCellParagraph(
   paragraph: DocxParagraph,
   area: { x: number; top: number; width: number; vertical: boolean },
-  layout: (y: number) => { lines: LayoutLine[]; totalHeight: number },
+  layout: (y: number, x: number, width: number) => { lines: LayoutLine[]; totalHeight: number },
   boxes: LayoutCell[],
+  neighbours: Neighbours = {},
 ): { lines: LayoutLine[]; bottom: number } {
-  const y = area.top + (area.vertical ? 0 : paragraph.spaceBefore);
-  const laid = layout(y);
+  const space = area.vertical
+    ? { top: 0, bottom: 0, left: 0, right: 0 }
+    : borderSpace(paragraph, neighbours);
+  const boxTop = area.top + (area.vertical ? 0 : paragraph.spaceBefore);
+  const y = boxTop + space.top;
+  const width = Math.max(12, area.width - space.left - space.right);
+  const laid = layout(y, area.x + space.left, width);
   const lines = centerCellLines(laid.lines, area.vertical);
+  const height = space.top + laid.totalHeight + space.bottom;
   const box = area.vertical
     ? undefined
-    : paragraphBox(paragraph, { x: area.x, y, width: area.width, height: laid.totalHeight }, lines);
+    : paragraphBox(paragraph, { x: area.x, y: boxTop, width: area.width, height }, lines);
   if (box) addBox(boxes, box);
   const after = area.vertical || paragraph.defaultSpaceAfter ? 0 : paragraph.spaceAfter;
-  return { lines, bottom: y + laid.totalHeight + after };
+  return { lines, bottom: boxTop + height + after };
 }
