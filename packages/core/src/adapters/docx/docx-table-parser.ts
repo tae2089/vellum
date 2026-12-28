@@ -7,6 +7,12 @@ import { parseVMerge } from "./docx-notes.js";
 import { isVisibleRow } from "./docx-row-visibility.js";
 import { parseTableBorderEdge } from "./docx-styles.js";
 import {
+  paragraphOverride,
+  parseTableLookFlags,
+  rowRegion,
+  type TableLook,
+} from "./docx-table/table-style.js";
+import {
   firstVisibleBorderSummary,
   parseCellTextDirection,
   parseRawTableBorders,
@@ -28,7 +34,6 @@ import type {
 } from "./docx-types.js";
 import {
   getXmlAttr,
-  isOnValue,
   matchTagBlocks,
   normalizeHexColor,
   parseAlign,
@@ -45,7 +50,7 @@ function collectCellBlocks(
   tcXml: string,
   parseNested: (xml: string) => DocxTable,
   parseBlocks: (pXml: string, cellStyleOverride?: Partial<DocxStyleDef>) => DocxBlock[],
-  cellStyleOverride?: Partial<DocxStyleDef>,
+  overrideFor: (pXml: string) => Partial<DocxStyleDef> | undefined,
 ) {
   const nestedTables: NonNullable<DocxTableCell["nestedTables"]> = [];
   const paragraphs: DocxParagraph[] = [];
@@ -55,39 +60,12 @@ function collectCellBlocks(
       nestedTables.push({ before: paragraphs.length, table: parseNested(p.full) });
       continue;
     }
-    for (const blk of parseBlocks(p.full, cellStyleOverride)) {
+    for (const blk of parseBlocks(p.full, overrideFor(p.full))) {
       if (blk.kind === "paragraph") paragraphs.push(blk);
       else if (isCellMediaBlock(blk)) media.push(blk);
     }
   }
   return { paragraphs, media, nestedTables };
-}
-
-function parseTableLookFlags(
-  tblPr: string,
-  tableStyle: DocxTableStyleDef | undefined,
-): { firstRow: boolean; bandRow: boolean } {
-  const look = matchTagBlocks(tblPr, "w:tblLook")[0];
-  if (!look) {
-    return { firstRow: Boolean(tableStyle?.firstRow), bandRow: Boolean(tableStyle?.band1H) };
-  }
-  const frAttr = getXmlAttr(look.header, "w:firstRow");
-  const nhbAttr = getXmlAttr(look.header, "w:noHBand");
-  const valHex = getXmlAttr(look.header, "w:val");
-  const mask = valHex ? Number.parseInt(valHex, 16) : Number.NaN;
-  const firstRow =
-    frAttr !== null
-      ? isOnValue(frAttr)
-      : Number.isFinite(mask)
-        ? Boolean(mask & 0x0020)
-        : Boolean(tableStyle?.firstRow);
-  const bandRow =
-    nhbAttr !== null
-      ? !isOnValue(nhbAttr)
-      : Number.isFinite(mask)
-        ? !(mask & 0x0200)
-        : Boolean(tableStyle?.band1H);
-  return { firstRow, bandRow };
 }
 
 function parseTwipsAttrOpt(header: string, attr: string): number | undefined {
@@ -162,19 +140,6 @@ function parseGridBefore(trPr: string): number {
 
 function parseTableHeaderFlag(trPr: string): boolean {
   return readToggle(trPr, "w:tblHeader") ?? false;
-}
-
-function regionToRunOverride(
-  region: DocxTableStyleRegion | undefined,
-): Partial<DocxStyleDef> | undefined {
-  if (!region) return undefined;
-  const out: Partial<DocxStyleDef> = {
-    ...(region.bold !== undefined ? { bold: region.bold } : {}),
-    ...(region.italic !== undefined ? { italic: region.italic } : {}),
-    ...(region.color ? { color: region.color } : {}),
-    ...(region.fontSize !== undefined ? { fontSize: region.fontSize } : {}),
-  };
-  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 interface TableParseCtx {
@@ -257,7 +222,7 @@ function parseTableCell(
     tcXml,
     tctx.parseNested,
     tctx.parseBlocks,
-    regionToRunOverride(region),
+    (pXml) => paragraphOverride(pXml, tctx.tblStyle, region),
   );
   return {
     paragraphs,
@@ -278,13 +243,10 @@ function parseTableRow(
   trBody: string,
   r: number,
   gridBefore: number,
-  look: { firstRow: boolean; bandRow: boolean },
+  look: TableLook,
   tctx: TableParseCtx,
 ): DocxTableCell[] {
-  const isHeader = look.firstRow && r === 0;
-  const bodyIndex = look.firstRow ? r - 1 : r;
-  const isBanded = look.bandRow && bodyIndex >= 0 && bodyIndex % 2 === 0;
-  const region = isHeader ? tctx.tblStyle?.firstRow : isBanded ? tctx.tblStyle?.band1H : undefined;
+  const region = rowRegion(tctx.tblStyle, look, r);
   let colIdx = gridBefore;
   const cells = horizontalCells(trBody).map((tc) => {
     const cell = parseTableCell(tc.body, tc.colSpan, r, colIdx, region, tctx);
@@ -299,7 +261,7 @@ function parseTableRow(
 
 function collectParsedRows(
   trBlocks: ReturnType<typeof matchTagBlocks>,
-  look: { firstRow: boolean; bandRow: boolean },
+  look: TableLook,
   tctx: TableParseCtx,
 ) {
   const rows: DocxTableCell[][] = [];
