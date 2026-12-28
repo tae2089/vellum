@@ -1,4 +1,5 @@
 import { decodeXmlEntities } from "../xml-entities.js";
+import { parseManualChartLayout } from "./office-chart/manual-layout.js";
 import { parseUnsignedChartVal } from "./office-chart/series-order.js";
 import { extractSolidFillHex } from "./office-chart-format.js";
 import type { OoxmlChart, OoxmlChartAxis } from "./office-chart-parser.js";
@@ -225,7 +226,7 @@ export function parseChartAxesMeta(
  */
 export function parseLegendMeta(
   xml: string,
-): Pick<OoxmlChart, "showLegend" | "legendPos" | "deletedLegendEntries"> {
+): Pick<OoxmlChart, "showLegend" | "legendPos" | "deletedLegendEntries" | "legendLayout"> {
   const chartNode = matchBalancedTags(xml, ["c:chart"])[0];
   if (!chartNode) return {};
   const legendNode = matchBalancedTags(chartNode.body, ["c:legend", "c:plotArea", "c:title"]).find(
@@ -242,8 +243,10 @@ export function parseLegendMeta(
     if (index !== undefined) deletedLegendEntries.push(index);
   }
   const pos = /<c:legendPos\b[^>]*\bval\s*=\s*["']([^"']+)["']/i.exec(legendNode.body)?.[1];
+  const legendLayout = parseManualChartLayout(legendNode.body);
   return {
     ...(pos ? { legendPos: pos } : {}),
+    ...(legendLayout ? { legendLayout } : {}),
     ...(deletedLegendEntries.length > 0 ? { deletedLegendEntries } : {}),
   };
 }

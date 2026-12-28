@@ -7,6 +7,7 @@ import {
   parseChartDataLabels,
 } from "./office-chart/data-labels.js";
 import { parseChartLineAppearance } from "./office-chart/line-appearance.js";
+import { parseManualChartLayout } from "./office-chart/manual-layout.js";
 import {
   selectSupportedChartPlots,
   unsupportedChartFeatures,
@@ -317,6 +318,7 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
     const parsed = parsePlotsInArea(plots, secondaryValAxIds);
     const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds);
     const legendMeta = parseLegendMeta(xml);
+    const plotLayout = parseManualChartLayout(plotArea);
     const omittedFeatures = unsupportedChartFeatures(xml, plotArea, plots);
     return applyDefaultChartStyle({
       type: first.type,
@@ -327,6 +329,7 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
       ...(parsed.grouping ? { grouping: parsed.grouping } : {}),
       ...(parsed.hasSecondaryAxis ? { hasSecondaryAxis: true } : {}),
       ...legendMeta,
+      ...(plotLayout ? { plotLayout } : {}),
       ...parseChartAppearance(xml, plots[0]),
       ...axesMeta,
       ...resolveChartTitle(titleSource, parsed.series),

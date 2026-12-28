@@ -7,6 +7,7 @@ import {
   planChartLegend,
 } from "../office-chart-legend.js";
 import type { OoxmlChart } from "../office-chart-parser.js";
+import { applyManualChartRect, type ManualChartLayout } from "./manual-layout.js";
 
 type SidePadding = { padLeft: number; padRight: number };
 
@@ -40,6 +41,35 @@ export function reserveLegendColumn(
     : { ...side, padRight: side.padRight + width + 8 };
 }
 
+function planManualLegend(
+  ctx: CanvasRenderingContext2D,
+  items: readonly ChartLegendItem[],
+  bounds: ChartBounds,
+  manual: ManualChartLayout,
+): LegendPlacement {
+  const available = Math.max(20, bounds.width - 12);
+  const natural = planChartLegend(ctx, items, available);
+  const naturalWidth = Math.min(available, Math.max(20, ...natural.rows.map(({ width }) => width)));
+  const rect = applyManualChartRect(manual, bounds, {
+    x: bounds.x + 6,
+    y: bounds.y + bounds.height - LEGEND_ROW_HEIGHT - 3,
+    w: naturalWidth,
+    h: LEGEND_ROW_HEIGHT + natural.extraBottom,
+  });
+  const layout = planChartLegend(
+    ctx,
+    items,
+    rect.w,
+    Math.max(1, Math.floor(rect.h / LEGEND_ROW_HEIGHT)),
+  );
+  return {
+    layout,
+    x: rect.x,
+    w: rect.w,
+    lastRowY: rect.y + layout.extraBottom + LEGEND_ROW_HEIGHT / 2,
+  };
+}
+
 export function planLegendPlacement(
   ctx: CanvasRenderingContext2D,
   chart: OoxmlChart,
@@ -49,6 +79,7 @@ export function planLegendPlacement(
   column: number,
   titleExtra = 0,
 ): LegendPlacement {
+  if (chart.legendLayout) return planManualLegend(ctx, items, bounds, chart.legendLayout);
   const position = chart.legendPos;
   const titleInset = chart.title ? 24 + titleExtra : 6;
   const top = bounds.y + titleInset;

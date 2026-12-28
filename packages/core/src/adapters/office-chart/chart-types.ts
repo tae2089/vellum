@@ -1,5 +1,6 @@
 import type { ChartDataLabels } from "./data-labels.js";
 import type { ChartLineAppearance } from "./line-appearance.js";
+import type { ManualChartLayout } from "./manual-layout.js";
 
 export type OoxmlChartType = "bar" | "line" | "pie" | "unsupported";
 
@@ -80,6 +81,8 @@ export interface OoxmlChart {
   showLegend?: boolean;
   /** Legend position code (`b`, `t`, `l`, `r`, `tr`) when present. */
   legendPos?: string;
+  legendLayout?: ManualChartLayout;
+  plotLayout?: ManualChartLayout;
   deletedLegendEntries?: number[];
   /** True when workbook/chart uses the 1904 Excel date epoch (`c:date1904`). */
   date1904?: boolean;
