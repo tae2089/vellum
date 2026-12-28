@@ -14,6 +14,8 @@ interface Member {
   height: number;
   /** Points it moved down, out of the way of a grown box above it (#3495). */
   shiftPt?: number;
+  /** Points it is taller, to go on holding a grown box it was behind (#3551). */
+  growPt?: number;
 }
 
 type Grouped = {
@@ -160,10 +162,44 @@ export function fitGroup(group: GroupBlock): void {
     if (fitted || shift)
       needed = Math.max(needed, member.top * height + shift + Math.max(own, fitted));
   }
+  needed = Math.max(needed, growBackgrounds(group.members ?? [], above, height));
   if (needed <= height) return;
   group.ownHeightPt = height;
   group.heightPt = needed;
   group.contentShare = height / needed;
+}
+
+/**
+ * A shape that held a box before it grew grows with it. Gives the foot of the lowest one.
+ */
+function growBackgrounds(
+  members: Member[],
+  grown: Array<Member & { grow: number }>,
+  height: number,
+): number {
+  let foot = 0;
+  for (const member of members) {
+    const grow = Math.max(0, ...grown.filter((box) => holds(member, box)).map((box) => box.grow));
+    if (!grow) {
+      delete member.growPt;
+      continue;
+    }
+    member.growPt = grow;
+    foot = Math.max(foot, (member.top + member.height) * height + (member.shiftPt ?? 0) + grow);
+  }
+  return foot;
+}
+
+/** Whether `back` surrounds `box`, and is not that box. */
+function holds(back: Member, box: Member & { grow: number }): boolean {
+  const slack = 1e-6;
+  return (
+    back.shape !== box.shape &&
+    back.left <= box.left + slack &&
+    back.top <= box.top + slack &&
+    back.left + back.width >= box.left + box.width - slack &&
+    back.top + back.height >= box.top + box.height - slack
+  );
 }
 
 /** How far the grown boxes that stood over this one push it down. */
@@ -205,14 +241,15 @@ export function expandGroup(shape: LayoutShape): LayoutShape[] {
   const { members, contentShare = 1, groupRot, ...box } = shape as LayoutShape & Grouped;
   if (!members) return [shape];
   const height = box.height * contentShare;
-  return members.map(({ shape: member, left, top, width, height: share, shiftPt = 0 }) => {
+  return members.map((item) => {
+    const { shape: member, left, top, width, height: share, shiftPt = 0, growPt = 0 } = item;
     const place: LayoutShape = {
       ...(member.kind === "shape" ? member : { kind: "shape", shapeType: "picture" }),
       ...(box.behind ? { behind: true } : {}),
       x: box.x + left * box.width,
       y: box.y + top * height + shiftPt,
       width: width * box.width,
-      height: share * height,
+      height: share * height + growPt,
     };
     if (groupRot) Object.assign(place, turnedMember(place, box as LayoutShape, groupRot));
     if (member.kind === "shape") {
