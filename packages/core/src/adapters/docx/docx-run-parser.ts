@@ -219,13 +219,15 @@ function isPositionTab(tag: string | undefined, attrs: string) {
   return tag === "ptab" && Boolean(getXmlAttr(attrs, "w:alignment"));
 }
 
+const LEADERS = ["dot", "hyphen", "underscore", "heavy", "middleDot"] as const;
+
 function parsePositionTab(attrs: string): DocxRun["positionTab"] {
   const align = getXmlAttr(attrs, "w:alignment");
   const leader = getXmlAttr(attrs, "w:leader");
   return {
     align: align === "right" || align === "center" ? align : "left",
     indent: getXmlAttr(attrs, "w:relativeTo") === "indent",
-    leader: leader === "dot" || leader === "hyphen" || leader === "underscore" ? leader : "none",
+    leader: LEADERS.find((value) => value === leader) ?? "none",
   };
 }
 
