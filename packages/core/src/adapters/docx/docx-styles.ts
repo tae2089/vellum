@@ -2,7 +2,6 @@ import {
   parseExtraRunProps,
   parseLineSpacing,
   parseParaFlowFlags,
-  parseParagraphBorders,
   parseShadingFill,
 } from "./docx-style-props.js";
 import {
@@ -10,6 +9,7 @@ import {
   resolveStyleMap,
   resolveTableStyleMap,
 } from "./docx-style-resolve.js";
+import { parseBorderPatch } from "./docx-table/paragraph-box.js";
 import type { DocxTablePart } from "./docx-table/style-types.js";
 import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
 import { DEFAULT_RUN_STYLE } from "./docx-types.js";
@@ -95,7 +95,7 @@ function parseParaStyleProps(pPr: string): Partial<DocxStyleDef> {
     : null;
   const ilvlNum = numPr ? parseIntAttr(numPr, "w:ilvl", "w:val") : Number.NaN;
   const paraShading = parseShadingFill(pPr);
-  const paraBorders = parseParagraphBorders(pPr);
+  const paraBorders = parseBorderPatch(pPr);
   const lineSpacing = parseLineSpacing(pPr);
   return {
     ...(align ? { align } : {}),
@@ -104,7 +104,7 @@ function parseParaStyleProps(pPr: string): Partial<DocxStyleDef> {
     ...(lineSpacing ? { lineSpacing } : {}),
     ...parseParaFlowFlags(pPr),
     ...parseParaIndents(pPr),
-    ...(paraShading ? { paraShading } : {}),
+    ...(paraShading !== undefined ? { paraShading } : {}),
     ...(paraBorders ? { paraBorders } : {}),
     ...(numId ? { numId } : {}),
     ...(Number.isFinite(ilvlNum) && ilvlNum >= 0 ? { ilvl: ilvlNum } : {}),

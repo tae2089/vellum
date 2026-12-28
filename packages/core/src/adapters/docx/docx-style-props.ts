@@ -1,3 +1,4 @@
+import { parseBorderPatch, resolveBorders } from "./docx-table/paragraph-box.js";
 import type {
   DocxBorderEdge,
   DocxLineSpacing,
@@ -62,24 +63,6 @@ export function parseBorderEdge(xml: string, tag: string): DocxBorderEdge | unde
   const szRaw = Number.parseInt(getXmlAttr(edge.header, "w:sz") ?? "4", 10);
   const sizePt = Number.isFinite(szRaw) && szRaw > 0 ? Math.max(0.5, szRaw / 8) : 0.75;
   return { color, sizePt, ...(val !== "single" ? { style: val } : {}) };
-}
-
-export function parseParagraphBorders(pPrXml: string): DocxParagraphBorders | undefined {
-  const bdr = matchTagBlocks(pPrXml, "w:pBdr")[0]?.body;
-  if (!bdr) return undefined;
-  const top = parseBorderEdge(bdr, "w:top");
-  const bottom = parseBorderEdge(bdr, "w:bottom");
-  const left = parseBorderEdge(bdr, "w:left") ?? parseBorderEdge(bdr, "w:start");
-  const right = parseBorderEdge(bdr, "w:right") ?? parseBorderEdge(bdr, "w:end");
-  const between = parseBorderEdge(bdr, "w:between");
-  if (!top && !bottom && !left && !right && !between) return undefined;
-  return {
-    ...(between ? { between } : {}),
-    ...(top ? { top } : {}),
-    ...(bottom ? { bottom } : {}),
-    ...(left ? { left } : {}),
-    ...(right ? { right } : {}),
-  };
 }
 
 function parseUnderlineDetails(rPrXml: string): {
@@ -354,7 +337,7 @@ export function parseParagraphBoxProps(
       ? eRaw / 20
       : styleDef.indentRight;
   const shading = parseShadingFill(pPrXml) ?? styleDef.paraShading;
-  const borders = parseParagraphBorders(pPrXml) ?? styleDef.paraBorders;
+  const borders = resolveBorders(styleDef.paraBorders, parseBorderPatch(pPrXml));
   const lineSpacing = parseLineSpacing(pPrXml) ?? styleDef.lineSpacing;
   const dropCap = parseDropCap(pPrXml);
   return {

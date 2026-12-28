@@ -287,6 +287,8 @@ export interface DocxRelationship {
   type: string;
 }
 
+import type { ParagraphBorderPatch } from "./docx-table/paragraph-box.js";
+
 export interface DocxStyleDef {
   headingLevel: number | null;
   fontSize?: number;
@@ -326,7 +328,7 @@ export interface DocxStyleDef {
   keepLines?: boolean;
   contextualSpacing?: boolean;
   paraShading?: string;
-  paraBorders?: DocxParagraphBorders;
+  paraBorders?: ParagraphBorderPatch;
   numId?: string;
   ilvl?: number;
   basedOn?: string;
