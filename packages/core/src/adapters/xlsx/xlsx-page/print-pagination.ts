@@ -65,7 +65,9 @@ function sheetPaper(sheet: XlsxSheet, contentWidth: number, requestedScale: numb
   return { width, height, contentArea: { x, y, w, h } };
 }
 
-function titleHeightBefore(sheet: XlsxSheet, layout: XlsxGridLayout) {
+type MeasuredRows = Pick<XlsxGridLayout, "rowStart" | "rowEnd" | "rowHeights">;
+
+function titleHeightBefore(sheet: XlsxSheet, layout: MeasuredRows) {
   const titles = sheet.printSettings?.titleRows;
   if (!titles || titles[1] - titles[0] + 1 > XLSX_MAX_ROWS_PER_PAGE) return () => 0;
   const offsets = [0];
@@ -82,7 +84,7 @@ function titleHeightBefore(sheet: XlsxSheet, layout: XlsxGridLayout) {
 }
 
 function rowSlices(
-  layout: XlsxGridLayout,
+  layout: MeasuredRows,
   limit: number,
   titleHeight: (start: number) => number,
 ): XlsxPrintRows[] {
@@ -144,15 +146,15 @@ function fitScale(fits: (scale: number) => boolean): number {
   return low;
 }
 
-function planFittedPages(
+function scaleForFittedSheet(
   sheet: XlsxSheet,
   layout: XlsxGridLayout,
   paper: PaperGeometry,
   fit: NonNullable<XlsxPrintSettings["fitToPages"]>,
   rowsAt: (scale: number) => XlsxPrintRows[],
-): XlsxPaperLayout[] | undefined {
+): number {
   const width = paper.contentArea.w;
-  const scale = fitScale((k) => {
+  return fitScale((k) => {
     if (fit.height && rowsAt(k).length > fit.height) return false;
     if (!fit.width) return true;
     const bands = columnSlices(sheet, layout, width / k, fit.width);
@@ -161,7 +163,17 @@ function planFittedPages(
       bands.every((cols) => measureXlsxPrintWidth(sheet, layout, cols) <= width / k)
     );
   });
+}
+
+function planFittedPages(
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  paper: PaperGeometry,
+  scale: number,
+  rowsAt: (scale: number) => XlsxPrintRows[],
+): XlsxPaperLayout[] | undefined {
   if (scale <= 0) return undefined;
+  const width = paper.contentArea.w;
   const rows = rowsAt(scale);
   const cols = columnSlices(
     sheet,
@@ -179,17 +191,31 @@ function planFittedPages(
   return plans;
 }
 
-function planPaperPages(sheet: XlsxSheet, layout: XlsxGridLayout): XlsxPaperLayout[] {
-  const width = measureXlsxPrintWidth(sheet, layout);
-  const scale = sheet.printSettings?.scale ?? 1;
-  const paper = sheetPaper(sheet, width, scale);
-  const available = paper.contentArea;
+function paperRowsAt(sheet: XlsxSheet, layout: MeasuredRows, paper: PaperGeometry) {
   const overhead = measureXlsxPrintVerticalOverhead(sheet);
   const titleHeight = titleHeightBefore(sheet, layout);
-  const slices = (k: number) => rowSlices(layout, available.h / k - overhead, titleHeight);
+  return (k: number) => rowSlices(layout, paper.contentArea.h / k - overhead, titleHeight);
+}
+
+interface SheetFitScale {
+  paper: PaperGeometry;
+  scale: number;
+}
+
+function planPaperPages(
+  sheet: XlsxSheet,
+  layout: XlsxGridLayout,
+  sharedFit?: SheetFitScale,
+): XlsxPaperLayout[] {
+  const width = measureXlsxPrintWidth(sheet, layout);
+  const scale = sheet.printSettings?.scale ?? 1;
+  const paper = sharedFit?.paper ?? sheetPaper(sheet, width, scale);
+  const available = paper.contentArea;
+  const slices = paperRowsAt(sheet, layout, paper);
   const fit = sheet.printSettings?.fitToPages;
   if (fit) {
-    const fitted = planFittedPages(sheet, layout, paper, fit, slices);
+    const fitAt = sharedFit?.scale ?? scaleForFittedSheet(sheet, layout, paper, fit, slices);
+    const fitted = planFittedPages(sheet, layout, paper, fitAt, slices);
     if (fitted) return fitted;
   }
   // Extremely large tilings fall back to fit-to-width, keeping the amount of paper metadata bounded.
@@ -214,20 +240,86 @@ function planPaperPages(sheet: XlsxSheet, layout: XlsxGridLayout): XlsxPaperLayo
   return slices(contentScale).map((rows) => ({ ...paper, contentScale, rows }));
 }
 
+interface SheetPrintSource {
+  sheet: XlsxSheet;
+  layout: XlsxGridLayout | null;
+  sheetIndex?: number;
+}
+
+const sheetKey = (source: SheetPrintSource) => source.sheetIndex ?? source.sheet;
+
+/** Column windows duplicate measured rows; take each row chunk only once. */
+function joinMeasuredRows(layouts: XlsxGridLayout[]): MeasuredRows | undefined {
+  const distinct = [...new Map(layouts.map((layout) => [layout.rowStart, layout])).values()];
+  distinct.sort((a, b) => a.rowStart - b.rowStart);
+  const first = distinct[0];
+  if (!first) return undefined;
+  const rowHeights: number[] = [];
+  let rowEnd = first.rowStart;
+  for (const layout of distinct) {
+    if (layout.rowStart !== rowEnd) return undefined;
+    rowHeights.push(...layout.rowHeights);
+    rowEnd = layout.rowEnd;
+  }
+  return { rowStart: first.rowStart, rowEnd, rowHeights };
+}
+
+/** Calculate one fit from the worksheet's measured extent, not each screen slice. */
+function fittedWorksheet(sheet: XlsxSheet, layouts: XlsxGridLayout[]): SheetFitScale | undefined {
+  const first = layouts[0];
+  const fit = sheet.printSettings?.fitToPages;
+  if (!fit || !first || layouts.length < 2) return undefined;
+  const rows = joinMeasuredRows(layouts);
+  if (!rows) return undefined;
+  // A column window shifts every x coordinate by the same amount, preserving the full extent.
+  const columns = { ...first, visibleCols: undefined };
+  const width = measureXlsxPrintWidth(sheet, columns);
+  const paper = sheetPaper(sheet, width, 1);
+  const scale = scaleForFittedSheet(sheet, columns, paper, fit, paperRowsAt(sheet, rows, paper));
+  return scale > 0 ? { paper, scale } : undefined;
+}
+
+function fittedWorksheets(pages: readonly SheetPrintSource[]) {
+  const groups = new Map<
+    ReturnType<typeof sheetKey>,
+    { sheet: XlsxSheet; layouts: XlsxGridLayout[] }
+  >();
+  for (const source of pages) {
+    const { sheet, layout } = source;
+    if (!sheet.printSettings?.fitToPages || !layout) continue;
+    const key = sheetKey(source);
+    const group = groups.get(key);
+    if (group) group.layouts.push(layout);
+    else groups.set(key, { sheet, layouts: [layout] });
+  }
+  const results = new Map<ReturnType<typeof sheetKey>, SheetFitScale>();
+  for (const [key, { sheet, layouts }] of groups) {
+    const fit = fittedWorksheet(sheet, layouts);
+    if (fit) results.set(key, fit);
+  }
+  return results;
+}
+
 /**
  * Partition measured grid rows for paper. A break at a screen page boundary keeps every paper
  * page tied to exactly one source page, including for annotations and selected-page printing.
  */
 export function paginateXlsxForPrint(
-  pages: readonly { sheet: XlsxSheet; layout: XlsxGridLayout | null }[],
+  pages: readonly SheetPrintSource[],
   fileName = "",
 ): XlsxPaperPage[] {
   const printPages: XlsxPaperPage[] = [];
-  for (const [sourcePageIndex, { sheet, layout }] of pages.entries()) {
+  const sharedFit = fittedWorksheets(pages);
+  for (const [sourcePageIndex, source] of pages.entries()) {
+    const { sheet, layout } = source;
     if (!layout) continue;
     const fixed = sheet.printSettings?.firstPageNumber;
     const before = printPages.filter((page) => page.paper.numbering?.sheetName === sheet.name);
-    for (const [index, paper] of planPaperPages(sheet, layout).entries()) {
+    for (const [index, paper] of planPaperPages(
+      sheet,
+      layout,
+      sharedFit.get(sheetKey(source)),
+    ).entries()) {
       const offset = before.length + index;
       const numbering = {
         page: fixed === undefined ? printPages.length + 1 : fixed + offset,
