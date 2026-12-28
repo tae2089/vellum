@@ -14,6 +14,8 @@ import type { PositionedRun } from "./docx-wrap.js";
 
 export interface LayoutLine {
   /** Left edge of the text column, where the line number is drawn from. */
+  /** Distance from `y` to the alphabetic baseline; without it the largest font decides. */
+  baseline?: number;
   columnX?: number;
   /** Frames, drop caps and `w:suppressLineNumbers` paragraphs take no line number. */
   unnumbered?: boolean;
