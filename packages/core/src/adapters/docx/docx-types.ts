@@ -333,6 +333,11 @@ export interface DocxStyleDef {
   ilvl?: number;
   basedOn?: string;
   isDefault?: boolean;
+  /** Complex-script values, used instead of the Latin ones by right-to-left runs (#2600). */
+  complexScript?: boolean;
+  fontSizeCs?: number;
+  boldCs?: boolean;
+  italicCs?: boolean;
 }
 
 export type { DocxTableStyleDef, DocxTableStyleRegion } from "./docx-table/style-types.js";

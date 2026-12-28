@@ -9,6 +9,7 @@ import {
   resolveStyleMap,
   resolveTableStyleMap,
 } from "./docx-style-resolve.js";
+import { parseComplexScriptProps } from "./docx-table/complex-script.js";
 import { parseBorderPatch } from "./docx-table/paragraph-box.js";
 import type { DocxTablePart } from "./docx-table/style-types.js";
 import type { DocxStyleDef, DocxTableStyleDef, DocxTableStyleRegion } from "./docx-types.js";
@@ -60,6 +61,7 @@ function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
     ...(caps !== undefined ? { caps } : {}),
     ...(smallCaps !== undefined ? { smallCaps } : {}),
     ...parseExtraRunProps(rPr),
+    ...parseComplexScriptProps(rPr),
   };
 }
 
