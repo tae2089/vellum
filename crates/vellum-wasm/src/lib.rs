@@ -15,6 +15,7 @@ pub use append_ffi::*;
 mod binary_ffi;
 mod compute_ffi;
 mod office_ffi;
+mod pptx_ffi;
 mod search_ffi;
 mod security_ffi;
 mod xfdf_ffi;
@@ -24,6 +25,7 @@ pub use compute_ffi::*;
 pub use office_ffi::{
     vellum_rs_parse_docx_stream_xml, vellum_rs_parse_office_xml, vellum_rs_parse_pptx_slide_xml,
 };
+pub use pptx_ffi::{vellum_rs_parse_pptx_archive, vellum_rs_parse_pptx_archive_bin};
 pub use search_ffi::{
     vellum_rs_index_clear, vellum_rs_index_create, vellum_rs_index_destroy,
     vellum_rs_index_search_json, vellum_rs_index_set_page,

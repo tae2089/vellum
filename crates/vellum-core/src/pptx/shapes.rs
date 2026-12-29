@@ -1,0 +1,384 @@
+//! PPTX shape tree walker: preset/custom shapes, groups, connectors, fills/strokes (#3883).
+
+use std::collections::HashMap;
+
+use crate::pptx::shapes_geom::{
+    direct_child_blocks, parse_custom_geom, parse_emu_pt, parse_paragraphs, parse_stroke,
+    read_box_from_xfrm,
+};
+use crate::pptx::theme::{
+    PptxThemeColors, parse_gradient_fill, parse_pattern_fill, resolve_drawing_color, split_block,
+};
+use crate::pptx::types::{PptxConnector, PptxParseError, PptxSlideElement, PptxTextBox};
+use crate::xlsx::drawing_anchor::find_tag_blocks;
+use crate::xml_stream::find_attr;
+
+#[derive(Debug, Clone, Copy)]
+pub struct BoxPt {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct GroupTransform {
+    pub x: f64,
+    pub y: f64,
+    pub ch_x: f64,
+    pub ch_y: f64,
+    pub sx: f64,
+    pub sy: f64,
+}
+
+impl Default for GroupTransform {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            ch_x: 0.0,
+            ch_y: 0.0,
+            sx: 1.0,
+            sy: 1.0,
+        }
+    }
+}
+
+impl GroupTransform {
+    fn map(&self, b: BoxPt) -> BoxPt {
+        BoxPt {
+            x: self.x + (b.x - self.ch_x) * self.sx,
+            y: self.y + (b.y - self.ch_y) * self.sy,
+            w: b.w * self.sx,
+            h: b.h * self.sy,
+        }
+    }
+
+    fn compose(&self, outer: BoxPt, ch_off: (f64, f64), ch_ext: (f64, f64)) -> Self {
+        let mapped = self.map(outer);
+        let sx = if ch_ext.0 > 0.0 {
+            mapped.w / ch_ext.0
+        } else {
+            1.0
+        };
+        let sy = if ch_ext.1 > 0.0 {
+            mapped.h / ch_ext.1
+        } else {
+            1.0
+        };
+        Self {
+            x: mapped.x,
+            y: mapped.y,
+            ch_x: ch_off.0,
+            ch_y: ch_off.1,
+            sx,
+            sy,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TxStyleDef {
+    pub font_size: f64,
+    pub bold: bool,
+    pub color: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MasterTxStyles {
+    pub title: TxStyleDef,
+    pub body: TxStyleDef,
+    pub other: TxStyleDef,
+}
+
+impl Default for MasterTxStyles {
+    fn default() -> Self {
+        Self {
+            title: TxStyleDef {
+                font_size: 32.0,
+                bold: true,
+                color: "#0f172a".to_string(),
+            },
+            body: TxStyleDef {
+                font_size: 16.0,
+                bold: false,
+                color: "#0f172a".to_string(),
+            },
+            other: TxStyleDef {
+                font_size: 16.0,
+                bold: false,
+                color: "#0f172a".to_string(),
+            },
+        }
+    }
+}
+
+fn parse_tx_style_def(
+    tx_styles_body: &str,
+    tag: &str,
+    theme: &PptxThemeColors,
+    fallback: TxStyleDef,
+) -> TxStyleDef {
+    let Some(blk) = find_tag_blocks(tx_styles_body, tag).into_iter().next() else {
+        return fallback;
+    };
+    let Some(lvl1) = find_tag_blocks(split_block(blk).1, "lvl1pPr")
+        .into_iter()
+        .next()
+    else {
+        return fallback;
+    };
+    let Some(def_rpr) = find_tag_blocks(split_block(lvl1).1, "defRPr")
+        .into_iter()
+        .next()
+    else {
+        return fallback;
+    };
+    let (attrs, body) = split_block(def_rpr);
+    let font_size = find_attr(attrs, "sz")
+        .and_then(|s| s.parse::<f64>().ok())
+        .map_or(fallback.font_size, |sz| sz / 100.0);
+    let bold = find_attr(attrs, "b").map_or(fallback.bold, |b| b == "1" || b == "true");
+    let color = resolve_drawing_color(body, theme).unwrap_or(fallback.color);
+    TxStyleDef {
+        font_size,
+        bold,
+        color,
+    }
+}
+
+#[must_use]
+pub fn parse_master_tx_styles(master_xml: &str, theme: &PptxThemeColors) -> MasterTxStyles {
+    let defaults = MasterTxStyles::default();
+    let Some(blk) = find_tag_blocks(master_xml, "txStyles").into_iter().next() else {
+        return defaults;
+    };
+    let body = split_block(blk).1;
+    let body_default = TxStyleDef {
+        font_size: 16.0,
+        bold: false,
+        color: "#0f172a".to_string(),
+    };
+    let other_default = body_default.clone();
+    MasterTxStyles {
+        title: parse_tx_style_def(body, "titleStyle", theme, defaults.title),
+        body: parse_tx_style_def(body, "bodyStyle", theme, body_default),
+        other: parse_tx_style_def(body, "otherStyle", theme, other_default),
+    }
+}
+
+#[must_use]
+pub fn collect_placeholder_boxes(layout_xml: &str) -> HashMap<String, BoxPt> {
+    let mut map = HashMap::new();
+    let Some(tree) = find_tag_blocks(layout_xml, "spTree").into_iter().next() else {
+        return map;
+    };
+    for sp in find_tag_blocks(split_block(tree).1, "sp") {
+        let body = split_block(sp).1;
+        let Some(ph) = find_tag_blocks(body, "ph").into_iter().next() else {
+            continue;
+        };
+        let ph_type = find_attr(split_block(ph).0, "type").unwrap_or("body");
+        if let Some(sp_pr) = find_tag_blocks(body, "spPr").into_iter().next()
+            && let Some(xfrm) = find_tag_blocks(split_block(sp_pr).1, "xfrm")
+                .into_iter()
+                .next()
+            && let Some(b) = read_box_from_xfrm(split_block(xfrm).1)
+        {
+            map.insert(ph_type.to_ascii_lowercase(), b);
+        }
+    }
+    map
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    clippy::implicit_hasher,
+    clippy::too_many_lines
+)]
+pub fn walk_shape_tree(
+    sp_tree_body: &str,
+    transform: GroupTransform,
+    theme: &PptxThemeColors,
+    placeholders: &HashMap<String, BoxPt>,
+    tx_styles: &MasterTxStyles,
+    skip_placeholders: bool,
+    shape_count: &mut usize,
+    max_shapes: usize,
+    out_boxes: &mut Vec<PptxTextBox>,
+    out_connectors: &mut Vec<PptxConnector>,
+    out_elements: &mut Vec<PptxSlideElement>,
+) -> Result<(), PptxParseError> {
+    for (kind, blk) in direct_child_blocks(sp_tree_body) {
+        let body = split_block(blk).1;
+        if kind == "grpSp" {
+            let grp_xfrm = find_tag_blocks(body, "grpSpPr")
+                .into_iter()
+                .next()
+                .and_then(|g| find_tag_blocks(split_block(g).1, "xfrm").into_iter().next())
+                .map_or("", |x| split_block(x).1);
+            let outer = read_box_from_xfrm(grp_xfrm).unwrap_or(BoxPt {
+                x: 0.0,
+                y: 0.0,
+                w: 0.0,
+                h: 0.0,
+            });
+            let ch_off = find_tag_blocks(grp_xfrm, "chOff")
+                .into_iter()
+                .next()
+                .map_or((0.0, 0.0), |c| {
+                    let a = split_block(c).0;
+                    (
+                        parse_emu_pt(a, "x").unwrap_or(0.0),
+                        parse_emu_pt(a, "y").unwrap_or(0.0),
+                    )
+                });
+            let ch_ext = find_tag_blocks(grp_xfrm, "chExt")
+                .into_iter()
+                .next()
+                .map_or((outer.w, outer.h), |c| {
+                    let a = split_block(c).0;
+                    (
+                        parse_emu_pt(a, "cx").unwrap_or(outer.w),
+                        parse_emu_pt(a, "cy").unwrap_or(outer.h),
+                    )
+                });
+            let child_tf = transform.compose(outer, ch_off, ch_ext);
+            let inner_after_grp = find_tag_blocks(body, "grpSpPr")
+                .into_iter()
+                .next()
+                .and_then(|g| body.find(g).map(|i| &body[i + g.len()..]))
+                .unwrap_or(body);
+            walk_shape_tree(
+                inner_after_grp,
+                child_tf,
+                theme,
+                placeholders,
+                tx_styles,
+                skip_placeholders,
+                shape_count,
+                max_shapes,
+                out_boxes,
+                out_connectors,
+                out_elements,
+            )?;
+            continue;
+        }
+        if kind == "cxnSp" {
+            let sp_pr_body = find_tag_blocks(body, "spPr")
+                .into_iter()
+                .next()
+                .map_or("", |b| split_block(b).1);
+            let Some(raw_box) = find_tag_blocks(sp_pr_body, "xfrm")
+                .into_iter()
+                .next()
+                .and_then(|x| read_box_from_xfrm(split_block(x).1))
+            else {
+                continue;
+            };
+            *shape_count += 1;
+            if *shape_count > max_shapes {
+                return Err(PptxParseError::document_open_failed(format!(
+                    "PPTX shape count ({shape_count}) exceeds safety limit ({max_shapes})."
+                )));
+            }
+            let b = transform.map(raw_box);
+            let connector_type = find_tag_blocks(sp_pr_body, "prstGeom")
+                .into_iter()
+                .next()
+                .and_then(|g| find_attr(split_block(g).0, "prst"))
+                .unwrap_or("line")
+                .to_string();
+            let (stroke_color, stroke_width, head_end, tail_end) = parse_stroke(sp_pr_body, theme);
+            let conn = PptxConnector {
+                x: b.x,
+                y: b.y,
+                width: b.w,
+                height: b.h,
+                connector_type,
+                stroke_color,
+                stroke_width,
+                head_end,
+                tail_end,
+            };
+            out_connectors.push(conn.clone());
+            out_elements.push(PptxSlideElement::Connector(conn));
+            continue;
+        }
+        let ph_type = find_tag_blocks(body, "ph").into_iter().next().map(|p| {
+            find_attr(split_block(p).0, "type")
+                .unwrap_or("body")
+                .to_ascii_lowercase()
+        });
+        if skip_placeholders && ph_type.is_some() {
+            continue;
+        }
+        let is_title = matches!(ph_type.as_deref(), Some("title" | "ctrtitle"));
+        let sp_pr_body = find_tag_blocks(body, "spPr")
+            .into_iter()
+            .next()
+            .map_or("", |b| split_block(b).1);
+        let raw_box = find_tag_blocks(sp_pr_body, "xfrm")
+            .into_iter()
+            .next()
+            .and_then(|x| read_box_from_xfrm(split_block(x).1))
+            .or_else(|| {
+                ph_type
+                    .as_deref()
+                    .and_then(|t| placeholders.get(t).copied())
+            });
+        let Some(raw_box) = raw_box else {
+            continue;
+        };
+        *shape_count += 1;
+        if *shape_count > max_shapes {
+            return Err(PptxParseError::document_open_failed(format!(
+                "PPTX shape count ({shape_count}) exceeds safety limit ({max_shapes})."
+            )));
+        }
+        let b = transform.map(raw_box);
+        let custom_geom = parse_custom_geom(sp_pr_body);
+        let shape_type = if custom_geom.is_some() {
+            Some("custom".to_string())
+        } else {
+            find_tag_blocks(sp_pr_body, "prstGeom")
+                .into_iter()
+                .next()
+                .and_then(|g| find_attr(split_block(g).0, "prst"))
+                .map(str::to_string)
+        };
+        let mut fill_color = None;
+        let mut fill_gradient = None;
+        let mut fill_pattern = None;
+        if let Some(patt) = find_tag_blocks(sp_pr_body, "pattFill").into_iter().next()
+            && let Some((blended, p)) = parse_pattern_fill(patt, theme)
+        {
+            fill_color = Some(blended);
+            fill_pattern = Some(p);
+        } else if let Some(grad) = find_tag_blocks(sp_pr_body, "gradFill").into_iter().next() {
+            fill_gradient = parse_gradient_fill(grad, theme);
+        } else if let Some(solid) = find_tag_blocks(sp_pr_body, "solidFill").into_iter().next() {
+            fill_color = resolve_drawing_color(split_block(solid).1, theme);
+        }
+        let (stroke_color, stroke_width, _, _) = parse_stroke(sp_pr_body, theme);
+        let paragraphs = parse_paragraphs(body, theme, ph_type.as_deref(), tx_styles);
+        let tb = PptxTextBox {
+            x: b.x,
+            y: b.y,
+            width: b.w,
+            height: b.h,
+            paragraphs,
+            fill_color,
+            fill_gradient,
+            fill_pattern,
+            stroke_color,
+            stroke_width,
+            shape_type,
+            custom_geom,
+            is_title: is_title.then_some(true),
+        };
+        out_boxes.push(tb.clone());
+        out_elements.push(PptxSlideElement::TextBox(tb));
+    }
+    Ok(())
+}

@@ -26,6 +26,7 @@ mod ooxml_stream_types;
 pub mod pdf_crypto;
 pub mod pdf_gc;
 pub mod pdf_hash2b;
+pub mod pptx;
 pub mod pptx_stream;
 mod pptx_stream_types;
 pub mod search;
