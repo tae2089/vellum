@@ -1,6 +1,7 @@
 //! Full Rust PPTX presentation parser: ZIP -> slides, master/layout cache, theme, shapes (#3883).
 
 pub mod ancestors;
+pub mod media;
 pub mod shapes;
 pub mod shapes_geom;
 pub mod table_types;
@@ -9,21 +10,25 @@ pub mod text;
 pub mod theme;
 pub mod types;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
 use crate::pptx::ancestors::{
-    CachedLayout, CachedMaster, load_layout, part_rels_path, pick_slide_title, read_text_opt,
-    show_master_sp,
+    CachedLayout, CachedMaster, find_entry, load_layout, part_rels_path, pick_slide_title,
+    read_text_opt, show_master_sp,
 };
+use crate::pptx::media::{parse_comment_authors, parse_slide_comments};
 use crate::pptx::shapes::{GroupTransform, MasterTxStyles, SlideWalkOut, walk_shape_tree};
 use crate::pptx::tables::{PptxTablePalette, parse_table_styles_xml};
 use crate::pptx::theme::{PptxThemeColors, parse_slide_background, split_block};
 use crate::pptx::types::{PptxParseError, PptxParseOptions, PptxPresentationModel, PptxSlide};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::parse_sheet_rels;
-use crate::xlsx::zip::{ZIP_MAX_TOTAL_BYTES, ZipReadBudget, list_zip_entries};
+use crate::xlsx::media::collect_unrenderable_media_warnings;
+use crate::xlsx::zip::{
+    ZIP_MAX_TOTAL_BYTES, ZipReadBudget, list_zip_entries, read_zip_entry_bytes,
+};
 use crate::xml_stream::find_attr;
 
 pub const PPTX_MAX_SLIDES: usize = 512;
@@ -107,6 +112,7 @@ pub fn parse_pptx_archive(
     }
 
     let table_styles_xml = read_text_opt(bytes, &entries, "ppt/tableStyles.xml", &mut budget);
+    let comment_authors = parse_comment_authors(bytes, &entries, &pres_rels, &mut budget);
     let mut table_styles_cache: HashMap<String, HashMap<String, PptxTablePalette>> = HashMap::new();
     let max_shapes = options.max_shapes.unwrap_or(PPTX_MAX_SHAPES);
     let mut shape_count = 0usize;
@@ -114,6 +120,7 @@ pub fn parse_pptx_archive(
     let mut layouts: HashMap<String, CachedLayout> = HashMap::new();
     let mut slides = Vec::new();
     let mut visible_slide_paths: Vec<String> = Vec::new();
+    let mut referenced_media: Vec<String> = Vec::new();
     let mut hidden_count = 0usize;
 
     for (raw_idx, slide_path) in slide_paths.iter().enumerate() {
@@ -169,7 +176,9 @@ pub fn parse_pptx_archive(
             elements.extend(l.elements.clone());
         }
         let mut own_boxes = Vec::new();
+        let mut images = Vec::new();
         let mut tables = Vec::new();
+        let mut charts = Vec::new();
         let empty_ts = HashMap::new();
         let ts_key = layout
             .and_then(|l| l.master_path.as_deref())
@@ -186,8 +195,13 @@ pub fn parse_pptx_archive(
             let mut out = SlideWalkOut {
                 boxes: &mut own_boxes,
                 connectors: &mut connectors,
+                images: &mut images,
                 tables: &mut tables,
+                charts: &mut charts,
                 elements: &mut elements,
+                zip_bytes: bytes,
+                zip_entries: &entries,
+                budget: &mut budget,
             };
             walk_shape_tree(
                 split_block(tree).1,
@@ -203,6 +217,19 @@ pub fn parse_pptx_archive(
                 &mut out,
             )?;
         }
+        for img in &images {
+            referenced_media.push(img.media_path.to_ascii_lowercase());
+        }
+        let comments = parse_slide_comments(
+            bytes,
+            &entries,
+            &slide_rels,
+            &comment_authors,
+            slides.len(),
+            slide_width_pt,
+            slide_height_pt,
+            &mut budget,
+        );
         let title = pick_slide_title(&own_boxes, &text_boxes, raw_idx + 1);
         text_boxes.extend(own_boxes);
 
@@ -222,12 +249,12 @@ pub fn parse_pptx_archive(
             background_color,
             background_gradient,
             text_boxes,
-            images: Vec::new(),
+            images,
             tables,
             connectors: (!connectors.is_empty()).then_some(connectors),
             elements: (!elements.is_empty()).then_some(elements),
-            charts: None,
-            comments: None,
+            charts: (!charts.is_empty()).then_some(charts),
+            comments: (!comments.is_empty()).then_some(comments),
         });
     }
 
@@ -252,17 +279,28 @@ pub fn parse_pptx_archive(
         }
     }
 
+    let mut media = BTreeMap::new();
+    for lower_path in &referenced_media {
+        if let Some(entry) = find_entry(&entries, lower_path)
+            && !media.contains_key(&entry.name)
+            && let Ok(data) = read_zip_entry_bytes(bytes, entry, &mut budget)
+        {
+            media.insert(entry.name.clone(), data);
+        }
+    }
+
     let mut warnings = Vec::new();
     if hidden_count > 0 {
         warnings.push(format!("Skipped {hidden_count} hidden slide(s)."));
     }
+    collect_unrenderable_media_warnings(&referenced_media, &media, &mut warnings);
 
     Ok(PptxPresentationModel {
         title: derive_title(file_name),
         slide_width_pt,
         slide_height_pt,
         slides,
-        media: std::collections::BTreeMap::new(),
+        media,
         parser_path: "wasm",
         warnings: (!warnings.is_empty()).then_some(warnings),
     })
@@ -302,19 +340,48 @@ pub fn parse_pptx_archive_json(
     }
 }
 
-/// Encodes a PPTX archive into a compact `VPW1` binary frame: `b"VPW1" + u32 meta_len + json`.
+/// Encodes a PPTX archive into a compact `VPW1` binary frame:
+/// `b"VPW1" + u32 meta_len + json + u32 media_count + [u32 path_len, path, u32 data_len, data]...`
 #[must_use]
 pub fn parse_pptx_archive_binary(
     bytes: &[u8],
     file_name: &str,
     options: &PptxParseOptions,
 ) -> Vec<u8> {
-    let json = parse_pptx_archive_json(bytes, file_name, options);
+    let (json, media) = match parse_pptx_archive(bytes, file_name, options) {
+        Ok(pres) => {
+            let json = serde_json::to_string(&PptxOkEnvelope {
+                ok: true,
+                presentation: &pres,
+            })
+            .unwrap_or_default();
+            (json, pres.media)
+        }
+        Err(err) => {
+            let json = serde_json::to_string(&PptxErrEnvelope {
+                ok: false,
+                code: err.code,
+                message: &err.message,
+            })
+            .unwrap_or_default();
+            (json, BTreeMap::new())
+        }
+    };
     let meta = json.as_bytes();
     let meta_len = u32::try_from(meta.len()).unwrap_or(0);
-    let mut out = Vec::with_capacity(8 + meta.len());
+    let media_bytes: usize = media.iter().map(|(k, v)| 8 + k.len() + v.len()).sum();
+    let mut out = Vec::with_capacity(8 + meta.len() + 4 + media_bytes);
     out.extend_from_slice(&MAGIC_VPW1);
     out.extend_from_slice(&meta_len.to_le_bytes());
     out.extend_from_slice(meta);
+    if !media.is_empty() {
+        out.extend_from_slice(&u32::try_from(media.len()).unwrap_or(0).to_le_bytes());
+        for (path, data) in &media {
+            out.extend_from_slice(&u32::try_from(path.len()).unwrap_or(0).to_le_bytes());
+            out.extend_from_slice(path.as_bytes());
+            out.extend_from_slice(&u32::try_from(data.len()).unwrap_or(0).to_le_bytes());
+            out.extend_from_slice(data);
+        }
+    }
     out
 }

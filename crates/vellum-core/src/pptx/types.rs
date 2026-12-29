@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PptxParseError {
@@ -242,6 +241,7 @@ pub struct PptxConnector {
     pub tail_end: Option<String>,
 }
 
+use crate::pptx::media::{PptxChartRef, PptxComment, PptxImage};
 use crate::pptx::tables::PptxTable;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -249,9 +249,9 @@ use crate::pptx::tables::PptxTable;
 pub enum PptxSlideElement {
     TextBox(Box<PptxTextBox>),
     Connector(PptxConnector),
-    Image(Value),
+    Image(PptxImage),
     Table(Box<PptxTable>),
-    Chart(Value),
+    Chart(PptxChartRef),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -264,16 +264,16 @@ pub struct PptxSlide {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_gradient: Option<PptxGradientFill>,
     pub text_boxes: Vec<PptxTextBox>,
-    pub images: Vec<Value>,
+    pub images: Vec<PptxImage>,
     pub tables: Vec<PptxTable>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connectors: Option<Vec<PptxConnector>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elements: Option<Vec<PptxSlideElement>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub charts: Option<Vec<Value>>,
+    pub charts: Option<Vec<PptxChartRef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub comments: Option<Vec<Value>>,
+    pub comments: Option<Vec<PptxComment>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
