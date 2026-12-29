@@ -12,6 +12,7 @@ All notable changes to **Vellum** will be documented in this file.
 
 ### Fixed
 
+- **Direct Type 3 content-stream redaction (`#3946`)**: Redacting pages that use Type 3 fonts (such as macOS Chromium Korean PDFs) now edits the PDF content stream directly instead of rasterizing the entire page, preserving unmasked searchable/selectable text and sibling glyph positions (via exact `TJ` adjustments). Intersecting images, inline images, non-structural vector paths, shadings, Form XObjects (including shared instances and inherited `/Resources`), rotated/cropped/non-zero-origin pages, and `/ObjStm` PDFs are supported; unused `/ToUnicode` mappings, Type 3 `/CharProcs`/`/Encoding` entries, and matching `/ActualText`/`/Alt`/`/E` metadata are pruned across sibling pages sharing a font. Unsupported filters/encodings or failed integrity checks fail closed to the existing raster fallback with the `#2538` warning.
 - **XLSX features lost in the Rust cutover (`#3875`)**: chart axes, legends, data labels and theme colours, shape gradients and text direction, grouped and hidden shapes, path gradients in cells, conditional number formats, and the engineering, fraction, digit mask, `[DBNum1]`, Japanese era and localized date formats show again. Dates after 9999 show `####` instead of `NaN`.
 
 ### Performance

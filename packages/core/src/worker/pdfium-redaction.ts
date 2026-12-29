@@ -4,17 +4,18 @@ import type { PageInfo, Rotation } from "../types.js";
 import { redactPageAnnotations } from "./pdfium-redaction-annot.js";
 import { extractTextInBoxes } from "./pdfium-redaction-metadata.js";
 import { redactPageObjects } from "./pdfium-redaction-page.js";
-import {
-  createWorkBudget,
-  type PageTextWorkBudget,
-  pageUsesType3Font,
-  redactType3PageViaRaster,
-} from "./pdfium-redaction-partial.js";
+import { createWorkBudget, type PageTextWorkBudget } from "./pdfium-redaction-partial.js";
 import {
   countUnredactedChars,
   padDegenerateBox,
   pageObjectsUseType3Font,
+  pageUsesType3Font,
+  readPageCropBox,
 } from "./pdfium-redaction-type3.js";
+import {
+  redactType3SinglePage,
+  type SinglePageRedactResult,
+} from "./pdfium-redaction-type3-exec.js";
 import {
   assertNoTextRemainsInBoxes,
   canVerifySavedBytes,
@@ -167,6 +168,34 @@ function groupByPage(regions: RedactionRegion[]): Map<number, AnnotationRect[]> 
   return grouped;
 }
 
+function commitMasksAndVerify(
+  pdfium: ExtendedPdfiumModule,
+  page: number,
+  pageIndex: number,
+  boxes: readonly PdfBox[],
+): void {
+  for (const box of boxes) {
+    const maskRect = pdfium._FPDFPageObj_CreateNewRect(
+      box.left,
+      box.bottom,
+      Math.max(1, box.right - box.left),
+      Math.max(1, box.top - box.bottom),
+    );
+    if (!maskRect) continue;
+    pdfium._FPDFPageObj_SetFillColor(maskRect, 0, 0, 0, 255);
+    pdfium._FPDFPath_SetDrawMode(maskRect, FPDF_FILLMODE_WINDING, 0);
+    pdfium._FPDFPage_InsertObject(page, maskRect);
+  }
+  if (!pdfium._FPDFPage_GenerateContent(page)) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `Failed to commit redaction content stream on page ${pageIndex + 1}.`,
+      { details: { pageIndex } },
+    );
+  }
+  assertNoTextRemainsInBoxes(pdfium, page, [...boxes], pageIndex);
+}
+
 function redactSinglePage(
   pdfium: ExtendedPdfiumModule,
   docHandle: number,
@@ -176,13 +205,10 @@ function redactSinglePage(
   redactedFieldNames?: Set<string>,
   useType3Raster = false,
   redactedTokens?: Set<string>,
-): {
-  removed: number;
-  widenedCount: number;
-  rasterized: boolean;
-  expectation: SavedPageRedactionExpectation;
-} {
-  const page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
+  workingDocBytes?: Uint8Array,
+  password?: string,
+): SinglePageRedactResult {
+  let page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
   if (!page) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
@@ -190,32 +216,50 @@ function redactSinglePage(
       { details: { pageIndex: pageInfo.pageIndex } },
     );
   }
-
+  const closePage = () => {
+    if (!page) return;
+    pdfium._FPDF_ClosePage(page);
+    page = 0;
+  };
   const boundsPtr = checkedMalloc(pdfium, 16, "redaction bounds");
-
   try {
+    const [cx0, cy0, cx1, cy1] = readPageCropBox(pdfium, page, pageInfo);
+    const cropBox: PdfBox = { left: cx0, bottom: cy0, right: cx1, top: cy1 };
     const boxes = rects.map((r) =>
       padDegenerateBox(
         rectToPdfBoxViaDevice(pdfium, page, r, boundsPtr) ??
-          denormalizeToPdfRect(r, pageInfo.width, pageInfo.height, pageInfo.rotation),
+          denormalizeToPdfRect(r, pageInfo.width, pageInfo.height, pageInfo.rotation, cropBox),
       ),
     );
-    if (redactedTokens) {
-      for (const token of extractTextInBoxes(pdfium, page, boxes)) {
-        redactedTokens.add(token);
-      }
-    }
+    const pageTokens = extractTextInBoxes(pdfium, page, boxes);
+    if (redactedTokens) for (const token of pageTokens) redactedTokens.add(token);
     const effectiveType3 = useType3Raster || pageObjectsUseType3Font(pdfium, page);
-    const preUnredacted = effectiveType3 ? 0 : countUnredactedChars(pdfium, page, boxes);
-    const preOutsideGraphics = effectiveType3
-      ? 0
-      : countUnredactedGraphics(pdfium, page, boxes, pageInfo.pageIndex);
-    const objRes = effectiveType3
-      ? {
-          removed: redactType3PageViaRaster(pdfium, docHandle, page, pageInfo, boxes),
-          widenedCount: 0,
-        }
-      : redactPageObjects(pdfium, docHandle, page, boxes, boundsPtr, budget);
+    const preUnredacted = countUnredactedChars(pdfium, page, boxes);
+    const expectation: SavedPageRedactionExpectation = {
+      pageIndex: pageInfo.pageIndex,
+      boxes,
+      preOutsideChars: preUnredacted,
+      preOutsideGraphics: countUnredactedGraphics(pdfium, page, boxes, pageInfo.pageIndex),
+      strictPreservation: !effectiveType3,
+    };
+    if (effectiveType3) {
+      return redactType3SinglePage(
+        pdfium,
+        docHandle,
+        page,
+        pageInfo,
+        boxes,
+        boundsPtr,
+        expectation,
+        pageTokens,
+        () => commitMasksAndVerify(pdfium, page, pageInfo.pageIndex, boxes),
+        redactedFieldNames,
+        workingDocBytes,
+        password,
+        closePage,
+      );
+    }
+    const objRes = redactPageObjects(pdfium, docHandle, page, boxes, boundsPtr, budget);
     const removedAnnots = redactPageAnnotations(
       pdfium,
       docHandle,
@@ -224,54 +268,28 @@ function redactSinglePage(
       boundsPtr,
       redactedFieldNames,
     );
-
-    for (const box of boxes) {
-      const maskRect = pdfium._FPDFPageObj_CreateNewRect(
-        box.left,
-        box.bottom,
-        Math.max(1, box.right - box.left),
-        Math.max(1, box.top - box.bottom),
-      );
-      if (!maskRect) continue;
-      pdfium._FPDFPageObj_SetFillColor(maskRect, 0, 0, 0, 255);
-      pdfium._FPDFPath_SetDrawMode(maskRect, FPDF_FILLMODE_WINDING, 0);
-      pdfium._FPDFPage_InsertObject(page, maskRect);
-    }
-
-    if (!pdfium._FPDFPage_GenerateContent(page)) {
+    commitMasksAndVerify(pdfium, page, pageInfo.pageIndex, boxes);
+    const strictPreservation = objRes.widenedCount === 0;
+    if (
+      strictPreservation &&
+      preUnredacted > 0 &&
+      countUnredactedChars(pdfium, page, boxes) < preUnredacted
+    ) {
       throw new VellumError(
         "PAGE_OPERATION_FAILED",
-        `Failed to commit redaction content stream on page ${pageInfo.pageIndex + 1}.`,
+        `Redaction removed unexpected text outside masked region on page ${pageInfo.pageIndex + 1}.`,
         { details: { pageIndex: pageInfo.pageIndex } },
       );
-    }
-    assertNoTextRemainsInBoxes(pdfium, page, boxes, pageInfo.pageIndex);
-    const strictPreservation = !effectiveType3 && objRes.widenedCount === 0;
-    if (strictPreservation && preUnredacted > 0) {
-      const postUnredacted = countUnredactedChars(pdfium, page, boxes);
-      if (postUnredacted < preUnredacted) {
-        throw new VellumError(
-          "PAGE_OPERATION_FAILED",
-          `Redaction removed unexpected text outside masked region on page ${pageInfo.pageIndex + 1} (${postUnredacted}/${preUnredacted} remained).`,
-          { details: { pageIndex: pageInfo.pageIndex } },
-        );
-      }
     }
     return {
       removed: objRes.removed + removedAnnots,
       widenedCount: objRes.widenedCount,
-      rasterized: effectiveType3,
-      expectation: {
-        pageIndex: pageInfo.pageIndex,
-        boxes,
-        preOutsideChars: preUnredacted,
-        preOutsideGraphics,
-        strictPreservation,
-      },
+      rasterized: false,
+      expectation: { ...expectation, strictPreservation },
     };
   } finally {
     pdfium._free(boundsPtr);
-    pdfium._FPDF_ClosePage(page);
+    closePage();
   }
 }
 
@@ -298,6 +316,7 @@ export function applyPdfRedactions(
   const warnings: string[] = [];
   const expectations: SavedPageRedactionExpectation[] = [];
 
+  let workingDocBytes = docBytes;
   for (const [pageIndex, rects] of grouped.entries()) {
     const pageInfo = pages[pageIndex];
     if (!pageInfo) {
@@ -305,7 +324,7 @@ export function applyPdfRedactions(
         details: { pageIndex },
       });
     }
-    const useType3Raster = pageUsesType3Font(docBytes, pageIndex);
+    const useType3Raster = pageUsesType3Font(workingDocBytes, pageIndex);
     const res = redactSinglePage(
       pdfium,
       docHandle,
@@ -315,7 +334,10 @@ export function applyPdfRedactions(
       redactedFieldNames,
       useType3Raster,
       redactedTokens,
+      workingDocBytes,
+      options?.password,
     );
+    workingDocBytes = res.updatedBytes;
     removedObjects += res.removed;
     expectations.push(res.expectation);
     // Type 3 fonts are also found on the loaded page, where the file bytes do not show them (#2538).

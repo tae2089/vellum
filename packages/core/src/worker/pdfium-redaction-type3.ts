@@ -161,6 +161,12 @@ export function readPageCropBox(
   page: number,
   pageInfo: PageInfo,
 ): [number, number, number, number] {
+  if (
+    typeof pdfium._FPDFPage_GetCropBox !== "function" &&
+    typeof pdfium._FPDFPage_GetMediaBox !== "function"
+  ) {
+    return [0, 0, pageInfo.width, pageInfo.height];
+  }
   const ptr = checkedMalloc(pdfium, 16, "type3 crop box");
   try {
     const ok =
