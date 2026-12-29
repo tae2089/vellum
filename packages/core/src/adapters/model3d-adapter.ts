@@ -15,6 +15,7 @@ import {
   parseGlbMesh,
   parseGltfJsonMesh,
 } from "./model3d-gltf.js";
+import { bindModel3dOrbitControls } from "./model3d-orbit.js";
 import { MAX_OBJ_FACE_VERTICES, parseObjMesh, parseStlMesh } from "./model3d-parsers.js";
 import {
   computeRasterSize,
@@ -23,8 +24,10 @@ import {
   type RenderMeshStats,
   renderMeshZBuffer,
 } from "./model3d-raster.js";
+import { streamBinaryStlMesh, streamGlbMesh, streamObjMesh } from "./model3d-stream.js";
 import { assert3dLimits } from "./model3d-transform.js";
 import { type Model3dFrameState, Model3dWorkerRenderer } from "./model3d-worker-render.js";
+import { isStreamingRandomAccessSource } from "./office-media-loader.js";
 
 export { MAX_OBJ_FACE_VERTICES, parseObjMesh, parseStlMesh };
 
@@ -52,16 +55,6 @@ export interface Model3dAdapterOptions {
 
 const VIEW_W = 640;
 const VIEW_H = 480;
-const BOUND_CANVASES = new WeakSet<HTMLCanvasElement>();
-const KEY_ORBIT_DELTAS = new Map<string, readonly [number, number, number]>([
-  ["ArrowLeft", [-0.15, 0, 1]],
-  ["ArrowRight", [0.15, 0, 1]],
-  ["ArrowUp", [0, -0.15, 1]],
-  ["ArrowDown", [0, 0.15, 1]],
-  ["+", [0, 0, 1.15]],
-  ["=", [0, 0, 1.15]],
-  ["-", [0, 0, 1 / 1.15]],
-]);
 
 /**
  * Zero-dependency 3D `.obj`/`.stl`/`.gltf`/`.glb` preview adapter with Z-buffer shading,
@@ -70,6 +63,7 @@ const KEY_ORBIT_DELTAS = new Map<string, readonly [number, number, number]>([
  */
 export class Model3dDocumentAdapter implements DocumentAdapter {
   readonly id = "model3d";
+  readonly supportsRandomAccess = true;
   private mesh: Mesh3d | null = null;
   private packedMesh: PackedModel3dBuffers | null = null;
   private meshWarnings: string[] | undefined;
@@ -198,41 +192,11 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   }
 
   private bindOrbitControls(canvas: HTMLCanvasElement): void {
-    if (BOUND_CANVASES.has(canvas) || typeof canvas.addEventListener !== "function") return;
-    BOUND_CANVASES.add(canvas);
-    canvas.tabIndex = 0;
-    canvas.style.cursor = "grab";
-    let dragging = false;
-    let lastX = 0;
-    let lastY = 0;
-    canvas.addEventListener("pointerdown", (e) => {
-      dragging = true;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      canvas.style.cursor = "grabbing";
-      canvas.focus?.();
-      canvas.setPointerCapture?.(e.pointerId);
-    });
-    canvas.addEventListener("pointermove", (e) => {
-      if (!dragging) return;
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      this.setOrbit(this.yaw + dx * 0.01, this.pitch + dy * 0.01, this.zoom);
-    });
-    const endDrag = () => {
-      dragging = false;
-      canvas.style.cursor = "grab";
-    };
-    canvas.addEventListener("pointerup", endDrag);
-    canvas.addEventListener("pointercancel", endDrag);
-    canvas.addEventListener("keydown", (e) => {
-      const delta = KEY_ORBIT_DELTAS.get(e.key);
-      if (!delta) return;
-      e.preventDefault();
-      this.setOrbit(this.yaw + delta[0], this.pitch + delta[1], this.zoom * delta[2]);
-    });
+    bindModel3dOrbitControls(
+      canvas,
+      () => ({ yaw: this.yaw, pitch: this.pitch, zoom: this.zoom }),
+      (yaw, pitch, zoom) => this.setOrbit(yaw, pitch, zoom),
+    );
   }
 
   private drawToCanvas(canvas: HTMLCanvasElement, options: RenderOptions): void {
@@ -306,6 +270,24 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
+    if (isStreamingRandomAccessSource(source)) {
+      const lowerName = source.fileName.toLowerCase();
+      const lowerMime = source.mimeType.toLowerCase();
+      const streamed =
+        lowerName.endsWith(".glb") || lowerMime === "model/gltf-binary" || isGlbMagic(source.bytes)
+          ? await streamGlbMesh(source.randomAccess)
+          : lowerName.endsWith(".stl") || lowerMime === "model/stl"
+            ? await streamBinaryStlMesh(source.randomAccess)
+            : await streamObjMesh(source.randomAccess);
+      this.cancelPendingRerender();
+      this.workerRenderer.dispose();
+      this.mesh = streamed;
+      this.packedMesh = null;
+      this.meshWarnings = streamed.warnings;
+      this.lastRenderStats = null;
+      this.liveTargets.clear();
+      return this.buildDocInfo(source, streamed.warnings);
+    }
     assert3dLimits(source.bytes.byteLength, 0, 0);
     if (this.workerRenderer.shouldLoadInWorker(source.bytes.byteLength, this.preferWorker)) {
       const payload = await this.workerRenderer.loadOffThread(source, options);

@@ -12,6 +12,10 @@ thread_local! {
     static MODEL3D_STORE: RefCell<Model3dStore> = RefCell::new(Model3dStore::new());
 }
 
+pub(crate) fn insert_store_mesh(mesh: Mesh3dData) -> Option<u32> {
+    MODEL3D_STORE.with(|store| store.borrow_mut().insert(mesh).ok())
+}
+
 fn decode_clip_plane(clip_mode: u32, clip_pos: f64) -> Option<ClipPlane3d> {
     if !clip_pos.is_finite() {
         return None;
@@ -180,7 +184,7 @@ pub unsafe extern "C" fn vellum_rs_model3d_render_rgba(
     })
 }
 
-fn encode_v3m1_err(err: &Model3dError) -> Vec<u8> {
+pub(crate) fn encode_v3m1_err(err: &Model3dError) -> Vec<u8> {
     let code_byte = match err.kind {
         Model3dErrorKind::DocumentOpenFailed => 1_u8,
         Model3dErrorKind::GltfResourceMissing => 2_u8,
@@ -197,7 +201,7 @@ fn encode_v3m1_err(err: &Model3dError) -> Vec<u8> {
     out
 }
 
-fn encode_v3m1_ok(handle: u32, mesh: &Mesh3dData, warnings: &[String]) -> Vec<u8> {
+pub(crate) fn encode_v3m1_ok(handle: u32, mesh: &Mesh3dData, warnings: &[String]) -> Vec<u8> {
     let vert_count = u32::try_from(mesh.vertex_count()).unwrap_or(0);
     let face_count = u32::try_from(mesh.face_count()).unwrap_or(0);
     let has_colors = u32::from(mesh.face_colors.is_some());
@@ -247,7 +251,7 @@ fn encode_v3m1_ok(handle: u32, mesh: &Mesh3dData, warnings: &[String]) -> Vec<u8
     out
 }
 
-fn finish_frame(frame: Vec<u8>, out_frame_len: *mut usize) -> *mut u8 {
+pub(crate) fn finish_frame(frame: Vec<u8>, out_frame_len: *mut usize) -> *mut u8 {
     let mut boxed = frame.into_boxed_slice();
     let len = boxed.len();
     let ptr = boxed.as_mut_ptr();

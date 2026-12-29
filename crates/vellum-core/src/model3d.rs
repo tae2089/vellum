@@ -11,6 +11,7 @@ pub mod obj;
 pub mod raster;
 pub mod stl;
 pub mod store;
+pub mod stream;
 pub mod triangulate;
 
 pub use clip::clip_mesh_by_plane;
@@ -22,6 +23,7 @@ pub use obj::parse_obj_mesh;
 pub use raster::{RasterScratch, rasterize_mesh_into};
 pub use stl::parse_stl_mesh;
 pub use store::Model3dStore;
+pub use stream::StlStreamDecimator;
 pub use triangulate::triangulate_polygon_3d;
 
 pub const MAX_RASTER_PIXELS: usize = 5_000_000;

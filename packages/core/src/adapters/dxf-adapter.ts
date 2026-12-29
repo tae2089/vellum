@@ -25,8 +25,10 @@ import {
   parseDxfEntities,
 } from "./dxf-parser.js";
 import { drawDxfEntity, resolveEntityColor } from "./dxf-render.js";
+import { streamDxfDocument } from "./dxf-stream.js";
 import { findLayerInfo } from "./dxf-tables.js";
 import { computeTextEntityBounds, expandTextBounds } from "./dxf-text-render.js";
+import { isStreamingRandomAccessSource } from "./office-media-loader.js";
 
 export type { DxfEntity, DxfLayerInfo, DxfPoint, DxfVisibleLayerSelection, ParsedDxfDocument };
 export {
@@ -144,6 +146,7 @@ function computeDxfBounds(entities: readonly DxfEntity[]) {
 
 export class DxfCadDocumentAdapter implements DocumentAdapter {
   readonly id = "dxf-cad";
+  readonly supportsRandomAccess = true;
   private entities: DxfEntity[] = [];
   private layers: Record<string, DxfLayerInfo> = {};
   private unsupportedEntities: Record<string, number> = {};
@@ -205,12 +208,14 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
-    const decoded = decodeDxfBytes(source.bytes);
-    const parsed = parseDxfDocument(decoded.text);
+    const decoded = isStreamingRandomAccessSource(source) ? null : decodeDxfBytes(source.bytes);
+    const parsed = isStreamingRandomAccessSource(source)
+      ? await streamDxfDocument(source.randomAccess)
+      : parseDxfDocument(decoded?.text ?? "");
     this.entities = parsed.entities;
     this.layers = parsed.layers;
     this.unsupportedEntities = parsed.unsupportedEntities;
-    this.warnings = [...decoded.warnings, ...parsed.warnings];
+    this.warnings = [...(decoded?.warnings ?? []), ...parsed.warnings];
     const hasHiddenLayer = Object.values(parsed.layers).some((l) => !l.visible);
     this.visibleLayers = hasHiddenLayer
       ? new Set(
