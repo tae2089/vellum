@@ -11,6 +11,7 @@ export function encodeJpegWithWasm(
   w: number,
   h: number,
   quality = 80,
+  detail = 0,
 ): Uint8Array {
   const fn = core._vellum_rs_encode_jpeg;
   const freeBytes = core._vellum_rs_free_bytes;
@@ -18,7 +19,7 @@ export function encodeJpegWithWasm(
   const inPtr = core._malloc(bgra.byteLength);
   const outLenPtr = core._malloc(4);
   core.HEAPU8.set(bgra, inPtr);
-  const outPtr = fn(inPtr, bgra.byteLength, w, h, w * 4, 4, 0, quality, outLenPtr);
+  const outPtr = fn(inPtr, bgra.byteLength, w, h, w * 4, 4, 0, quality, detail, outLenPtr);
   const len = new DataView(core.HEAPU8.buffer, core.HEAPU8.byteOffset + outLenPtr, 4).getUint32(
     0,
     true,

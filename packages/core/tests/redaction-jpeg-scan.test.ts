@@ -22,7 +22,18 @@ function encodeJpegWithWasm(
   const inPtr = core._malloc(bgra.byteLength);
   const outLenPtr = core._malloc(4);
   core.HEAPU8.set(bgra, inPtr);
-  const outPtr = fn(inPtr, bgra.byteLength, w, h, w * 4, 4, grayscale ? 1 : 0, quality, outLenPtr);
+  const outPtr = fn(
+    inPtr,
+    bgra.byteLength,
+    w,
+    h,
+    w * 4,
+    4,
+    grayscale ? 1 : 0,
+    quality,
+    0,
+    outLenPtr,
+  );
   const len = new DataView(core.HEAPU8.buffer, core.HEAPU8.byteOffset + outLenPtr, 4).getUint32(
     0,
     true,

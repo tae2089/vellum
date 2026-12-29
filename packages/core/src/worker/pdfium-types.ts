@@ -270,6 +270,7 @@ export interface VellumCoreModule {
     bpp: number,
     grayscale: number,
     quality: number,
+    detail: number,
     outLenPtr: number,
   ): number;
   _vellum_rs_redact_type3_pages_batch?(
