@@ -92,12 +92,40 @@ pub(crate) fn decode_stream_payload(raw: &[u8], dict: &str) -> Result<Vec<u8>, S
     Ok(current)
 }
 
-fn collect_graph(root_id: u32, dicts: &BTreeMap<u32, String>, keys: &[&str]) -> BTreeSet<u32> {
+const ANNOT_SUBTYPES: &[&str] = &[
+    "/Link",
+    "/Text",
+    "/FreeText",
+    "/Widget",
+    "/Popup",
+    "/Highlight",
+    "/Underline",
+    "/Squiggly",
+    "/StrikeOut",
+    "/Stamp",
+    "/Caret",
+    "/Ink",
+    "/Square",
+    "/Circle",
+    "/Line",
+    "/Polygon",
+    "/PolyLine",
+    "/FileAttachment",
+    "/Sound",
+    "/Movie",
+    "/Screen",
+    "/Watermark",
+    "/3D",
+    "/Redact",
+];
+
+fn collect_graph_seeds(
+    seeds: Vec<u32>,
+    dicts: &BTreeMap<u32, String>,
+    keys: &[&str],
+) -> BTreeSet<u32> {
     let mut out = BTreeSet::new();
-    if root_id == 0 {
-        return out;
-    }
-    let mut queue = vec![root_id];
+    let mut queue: Vec<u32> = seeds.into_iter().filter(|&id| id > 0).collect();
     while let Some(id) = queue.pop() {
         if !out.insert(id) {
             continue;
@@ -116,6 +144,42 @@ fn collect_graph(root_id: u32, dicts: &BTreeMap<u32, String>, keys: &[&str]) -> 
         }
     }
     out
+}
+
+fn collect_inline_or_ref_seeds(dict: &str, key: &str, walk_keys: &[&str]) -> Vec<u32> {
+    let Some(val) = get_dict_entry_value(dict, key) else {
+        return Vec::new();
+    };
+    if let Some(id) = parse_ref_num(&val) {
+        return vec![id];
+    }
+    let mut seeds = Vec::new();
+    for span in scan_dict_spans(&val) {
+        if walk_keys.contains(&span.decoded_key.as_str()) {
+            seeds.extend(scan_pdf_references(&dict_value_slice(&val, &span)));
+        }
+    }
+    seeds
+}
+
+fn assign_page_annots(locs: &mut BTreeMap<u32, &'static str>, dicts: &BTreeMap<u32, String>) {
+    let mut seeds = Vec::new();
+    for dict in dicts.values() {
+        if get_dict_entry_value(dict, "/Type").as_deref() == Some("/Page")
+            && let Some(annots) = get_dict_entry_value(dict, "/Annots")
+        {
+            seeds.extend(scan_pdf_references(&annots));
+        }
+    }
+    for id in collect_graph_seeds(
+        seeds,
+        dicts,
+        &[
+            "/Popup", "/IRT", "/AP", "/N", "/R", "/D", "/A", "/AA", "/FS", "/EF",
+        ],
+    ) {
+        locs.entry(id).or_insert("annotations (/Annots)");
+    }
 }
 
 pub(crate) fn build_location_map(
@@ -161,38 +225,53 @@ pub(crate) fn build_location_map(
         ),
         (
             "/AcroForm",
-            &["/Fields", "/Kids"],
+            &["/Fields", "/Kids", "/AP", "/V", "/DV", "/A", "/AA"],
             "form fields (/AcroForm)",
         ),
         (
             "/Names",
-            &["/EmbeddedFiles", "/Names", "/Kids", "/EF"],
+            &[
+                "/EmbeddedFiles",
+                "/Names",
+                "/Kids",
+                "/EF",
+                "/F",
+                "/UF",
+                "/DOS",
+                "/Mac",
+                "/Unix",
+            ],
+            "embedded files (/Names)",
+        ),
+        (
+            "/AF",
+            &["/EF", "/F", "/UF", "/DOS", "/Mac", "/Unix"],
             "embedded files (/Names)",
         ),
     ];
     for &(key, walk_keys, label) in graphs {
-        if let Some(gid) = get_dict_entry_value(catalog, key).and_then(|v| parse_ref_num(&v)) {
-            for id in collect_graph(gid, dicts, walk_keys) {
-                locs.insert(id, label);
-            }
+        let seeds = collect_inline_or_ref_seeds(catalog, key, walk_keys);
+        for id in collect_graph_seeds(seeds, dicts, walk_keys) {
+            locs.insert(id, label);
         }
     }
+    assign_page_annots(&mut locs, dicts);
     for (&id, dict) in dicts {
         if locs.contains_key(&id) {
             continue;
         }
         let typ = get_dict_entry_value(dict, "/Type");
+        let sub = get_dict_entry_value(dict, "/Subtype");
         let fallback = match typ.as_deref() {
-            Some("/Metadata")
-                if get_dict_entry_value(dict, "/Subtype").as_deref() == Some("/XML") =>
-            {
-                Some("XMP /Metadata")
-            }
+            Some("/Metadata") if sub.as_deref() == Some("/XML") => Some("XMP /Metadata"),
             Some("/StructTreeRoot" | "/StructElem" | "/OBJR" | "/ParentTree") => {
                 Some("structure tree (/StructTreeRoot)")
             }
             Some("/Annot") => Some("annotations (/Annots)"),
-            Some("/Filespec") => Some("embedded files (/Names)"),
+            Some("/Filespec" | "/EmbeddedFile") => Some("embedded files (/Names)"),
+            _ if sub.as_deref().is_some_and(|s| ANNOT_SUBTYPES.contains(&s)) => {
+                Some("annotations (/Annots)")
+            }
             _ if get_dict_entry_value(dict, "/Title").is_some()
                 && ["/Parent", "/Next", "/Prev", "/Dest"]
                     .iter()

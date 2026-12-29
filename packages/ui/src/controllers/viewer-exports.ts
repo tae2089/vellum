@@ -17,6 +17,7 @@ import {
 } from "./annotation-filter.js";
 import { dispatchOperationError } from "./load-failure.js";
 import { runInteractivePrint } from "./print-interactive.js";
+import { confirmRemainingRedactionLocations } from "./redaction-remaining-review.js";
 import { viewerPermissions } from "./viewer-permissions.js";
 
 export type ExportActions = Pick<
@@ -156,6 +157,15 @@ export class ViewerExports implements ReactiveController {
         unchanged,
       });
       if (!reviewed) return;
+      const allowRemaining = await confirmRemainingRedactionLocations({
+        host,
+        props,
+        action,
+        trigger,
+        signal: controller.signal,
+        unchanged,
+      });
+      if (!allowRemaining) return;
       if (action === "xfdf") {
         const ok = await this.confirmXfdfScope({
           props,

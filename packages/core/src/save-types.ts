@@ -54,6 +54,8 @@ export interface SaveDocumentOptions {
    * in a single save (clamped to the hard safety ceiling of 33,554,432 pixels, #1384).
    */
   maxTotalImagePixels?: number;
+  /** Block saving when unredacted document elements may still contain redacted information (#3966). */
+  blockOnRemainingRedactionLocations?: boolean;
 }
 
 export interface SaveDocumentResult {

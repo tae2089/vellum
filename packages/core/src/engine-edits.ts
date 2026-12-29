@@ -1,4 +1,4 @@
-import type { RedactionResult } from "./annotation-types.js";
+import type { RedactionRemainingLocation, RedactionResult } from "./annotation-types.js";
 import { runDocumentEdit } from "./document-edit.js";
 import { VellumError } from "./errors.js";
 import type { DocumentAdapter, ImportXfdfOptions } from "./types.js";
@@ -26,6 +26,7 @@ export class EngineEdits {
   openedAt = 0;
   active?: number;
   private annotations = { revision: 0, saved: 0, pending: 0 };
+  remainingRedactionLocations: readonly RedactionRemainingLocation[] = [];
   interruption: "PDF_WORKER_ABORTED_UNSAVED" | "PDF_WORKER_ABORTED" | null = null;
 
   pdfAborted() {
@@ -105,6 +106,7 @@ export class EngineEdits {
     this.pending = null;
     this.documentDirty = false;
     this.annotations = { revision: 0, saved: 0, pending: 0 };
+    this.remainingRedactionLocations = [];
     this.interruption = null;
   }
 
@@ -167,8 +169,10 @@ export class EngineEdits {
   async redaction(request: Promise<RedactionResult>): Promise<RedactionResult> {
     return this.track(async (current) => {
       const result = await request;
-      if (current() && (result.appliedRegions > 0 || result.pagesModified > 0))
+      if (current() && (result.appliedRegions > 0 || result.pagesModified > 0)) {
+        this.remainingRedactionLocations = result.remainingLocations ?? [];
         this.documentChanged();
+      }
       return result;
     });
   }

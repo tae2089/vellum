@@ -69,6 +69,33 @@ function readTrailerRefs(
   return { rootObjNum, infoObjNum };
 }
 
+const ANNOT_SUBTYPES = new Set([
+  "/Link",
+  "/Text",
+  "/FreeText",
+  "/Widget",
+  "/Popup",
+  "/Highlight",
+  "/Underline",
+  "/Squiggly",
+  "/StrikeOut",
+  "/Stamp",
+  "/Caret",
+  "/Ink",
+  "/Square",
+  "/Circle",
+  "/Line",
+  "/Polygon",
+  "/PolyLine",
+  "/FileAttachment",
+  "/Sound",
+  "/Movie",
+  "/Screen",
+  "/Watermark",
+  "/3D",
+  "/Redact",
+]);
+
 function classifyFallbackLocation(dict: string): string | null {
   if (/\/Type\s*\/Metadata\b/.test(dict) && /\/Subtype\s*\/XML\b/.test(dict)) {
     return "XMP /Metadata";
@@ -77,21 +104,54 @@ function classifyFallbackLocation(dict: string): string | null {
     return "structure tree (/StructTreeRoot)";
   }
   if (/\/Type\s*\/Annot\b/.test(dict)) return "annotations (/Annots)";
-  if (/\/Type\s*\/Filespec\b/.test(dict)) return "embedded files (/Names)";
+  if (/\/Type\s*\/(?:Filespec|EmbeddedFile)\b/.test(dict)) return "embedded files (/Names)";
+  const sub = /\/Subtype\s*(\/[A-Za-z0-9#]+)/.exec(dict)?.[1];
+  if (sub && ANNOT_SUBTYPES.has(sub)) return "annotations (/Annots)";
   if (/\/Title\s*[<(]/.test(dict) && /\/(?:Parent|Next|Prev|Dest)\b/.test(dict)) {
     return "bookmarks (/Outlines)";
   }
   return null;
 }
 
+function collectInlineOrRefSeeds(dict: string, key: string, walkKeys: readonly string[]): number[] {
+  const entry = scanPdfDictEntries(dict).find((e) => e.decodedKey === key);
+  if (!entry) return [];
+  const raw = dict.slice(entry.valueStart, entry.valueEnd).trim();
+  const ref = parseRefNum(raw);
+  if (ref > 0 && /^\d+\s+\d+\s+R$/.test(raw)) return [ref];
+  const seeds: number[] = [];
+  for (const sub of scanPdfDictEntries(raw)) {
+    if (walkKeys.includes(sub.decodedKey)) {
+      seeds.push(...parseAllRefs(raw.slice(sub.valueStart, sub.valueEnd)));
+    }
+  }
+  return seeds;
+}
+
 function assignGraphLocation(
   locations: Map<number, string>,
-  rootId: number,
+  seeds: readonly number[],
   dicts: ReadonlyMap<number, string>,
   keys: readonly string[],
   label: string,
 ): void {
-  for (const id of collectGraph([rootId], dicts, keys)) locations.set(id, label);
+  for (const id of collectGraph(seeds, dicts, keys)) locations.set(id, label);
+}
+
+function assignPageAnnots(
+  locations: Map<number, string>,
+  dicts: ReadonlyMap<number, string>,
+): void {
+  const seeds: number[] = [];
+  for (const dict of dicts.values()) {
+    if (!/\/Type\s*\/Page\b/.test(dict)) continue;
+    const entry = scanPdfDictEntries(dict).find((e) => e.decodedKey === "/Annots");
+    if (entry) seeds.push(...parseAllRefs(dict.slice(entry.valueStart, entry.valueEnd)));
+  }
+  const walk = ["/Popup", "/IRT", "/AP", "/N", "/R", "/D", "/A", "/AA", "/FS", "/EF"];
+  for (const id of collectGraph(seeds, dicts, walk)) {
+    if (!locations.has(id)) locations.set(id, "annotations (/Annots)");
+  }
 }
 
 function buildLocationMap(
@@ -107,34 +167,25 @@ function buildLocationMap(
   if (infoObjNum > 0) locations.set(infoObjNum, "document /Info");
   const catMeta = parseRefNum(/\/Metadata\s+(\d+\s+\d+\s+R)\b/.exec(catalog)?.[1]);
   if (catMeta > 0) locations.set(catMeta, "XMP /Metadata");
-  assignGraphLocation(
-    locations,
-    parseRefNum(/\/Outlines\s+(\d+\s+\d+\s+R)\b/.exec(catalog)?.[1]),
-    dicts,
-    ["/First", "/Last", "/Next", "/Prev", "/Kids", "/A"],
-    "bookmarks (/Outlines)",
-  );
-  assignGraphLocation(
-    locations,
-    parseRefNum(/\/StructTreeRoot\s+(\d+\s+\d+\s+R)\b/.exec(catalog)?.[1]),
-    dicts,
-    ["/K", "/ParentTree", "/Kids", "/Nums"],
-    "structure tree (/StructTreeRoot)",
-  );
-  assignGraphLocation(
-    locations,
-    parseRefNum(/\/AcroForm\s+(\d+\s+\d+\s+R)\b/.exec(catalog)?.[1]),
-    dicts,
-    ["/Fields", "/Kids"],
-    "form fields (/AcroForm)",
-  );
-  assignGraphLocation(
-    locations,
-    parseRefNum(/\/Names\s+(\d+\s+\d+\s+R)\b/.exec(catalog)?.[1]),
-    dicts,
-    ["/EmbeddedFiles", "/Names", "/Kids", "/EF"],
-    "embedded files (/Names)",
-  );
+  const specs: Array<[string, string[], string]> = [
+    ["/Outlines", ["/First", "/Last", "/Next", "/Prev", "/Kids", "/A"], "bookmarks (/Outlines)"],
+    [
+      "/StructTreeRoot",
+      ["/K", "/ParentTree", "/Kids", "/Nums"],
+      "structure tree (/StructTreeRoot)",
+    ],
+    ["/AcroForm", ["/Fields", "/Kids", "/AP", "/V", "/DV", "/A", "/AA"], "form fields (/AcroForm)"],
+    [
+      "/Names",
+      ["/EmbeddedFiles", "/Names", "/Kids", "/EF", "/F", "/UF", "/DOS", "/Mac", "/Unix"],
+      "embedded files (/Names)",
+    ],
+    ["/AF", ["/EF", "/F", "/UF", "/DOS", "/Mac", "/Unix"], "embedded files (/Names)"],
+  ];
+  for (const [key, walk, label] of specs) {
+    assignGraphLocation(locations, collectInlineOrRefSeeds(catalog, key, walk), dicts, walk, label);
+  }
+  assignPageAnnots(locations, dicts);
   for (const [id, dict] of dicts) {
     if (locations.has(id)) continue;
     const fallback = classifyFallbackLocation(dict);

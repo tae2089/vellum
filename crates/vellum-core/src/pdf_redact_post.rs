@@ -8,8 +8,11 @@ mod dict_scan;
 mod meta_scrub;
 mod meta_side_helpers;
 mod rebuild;
+mod remaining_scan;
+mod remaining_terms;
 mod struct_scrub;
 mod text_scrub;
+mod types;
 mod unpack;
 mod verify_classify;
 mod verify_cmap;
@@ -18,98 +21,21 @@ mod verify_ops;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Deserialize, Serialize};
-
 use annot_scrub::{AnnotScrubResult, scrub_annots_in_place};
 use dict_scan::has_dict_key_recursive;
 use meta_scrub::{SideScrubStats, scrub_side_copies_in_place};
 use meta_side_helpers::finalize_side_warnings;
 use rebuild::{filter_reachable, rebuild_classic_pdf, verify_cleaned_annot_map};
+pub use remaining_scan::RemainingLocation;
+use remaining_scan::scan_remaining_locations;
+pub use types::{PostRedactOutput, PostRedactReport, PostRedactRequest};
+use types::{error_output, unchanged_output};
 use unpack::{
     EncryptionState, PdfObjEntry, detect_encryption_state, parse_top_level_objects,
     unpack_pdf_for_redaction_scrub,
 };
 use verify_integrity::verify_integrity_single_pass;
 pub use verify_integrity::{IntegrityReport, NonBodyLeak, NonBodyUninspected};
-
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", default)]
-#[allow(clippy::struct_excessive_bools)]
-pub struct PostRedactRequest {
-    pub scrub_side_copies: bool,
-    pub preserve_metadata: bool,
-    pub redacted_tokens: Vec<String>,
-    pub scrub_annots: bool,
-    pub redacted_field_names: Vec<String>,
-    pub redacted_annot_names: Vec<String>,
-    pub prune_unreachable_annots: bool,
-    pub verify_integrity: bool,
-    pub verify_terms: Vec<String>,
-    pub ignore_stream_obj_nums: Vec<u32>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PostRedactReport {
-    pub ok: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error_code: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error_message: Option<String>,
-    pub changed: bool,
-    pub warnings: Vec<String>,
-    pub scrubbed_thumb_count: usize,
-    pub scrubbed_piece_info_count: usize,
-    pub scrubbed_alt_count: usize,
-    pub scrubbed_annot_objects: usize,
-    pub removed_orphans: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub integrity: Option<IntegrityReport>,
-}
-
-#[derive(Debug, Clone)]
-pub struct PostRedactOutput {
-    pub report: PostRedactReport,
-    pub pdf_bytes: Vec<u8>,
-}
-
-fn error_output(code: &str, message: impl Into<String>) -> PostRedactOutput {
-    PostRedactOutput {
-        report: PostRedactReport {
-            ok: false,
-            error_code: Some(code.to_string()),
-            error_message: Some(message.into()),
-            changed: false,
-            warnings: Vec::new(),
-            scrubbed_thumb_count: 0,
-            scrubbed_piece_info_count: 0,
-            scrubbed_alt_count: 0,
-            scrubbed_annot_objects: 0,
-            removed_orphans: 0,
-            integrity: None,
-        },
-        pdf_bytes: Vec::new(),
-    }
-}
-
-fn unchanged_output(warnings: Vec<String>, integrity: Option<IntegrityReport>) -> PostRedactOutput {
-    PostRedactOutput {
-        report: PostRedactReport {
-            ok: true,
-            error_code: None,
-            error_message: None,
-            changed: false,
-            warnings,
-            scrubbed_thumb_count: 0,
-            scrubbed_piece_info_count: 0,
-            scrubbed_alt_count: 0,
-            scrubbed_annot_objects: 0,
-            removed_orphans: 0,
-            integrity,
-        },
-        pdf_bytes: Vec::new(),
-    }
-}
 
 fn dedup_strings(items: Vec<String>) -> Vec<String> {
     let mut seen = BTreeSet::new();
@@ -142,6 +68,40 @@ fn map_from_top_level(top_level: Vec<PdfObjEntry>) -> BTreeMap<u32, PdfObjEntry>
     top_level.into_iter().map(|e| (e.obj_num, e)).collect()
 }
 
+fn run_remaining_if_requested(
+    pdf_bytes: &[u8],
+    entries: &BTreeMap<u32, PdfObjEntry>,
+    root_id: u32,
+    req: &PostRedactRequest,
+) -> Vec<RemainingLocation> {
+    if !req.scan_remaining_locations {
+        return Vec::new();
+    }
+    let root = if root_id > 0 {
+        root_id
+    } else {
+        let tr = unpack::read_trailer_refs_from_bytes(pdf_bytes).0;
+        if tr > 0 {
+            tr
+        } else {
+            entries
+                .values()
+                .find(|e| {
+                    dict_scan::get_dict_entry_value(&e.dict, "/Type").as_deref() == Some("/XRef")
+                })
+                .and_then(|e| dict_scan::get_dict_entry_value(&e.dict, "/Root"))
+                .and_then(|v| dict_scan::parse_single_ref(&v))
+                .unwrap_or(0)
+        }
+    };
+    scan_remaining_locations(
+        entries,
+        root,
+        &req.redacted_tokens,
+        &req.exclude_remaining_terms,
+    )
+}
+
 fn handle_verify_only(
     pdf_bytes: &[u8],
     enc_state: EncryptionState,
@@ -159,9 +119,15 @@ fn handle_verify_only(
     } else {
         map_from_top_level(top_level)
     };
+    let locs = if enc_state == EncryptionState::Encrypted {
+        Vec::new()
+    } else {
+        run_remaining_if_requested(pdf_bytes, &entries, 0, req)
+    };
     unchanged_output(
         Vec::new(),
         build_integrity_for_bytes(pdf_bytes, enc_state, &entries, req),
+        locs,
     )
 }
 
@@ -220,6 +186,7 @@ fn run_unencrypted_scrub(
         return unchanged_output(
             Vec::new(),
             build_integrity_for_bytes(pdf_bytes, enc_state, &unpacked.entries, req),
+            Vec::new(),
         );
     }
     let mut side_stats = if req.scrub_side_copies {
@@ -280,6 +247,16 @@ fn run_unencrypted_scrub(
         finalize_side_warnings(verify_slice, &req.redacted_tokens, &mut side_stats);
     }
     let integrity = build_integrity_for_bytes(verify_slice, enc_state, &unpacked.entries, req);
+    let remaining_locations = if req.scan_remaining_locations {
+        scan_remaining_locations(
+            &unpacked.entries,
+            unpacked.root_obj_num,
+            &req.redacted_tokens,
+            &req.exclude_remaining_terms,
+        )
+    } else {
+        Vec::new()
+    };
     PostRedactOutput {
         report: PostRedactReport {
             ok: true,
@@ -293,6 +270,7 @@ fn run_unencrypted_scrub(
             scrubbed_annot_objects: annot_res.scrubbed_objects,
             removed_orphans,
             integrity,
+            remaining_locations,
         },
         pdf_bytes: final_bytes,
     }
@@ -336,6 +314,7 @@ pub fn scrub_and_verify_redacted_pdf(
         return unchanged_output(
             warnings,
             build_integrity_for_bytes(pdf_bytes, enc_state, &entries, req),
+            Vec::new(),
         );
     }
     let label = if annot_active {

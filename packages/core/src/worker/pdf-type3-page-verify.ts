@@ -1,4 +1,3 @@
-import { VellumError } from "../errors.js";
 import { parseIndirectObjects } from "../pdf-object-parser.js";
 import { verifyRedactionIntegrity } from "../redaction-verify.js";
 import { extractPdfVerificationText } from "../redaction-verify-stream.js";
@@ -196,39 +195,11 @@ function collectExclusiveTerms(
   return exclusiveTerms;
 }
 
-function assertNoNonBodyLeaks(
-  report: ReturnType<typeof verifyRedactionIntegrity>,
-  preserveMetadata: boolean,
-): void {
-  const shouldIgnore = (location: string): boolean =>
-    location === "bookmarks (/Outlines)" ||
-    (preserveMetadata && (location === "document /Info" || location === "XMP /Metadata"));
-  const leaks = report.nonBodyLeaks.filter((l) => !shouldIgnore(l.location));
-  if (leaks.length > 0) {
-    const locs = [...new Set(leaks.map((l) => l.location))].join(", ");
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      `Redacted information could not be removed from non-body PDF location(s): ${locs}.`,
-      { details: { nonBodyRedactionFailure: "true" } },
-    );
-  }
-  const uninspected = report.nonBodyUninspected.filter((u) => !shouldIgnore(u.location));
-  if (uninspected.length > 0) {
-    const locs = [...new Set(uninspected.map((u) => u.location))].join(", ");
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      `Could not verify redaction in non-body PDF location(s): ${locs}.`,
-      { details: { nonBodyRedactionFailure: "true" } },
-    );
-  }
-}
-
 function hasUnverifiedLeak(
   candidateBytes: Uint8Array,
   exclusiveTerms: readonly string[],
   ignoredFallbackStreamObjNums: ReadonlySet<number>,
   core?: VellumCoreModule,
-  preserveMetadata = false,
 ): boolean {
   if (exclusiveTerms.length === 0) return false;
   const ignoreList = [...ignoredFallbackStreamObjNums];
@@ -244,8 +215,9 @@ function hasUnverifiedLeak(
       ).integrity
     : undefined;
   const report = wasmCheck ?? verifyRedactionIntegrity(candidateBytes, exclusiveTerms);
+  // Non-body leftovers (notes, fields, links, bookmarks, attachments) are surfaced as
+  // privacy-safe review locations and must NEVER cancel or rasterize Type 3 pages (#3966).
   if (report.bodyLeakedTerms.length > 0) return true;
-  assertNoNonBodyLeaks(report, preserveMetadata);
   if (report.bodyUninspectedStreams === 0) return false;
   if (wasmCheck || ignoredFallbackStreamObjNums.size === 0) return true;
   // Ignore uninspected /Contents streams strictly belonging to pages already queued for
@@ -273,7 +245,8 @@ export function verifyAndImportType3Batch(
   beforeCommit?: () => void,
   ignoredFallbackStreamObjNums: ReadonlySet<number> = new Set(),
   core?: VellumCoreModule,
-  preserveMetadata = false,
+  _preserveMetadata = false,
+  reloadDocBytes?: (bytes: Uint8Array) => number,
 ): Map<number, { removedCount: number; adjustedPreOutsideChars: number }> | null {
   if (candidateBytes.byteLength === 0 || targets.length === 0) return null;
   const adjustedMap = computeAdjustedPreChars(pdfium, sourceBytes, targets, password);
@@ -289,13 +262,7 @@ export function verifyAndImportType3Batch(
     );
     if (!exclusiveTerms) return null;
     if (
-      hasUnverifiedLeak(
-        candidateBytes,
-        [...exclusiveTerms],
-        ignoredFallbackStreamObjNums,
-        core,
-        preserveMetadata,
-      )
+      hasUnverifiedLeak(candidateBytes, [...exclusiveTerms], ignoredFallbackStreamObjNums, core)
     ) {
       return null;
     }
@@ -303,7 +270,11 @@ export function verifyAndImportType3Batch(
       (a, b) => a - b,
     );
     beforeCommit?.();
-    if (!importPagesBatch(pdfium, docHandle, loaded.docHandle, pagesToImport)) return null;
+    if (reloadDocBytes) {
+      reloadDocBytes(candidateBytes);
+    } else if (!importPagesBatch(pdfium, docHandle, loaded.docHandle, pagesToImport)) {
+      return null;
+    }
     const out = new Map<number, { removedCount: number; adjustedPreOutsideChars: number }>();
     for (const t of targets) {
       out.set(t.pageIndex, {

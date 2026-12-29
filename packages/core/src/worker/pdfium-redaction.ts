@@ -28,6 +28,8 @@ export interface RedactionApplyOptions {
   core?: VellumCoreModule;
   /** Keep PDF `/Info` and XMP `/Metadata` intact (default `false`: clears both on redaction). */
   preserveMetadata?: boolean;
+  /** Optional callback to reload verified Type 3 candidate bytes instead of in-place page import (#3966). */
+  reloadDocBytes?: (bytes: Uint8Array) => number;
 }
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
@@ -250,6 +252,22 @@ export function applyPdfRedactions(
     preserveMetadata: options?.preserveMetadata === true,
     core: options?.core,
   });
+  let currentDocHandle = docHandle;
+  const reloadWrapped = options?.reloadDocBytes
+    ? (next: Uint8Array) => {
+        currentDocHandle = options.reloadDocBytes?.(next) ?? currentDocHandle;
+        markDocNeedsPostSaveAnnotScrub(pdfium, currentDocHandle, {
+          redactedFieldNames: effectiveFieldNames,
+          redactedAnnotNames: removedAnnotNames,
+          pruneUnreachable: removedAnnotCount > 0,
+          redactedTokens: effectiveTokens,
+          redactionApplied: true,
+          preserveMetadata: options?.preserveMetadata === true,
+          core: options?.core,
+        });
+        return currentDocHandle;
+      }
+    : undefined;
   let removedObjects = phaseA.removedObjects;
   const rasterizedPages: number[] = [];
   const warnings = [...phaseA.warnings];
@@ -257,7 +275,7 @@ export function applyPdfRedactions(
   if (phaseA.type3Targets.length > 0) {
     const batchRes = executeType3BatchRedactions(
       extPdfium,
-      docHandle,
+      currentDocHandle,
       phaseA.type3Targets,
       (p, idx, b) => commitMasksAndVerify(extPdfium, p, idx, b),
       docBytes,
@@ -267,6 +285,7 @@ export function applyPdfRedactions(
       annotScrub,
       effectiveTokens,
       options?.preserveMetadata === true,
+      reloadWrapped,
     );
     removedObjects += batchRes.removedObjects;
     rasterizedPages.push(...batchRes.rasterizedPages);
@@ -275,7 +294,7 @@ export function applyPdfRedactions(
   }
   const pagesModified = grouped.size;
   if (pagesModified > 0 && (options?.verifySaved ?? canVerifySavedBytes(pdfium))) {
-    verifySavedRedaction(pdfium, docHandle, expectations, { password: options?.password });
+    verifySavedRedaction(pdfium, currentDocHandle, expectations, { password: options?.password });
   }
   return {
     pagesModified,

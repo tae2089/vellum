@@ -190,6 +190,7 @@ export function runRustWasmType3Batch(
   password?: string,
   beforeCommit?: () => void,
   preserveMetadata = false,
+  reloadDocBytes?: (bytes: Uint8Array) => number,
 ): Type3BatchStreamRedactResult | null {
   const wasmOut = tryRedactType3BatchViaRustWasm(
     core,
@@ -230,8 +231,11 @@ export function runRustWasmType3Batch(
     new Set(wasmOut.meta.fallbackContentObjNums),
     core,
     preserveMetadata,
+    reloadDocBytes,
   );
   if (!verified) return { succeeded: new Map(), fallbackTargets: [...targets] };
-  if (wasmOut.meta.hadPagesResources) markDocNeedsPagesResourceScrub(pdfium, docHandle, core);
+  if (!reloadDocBytes && wasmOut.meta.hadPagesResources) {
+    markDocNeedsPagesResourceScrub(pdfium, docHandle, core);
+  }
   return { succeeded: verified, fallbackTargets };
 }

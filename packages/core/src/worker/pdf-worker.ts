@@ -45,6 +45,12 @@ const runtime = new PdfiumRuntime(workerSelf);
 const progressive = new WorkerProgressiveController();
 const redactedFieldNames = new Set<string>();
 const redactedAnnotNames = new Set<string>();
+const sessionRedactedTokens = new Set<string>();
+const clearRedactionSets = () => {
+  redactedFieldNames.clear();
+  redactedAnnotNames.clear();
+  sessionRedactedTokens.clear();
+};
 // Store edits invalidate exports without marking the original PDF bytes as modified.
 let annotationRevision = 0;
 
@@ -98,10 +104,7 @@ async function dispatchSubHandlers(request: WorkerRequest): Promise<WorkerRespon
   return (
     handleContentEditWorkerRequest(runtime, request) ??
     runFormFieldOp(request) ??
-    (await progressive.handleRequest(runtime, request, () => {
-      redactedFieldNames.clear();
-      redactedAnnotNames.clear();
-    }))
+    (await progressive.handleRequest(runtime, request, clearRedactionSets))
   );
 }
 
@@ -111,6 +114,7 @@ function executeWorkerRedactions(req: Extract<WorkerRequest, { type: "applyRedac
       runtime,
       redactedFieldNames,
       redactedAnnotNames,
+      sessionRedactedTokens,
       onAnnotationsChanged: () => {
         annotationRevision++;
       },
@@ -168,8 +172,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           request.password,
         );
         progressive.close();
-        redactedFieldNames.clear();
-        redactedAnnotNames.clear();
+        clearRedactionSets();
         workerSelf.postMessage({ id: request.id, ok: true, type: "open", document });
         return;
       }
@@ -368,8 +371,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case "close": {
         runtime.close();
         progressive.close();
-        redactedFieldNames.clear();
-        redactedAnnotNames.clear();
+        clearRedactionSets();
         workerSelf.postMessage({ id: request.id, ok: true, type: "close" });
         return;
       }

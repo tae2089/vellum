@@ -311,6 +311,14 @@ export class VellumEngine {
     const o = checkedSaveOptions(options);
     const { adapter, fn } = this.requirePageOp("saveDocument", "document saving");
     assertSaveEncryptionSupported(o, this.state.document?.mimeType === "application/pdf");
+    const block =
+      o?.blockOnRemainingRedactionLocations ?? this.options.blockOnRemainingRedactionLocations;
+    if (block && this.edits.remainingRedactionLocations.length > 0) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Redacted information may still exist in unredacted document elements.",
+      );
+    }
     return this.edits.save(() => fn.call(adapter, o), o?.includeAnnotations);
   };
   signDocument = async (options: PdfSignOptions): Promise<PdfSignResult> =>
@@ -354,6 +362,7 @@ export class VellumEngine {
     );
     return this.edits.redaction(req);
   }
+  getRemainingRedactionLocations = () => this.edits.remainingRedactionLocations;
   async applyRedactions(regions: RedactionRegion[], options?: ApplyRedactionsOptions) {
     return this.edits.redaction(
       pdfOps.runEngineApplyRedactions(this.requireAdapter(), regions, options, this.options),

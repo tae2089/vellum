@@ -1,20 +1,26 @@
 import type {
   ApplyRedactionsOptions,
   RedactionRegion,
+  RedactionRemainingLocation,
   RedactionResult,
 } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
 import { detectPdfEncryptionState } from "../pdf-object-parser.js";
-import type { RedactionIntegrityReport } from "../redaction-verify.js";
 import {
   clearStoreHistoryJournal,
   cloneStoreHistorySnapshot,
   restoreStoreHistorySnapshot,
   scrubStoreAnnotationsForRedactions,
 } from "./annotation-history-scrub.js";
+import { listStoreAnnotations } from "./annotation-store-bridge.js";
 import { captureLiveDocSnapshot, restoreLiveDocSnapshot } from "./edit-rollback.js";
 import { scrubAndVerifyPostRedaction } from "./pdf-redact-post-wasm-bridge.js";
+import {
+  formatRemainingLocationWarnings,
+  scanRemainingStoreAnnotations,
+  sortAndDedupeRemainingLocations,
+} from "./pdf-redact-remaining-scan.js";
 import { withoutPostSaveAnnotScrub } from "./pdf-redact-save-hook.js";
 import { decryptToPlainBytes, resolveScrubReEncryptOptions } from "./pdf-worker-save.js";
 import {
@@ -53,26 +59,6 @@ function collectSurvivingDocText(runtime: PdfiumRuntime): string {
   return out;
 }
 
-function assertNoNonBodyReportLeaks(
-  check: RedactionIntegrityReport | undefined,
-  preserveMetadata: boolean,
-): void {
-  if (!check) return;
-  const shouldIgnore = (location: string): boolean =>
-    location === "bookmarks (/Outlines)" ||
-    (preserveMetadata && (location === "document /Info" || location === "XMP /Metadata"));
-  const leaks = check.nonBodyLeaks.filter((l) => !shouldIgnore(l.location));
-  const uninspected = check.nonBodyUninspected.filter((u) => !shouldIgnore(u.location));
-  if (leaks.length === 0 && uninspected.length === 0) return;
-  const locs = [
-    ...new Set([...leaks.map((l) => l.location), ...uninspected.map((u) => u.location)]),
-  ].join(", ");
-  throw new VellumError(
-    "PAGE_OPERATION_FAILED",
-    `Redacted text could not be removed from non-body PDF location(s): ${locs}.`,
-  );
-}
-
 function computeExclusiveRedactedTokens(
   runtime: PdfiumRuntime,
   redactedTokens: ReadonlySet<string>,
@@ -90,7 +76,8 @@ function runPostRedactSinglePass(
   pruneUnreachable: boolean,
   redactedTokens: ReadonlySet<string>,
   preserveMetadata: boolean,
-): { bytes: Uint8Array; warnings: string[] } {
+  excludeRemainingTerms: readonly string[],
+): { bytes: Uint8Array; warnings: string[]; remainingLocations: RedactionRemainingLocation[] } {
   const core = runtime.getCore() ?? undefined;
   const encState = detectPdfEncryptionState(savedBytes);
   const scrubAnnots =
@@ -106,6 +93,17 @@ function runPostRedactSinglePass(
       "Cannot verify annotation redaction cleanup: PDF encryption status could not be determined.",
     );
   }
+  const baseReq = {
+    scrubSideCopies: true,
+    preserveMetadata,
+    redactedTokens: [...redactedTokens],
+    scrubAnnots,
+    redactedFieldNames: [...redactedFieldNames],
+    redactedAnnotNames: [...redactedAnnotNames],
+    pruneUnreachableAnnots: pruneUnreachable,
+    scanRemainingLocations: redactedTokens.size > 0,
+    excludeRemainingTerms,
+  };
   if (encState === "encrypted") {
     if (preserveMetadata && !scrubAnnots && redactedTokens.size === 0) {
       return {
@@ -113,6 +111,7 @@ function runPostRedactSinglePass(
         warnings: [
           "Document metadata (/Info, XMP /Metadata) was preserved and may still contain redacted information.",
         ],
+        remainingLocations: [],
       };
     }
     const { pdfium, docHandle } = runtime.requireDoc();
@@ -121,49 +120,40 @@ function runPostRedactSinglePass(
     const plain = decryptToPlainBytes(pdfium, docHandle, savedBytes, pwd);
     const res = scrubAndVerifyPostRedaction(
       plain,
-      {
-        scrubSideCopies: true,
-        preserveMetadata,
-        redactedTokens: [...redactedTokens],
-        scrubAnnots,
-        redactedFieldNames: [...redactedFieldNames],
-        redactedAnnotNames: [...redactedAnnotNames],
-        pruneUnreachableAnnots: pruneUnreachable,
-        verifyIntegrity: exclusive.length > 0,
-        verifyTerms: exclusive,
-      },
+      { ...baseReq, verifyIntegrity: exclusive.length > 0, verifyTerms: exclusive },
       core,
     );
-    assertNoNonBodyReportLeaks(res.integrity, preserveMetadata);
     const outBytes =
       res.changed && res.bytes !== plain
         ? encryptPdfBytes(res.bytes, reEncryptOpts).bytes
         : savedBytes;
-    return { bytes: outBytes, warnings: res.warnings };
+    return {
+      bytes: outBytes,
+      warnings: res.warnings,
+      remainingLocations: res.remainingLocations,
+    };
   }
   const res = scrubAndVerifyPostRedaction(
     savedBytes,
     {
-      scrubSideCopies: true,
-      preserveMetadata,
-      redactedTokens: [...redactedTokens],
-      scrubAnnots,
-      redactedFieldNames: [...redactedFieldNames],
-      redactedAnnotNames: [...redactedAnnotNames],
-      pruneUnreachableAnnots: pruneUnreachable,
+      ...baseReq,
       verifyIntegrity: encState === "unencrypted" && exclusive.length > 0,
       verifyTerms: exclusive,
     },
     core,
   );
-  assertNoNonBodyReportLeaks(res.integrity, preserveMetadata);
-  return { bytes: res.bytes, warnings: res.warnings };
+  return {
+    bytes: res.bytes,
+    warnings: res.warnings,
+    remainingLocations: res.remainingLocations,
+  };
 }
 
 export interface WorkerRedactionContext {
   runtime: PdfiumRuntime;
   redactedFieldNames: Set<string>;
   redactedAnnotNames: Set<string>;
+  sessionRedactedTokens?: Set<string>;
   onAnnotationsChanged: () => void;
 }
 
@@ -203,9 +193,12 @@ function rollbackStoreState(
 }
 
 function filterSideWarnings(savedBytes: Uint8Array, warnings: readonly string[]): string[] {
-  if (detectPdfEncryptionState(savedBytes) !== "encrypted") return [...warnings];
+  const isEnc = detectPdfEncryptionState(savedBytes) === "encrypted";
   return warnings.filter(
-    (w) => w !== "Encrypted or unparseable PDF detected; side-copy scrub skipped.",
+    (w) =>
+      w !== "Cleared PDF document /Info metadata during redaction." &&
+      w !== "Cleared PDF XMP /Metadata streams during redaction." &&
+      (!isEnc || w !== "Encrypted or unparseable PDF detected; side-copy scrub skipped."),
   );
 }
 
@@ -215,6 +208,100 @@ function filterSideWarnings(savedBytes: Uint8Array, warnings: readonly string[])
  * imported annotations + undo/redo edit history, rolling back to the exact live pre-redaction
  * state on any failure and blocking saves if rollback itself fails (#1335, #1558, #1589).
  */
+function collectStoreRemaining(
+  runtime: PdfiumRuntime,
+  tokens: readonly string[],
+  excludeTerms: readonly string[],
+): RedactionRemainingLocation[] {
+  try {
+    const { core, storeHandle } = runtime.requireStore();
+    return scanRemainingStoreAnnotations(
+      listStoreAnnotations(core, storeHandle),
+      tokens,
+      excludeTerms,
+    );
+  } catch {
+    return [];
+  }
+}
+
+function commitWorkerPostRedaction(args: {
+  ctx: WorkerRedactionContext;
+  result: RedactionResult;
+  regions: readonly RedactionRegion[];
+  removedAnnotCount: number;
+  redactedTokens: ReadonlySet<string>;
+  beforeSessionTokens: ReadonlySet<string>;
+  preserveMetadata: boolean;
+  excludeRemainingTerms: readonly string[];
+  blockOnRemainingLocations: boolean;
+}): void {
+  const { ctx, result, regions, removedAnnotCount, redactedTokens, beforeSessionTokens } = args;
+  const { runtime, redactedFieldNames, redactedAnnotNames } = ctx;
+  const { pdfium, docHandle } = runtime.requireDoc();
+  const scanTokens = new Set([...beforeSessionTokens, ...redactedTokens]);
+  const saved = withoutPostSaveAnnotScrub(() => new Uint8Array(savePdfDocument(pdfium, docHandle)));
+  const post = runPostRedactSinglePass(
+    runtime,
+    saved,
+    redactedFieldNames,
+    redactedAnnotNames,
+    removedAnnotCount > 0,
+    scanTokens,
+    args.preserveMetadata,
+    args.excludeRemainingTerms,
+  );
+  const storeRemaining = collectStoreRemaining(
+    runtime,
+    [...scanTokens],
+    args.excludeRemainingTerms,
+  );
+  const remainingLocations = sortAndDedupeRemainingLocations([
+    ...post.remainingLocations,
+    ...storeRemaining,
+  ]);
+  if (args.blockOnRemainingLocations && remainingLocations.length > 0) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Redacted information may still exist in unredacted document elements.",
+    );
+  }
+  if (remainingLocations.length > 0) result.remainingLocations = remainingLocations;
+  const hasBookmarkLoc = remainingLocations.some((l) => l.kind === "bookmark");
+  const baseSideWarnings = filterSideWarnings(saved, post.warnings).filter(
+    (w) =>
+      !(hasBookmarkLoc && w === "Redacted information may remain in PDF bookmarks (/Outlines)."),
+  );
+  const mergedWarnings = [
+    ...new Set([
+      ...(result.warnings ?? []),
+      ...baseSideWarnings,
+      ...formatRemainingLocationWarnings(remainingLocations),
+    ]),
+  ];
+  if (mergedWarnings.length > 0) result.warnings = mergedWarnings;
+  if (post.bytes !== saved) runtime.reloadPdfBytesPreservingState(post.bytes);
+  for (const tok of redactedTokens) ctx.sessionRedactedTokens?.add(tok);
+  runtime.markDirty();
+  runtime.invalidateSearchIndex(regions.map((region) => region.pageIndex));
+}
+
+function restoreRedactionSets(
+  ctx: WorkerRedactionContext,
+  beforeFields: ReadonlySet<string>,
+  beforeAnnotNames: ReadonlySet<string>,
+  beforeSessionTokens: ReadonlySet<string>,
+): void {
+  ctx.redactedFieldNames.clear();
+  for (const f of beforeFields) ctx.redactedFieldNames.add(f);
+  ctx.redactedAnnotNames.clear();
+  for (const nm of beforeAnnotNames) ctx.redactedAnnotNames.add(nm);
+  if (ctx.sessionRedactedTokens) {
+    ctx.sessionRedactedTokens.clear();
+    for (const t of beforeSessionTokens) ctx.sessionRedactedTokens.add(t);
+  }
+}
+
 export function executeWorkerRedactionsAtomic(
   ctx: WorkerRedactionContext,
   regions: RedactionRegion[],
@@ -227,6 +314,7 @@ export function executeWorkerRedactionsAtomic(
   const beforeBytes = captureLiveDocSnapshot(runtime);
   const beforeFields = new Set(redactedFieldNames);
   const beforeAnnotNames = new Set(redactedAnnotNames);
+  const beforeSessionTokens = new Set(ctx.sessionRedactedTokens);
   const storeState = captureStoreRollbackState(runtime);
 
   let swappedStoreHandle = 0;
@@ -248,6 +336,10 @@ export function executeWorkerRedactionsAtomic(
             core: runtime.getCore() ?? undefined,
             password: runtime.getPassword(),
             preserveMetadata,
+            reloadDocBytes: (next) => {
+              runtime.reloadPdfBytesPreservingState(next);
+              return runtime.requireDoc().docHandle;
+            },
           },
         ),
     );
@@ -280,25 +372,17 @@ export function executeWorkerRedactionsAtomic(
     }
 
     if (result.pagesModified > 0) {
-      const saved = withoutPostSaveAnnotScrub(
-        () => new Uint8Array(savePdfDocument(pdfium, docHandle)),
-      );
-      const post = runPostRedactSinglePass(
-        runtime,
-        saved,
-        redactedFieldNames,
-        redactedAnnotNames,
-        removedAnnotCount > 0,
+      commitWorkerPostRedaction({
+        ctx,
+        result,
+        regions,
+        removedAnnotCount,
         redactedTokens,
+        beforeSessionTokens,
         preserveMetadata,
-      );
-      const sideWarnings = filterSideWarnings(saved, post.warnings);
-      if (sideWarnings.length > 0) {
-        result.warnings = [...(result.warnings ?? []), ...sideWarnings];
-      }
-      if (post.bytes !== saved) runtime.reloadPdfBytesPreservingState(post.bytes);
-      runtime.markDirty();
-      runtime.invalidateSearchIndex(regions.map((region) => region.pageIndex));
+        excludeRemainingTerms: options?.excludeRemainingTerms ?? [],
+        blockOnRemainingLocations: options?.blockOnRemainingLocations === true,
+      });
     }
 
     if (swappedStoreHandle && storeState.coreRef && storeState.oldStoreHandle) {
@@ -307,10 +391,7 @@ export function executeWorkerRedactionsAtomic(
     }
     return result;
   } catch (err) {
-    redactedFieldNames.clear();
-    for (const f of beforeFields) redactedFieldNames.add(f);
-    redactedAnnotNames.clear();
-    for (const nm of beforeAnnotNames) redactedAnnotNames.add(nm);
+    restoreRedactionSets(ctx, beforeFields, beforeAnnotNames, beforeSessionTokens);
     rollbackStoreState(runtime, storeState, swappedStoreHandle);
     restoreLiveDocSnapshot(runtime, beforeBytes, "Redaction", err);
   }

@@ -222,3 +222,44 @@ fn fails_closed_on_corrupt_objstm() {
         Some("PAGE_OPERATION_FAILED")
     );
 }
+
+#[test]
+fn scans_remaining_locations_without_leaking_pii_or_matching_labels() {
+    let att_text = b"contact: hong@example.com";
+    let pdf = build_classic_pdf(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R /Outlines 8 0 R /AcroForm << /Fields [6 0 R] >> /Names << /EmbeddedFiles << /Names [(info.txt) 9 0 R] >> >> >>".into(),
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".into(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [5 0 R 7 0 R] >>".into(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [6 0 R] >>".into(),
+            format!("<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents {} >>", text_scrub::encode_pdf_unicode_string("이름 안내")),
+            format!("<< /Type /Annot /Subtype /Widget /FT /Tx /T (user) /V {} /Rect [10 40 90 60] >>", text_scrub::encode_pdf_unicode_string("홍길동")),
+            "<< /Type /Annot /Subtype /Link /Rect [10 80 90 100] /A << /S /URI /URI (mailto:hong@example.com) >> >>".into(),
+            "<< /Type /Outlines /First 11 0 R /Last 11 0 R >>".into(),
+            "<< /Type /Filespec /F (info.txt) /EF << /F 10 0 R >> >>".into(),
+            format!("<< /Type /EmbeddedFile /Length {} >>\nstream\n{}\nendstream", att_text.len(), latin1_to_string(att_text)),
+            format!("<< /Title {} /Parent 8 0 R /Dest [4 0 R /Fit] >>", text_scrub::encode_pdf_unicode_string("홍길동 소개")),
+        ],
+        0,
+    );
+    let out = scrub_and_verify_redacted_pdf(
+        &pdf,
+        &PostRedactRequest {
+            scan_remaining_locations: true,
+            redacted_tokens: vec!["이름: 홍길동\n이메일: hong@example.com".into()],
+            ..Default::default()
+        },
+    );
+    assert!(out.report.ok);
+    let kinds: Vec<(&str, Option<u32>)> = out
+        .report
+        .remaining_locations
+        .iter()
+        .map(|l| (l.kind.as_str(), l.page_index))
+        .collect();
+    assert!(kinds.contains(&("link", Some(0))));
+    assert!(kinds.contains(&("field", Some(1))));
+    assert!(kinds.contains(&("bookmark", Some(1))));
+    assert!(kinds.contains(&("attachment", None)));
+    assert!(!kinds.iter().any(|(k, _)| *k == "note"));
+}
