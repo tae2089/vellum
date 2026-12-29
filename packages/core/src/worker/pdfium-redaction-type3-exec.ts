@@ -284,6 +284,7 @@ export function executeType3BatchRedactions(
   },
   redactedTokens?: ReadonlySet<string>,
   preserveMetadata = false,
+  reloadDocBytes?: (bytes: Uint8Array) => number,
 ): Type3BatchExecResult {
   const result: Type3BatchExecResult = {
     removedObjects: 0,
@@ -293,15 +294,22 @@ export function executeType3BatchRedactions(
   };
   if (targets.length === 0) return result;
 
+  let currentDocHandle = docHandle;
+  const reloadWrapped = reloadDocBytes
+    ? (next: Uint8Array) => {
+        currentDocHandle = reloadDocBytes(next);
+        return currentDocHandle;
+      }
+    : undefined;
   let fallbackTargets: readonly Type3PageBatchTarget[] = targets;
   if (canVerifySavedBytes(pdfium)) {
     const rawSource =
       needsFreshSnapshot || !sourceDocBytes
-        ? withoutPostSaveAnnotScrub(() => new Uint8Array(savePdfDocument(pdfium, docHandle)))
+        ? withoutPostSaveAnnotScrub(() => new Uint8Array(savePdfDocument(pdfium, currentDocHandle)))
         : sourceDocBytes;
     const sourceBytes = applyAnnotPreScrubIfNeeded(
       pdfium,
-      docHandle,
+      currentDocHandle,
       rawSource,
       annotScrub,
       redactedTokens,
@@ -310,7 +318,7 @@ export function executeType3BatchRedactions(
     );
     const batch = tryRedactType3PagesBatchViaStream(
       pdfium,
-      docHandle,
+      currentDocHandle,
       sourceBytes,
       targets.map((t) => ({
         pageIndex: t.pageIndex,
@@ -322,6 +330,7 @@ export function executeType3BatchRedactions(
       undefined,
       core,
       preserveMetadata,
+      reloadWrapped,
     );
     const fallbacks: Type3PageBatchTarget[] = [];
     for (const target of targets) {
@@ -341,7 +350,7 @@ export function executeType3BatchRedactions(
   }
 
   for (const target of fallbackTargets) {
-    const page = pdfium._FPDF_LoadPage(docHandle, target.pageIndex);
+    const page = pdfium._FPDF_LoadPage(currentDocHandle, target.pageIndex);
     if (!page) {
       throw new VellumError(
         "PAGE_OPERATION_FAILED",
@@ -352,7 +361,7 @@ export function executeType3BatchRedactions(
     try {
       const rasterRemoved = redactType3PageViaRaster(
         pdfium,
-        docHandle,
+        currentDocHandle,
         page,
         target.pageInfo,
         target.boxes,

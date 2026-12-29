@@ -182,6 +182,26 @@ const warningTemplates = [
     "Page {nPage} removed {nCount} object(s) wholly because partial redaction was unavailable.",
     "{nPage}쪽은 일부만 가릴 수 없어 개체 {nCount}개를 통째로 지웠습니다.",
   ],
+  [
+    "Redacted information may remain in a note on page {nPage}.",
+    "{nPage}쪽 메모에 가린 정보가 남아 있을 수 있습니다.",
+  ],
+  [
+    "Redacted information may remain in a form field on page {nPage}.",
+    "{nPage}쪽 입력 칸에 가린 정보가 남아 있을 수 있습니다.",
+  ],
+  [
+    "Redacted information may remain in a link on page {nPage}.",
+    "{nPage}쪽 링크에 가린 정보가 남아 있을 수 있습니다.",
+  ],
+  [
+    "Redacted information may remain in a bookmark on page {nPage}.",
+    "{nPage}쪽 책갈피에 가린 정보가 남아 있을 수 있습니다.",
+  ],
+  [
+    "Redacted information may remain in an embedded attachment on page {nPage}.",
+    "{nPage}쪽 첨부 파일에 가린 정보가 남아 있을 수 있습니다.",
+  ],
 ] as const;
 
 const matchers = warningTemplates.map(([english]) => ({
@@ -244,6 +264,12 @@ export const koreanWarnings = {
     "문서 정보(/Info, XMP /Metadata)를 유지했으므로 가린 정보가 남아 있을 수 있습니다.",
   "Redacted information may remain in PDF bookmarks (/Outlines).":
     "PDF 책갈피(/Outlines)에 가린 정보가 남아 있을 수 있습니다.",
+  "Redacted information may remain in a note.": "메모에 가린 정보가 남아 있을 수 있습니다.",
+  "Redacted information may remain in a form field.":
+    "입력 칸에 가린 정보가 남아 있을 수 있습니다.",
+  "Redacted information may remain in a link.": "링크에 가린 정보가 남아 있을 수 있습니다.",
+  "Redacted information may remain in an embedded attachment.":
+    "첨부 파일에 가린 정보가 남아 있을 수 있습니다.",
   "Residual redacted bytes detected in non-body PDF structures.":
     "본문 밖 PDF 구조에 가린 정보가 남아 있을 수 있습니다.",
   [documentWarnings.pptxEffects]:

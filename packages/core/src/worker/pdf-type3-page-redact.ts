@@ -246,6 +246,7 @@ export function tryRedactType3PagesBatchViaStream(
   beforeCommit?: () => void,
   core?: VellumCoreModule,
   preserveMetadata = false,
+  reloadDocBytes?: (bytes: Uint8Array) => number,
 ): Type3BatchStreamRedactResult {
   if (targets.length === 0) return { succeeded: new Map(), fallbackTargets: [] };
   if (core && canRedactType3BatchViaRustWasm(core)) {
@@ -258,6 +259,7 @@ export function tryRedactType3PagesBatchViaStream(
       password,
       beforeCommit,
       preserveMetadata,
+      reloadDocBytes,
     );
     if (wasmRes) return wasmRes;
   }
@@ -309,9 +311,12 @@ export function tryRedactType3PagesBatchViaStream(
       fallbackStreamIds,
       undefined,
       preserveMetadata,
+      reloadDocBytes,
     );
     if (!verified) return { succeeded: new Map(), fallbackTargets: [...targets] };
-    if (pruneRes.hadPagesResources) markDocNeedsPagesResourceScrub(pdfium, docHandle);
+    if (!reloadDocBytes && pruneRes.hadPagesResources) {
+      markDocNeedsPagesResourceScrub(pdfium, docHandle);
+    }
     return { succeeded: verified, fallbackTargets };
   } catch (err) {
     if (err instanceof VellumError && err.details?.nonBodyRedactionFailure === "true") {

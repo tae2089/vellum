@@ -374,7 +374,20 @@ describe.skipIf(!HAS_WASM)("#3965 unconditional /Info & XMP /Metadata clearing",
       expect(res.pagesModified).toBe(1);
       expect(reloaded).not.toBeNull();
       if (!reloaded) throw new Error("Expected re-encrypted PDF bytes");
-      expect(res.warnings?.some((w) => w.includes("/Info"))).toBe(true);
+      expect(
+        (res.warnings ?? []).every((w) => !w.includes("/Info") && !w.includes("XMP /Metadata")),
+      ).toBe(true);
+      const keptRes = executeWorkerRedactionsAtomic(
+        {
+          runtime,
+          redactedFieldNames: new Set(),
+          redactedAnnotNames: new Set(),
+          onAnnotationsChanged: () => undefined,
+        },
+        [{ pageIndex: 0, rect: { x: 0.05, y: 0.25, width: 0.4, height: 0.1 } }],
+        { preserveMetadata: true },
+      );
+      expect(keptRes.warnings?.some((w) => w.includes("preserved"))).toBe(true);
       const checkH = loadPdfBytesHandle(pdfium, reloaded, "pw");
       try {
         if (hasSwiftPdfKit()) {

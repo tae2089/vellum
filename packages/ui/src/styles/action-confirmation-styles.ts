@@ -66,6 +66,22 @@ export const actionConfirmationStyles = css`
     margin-block-start: 24px;
   }
 
+  .action-confirmation .remaining-redaction-list {
+    list-style: none;
+    margin: 12px 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+
+  .action-confirmation .remaining-redaction-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
   .action-confirmation button {
     box-sizing: border-box;
     height: auto;

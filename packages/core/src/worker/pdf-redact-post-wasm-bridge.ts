@@ -1,7 +1,9 @@
+import type { RedactionRemainingLocation } from "../annotation-types.js";
 import { VellumError, type VellumErrorCode } from "../errors.js";
 import type { RedactionIntegrityReport } from "../redaction-verify.js";
 import { verifyRedactionIntegrity } from "../redaction-verify.js";
 import { scrubRedactedAnnotDisplayData } from "./pdf-annot-redact-scrub.js";
+import { scanRemainingPdfLocations } from "./pdf-redact-remaining-scan.js";
 import { scrubRedactedSideCopies } from "./pdfium-redaction-metadata.js";
 import type { VellumCoreModule } from "./pdfium-types.js";
 import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
@@ -17,6 +19,8 @@ export interface RustPostRedactRequest {
   verifyIntegrity?: boolean;
   verifyTerms?: readonly string[];
   ignoreStreamObjNums?: readonly number[];
+  scanRemainingLocations?: boolean;
+  excludeRemainingTerms?: readonly string[];
 }
 
 export interface RustPostRedactReport {
@@ -31,6 +35,7 @@ export interface RustPostRedactReport {
   scrubbedAnnotObjects: number;
   removedOrphans: number;
   integrity?: RedactionIntegrityReport;
+  remainingLocations?: RedactionRemainingLocation[];
 }
 
 export interface PostRedactPipelineResult {
@@ -43,6 +48,7 @@ export interface PostRedactPipelineResult {
   scrubbedAnnotObjects: number;
   removedOrphans: number;
   integrity?: RedactionIntegrityReport;
+  remainingLocations: RedactionRemainingLocation[];
 }
 
 function readU32Le(mod: VellumCoreModule, ptr: number): number {
@@ -125,6 +131,8 @@ export function runPostRedactViaRustWasm(
       verifyIntegrity: Boolean(req.verifyIntegrity),
       verifyTerms: req.verifyTerms ? [...req.verifyTerms] : [],
       ignoreStreamObjNums: req.ignoreStreamObjNums ? [...req.ignoreStreamObjNums] : [],
+      scanRemainingLocations: Boolean(req.scanRemainingLocations),
+      excludeRemainingTerms: req.excludeRemainingTerms ? [...req.excludeRemainingTerms] : [],
     });
     reqByteLen = new TextEncoder().encode(reqJson).byteLength + 1;
     pdfPtr = checkedMalloc(core, pdfBytes.byteLength, "post-redact-pdf");
@@ -191,6 +199,7 @@ export function scrubAndVerifyPostRedaction(
         scrubbedAnnotObjects: wasmOut.report.scrubbedAnnotObjects,
         removedOrphans: wasmOut.report.removedOrphans,
         integrity: wasmOut.report.integrity,
+        remainingLocations: wasmOut.report.remainingLocations ?? [],
       };
     }
   }
@@ -224,6 +233,9 @@ export function scrubAndVerifyPostRedaction(
   const integrity = req.verifyIntegrity
     ? verifyRedactionIntegrity(cur, req.verifyTerms ?? [])
     : undefined;
+  const remainingLocations = req.scanRemainingLocations
+    ? scanRemainingPdfLocations(cur, req.redactedTokens ?? [], req.excludeRemainingTerms)
+    : [];
   return {
     bytes: cur,
     changed: cur !== pdfBytes,
@@ -234,5 +246,6 @@ export function scrubAndVerifyPostRedaction(
     scrubbedAnnotObjects,
     removedOrphans,
     integrity,
+    remainingLocations,
   };
 }

@@ -93,3 +93,67 @@ test("#2538 redacting an unsupported Type 3 filter page says its text became an 
   await expect(banner).toContainText("searched, selected or copied");
   await captureSheet(p, info, 2538);
 });
+
+function makeRemainingNotePdf(): Uint8Array {
+  const p1 = "BT /F1 20 Tf 20 200 Td (SECRET) Tj ET\nBT /F1 20 Tf 20 120 Td (KEEP) Tj ET";
+  const p2 = "BT /F1 14 Tf 20 200 Td (PageTwo) Tj ET";
+  const objs = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 5 0 R /Resources << /Font << /F1 7 0 R >> >> >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> /Annots [8 0 R] >>",
+    `<< /Length ${p1.length} >>\nstream\n${p1}\nendstream`,
+    `<< /Length ${p2.length} >>\nstream\n${p2}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Type /Annot /Subtype /Text /Rect [20 20 50 50] /Contents (Unredacted SECRET note) >>",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objs.map((body, i) => {
+    const at = pdf.length;
+    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    return String(at).padStart(10, "0");
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  pdf += offsets.map((at) => `${at} 00000 n \n`).join("");
+  pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(pdf, "latin1");
+}
+
+test("#3966 pre-save review dialog reports page-2 remaining note with zero PII", async ({
+  page: p,
+}) => {
+  await p.goto("/");
+  await p.locator("#file-picker").setInputFiles({
+    name: "remaining-note.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(makeRemainingNotePdf()),
+  });
+  await expect(button(p, "Page 1")).toBeVisible();
+  await button(p, "Search").click();
+  await p.locator(".search-input").fill("SECRET");
+  await p.locator(".search-input").press("Enter");
+  await expect(p.getByText("1 / 1")).toBeVisible();
+  await button(p, "Redact Matches").click();
+  const confirm = p.getByRole("dialog").getByRole("button").last();
+  if (await confirm.isVisible()) await confirm.click();
+  const banner = p.getByTestId("document-warnings-banner");
+  await expect(banner).toBeVisible({ timeout: 20_000 });
+  await banner.getByRole("button", { name: "Show details" }).click();
+  await expect(banner).toContainText("note on page 2");
+  await expect(banner).not.toContainText("SECRET");
+
+  await button(p, "Save PDF").click();
+  const review = p.locator('dialog[data-action="remaining-redaction-dialog"]');
+  await expect(review).toBeVisible();
+  await expect(review).toContainText("Note (Page 2)");
+  await expect(review).not.toContainText("SECRET");
+  await review.locator('button[data-action="goto-redact"]').click();
+  await expect(review).toHaveCount(0);
+  await expect(button(p, "Page 2")).toBeVisible();
+
+  await button(p, "Save PDF").click();
+  await expect(review).toBeVisible();
+  await review.locator('button[data-action="continue"]').click();
+  await expect(review).toHaveCount(0);
+});
