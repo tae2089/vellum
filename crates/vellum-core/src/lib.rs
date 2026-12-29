@@ -6,6 +6,7 @@ pub mod compliance;
 pub mod content_stream;
 pub mod dicom_rle;
 pub mod document;
+pub mod docx;
 mod dxf_advanced;
 mod dxf_affine;
 mod dxf_hatch;

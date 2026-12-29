@@ -1,3 +1,12 @@
+import {
+  type DecodedDocxEnvelope,
+  parseDocxArchiveWithWasm as runDocxArchiveWasm,
+  type WasmDocxArchiveOptions,
+} from "./docx-wasm-decode.js";
+
+export type { WasmDocxArchiveOptions };
+export type WasmDocxArchiveEnvelope = DecodedDocxEnvelope;
+
 import { decodePptxArchiveBinary } from "./pptx-wasm-decode.js";
 import { allocUtf8Checked, type WasmHeapModule, withWasmBuffers } from "./wasm-memory.js";
 import { decodeXlsxWorkbookBinary } from "./xlsx-wasm-decode.js";
@@ -37,6 +46,21 @@ export interface OoxmlWasmExports extends WasmHeapModule {
   ): number;
   // biome-ignore lint/style/useNamingConvention: Rust C ABI export
   _vellum_rs_parse_pptx_archive_bin?(
+    bytesPtr: number,
+    bytesLen: number,
+    fileNamePtr: number,
+    optionsJsonPtr: number,
+    outLenPtr: number,
+  ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_parse_docx_archive?(
+    bytesPtr: number,
+    bytesLen: number,
+    fileNamePtr: number,
+    optionsJsonPtr: number,
+  ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_parse_docx_archive_bin?(
     bytesPtr: number,
     bytesLen: number,
     fileNamePtr: number,
@@ -285,6 +309,15 @@ export function parsePptxArchiveWithWasm(
     const outPtr = parse.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr);
     return readAndFreeJson<WasmPptxArchiveEnvelope>(mod, outPtr);
   });
+}
+
+export function parseDocxArchiveWithWasm(
+  bytes: Uint8Array,
+  fileName: string,
+  options?: WasmDocxArchiveOptions,
+  mod: OoxmlWasmExports | null = registeredModule,
+): WasmDocxArchiveEnvelope | null {
+  return runDocxArchiveWasm(bytes, fileName, options, mod);
 }
 
 export function parseDocxStreamWithWasm(
