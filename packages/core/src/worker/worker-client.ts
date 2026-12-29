@@ -1,6 +1,7 @@
 import type {
   Annotation,
   AnnotationHistoryState,
+  ApplyRedactionsOptions,
   RedactionRegion,
   RedactionResult,
 } from "../annotation-types.js";
@@ -303,8 +304,11 @@ export class PdfWorkerClient {
   async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
     await this.send({ type: "setLayerVisibility", hiddenObjNums });
   }
-  applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
-    return ops.sendApplyRedactions((p) => this.send(p), regions);
+  applyRedactions(
+    regions: RedactionRegion[],
+    options?: ApplyRedactionsOptions,
+  ): Promise<RedactionResult> {
+    return ops.sendApplyRedactions((p) => this.send(p), regions, options);
   }
   verifySignatures(
     options?: Parameters<typeof ops.sendVerifySignatures>[1],

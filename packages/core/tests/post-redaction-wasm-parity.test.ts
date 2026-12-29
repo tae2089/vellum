@@ -234,9 +234,11 @@ describe.skipIf(!HAS_WASM)("#3968 single-pass Rust WASM post-redaction parity & 
     // Warm up WASM heap once before timing.
     const warmRs = scrubAndVerifyPostRedaction(pdf, req, core);
     const warmTs = scrubAndVerifyPostRedaction(pdf, req);
-    expect(warmRs.integrity?.leakedTerms).toEqual([]);
-    expect(warmTs.integrity?.leakedTerms).toEqual([]);
-    expect(warmRs.integrity?.nonBodyLeaks).toEqual([]);
+    expect(warmRs.integrity?.bodyLeakedTerms).toEqual([]);
+    expect(warmTs.integrity?.bodyLeakedTerms).toEqual([]);
+    expect(
+      warmRs.integrity?.nonBodyLeaks.every((l) => l.location === "bookmarks (/Outlines)"),
+    ).toBe(true);
     expect(warmRs.scrubbedAltCount).toBe(warmTs.scrubbedAltCount);
 
     const tTs0 = performance.now();
@@ -248,12 +250,13 @@ describe.skipIf(!HAS_WASM)("#3968 single-pass Rust WASM post-redaction parity & 
     console.info(
       `[bench #3968] 50p tagged+bookmarked post-redact: Rust WASM=${rsMs.toFixed(1)}ms vs TS=${tsMs.toFixed(1)}ms (ratio=${(tsMs / Math.max(0.1, rsMs)).toFixed(2)}x)`,
     );
-    expect(rsOut.integrity?.leakedTerms).toEqual([]);
-    expect(rsOut.integrity?.status).toBe(tsOut.integrity?.status);
+    expect(rsOut.integrity?.bodyLeakedTerms).toEqual([]);
+    expect(rsOut.integrity?.nonBodyLeaks).toEqual(tsOut.integrity?.nonBodyLeaks);
     const rsRaw = decodeRawLatin1(rsOut.bytes);
+    expect(rsRaw).not.toContain("/Metadata");
     expect(rsRaw).not.toContain("secret@example.com");
     expect(rsRaw).toContain("https://keep.example.org/p49");
-    expect(rsRaw).toContain(encodePdfUnicodeString("이산화가스 2010").slice(1, -1));
+    expect(rsRaw).toContain(encodePdfUnicodeString("홍길동과 이산 섹션 49").slice(1, -1));
 
     if (hasSwiftPdfKit()) {
       const dir = mkdtempSync(join(tmpdir(), "vellum-3968-"));

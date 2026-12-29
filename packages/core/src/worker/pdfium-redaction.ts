@@ -26,6 +26,8 @@ export interface RedactionApplyOptions {
   password?: string;
   /** Optional Rust WASM core module to accelerate batch Type 3 content-stream redaction (#3956). */
   core?: VellumCoreModule;
+  /** Keep PDF `/Info` and XMP `/Metadata` intact (default `false`: clears both on redaction). */
+  preserveMetadata?: boolean;
 }
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
@@ -239,15 +241,15 @@ export function applyPdfRedactions(
           pruneUnreachable: removedAnnotCount > 0,
         }
       : undefined;
-  if (annotScrub || effectiveTokens.size > 0) {
-    markDocNeedsPostSaveAnnotScrub(pdfium, docHandle, {
-      redactedFieldNames: effectiveFieldNames,
-      redactedAnnotNames: removedAnnotNames,
-      pruneUnreachable: removedAnnotCount > 0,
-      redactedTokens: effectiveTokens,
-      core: options?.core,
-    });
-  }
+  markDocNeedsPostSaveAnnotScrub(pdfium, docHandle, {
+    redactedFieldNames: effectiveFieldNames,
+    redactedAnnotNames: removedAnnotNames,
+    pruneUnreachable: removedAnnotCount > 0,
+    redactedTokens: effectiveTokens,
+    redactionApplied: true,
+    preserveMetadata: options?.preserveMetadata === true,
+    core: options?.core,
+  });
   let removedObjects = phaseA.removedObjects;
   const rasterizedPages: number[] = [];
   const warnings = [...phaseA.warnings];
@@ -264,6 +266,7 @@ export function applyPdfRedactions(
       options?.core,
       annotScrub,
       effectiveTokens,
+      options?.preserveMetadata === true,
     );
     removedObjects += batchRes.removedObjects;
     rasterizedPages.push(...batchRes.rasterizedPages);

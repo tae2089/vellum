@@ -69,10 +69,28 @@ export interface RedactionRegion {
   rect: AnnotationRect;
 }
 
+export type RedactionRemainingKind = "note" | "field" | "bookmark" | "link" | "attachment";
+
+export interface RedactionRemainingLocation {
+  kind: RedactionRemainingKind;
+  /** 0-based page index when the remaining item belongs to a specific page. */
+  pageIndex?: number;
+}
+
+export interface ApplyRedactionsOptions {
+  /** Keep PDF `/Info` and XMP `/Metadata` intact (default `false`: clears both on redaction). */
+  preserveMetadata?: boolean;
+  /** Extra label/header words to ignore when scanning non-body remaining locations. */
+  excludeRemainingTerms?: readonly string[];
+  /** Fail closed instead of succeeding with warnings when non-body remaining locations exist. */
+  blockOnRemainingLocations?: boolean;
+}
+
 export interface RedactionResult {
   pagesModified: number;
   removedObjects: number;
   appliedRegions: number;
   rasterizedPages?: number[];
   warnings?: string[];
+  remainingLocations?: RedactionRemainingLocation[];
 }

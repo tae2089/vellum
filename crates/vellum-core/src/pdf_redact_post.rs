@@ -10,7 +10,6 @@ mod meta_side_helpers;
 mod rebuild;
 mod struct_scrub;
 mod text_scrub;
-mod text_xml_scrub;
 mod unpack;
 mod verify_classify;
 mod verify_cmap;
@@ -38,6 +37,7 @@ pub use verify_integrity::{IntegrityReport, NonBodyLeak, NonBodyUninspected};
 #[allow(clippy::struct_excessive_bools)]
 pub struct PostRedactRequest {
     pub scrub_side_copies: bool,
+    pub preserve_metadata: bool,
     pub redacted_tokens: Vec<String>,
     pub scrub_annots: bool,
     pub redacted_field_names: Vec<String>,
@@ -229,6 +229,7 @@ fn run_unencrypted_scrub(
             unpacked.root_obj_num,
             unpacked.info_obj_num,
             &req.redacted_tokens,
+            req.preserve_metadata,
         )
     } else {
         SideScrubStats::default()

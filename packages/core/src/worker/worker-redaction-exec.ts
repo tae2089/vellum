@@ -1,4 +1,8 @@
-import type { RedactionRegion, RedactionResult } from "../annotation-types.js";
+import type {
+  ApplyRedactionsOptions,
+  RedactionRegion,
+  RedactionResult,
+} from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
 import { detectPdfEncryptionState } from "../pdf-object-parser.js";
@@ -49,14 +53,19 @@ function collectSurvivingDocText(runtime: PdfiumRuntime): string {
   return out;
 }
 
-function assertNoNonBodyReportLeaks(check: RedactionIntegrityReport | undefined): void {
+function assertNoNonBodyReportLeaks(
+  check: RedactionIntegrityReport | undefined,
+  preserveMetadata: boolean,
+): void {
   if (!check) return;
-  if (check.nonBodyLeaks.length === 0 && check.nonBodyUninspected.length === 0) return;
+  const shouldIgnore = (location: string): boolean =>
+    location === "bookmarks (/Outlines)" ||
+    (preserveMetadata && (location === "document /Info" || location === "XMP /Metadata"));
+  const leaks = check.nonBodyLeaks.filter((l) => !shouldIgnore(l.location));
+  const uninspected = check.nonBodyUninspected.filter((u) => !shouldIgnore(u.location));
+  if (leaks.length === 0 && uninspected.length === 0) return;
   const locs = [
-    ...new Set([
-      ...check.nonBodyLeaks.map((l) => l.location),
-      ...check.nonBodyUninspected.map((u) => u.location),
-    ]),
+    ...new Set([...leaks.map((l) => l.location), ...uninspected.map((u) => u.location)]),
   ].join(", ");
   throw new VellumError(
     "PAGE_OPERATION_FAILED",
@@ -80,6 +89,7 @@ function runPostRedactSinglePass(
   redactedAnnotNames: ReadonlySet<string>,
   pruneUnreachable: boolean,
   redactedTokens: ReadonlySet<string>,
+  preserveMetadata: boolean,
 ): { bytes: Uint8Array; warnings: string[] } {
   const core = runtime.getCore() ?? undefined;
   const encState = detectPdfEncryptionState(savedBytes);
@@ -97,7 +107,14 @@ function runPostRedactSinglePass(
     );
   }
   if (encState === "encrypted") {
-    if (!scrubAnnots && redactedTokens.size === 0) return { bytes: savedBytes, warnings: [] };
+    if (preserveMetadata && !scrubAnnots && redactedTokens.size === 0) {
+      return {
+        bytes: savedBytes,
+        warnings: [
+          "Document metadata (/Info, XMP /Metadata) was preserved and may still contain redacted information.",
+        ],
+      };
+    }
     const { pdfium, docHandle } = runtime.requireDoc();
     const pwd = runtime.getPassword();
     const reEncryptOpts = resolveScrubReEncryptOptions(savedBytes, pwd, undefined);
@@ -106,6 +123,7 @@ function runPostRedactSinglePass(
       plain,
       {
         scrubSideCopies: true,
+        preserveMetadata,
         redactedTokens: [...redactedTokens],
         scrubAnnots,
         redactedFieldNames: [...redactedFieldNames],
@@ -116,7 +134,7 @@ function runPostRedactSinglePass(
       },
       core,
     );
-    assertNoNonBodyReportLeaks(res.integrity);
+    assertNoNonBodyReportLeaks(res.integrity, preserveMetadata);
     const outBytes =
       res.changed && res.bytes !== plain
         ? encryptPdfBytes(res.bytes, reEncryptOpts).bytes
@@ -127,6 +145,7 @@ function runPostRedactSinglePass(
     savedBytes,
     {
       scrubSideCopies: true,
+      preserveMetadata,
       redactedTokens: [...redactedTokens],
       scrubAnnots,
       redactedFieldNames: [...redactedFieldNames],
@@ -137,7 +156,7 @@ function runPostRedactSinglePass(
     },
     core,
   );
-  assertNoNonBodyReportLeaks(res.integrity);
+  assertNoNonBodyReportLeaks(res.integrity, preserveMetadata);
   return { bytes: res.bytes, warnings: res.warnings };
 }
 
@@ -199,7 +218,9 @@ function filterSideWarnings(savedBytes: Uint8Array, warnings: readonly string[])
 export function executeWorkerRedactionsAtomic(
   ctx: WorkerRedactionContext,
   regions: RedactionRegion[],
+  options?: ApplyRedactionsOptions,
 ): RedactionResult {
+  const preserveMetadata = options?.preserveMetadata === true;
   const { runtime, redactedFieldNames, redactedAnnotNames, onAnnotationsChanged } = ctx;
   runtime.assertNotCorrupted("apply redactions");
   const { pdfium, docHandle, pages } = runtime.requireDoc();
@@ -223,7 +244,11 @@ export function executeWorkerRedactionsAtomic(
           redactedFieldNames,
           beforeBytes,
           redactedTokens,
-          { core: runtime.getCore() ?? undefined },
+          {
+            core: runtime.getCore() ?? undefined,
+            password: runtime.getPassword(),
+            preserveMetadata,
+          },
         ),
     );
     for (const nm of newlyRedactedAnnotNames) redactedAnnotNames.add(nm);
@@ -265,6 +290,7 @@ export function executeWorkerRedactionsAtomic(
         redactedAnnotNames,
         removedAnnotCount > 0,
         redactedTokens,
+        preserveMetadata,
       );
       const sideWarnings = filterSideWarnings(saved, post.warnings);
       if (sideWarnings.length > 0) {

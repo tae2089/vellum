@@ -2,6 +2,7 @@
 //! boundary-safe token scrubbing (incl. 2-char Hangul particles), and XMP XML scrubbing (#3957).
 
 use std::collections::BTreeSet;
+#[cfg(test)]
 use std::fmt::Write as _;
 
 const KOREAN_PARTICLES: &[&str] = &[
@@ -176,6 +177,7 @@ pub(crate) fn decode_pdf_metadata_string(raw: &str) -> String {
 }
 
 /// Encodes printable ASCII as `(...)` and non-ASCII strings as `<FEFF...>` UTF-16BE hex.
+#[cfg(test)]
 pub(crate) fn encode_pdf_unicode_string(value: &str) -> String {
     if value.bytes().all(|b| (0x20..=0x7e).contains(&b)) && value.is_ascii() {
         let escaped = value

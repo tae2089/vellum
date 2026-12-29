@@ -1,4 +1,8 @@
-import type { RedactionRegion, RedactionResult } from "./annotation-types.js";
+import type {
+  ApplyRedactionsOptions,
+  RedactionRegion,
+  RedactionResult,
+} from "./annotation-types.js";
 import { documentWarnings } from "./document-warnings.js";
 import { VellumError } from "./errors.js";
 import type { PdfSignOptions } from "./pdf-signing.js";
@@ -8,6 +12,8 @@ import type {
   DocumentAdapter,
   DocumentInfo,
   EngineOptions,
+  PageInfo,
+  PageTextContent,
   PdfOptimizeOptions,
   PdfSignatureReport,
   SearchResult,
@@ -42,11 +48,71 @@ export async function runGuardedMergeDocument(
   return merged;
 }
 
+export function mergeRedactionOptions(
+  options: ApplyRedactionsOptions | undefined,
+  engineOptions: Pick<
+    EngineOptions,
+    "preserveRedactionMetadata" | "blockOnRemainingRedactionLocations"
+  >,
+): ApplyRedactionsOptions | undefined {
+  const preserveMetadata = options?.preserveMetadata ?? engineOptions.preserveRedactionMetadata;
+  const blockOnRemainingLocations =
+    options?.blockOnRemainingLocations ?? engineOptions.blockOnRemainingRedactionLocations;
+  if (
+    preserveMetadata === undefined &&
+    blockOnRemainingLocations === undefined &&
+    !options?.excludeRemainingTerms
+  ) {
+    return undefined;
+  }
+  return {
+    ...(preserveMetadata !== undefined ? { preserveMetadata } : {}),
+    ...(blockOnRemainingLocations !== undefined ? { blockOnRemainingLocations } : {}),
+    ...(options?.excludeRemainingTerms
+      ? { excludeRemainingTerms: options.excludeRemainingTerms }
+      : {}),
+  };
+}
+
+export function runEnginePageText(
+  adapter: DocumentAdapter | null,
+  pageInfo: PageInfo | undefined,
+  pageIndex: number,
+  opts?: { signal?: AbortSignal },
+): Promise<PageTextContent> {
+  if (!adapter) throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
+  if (adapter.getPageText) return adapter.getPageText(pageIndex, opts);
+  return Promise.resolve({
+    pageIndex,
+    pageWidth: pageInfo?.width ?? 0,
+    pageHeight: pageInfo?.height ?? 0,
+    fullText: "",
+    spans: [],
+  });
+}
+
+export async function runEngineApplyRedactions(
+  adapter: DocumentAdapter,
+  regions: RedactionRegion[],
+  options: ApplyRedactionsOptions | undefined,
+  engineOptions: Pick<
+    EngineOptions,
+    "preserveRedactionMetadata" | "blockOnRemainingRedactionLocations"
+  >,
+): Promise<RedactionResult> {
+  if (regions.length === 0) return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
+  const fn = adapter.applyRedactions;
+  if (!fn) throw new VellumError("PAGE_OPERATION_FAILED", "Active adapter lacks redaction.");
+  const opts = mergeRedactionOptions(options, engineOptions);
+  return opts ? fn.call(adapter, regions, opts) : fn.call(adapter, regions);
+}
+
 export async function runGuardedRedactMatches(
   adapter: DocumentAdapter,
   search: () => Promise<SearchResult>,
   checkCurrent: (msg: string) => void,
   collect: (matches: SearchResult) => RedactionRegion[],
+  options?: ApplyRedactionsOptions,
 ): Promise<RedactionResult> {
   const matches = await search();
   checkCurrent("Redaction cancelled because the active document changed.");
@@ -54,7 +120,7 @@ export async function runGuardedRedactMatches(
   if (regions.length === 0) return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
   const fn = adapter.applyRedactions;
   if (!fn) throw new VellumError("PAGE_OPERATION_FAILED", "Active adapter lacks redaction.");
-  return fn.call(adapter, regions);
+  return options ? fn.call(adapter, regions, options) : fn.call(adapter, regions);
 }
 
 type ScriptOptions = Pick<EngineOptions, "trustedTypesPolicy">;

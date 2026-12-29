@@ -7,6 +7,8 @@ export interface PendingPostSaveScrub {
   redactedAnnotNames: Set<string>;
   pruneUnreachable: boolean;
   redactedTokens: Set<string>;
+  redactionApplied: boolean;
+  preserveMetadata?: boolean;
   core?: VellumCoreModule;
 }
 
@@ -33,6 +35,8 @@ export function markDocNeedsPostSaveAnnotScrub(
     redactedAnnotNames: ReadonlySet<string>;
     pruneUnreachable: boolean;
     redactedTokens?: ReadonlySet<string>;
+    redactionApplied?: boolean;
+    preserveMetadata?: boolean;
     core?: VellumCoreModule;
   },
 ): void {
@@ -49,6 +53,10 @@ export function markDocNeedsPostSaveAnnotScrub(
       for (const t of info.redactedTokens) existing.redactedTokens.add(t);
     }
     existing.pruneUnreachable = existing.pruneUnreachable || info.pruneUnreachable;
+    existing.redactionApplied = existing.redactionApplied || Boolean(info.redactionApplied);
+    if (info.preserveMetadata !== undefined) {
+      existing.preserveMetadata = info.preserveMetadata;
+    }
     if (info.core) existing.core = info.core;
     return;
   }
@@ -57,6 +65,8 @@ export function markDocNeedsPostSaveAnnotScrub(
     redactedAnnotNames: new Set(info.redactedAnnotNames),
     pruneUnreachable: info.pruneUnreachable,
     redactedTokens: new Set(info.redactedTokens ?? []),
+    redactionApplied: Boolean(info.redactionApplied),
+    preserveMetadata: info.preserveMetadata,
     core: info.core,
   });
 }
@@ -79,7 +89,7 @@ export function maybeScrubSavedRedactedAnnots(
   if (detectPdfEncryptionState(bytes) !== "unencrypted") return rawBuffer;
   inPostSaveScrub = true;
   try {
-    const scrubSideCopies = pending.redactedTokens.size > 0;
+    const scrubSideCopies = pending.redactionApplied || pending.redactedTokens.size > 0;
     const scrubAnnots =
       pending.pruneUnreachable ||
       pending.redactedFieldNames.size > 0 ||
@@ -88,6 +98,7 @@ export function maybeScrubSavedRedactedAnnots(
       bytes,
       {
         scrubSideCopies,
+        preserveMetadata: pending.preserveMetadata === true,
         redactedTokens: scrubSideCopies ? [...pending.redactedTokens] : [],
         scrubAnnots,
         redactedFieldNames: [...pending.redactedFieldNames],

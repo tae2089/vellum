@@ -1,6 +1,7 @@
 import type {
   Annotation,
   AnnotationHistoryState,
+  ApplyRedactionsOptions,
   RedactionRegion,
   RedactionResult,
 } from "../annotation-types.js";
@@ -63,8 +64,9 @@ export async function sendExtractPages(
 export async function sendApplyRedactions(
   send: WorkerSendFn,
   regions: RedactionRegion[],
+  options?: ApplyRedactionsOptions,
 ): Promise<RedactionResult> {
-  const res = await send({ type: "applyRedactions", regions });
+  const res = await send({ type: "applyRedactions", regions, ...(options ? { options } : {}) });
   if (res.type !== "applyRedactions") {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",

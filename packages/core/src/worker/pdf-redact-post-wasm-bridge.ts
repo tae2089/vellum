@@ -8,6 +8,7 @@ import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
 
 export interface RustPostRedactRequest {
   scrubSideCopies?: boolean;
+  preserveMetadata?: boolean;
   redactedTokens?: readonly string[];
   scrubAnnots?: boolean;
   redactedFieldNames?: readonly string[];
@@ -115,6 +116,7 @@ export function runPostRedactViaRustWasm(
   try {
     const reqJson = JSON.stringify({
       scrubSideCopies: Boolean(req.scrubSideCopies),
+      preserveMetadata: Boolean(req.preserveMetadata),
       redactedTokens: req.redactedTokens ? [...req.redactedTokens] : [],
       scrubAnnots: Boolean(req.scrubAnnots),
       redactedFieldNames: req.redactedFieldNames ? [...req.redactedFieldNames] : [],
@@ -200,7 +202,9 @@ export function scrubAndVerifyPostRedaction(
   let scrubbedAnnotObjects = 0;
   let removedOrphans = 0;
   if (req.scrubSideCopies) {
-    const side = scrubRedactedSideCopies(cur, req.redactedTokens ?? []);
+    const side = scrubRedactedSideCopies(cur, req.redactedTokens ?? [], {
+      preserveMetadata: req.preserveMetadata,
+    });
     cur = side.bytes;
     warnings = side.warnings;
     scrubbedThumbCount = side.scrubbedThumbCount;
