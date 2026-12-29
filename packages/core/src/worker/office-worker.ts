@@ -25,6 +25,9 @@ import {
   type OoxmlWasmExports,
   registerOfficeWasmInit,
   setOfficeWasmModule,
+  type WasmDocxArchiveOptions,
+  type WasmPptxArchiveOptions,
+  type WasmXlsxWorkbookOptions,
   waitForOfficeWasmReady,
 } from "./office-wasm-bridge.js";
 import { type AssetIntegrityMap, loadVellumCoreModule } from "./pdfium-loader.js";
@@ -34,10 +37,34 @@ import { parseXlsxWorkbookFromWasm } from "./xlsx-wasm-hydrate.js";
 
 export type OfficeWorkerRequest =
   | { id: number; kind: "init-wasm"; wasmBaseUrl: string; assetIntegrity?: AssetIntegrityMap }
-  | { id: number; kind: "docx"; bytes: ArrayBuffer; fileName: string }
-  | { id: number; kind: "docx-layout"; bytes: ArrayBuffer; fileName: string }
-  | { id: number; kind: "pptx"; bytes: ArrayBuffer; fileName: string }
-  | { id: number; kind: "xlsx"; bytes: ArrayBuffer; fileName: string }
+  | {
+      id: number;
+      kind: "docx";
+      bytes: ArrayBuffer;
+      fileName: string;
+      parseOptions?: WasmDocxArchiveOptions;
+    }
+  | {
+      id: number;
+      kind: "docx-layout";
+      bytes: ArrayBuffer;
+      fileName: string;
+      parseOptions?: WasmDocxArchiveOptions;
+    }
+  | {
+      id: number;
+      kind: "pptx";
+      bytes: ArrayBuffer;
+      fileName: string;
+      parseOptions?: WasmPptxArchiveOptions;
+    }
+  | {
+      id: number;
+      kind: "xlsx";
+      bytes: ArrayBuffer;
+      fileName: string;
+      parseOptions?: WasmXlsxWorkbookOptions;
+    }
   | {
       id: number;
       kind: "diff-rgba";
@@ -205,13 +232,13 @@ async function handleOfficeRequest(
     const bytes = new Uint8Array(req.bytes);
     if (req.kind === "docx") {
       await waitForOfficeWasmReady();
-      const result = parseDocxDocumentFromWasm(bytes, req.fileName);
+      const result = parseDocxDocumentFromWasm(bytes, req.fileName, req.parseOptions);
       postMessage({ id: req.id, ok: true, kind: "docx", result });
       return;
     }
     if (req.kind === "docx-layout") {
       await waitForOfficeWasmReady();
-      const parsed = parseDocxDocumentFromWasm(bytes, req.fileName);
+      const parsed = parseDocxDocumentFromWasm(bytes, req.fileName, req.parseOptions);
       const { pages, outline } = layoutDocxDocument(parsed);
       postMessage({
         id: req.id,
@@ -223,12 +250,12 @@ async function handleOfficeRequest(
     }
     if (req.kind === "pptx") {
       await waitForOfficeWasmReady();
-      const result = parsePptxPresentationFromWasm(bytes, req.fileName);
+      const result = parsePptxPresentationFromWasm(bytes, req.fileName, req.parseOptions);
       postMessage({ id: req.id, ok: true, kind: "pptx", result });
       return;
     }
     await waitForOfficeWasmReady();
-    const result = parseXlsxWorkbookFromWasm(bytes, req.fileName);
+    const result = parseXlsxWorkbookFromWasm(bytes, req.fileName, req.parseOptions);
     postMessage({ id: req.id, ok: true, kind: "xlsx", result });
   } catch (err) {
     const vellumErr = toVellumError(err);

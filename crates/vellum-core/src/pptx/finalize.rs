@@ -119,26 +119,29 @@ pub(crate) fn collect_media_and_warnings(
     dup_refs: usize,
     has_any_unsupported_media: bool,
     has_any_unsupported_effects: bool,
+    defer_media: bool,
 ) -> (BTreeMap<String, Vec<u8>>, Vec<String>) {
     let mut media = BTreeMap::new();
     let mut warnings = Vec::new();
-    for lower_path in referenced_media {
-        if let Some(entry) = find_entry(entries, lower_path)
-            && !media.contains_key(&entry.name)
-            && let Ok(data) = read_zip_entry_bytes(bytes, entry, budget)
-        {
-            media.insert(entry.name.clone(), data);
+    if !defer_media {
+        for lower_path in referenced_media {
+            if let Some(entry) = find_entry(entries, lower_path)
+                && !media.contains_key(&entry.name)
+                && let Ok(data) = read_zip_entry_bytes(bytes, entry, budget)
+            {
+                media.insert(entry.name.clone(), data);
+            }
         }
-    }
-    for entry in entries {
-        if entry.name.to_ascii_lowercase().starts_with("ppt/media/")
-            && is_av_media_ext(&entry.name)
-            && entry.uncompressed_size > ZIP_MAX_ENTRY_BYTES
-        {
-            warnings.push(format!("Skipped oversized media file ({}).", entry.name));
+        for entry in entries {
+            if entry.name.to_ascii_lowercase().starts_with("ppt/media/")
+                && is_av_media_ext(&entry.name)
+                && entry.uncompressed_size > ZIP_MAX_ENTRY_BYTES
+            {
+                warnings.push(format!("Skipped oversized media file ({}).", entry.name));
+            }
         }
+        collect_unrenderable_media_warnings(referenced_media, &media, &mut warnings);
     }
-    collect_unrenderable_media_warnings(referenced_media, &media, &mut warnings);
     for warning in &mut warnings {
         if let Some(label) = warning
             .strip_prefix("Missing embedded image: ")

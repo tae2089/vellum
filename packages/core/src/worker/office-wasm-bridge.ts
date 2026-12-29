@@ -124,6 +124,7 @@ export function shouldUseOoxmlWasm(
 export interface WasmXlsxWorkbookOptions {
   maxTotalCellChars?: number;
   maxSharedStringsChars?: number;
+  deferMedia?: boolean;
 }
 
 export type WasmXlsxWorkbookEnvelope =
@@ -162,6 +163,8 @@ export function parseXlsxWorkbookWithWasm(
 export interface WasmPptxArchiveOptions {
   maxSlides?: number;
   maxShapes?: number;
+  deferMedia?: boolean;
+  mediaSizes?: Record<string, number>;
 }
 
 export type WasmPptxArchiveEnvelope =

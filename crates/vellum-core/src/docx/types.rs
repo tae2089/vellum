@@ -29,6 +29,8 @@ impl DocxParseError {
 #[serde(rename_all = "camelCase")]
 pub struct DocxParseOptions {
     pub max_runs: Option<usize>,
+    #[serde(default)]
+    pub defer_media: bool,
 }
 
 pub use crate::docx::inline_types::{

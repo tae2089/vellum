@@ -10,6 +10,7 @@ const textDecoder = new TextDecoder();
 
 export interface WasmDocxArchiveOptions {
   maxRuns?: number;
+  deferMedia?: boolean;
 }
 
 export type DecodedDocxEnvelope =

@@ -315,6 +315,8 @@ pub fn parse_pptx_archive(
             &slide_rels,
             &entries,
             &images,
+            options.defer_media,
+            &options.media_sizes,
         );
         if has_unsupported_media {
             has_any_unsupported_media = true;
@@ -363,6 +365,7 @@ pub fn parse_pptx_archive(
         slides
             .iter()
             .any(|s| s.has_unsupported_effects == Some(true)),
+        options.defer_media,
     );
 
     Ok(PptxPresentationModel {

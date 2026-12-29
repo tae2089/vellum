@@ -293,6 +293,7 @@ pub fn parse_docx_archive(
         numbering,
         &mut budget,
         &mut warnings,
+        options.defer_media,
     )?;
 
     let title = file_name

@@ -66,6 +66,7 @@ pub(crate) fn apply_sect_pr(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_media_and_warnings(
     bytes: &[u8],
     entries: &[ZipEntryMeta],
@@ -74,23 +75,26 @@ pub(crate) fn collect_media_and_warnings(
     numbering: DocxNumbering,
     budget: &mut ZipReadBudget,
     warnings: &mut Vec<String>,
+    defer_media: bool,
 ) -> Result<BTreeMap<String, Vec<u8>>, DocxParseError> {
     let mut media = BTreeMap::new();
-    // Every picture part is kept, pointed at by the body or not (headers, text boxes, notes).
-    // Going over the read limits fails the document, as for any other part.
-    for entry in entries {
-        if entry.name.to_ascii_lowercase().starts_with("word/media/") {
-            let data = read_zip_entry_bytes(bytes, entry, budget)
-                .map_err(|e| DocxParseError::document_open_failed(e.message))?;
-            media.insert(entry.name.clone(), data);
+    if !defer_media {
+        // Every picture part is kept, pointed at by the body or not (headers, text boxes, notes).
+        // Going over the read limits fails the document, as for any other part.
+        for entry in entries {
+            if entry.name.to_ascii_lowercase().starts_with("word/media/") {
+                let data = read_zip_entry_bytes(bytes, entry, budget)
+                    .map_err(|e| DocxParseError::document_open_failed(e.message))?;
+                media.insert(entry.name.clone(), data);
+            }
         }
-    }
-    for path in media_paths {
-        if let Some(entry) = find_entry(entries, path)
-            && !media.contains_key(&entry.name)
-            && let Ok(data) = read_zip_entry_bytes(bytes, entry, budget)
-        {
-            media.insert(entry.name.clone(), data);
+        for path in media_paths {
+            if let Some(entry) = find_entry(entries, path)
+                && !media.contains_key(&entry.name)
+                && let Ok(data) = read_zip_entry_bytes(bytes, entry, budget)
+            {
+                media.insert(entry.name.clone(), data);
+            }
         }
     }
     for w in numbering.warnings {
@@ -105,9 +109,11 @@ pub(crate) fn collect_media_and_warnings(
             warnings.push(msg);
         }
     }
-    let mut shown = Vec::new();
-    block_image_paths(blocks, &mut shown);
-    collect_unrenderable_media_warnings(&shown, &media, warnings);
+    if !defer_media {
+        let mut shown = Vec::new();
+        block_image_paths(blocks, &mut shown);
+        collect_unrenderable_media_warnings(&shown, &media, warnings);
+    }
     Ok(media)
 }
 

@@ -13,7 +13,12 @@ import type { EngineOptions } from "../types.js";
 import { resolveSafeWasmBaseUrl } from "../url-policy.js";
 import { parseDocxDocumentFromWasm } from "./docx-wasm-hydrate.js";
 import { canUseNodeOfficeWorker, resolveNodeWasmBaseUrl } from "./office-node-worker.js";
-import { getOfficeWasmModule } from "./office-wasm-bridge.js";
+import {
+  getOfficeWasmModule,
+  type WasmDocxArchiveOptions,
+  type WasmPptxArchiveOptions,
+  type WasmXlsxWorkbookOptions,
+} from "./office-wasm-bridge.js";
 import type { DocxWorkerLayoutResult } from "./office-worker.js";
 import { dispatchOfficeTask } from "./office-worker-session.js";
 import { parsePptxPresentationFromWasm } from "./pptx-wasm-hydrate.js";
@@ -58,6 +63,7 @@ function runInWorker<T>(
   fileName: string,
   options: OfficeAssets,
   fallback: (input: Uint8Array) => Promise<T>,
+  parseOptions?: WasmDocxArchiveOptions | WasmPptxArchiveOptions | WasmXlsxWorkbookOptions,
 ): Promise<T> {
   const assetIntegrity = officeIntegrity(options.assetIntegrity);
   // Every Office parser is in the WASM, so without `assetsPath` it loads from the default one.
@@ -74,7 +80,37 @@ function runInWorker<T>(
   const buf = copyBytesBuffer(bytes);
   return dispatchOfficeTask(
     { wasmBaseUrl, assetIntegrity, trustedTypesPolicy: options.trustedTypesPolicy },
-    (id) => ({ req: { id, kind, bytes: buf, fileName }, transfer: [buf] }),
+    (id) => ({
+      req: {
+        id,
+        kind,
+        bytes: buf,
+        fileName,
+        ...(parseOptions ? { parseOptions } : {}),
+      } as
+        | {
+            id: number;
+            kind: "docx" | "docx-layout";
+            bytes: ArrayBuffer;
+            fileName: string;
+            parseOptions?: WasmDocxArchiveOptions;
+          }
+        | {
+            id: number;
+            kind: "pptx";
+            bytes: ArrayBuffer;
+            fileName: string;
+            parseOptions?: WasmPptxArchiveOptions;
+          }
+        | {
+            id: number;
+            kind: "xlsx";
+            bytes: ArrayBuffer;
+            fileName: string;
+            parseOptions?: WasmXlsxWorkbookOptions;
+          },
+      transfer: [buf],
+    }),
     () => fallback(new Uint8Array(buf)),
   );
 }
@@ -87,27 +123,29 @@ export function parseDocxOffThread(
   bytes: Uint8Array,
   fileName: string,
   options: OfficeAssets = {},
+  parseOptions?: WasmDocxArchiveOptions,
 ): Promise<DocxParsedDocument> {
   const fallback = async (input: Uint8Array): Promise<DocxParsedDocument> => {
     if (getOfficeWasmModule() !== null) {
-      return parseDocxDocumentFromWasm(input, fileName);
+      return parseDocxDocumentFromWasm(input, fileName, parseOptions);
     }
     throw new VellumError(
       "WASM_LOAD_FAILED",
       "Failed to load Vellum WASM engine. Verify that vellum_core.wasm and vellum_core.mjs are served under assetsPath (default: /vellum-assets).",
     );
   };
-  return runInWorker<DocxParsedDocument>("docx", bytes, fileName, options, fallback);
+  return runInWorker<DocxParsedDocument>("docx", bytes, fileName, options, fallback, parseOptions);
 }
 
 export function parseAndLayoutDocxOffThread(
   bytes: Uint8Array,
   fileName: string,
   options: OfficeAssets = {},
+  parseOptions?: WasmDocxArchiveOptions,
 ): Promise<DocxWorkerLayoutResult> {
   const fallback = async (input: Uint8Array): Promise<DocxWorkerLayoutResult> => {
     if (getOfficeWasmModule() !== null) {
-      const parsed = parseDocxDocumentFromWasm(input, fileName);
+      const parsed = parseDocxDocumentFromWasm(input, fileName, parseOptions);
       const { pages, outline } = layoutDocxDocument(parsed);
       return { parsed, pages, outline };
     }
@@ -116,41 +154,57 @@ export function parseAndLayoutDocxOffThread(
       "Failed to load Vellum WASM engine. Verify that vellum_core.wasm and vellum_core.mjs are served under assetsPath (default: /vellum-assets).",
     );
   };
-  return runInWorker<DocxWorkerLayoutResult>("docx-layout", bytes, fileName, options, fallback);
+  return runInWorker<DocxWorkerLayoutResult>(
+    "docx-layout",
+    bytes,
+    fileName,
+    options,
+    fallback,
+    parseOptions,
+  );
 }
 
 export function parsePptxOffThread(
   bytes: Uint8Array,
   fileName: string,
   options: OfficeAssets = {},
+  parseOptions?: WasmPptxArchiveOptions,
 ): Promise<PptxParsedPresentation> {
   const fallback = async (input: Uint8Array): Promise<PptxParsedPresentation> => {
     if (getOfficeWasmModule() !== null) {
-      return parsePptxPresentationFromWasm(input, fileName);
+      return parsePptxPresentationFromWasm(input, fileName, parseOptions);
     }
     throw new VellumError(
       "WASM_LOAD_FAILED",
       "Failed to load Vellum WASM engine. Verify that vellum_core.wasm and vellum_core.mjs are served under assetsPath (default: /vellum-assets).",
     );
   };
-  return runInWorker<PptxParsedPresentation>("pptx", bytes, fileName, options, fallback);
+  return runInWorker<PptxParsedPresentation>(
+    "pptx",
+    bytes,
+    fileName,
+    options,
+    fallback,
+    parseOptions,
+  );
 }
 
 export function parseXlsxOffThread(
   bytes: Uint8Array,
   fileName: string,
   options: OfficeAssets = {},
+  parseOptions?: WasmXlsxWorkbookOptions,
 ): Promise<XlsxParsedWorkbook> {
   const fallback = async (input: Uint8Array): Promise<XlsxParsedWorkbook> => {
     if (getOfficeWasmModule() !== null) {
-      return parseXlsxWorkbookFromWasm(input, fileName);
+      return parseXlsxWorkbookFromWasm(input, fileName, parseOptions);
     }
     throw new VellumError(
       "WASM_LOAD_FAILED",
       "Failed to load Vellum WASM engine. Verify that vellum_core.wasm and vellum_core.mjs are served under assetsPath (default: /vellum-assets).",
     );
   };
-  return runInWorker<XlsxParsedWorkbook>("xlsx", bytes, fileName, options, fallback);
+  return runInWorker<XlsxParsedWorkbook>("xlsx", bytes, fileName, options, fallback, parseOptions);
 }
 
 export function diffRgbaBuffersOffThread(
