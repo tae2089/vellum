@@ -212,7 +212,7 @@ describe("progressive PDF worker transitions (#1590, #1591)", () => {
     const operations = [
       ctrl.maybeMaterialize(runtime, "search"),
       ctrl.maybeMaterialize(runtime, "createFormField"),
-      ctrl.maybeMaterialize(runtime, "getFormFields"),
+      ctrl.maybeMaterialize(runtime, "setFormFieldValue"),
       ctrl.materializeIntoRuntime(runtime),
     ];
     const waiting = Promise.all(
