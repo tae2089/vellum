@@ -1,6 +1,10 @@
 import { VellumError } from "../errors.js";
 import { decodePdfStringBytes, stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
-import { parseIndirectObjects, splitObjectStream } from "../pdf-object-parser.js";
+import {
+  type ParsedIndirectObject,
+  parseIndirectObjects,
+  splitObjectStream,
+} from "../pdf-object-parser.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { scanPdfReferences } from "../pdf-reference-scan.js";
 
@@ -64,9 +68,12 @@ export function extractRefObjNum(dictText: string, key: string): number | null {
   return m?.[1] ? Number.parseInt(m[1], 10) : null;
 }
 
-export function parseAnnotNodeMap(pdfBytes: Uint8Array): Map<number, ParsedAnnotNode> {
+export function parseAnnotNodeMap(
+  input: Uint8Array | readonly ParsedIndirectObject[],
+): Map<number, ParsedAnnotNode> {
+  const objects = input instanceof Uint8Array ? parseIndirectObjects(input) : input;
   const map = new Map<number, ParsedAnnotNode>();
-  for (const obj of parseIndirectObjects(pdfBytes)) {
+  for (const obj of objects) {
     const sp = splitObjectStream(obj.bodyBytes);
     const dict = decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes);
     const streamData = sp ? obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd) : null;
