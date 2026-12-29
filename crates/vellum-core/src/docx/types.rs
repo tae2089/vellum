@@ -89,6 +89,7 @@ pub struct DocxChartRef {
 }
 
 use crate::docx::run_effects::{DocxDirectionOverride, DocxEastAsianLayout, DocxShadingPattern};
+use crate::docx::shapes::DocxShapeBlock;
 pub use crate::docx::table_types::{
     DocxCellMargins, DocxNestedTable, DocxRowHeight, DocxTable, DocxTableBorderSide,
     DocxTableBorders, DocxTableCell,
@@ -169,6 +170,13 @@ pub struct DocxRun {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DocxTabStop {
+    pub pos_pt: f64,
+    pub align: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DocxParagraph {
     pub kind: &'static str,
     pub runs: Vec<DocxRun>,
@@ -179,6 +187,8 @@ pub struct DocxParagraph {
     pub indent_left: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_line_indent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tabs: Option<Vec<DocxTabStop>>,
     pub space_before: f64,
     pub space_after: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -289,6 +299,7 @@ pub enum DocxBlock {
     Paragraph(DocxParagraph),
     Table(Box<DocxTable>),
     Image(DocxImageBlock),
+    Shape(Box<DocxShapeBlock>),
     Chart(DocxChartRef),
     PageBreak(DocxPageBreak),
     SectionBreak(DocxSectionBreak),

@@ -8,6 +8,7 @@ pub mod para_runs;
 pub mod paragraphs;
 pub mod run_effects;
 pub mod sections;
+pub mod shapes;
 pub mod styles;
 pub mod table_types;
 pub mod tables;
@@ -21,7 +22,8 @@ use crate::docx::media::{collect_media_paths_from_runs, extract_para_chart};
 use crate::docx::notes::{parse_comments_xml, parse_notes_xml};
 use crate::docx::numbering::parse_numbering_xml;
 use crate::docx::paragraphs::{DOCX_MAX_RUNS, parse_paragraph_xml_with_rels};
-use crate::docx::sections::parse_sect_pr_full;
+use crate::docx::sections::{parse_page_background, parse_sect_pr_full};
+use crate::docx::shapes::parse_drawing_shapes;
 use crate::docx::styles::{parse_styles_xml, w_attr};
 use crate::docx::tables::parse_table_xml;
 use crate::docx::types::{
@@ -165,6 +167,18 @@ pub fn parse_docx_archive(
                 blocks.push(DocxBlock::Chart(chart));
                 continue;
             }
+            let shapes = parse_drawing_shapes(
+                blk,
+                &styles,
+                &mut numbering,
+                &doc_rels,
+                &mut run_count,
+                max_runs,
+            );
+            let had_shapes = !shapes.is_empty();
+            for sh in shapes {
+                blocks.push(DocxBlock::Shape(Box::new(sh)));
+            }
             let p = parse_paragraph_xml_with_rels(
                 blk,
                 &styles,
@@ -183,7 +197,7 @@ pub fn parse_docx_archive(
                 && let Some(img) = p.runs[0].style.inline.clone()
             {
                 blocks.push(DocxBlock::Image(img));
-            } else if !p.runs.is_empty() || !has_page_break {
+            } else if !p.runs.is_empty() || (!has_page_break && !had_shapes) {
                 blocks.push(DocxBlock::Paragraph(p));
             }
             if has_page_break {
@@ -258,21 +272,7 @@ pub fn parse_docx_archive(
     let comments = read_text_opt(bytes, &entries, "word/comments.xml", &mut budget)
         .map_or_else(Vec::new, |xml| parse_comments_xml(&xml));
     let settings_xml = read_text_opt(bytes, &entries, "word/settings.xml", &mut budget);
-    let page_background = settings_xml.as_deref().and_then(|s_xml| {
-        let show = find_tag_blocks(s_xml, "displayBackgroundShape")
-            .into_iter()
-            .next()
-            .is_some_and(|b| {
-                !matches!(w_attr(split_block(b).0, "val"), Some("0" | "false" | "off"))
-            });
-        if !show {
-            return None;
-        }
-        let bg = find_tag_blocks(&doc_xml, "background").into_iter().next()?;
-        w_attr(split_block(bg).0, "color")
-            .filter(|c| c.len() == 6 && c.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(|c| format!("#{c}"))
-    });
+    let page_background = parse_page_background(&doc_xml, settings_xml.as_deref());
 
     let mut media = BTreeMap::new();
     for path in &media_paths {
