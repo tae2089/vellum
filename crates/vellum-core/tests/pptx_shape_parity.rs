@@ -1,4 +1,4 @@
-//! Parity of PPTX shapes with the TypeScript parser (#3930).
+//! Parity of PPTX shapes with the TypeScript parser (#3939).
 
 use vellum_core::pptx::parse_pptx_archive;
 use vellum_core::pptx::types::PptxParseOptions;

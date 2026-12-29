@@ -1,4 +1,4 @@
-//! The text of a note as stretches with their run formatting, and page field tokens (#3930).
+//! The text of a note as stretches with their run formatting, and page field tokens (#3939).
 
 use crate::docx::styles::w_attr;
 use crate::xml_stream::{decode_entities_bounded, find_attr};

@@ -1,4 +1,4 @@
-//! Parity of the DOCX parts this owner reads with the TypeScript parser (#3930).
+//! Parity of the DOCX parts this owner reads with the TypeScript parser (#3939).
 
 use vellum_core::docx::parse_docx_archive;
 use vellum_core::docx::types::{DocxDocumentModel, DocxParseError, DocxParseOptions};
