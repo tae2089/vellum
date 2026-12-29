@@ -12,6 +12,8 @@ const CASES = [
 const draw = (p: Page, value: number, format: string) => drawNumbers(p, [{ value, format }], 7);
 
 test("#2923 General numbers shorten to fit a narrow column", async ({ page: p }, info) => {
+  // It opens the page some fifteen times, once for each length a number could be shortened to.
+  test.slow();
   await drawNumbers(
     p,
     CASES.map(({ value }) => ({ value, format: "General" })),

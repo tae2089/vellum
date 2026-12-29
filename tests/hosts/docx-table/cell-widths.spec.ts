@@ -5,7 +5,8 @@ import { countColors } from "./pixels";
 
 test("DOCX columns follow the cell widths #2732", async ({ page: p }, info) => {
   const sized = (fill: string, twips: number) =>
-    cell("text", `<w:tcW w:w="${twips}" w:type="dxa"/><w:shd w:fill="${fill}"/>`);
+    // Empty cells: text would cover some of the fill that is counted.
+    cell("", `<w:tcW w:w="${twips}" w:type="dxa"/><w:shd w:fill="${fill}"/>`);
   const canvas = await openDocx(
     p,
     table(
