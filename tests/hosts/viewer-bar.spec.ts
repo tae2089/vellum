@@ -223,3 +223,25 @@ test("the open More menu stays usable when the window gets lower #4031", async (
   await button(p, "High Contrast").click();
   await expect(p.locator("vellum-viewer")).toHaveAttribute("theme", "high-contrast");
 });
+
+test("moving the viewer with the More menu open stops following the window #4033", async ({
+  page: p,
+}) => {
+  await p.setViewportSize({ width: 1280, height: 900 });
+  await openFile(p, sample);
+  await openMore(p);
+  const menu = p.locator(".menu-panel");
+  await p.locator("vellum-viewer").evaluate((el) => {
+    const parent = el.parentElement as HTMLElement;
+    const next = el.nextSibling;
+    el.remove();
+    parent.insertBefore(el, next);
+  });
+  await expect(menu).toBeHidden();
+  const placed = await menu.getAttribute("style");
+  await p.setViewportSize({ width: 1280, height: 500 });
+  await p.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
+  expect(await menu.getAttribute("style")).toBe(placed);
+  await openMore(p);
+  await expect(button(p, "Open File")).toBeInViewport({ ratio: 1 });
+});

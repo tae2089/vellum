@@ -69,6 +69,25 @@ test("turning annotations off leaves no way to change them by pointer #4026 #402
   await expect(button(p, "Save PDF")).toHaveCount(0);
 });
 
+test("turning annotations off drops the drawing tool chosen before #4032", async ({ page: p }) => {
+  await p.setViewportSize({ width: 1440, height: 900 });
+  await openFile(p, sample);
+  await annotate(p);
+  await button(p, "Rectangle").click();
+  const layer = p.locator(".annotation-layer").first();
+  const disable = (ids: string[]) =>
+    p.locator("vellum-viewer").evaluate((el, ids) => {
+      Object.assign(el, { disabledElements: ids });
+    }, ids);
+  await disable(["annotations"]);
+  await expect(layer).toHaveAttribute("data-tool", "select");
+  await drag(p, layer, [60, 300], [240, 360]);
+  await disable([]);
+  await expect(button(p, "Annotate")).toBeVisible();
+  await expect(p.locator(".annot-rect")).toHaveCount(0);
+  await evidence(p, 4032);
+});
+
 test("Reply is offered only while the comment can take one #4028", async ({ page: p }) => {
   await p.setViewportSize({ width: 1440, height: 900 });
   await openFile(p, sample);

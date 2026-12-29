@@ -107,6 +107,15 @@ function followWindow(parts: { opener: HTMLElement; menu: HTMLElement }): void {
   window.addEventListener("resize", () => placeMenu(parts), { signal: end.signal });
 }
 
+/**
+ * Moving the viewer closes its menu without a toggle event, and the bar keeps its width,
+ * so neither of the above notices it.
+ */
+export function stopFollowingWindow(root: ParentNode | null): void {
+  const menu = root?.querySelector<HTMLElement>(`#${MENU_ID}`);
+  if (menu) following.get(menu)?.abort();
+}
+
 /** Safari does not focus a clicked button, so the menu itself takes the keys, such as Escape. */
 function onToggle(event: ToggleEvent): void {
   const menu = menuParts(event.currentTarget)?.menu;

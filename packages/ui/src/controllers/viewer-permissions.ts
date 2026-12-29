@@ -54,6 +54,7 @@ export function updateViewerAccess(host: VellumViewerElement, annotations: Annot
     host.signatureModalOpen = false;
   } else if (
     !permissions.canAnnotate ||
+    host.disabledElements?.includes("annotations") ||
     (!permissions.canModify && annotations.tool === "redact")
   ) {
     annotations.setTool("select");
