@@ -84,26 +84,28 @@ describe("#3889 DOCX TS/Rust golden parity harness", () => {
     }
   });
 
-  it("Rust WASM parseDocxArchiveWithWasm matches styles-numbering-revisions baseline with 0 diffs", () => {
-    const sample = corpus.find((s) => s.id === "styles-numbering-revisions");
-    expect(sample).toBeDefined();
-    if (!sample) return;
-    const res = parseDocxArchiveWithWasm(sample.bytes, sample.fileName, undefined, wasm);
-    expect(res).not.toBeNull();
-    expect(res?.ok).toBe(true);
-    if (!res?.ok) return;
-    expect(res.document.parserPath).toBe("wasm");
-    const actual = normalizeDocxForBaseline({
-      ...res.document,
-      parserPath: "ts",
-    } as Parameters<typeof normalizeDocxForBaseline>[0]);
-    const baselinePath = resolve(BASELINE_DIR, `${sample.id}.json`);
-    const expected = JSON.parse(readFileSync(baselinePath, "utf8")) as Record<string, unknown>;
-    const diffs = diffJsonValues(expected, actual);
-    expect(
-      diffs,
-      `[${sample.id}] WASM vs committed baseline mismatch:\n${formatParityDiffs(diffs)}`,
-    ).toEqual([]);
+  it("Rust WASM parseDocxArchiveWithWasm matches #3890/#3891 baselines with 0 diffs", () => {
+    for (const id of ["styles-numbering-revisions", "tables"]) {
+      const sample = corpus.find((s) => s.id === id);
+      expect(sample, `Missing corpus sample ${id}`).toBeDefined();
+      if (!sample) return;
+      const res = parseDocxArchiveWithWasm(sample.bytes, sample.fileName, undefined, wasm);
+      expect(res, `[${id}] null WASM result`).not.toBeNull();
+      expect(res?.ok, `[${id}] expected ok=true`).toBe(true);
+      if (!res?.ok) return;
+      expect(res.document.parserPath, `[${id}] parserPath`).toBe("wasm");
+      const actual = normalizeDocxForBaseline({
+        ...res.document,
+        parserPath: "ts",
+      } as Parameters<typeof normalizeDocxForBaseline>[0]);
+      const baselinePath = resolve(BASELINE_DIR, `${sample.id}.json`);
+      const expected = JSON.parse(readFileSync(baselinePath, "utf8")) as Record<string, unknown>;
+      const diffs = diffJsonValues(expected, actual);
+      expect(
+        diffs,
+        `[${sample.id}] WASM vs committed baseline mismatch:\n${formatParityDiffs(diffs)}`,
+      ).toEqual([]);
+    }
   });
 
   it("Rust WASM rejects all error corpus DOCX files with expected VellumError codes", () => {

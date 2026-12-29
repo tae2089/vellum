@@ -3,6 +3,7 @@
 pub mod numbering;
 pub mod paragraphs;
 pub mod styles;
+pub mod tables;
 pub mod types;
 
 use std::collections::BTreeMap;
@@ -12,6 +13,7 @@ use serde::Serialize;
 use crate::docx::numbering::parse_numbering_xml;
 use crate::docx::paragraphs::{DOCX_MAX_RUNS, parse_paragraph_xml};
 use crate::docx::styles::{parse_styles_xml, twips_pt};
+use crate::docx::tables::parse_table_xml;
 use crate::docx::types::{
     DocxBlock, DocxDocumentModel, DocxHeaderFooterSet, DocxPageSetup, DocxParseError,
     DocxParseOptions,
@@ -171,6 +173,9 @@ pub fn parse_docx_archive(
         if kind == "p" {
             let p = parse_paragraph_xml(blk, &styles, &mut numbering, &mut run_count, max_runs);
             blocks.push(DocxBlock::Paragraph(p));
+        } else if kind == "tbl" {
+            let t = parse_table_xml(blk, &styles, &mut numbering, &mut run_count, max_runs, 0);
+            blocks.push(DocxBlock::Table(Box::new(t)));
         } else if kind == "sectPr" {
             page_setup = parse_sect_pr(blk);
         }
