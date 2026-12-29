@@ -1,7 +1,6 @@
 import { layoutDocxDocument } from "../adapters/docx/docx-layout.js";
 import { parseDocxArchive } from "../adapters/docx/docx-parser.js";
 import type { DocxParsedDocument } from "../adapters/docx/docx-types.js";
-import { parsePptxArchive } from "../adapters/pptx/pptx-parser.js";
 import type { PptxParsedPresentation } from "../adapters/pptx/pptx-types.js";
 import type { XlsxParsedWorkbook } from "../adapters/xlsx/xlsx-types.js";
 import { verifiedAsset } from "../asset-integrity.js";
@@ -17,6 +16,7 @@ import { canUseNodeOfficeWorker, resolveNodeWasmBaseUrl } from "./office-node-wo
 import { getOfficeWasmModule } from "./office-wasm-bridge.js";
 import type { DocxWorkerLayoutResult } from "./office-worker.js";
 import { dispatchOfficeTask } from "./office-worker-session.js";
+import { parsePptxPresentationFromWasm } from "./pptx-wasm-hydrate.js";
 import { parseXlsxWorkbookFromWasm } from "./xlsx-wasm-hydrate.js";
 
 export { setOfficeWorkerIdleTimeout } from "./office-worker-session.js";
@@ -116,7 +116,15 @@ export function parsePptxOffThread(
   fileName: string,
   options: OfficeAssets = {},
 ): Promise<PptxParsedPresentation> {
-  const fallback = (input: Uint8Array) => parsePptxArchive(input, fileName, true);
+  const fallback = async (input: Uint8Array): Promise<PptxParsedPresentation> => {
+    if (getOfficeWasmModule() !== null) {
+      return parsePptxPresentationFromWasm(input, fileName);
+    }
+    throw new VellumError(
+      "WASM_LOAD_FAILED",
+      "Failed to load Vellum WASM engine. Verify that vellum_core.wasm and vellum_core.mjs are served under assetsPath (default: /vellum-assets).",
+    );
+  };
   return runInWorker<PptxParsedPresentation>("pptx", bytes, fileName, options, fallback);
 }
 

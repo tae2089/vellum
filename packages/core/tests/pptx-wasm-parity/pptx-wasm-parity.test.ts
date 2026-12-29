@@ -8,6 +8,7 @@ import {
   parsePptxArchiveWithWasm,
   setOfficeWasmModule,
 } from "../../src/worker/office-wasm-bridge.js";
+import { parsePptxPresentationFromWasm } from "../../src/worker/pptx-wasm-hydrate.js";
 import { loadRealVellumCoreWasm } from "../xlsx-wasm-parity/load-wasm.js";
 import { buildPptxErrorCorpus, buildPptxParityCorpus } from "./corpus.js";
 import { diffJsonValues, formatParityDiffs, normalizePresentationForBaseline } from "./diff.js";
@@ -116,5 +117,19 @@ describe("#3882 PPTX TS/Rust golden parity harness", () => {
         expect(res.code, `[${sample.id}] error code`).toBe(sample.expectedCode);
       }
     }
+  });
+
+  it("parsePptxPresentationFromWasm throws WASM_LOAD_FAILED when WASM module is unavailable", () => {
+    setOfficeWasmModule(null);
+    const sample = corpus[0];
+    if (!sample) return;
+    let caught: unknown;
+    try {
+      parsePptxPresentationFromWasm(sample.bytes, sample.fileName, undefined, null);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(VellumError);
+    expect((caught as VellumError).code).toBe("WASM_LOAD_FAILED");
   });
 });
