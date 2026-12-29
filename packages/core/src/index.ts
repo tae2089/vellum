@@ -40,17 +40,7 @@ export { XlsxDocumentAdapter } from "./adapters/xlsx/xlsx-adapter.js";
 export * from "./annotation-image.js";
 export { resolveStrokeWidthPt } from "./annotation-stroke.js";
 export { layoutFreeText } from "./annotation-text-layout.js";
-export type {
-  Annotation,
-  AnnotationColor,
-  AnnotationHistoryState,
-  AnnotationKind,
-  AnnotationPoint,
-  AnnotationRect,
-  AnnotationStatus,
-  RedactionRegion,
-  RedactionResult,
-} from "./annotation-types.js";
+export type * from "./annotation-types.js";
 export * from "./annotation-xfdf-filter.js";
 export * from "./barcode-qr.js";
 export {

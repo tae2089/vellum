@@ -229,9 +229,10 @@ function applyAnnotPreScrubIfNeeded(
   },
   redactedTokens?: ReadonlySet<string>,
   core?: VellumCoreModule,
+  preserveMetadata = false,
 ): Uint8Array {
   if (detectPdfEncryptionState(sourceBytes) !== "unencrypted") return sourceBytes;
-  const scrubSideCopies = Boolean(redactedTokens && redactedTokens.size > 0);
+  const scrubSideCopies = !preserveMetadata || Boolean(redactedTokens && redactedTokens.size > 0);
   const scrubAnnots = Boolean(
     annotScrub &&
       (annotScrub.pruneUnreachable ||
@@ -240,12 +241,18 @@ function applyAnnotPreScrubIfNeeded(
   );
   if (!scrubSideCopies && !scrubAnnots) return sourceBytes;
   if (scrubAnnots && annotScrub) {
-    markDocNeedsPostSaveAnnotScrub(pdfium, docHandle, { ...annotScrub, core });
+    markDocNeedsPostSaveAnnotScrub(pdfium, docHandle, {
+      ...annotScrub,
+      redactionApplied: true,
+      preserveMetadata,
+      core,
+    });
   }
   return scrubAndVerifyPostRedaction(
     sourceBytes,
     {
       scrubSideCopies,
+      preserveMetadata,
       redactedTokens: scrubSideCopies && redactedTokens ? [...redactedTokens] : [],
       scrubAnnots,
       redactedFieldNames: annotScrub ? [...annotScrub.redactedFieldNames] : [],
@@ -276,6 +283,7 @@ export function executeType3BatchRedactions(
     pruneUnreachable: boolean;
   },
   redactedTokens?: ReadonlySet<string>,
+  preserveMetadata = false,
 ): Type3BatchExecResult {
   const result: Type3BatchExecResult = {
     removedObjects: 0,
@@ -298,6 +306,7 @@ export function executeType3BatchRedactions(
       annotScrub,
       redactedTokens,
       core,
+      preserveMetadata,
     );
     const batch = tryRedactType3PagesBatchViaStream(
       pdfium,
@@ -312,6 +321,7 @@ export function executeType3BatchRedactions(
       password,
       undefined,
       core,
+      preserveMetadata,
     );
     const fallbacks: Type3PageBatchTarget[] = [];
     for (const target of targets) {

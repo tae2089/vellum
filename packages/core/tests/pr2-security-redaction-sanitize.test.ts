@@ -187,9 +187,12 @@ describe("PR 2 pure-JS security, PII, sanitize, side-copy, and inflate cap check
     expect(outText).not.toContain("/Thumb");
     expect(outText).not.toContain("/PieceInfo");
     expect(outText).not.toContain("/Alt");
-    expect(outText).not.toContain("SECRET99");
+    // /Info is cleared unconditionally; /Outlines is preserved and warned without PII (#3965).
+    expect(outText).not.toContain("Doc SECRET99");
+    expect(outText).toContain("Bookmark SECRET99");
     expect(res.warnings.some((w) => w.includes("Info"))).toBe(true);
     expect(res.warnings.some((w) => w.includes("Outlines"))).toBe(true);
+    expect(res.warnings.every((w) => !w.includes("SECRET99"))).toBe(true);
   });
 
   it("#863 enforces per-image and cumulative decompression caps on FlateDecode images", async () => {

@@ -1,6 +1,7 @@
 import type {
   Annotation,
   AnnotationHistoryState,
+  ApplyRedactionsOptions,
   RedactionRegion,
   RedactionResult,
 } from "./annotation-types.js";
@@ -11,6 +12,7 @@ import type { VellumLocale } from "./i18n.js";
 import type { PdfAConvertOptions } from "./pdfa-converter.js";
 import type { RenderOptions } from "./render-options.js";
 import type { SaveDocumentOptions } from "./save-types.js";
+import type { PdfSignatureReport, SignatureVerifyOptions } from "./signature-types.js";
 import type { WorkerPdfAConvertResult } from "./worker/worker-client-ops.js";
 
 export type { RenderOptions } from "./render-options.js";
@@ -22,6 +24,7 @@ export type {
   SaveDocumentOptions,
   SaveDocumentResult,
 } from "./save-types.js";
+export type * from "./signature-types.js";
 
 export type Rotation = 0 | 90 | 180 | 270;
 
@@ -187,71 +190,6 @@ export interface PdfOptimizeResult {
   linearized: boolean;
 }
 
-export interface SignatureVerifyOptions {
-  /** SHA-256 hex fingerprints of trusted root CA certificates (#550). */
-  trustedRootFingerprints?: string[];
-  /** Optional UTC verification timestamp (`YYMMDDHHMMSSZ` or `YYYYMMDDHHMMSSZ`). */
-  nowUtc?: string;
-  /** Minimum accepted RSA key size in bits (default: `2048`, #902). */
-  minRsaKeyBits?: number;
-  /** Minimum accepted EC key size in bits (default: `256`, #902). */
-  minEcKeyBits?: number;
-  /** When true, signatures without confirmed revocation status are not marked verified (#987). */
-  requireRevocationCheck?: boolean;
-}
-
-export interface X509CertificateInfo {
-  serialHex: string;
-  fingerprintSha256?: string;
-  subjectCn: string | null;
-  issuerCn: string | null;
-  notBefore: string | null;
-  notAfter: string | null;
-  selfSigned: boolean;
-  isCa: boolean;
-  keyAlgorithm?: string | null;
-  keyBits?: number | null;
-  weakKey?: boolean;
-}
-
-export type RevocationStatus = "good" | "revoked" | "unknown" | "not_checked";
-export type RevocationSource = "ocsp" | "crl" | "none";
-
-export interface SignatureTimestampInfo {
-  genTime: string;
-  digestAlgorithm: string;
-  policyOid?: string;
-  serialHex?: string;
-  tokenDer?: Uint8Array;
-}
-
-export interface PdfSignatureInfo {
-  index: number;
-  byteRange: [number, number, number, number];
-  validByteRange: boolean;
-  coversWholeDocument: boolean;
-  hasPkcs7Payload: boolean;
-  contentsByteLength: number;
-  digestSha256: string | null;
-  status: string;
-  cryptographicallyVerified?: boolean;
-  certificate?: X509CertificateInfo | null;
-  chainStatus?: string;
-  revocationStatus?: string;
-  revocationSource?: RevocationSource;
-  revocationReason?: string;
-  timestampToken?: SignatureTimestampInfo | null;
-  timestampError?: string;
-  ltvEnabled?: boolean;
-}
-
-export interface PdfSignatureReport {
-  hasSignatures: boolean;
-  allValidStructure: boolean;
-  allCryptographicallyVerified?: boolean;
-  signatures: PdfSignatureInfo[];
-}
-
 export interface ImportXfdfOptions {
   mode?: "merge" | "replace";
 }
@@ -286,7 +224,10 @@ export interface DocumentAdapter {
   movePage?(fromIndex: number, toIndex: number): Promise<DocumentInfo>;
   mergeDocument?(bytes: Uint8Array, fileName?: string): Promise<DocumentInfo>;
   saveDocument?(options?: SaveDocumentOptions): Promise<Uint8Array>;
-  applyRedactions?(regions: RedactionRegion[]): Promise<RedactionResult>;
+  applyRedactions?(
+    regions: RedactionRegion[],
+    options?: ApplyRedactionsOptions,
+  ): Promise<RedactionResult>;
   getFormFields?(pageIndex: number, options?: { signal?: AbortSignal }): Promise<FormField[]>;
   setFormFieldValue?(p: number, a: number, v: string | boolean): Promise<boolean>;
   getPageLinks?(pageIndex: number, options?: { signal?: AbortSignal }): Promise<PageLink[]>;
@@ -346,6 +287,10 @@ export interface EngineOptions {
   redactionOutlineColor?: string;
   /** Block browser context menu inside the viewer surface (#1038). */
   disableContextMenu?: boolean;
+  /** Preserve PDF `/Info` and XMP `/Metadata` during redaction (default `false`: clears both). */
+  preserveRedactionMetadata?: boolean;
+  /** Throw when non-body items may still contain redacted info (#3966). */
+  blockOnRemainingRedactionLocations?: boolean;
 }
 
 export interface LoadProgress {

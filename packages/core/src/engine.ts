@@ -3,8 +3,8 @@ import { LazyDocumentAdapter } from "./adapters/lazy-adapter.js";
 import type {
   Annotation,
   AnnotationHistoryState,
+  ApplyRedactionsOptions,
   RedactionRegion,
-  RedactionResult,
 } from "./annotation-types.js";
 import { createDefaultAdapters } from "./default-adapters.js";
 import { resolveDocumentSource } from "./document-loader.js";
@@ -40,7 +40,6 @@ import type {
   DocumentSource,
   ImportXfdfOptions,
   LoadDocumentOptions,
-  PageTextContent,
   RenderOptions,
   Rotation,
   SaveDocumentOptions,
@@ -203,17 +202,8 @@ export class VellumEngine {
     if (!this.supportsTiledRendering()) return this.renderPage(p, c, o).then(() => 0);
     return renderEnginePage(this.activeAdapter, this.state, p, c, vp, o);
   }
-  async getPageText(p: number, opts?: { signal?: AbortSignal }): Promise<PageTextContent> {
-    if (!this.activeAdapter) throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
-    const info = this.state.document?.pages[p];
-    if (this.activeAdapter.getPageText) return this.activeAdapter.getPageText(p, opts);
-    return {
-      pageIndex: p,
-      pageWidth: info?.width ?? 0,
-      pageHeight: info?.height ?? 0,
-      fullText: "",
-      spans: [],
-    };
+  async getPageText(p: number, opts?: { signal?: AbortSignal }) {
+    return pdfOps.runEnginePageText(this.activeAdapter, this.state.document?.pages[p], p, opts);
   }
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
     if (!this.activeAdapter) throw new VellumError("DOCUMENT_NOT_LOADED", "No document loaded.");
@@ -353,19 +343,21 @@ export class VellumEngine {
     if (!this.activeAdapter || !this.state.loaded || this.state.loading) return false;
     return typeof this.requireAdapter().applyRedactions === "function";
   }
-  redactSearchMatches(query: string, options?: SearchOptions): Promise<RedactionResult> {
-    const request = pdfOps.runGuardedRedactMatches(
+  redactSearchMatches(q: string, o?: SearchOptions, r?: ApplyRedactionsOptions) {
+    const opts = pdfOps.mergeRedactionOptions(r, this.options);
+    const req = pdfOps.runGuardedRedactMatches(
       this.requireAdapter(),
-      () => this.search(query, options),
+      () => this.search(q, o),
       this.makeDocGuard(),
       collectRedactionRegions,
+      opts,
     );
-    return this.edits.redaction(request);
+    return this.edits.redaction(req);
   }
-  async applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
-    if (regions.length === 0) return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
-    const { adapter, fn } = this.requirePageOp("applyRedactions", "redaction");
-    return this.edits.redaction(fn.call(adapter, regions));
+  async applyRedactions(regions: RedactionRegion[], options?: ApplyRedactionsOptions) {
+    return this.edits.redaction(
+      pdfOps.runEngineApplyRedactions(this.requireAdapter(), regions, options, this.options),
+    );
   }
 
   setZoom = (zoom: number): void => {

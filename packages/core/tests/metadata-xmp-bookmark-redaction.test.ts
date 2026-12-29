@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { chromium } from "@playwright/test";
 import { describe, expect, it } from "vitest";
 import type { AnnotationRect } from "../src/annotation-types.js";
-import { VellumError } from "../src/errors.js";
 import { concatBytes } from "../src/pdf-crypto.js";
 import { encodePdfUnicodeString } from "../src/pdf-dict-strip.js";
 import { zlibDeflateSync } from "../src/pdf-flate.js";
@@ -175,15 +174,23 @@ describe("#3957 /Info, XMP /Metadata, and /Outlines redaction scrubbing", () => 
     void basePdf;
 
     const res = scrubRedactedSideCopies(pdf, ["홍길동", "hong@example.com"]);
+    const raw = decodeRawLatin1(res.bytes);
+    expect(raw).not.toContain("/Metadata");
+    expect(raw).not.toContain("hong@example.com");
+    expect(raw).toContain(encodePdfUnicodeString("홍길동 — Resume “2026”").slice(1, -1));
+    expect(raw).toContain(encodePdfUnicodeString("유지할 책갈피").slice(1, -1));
+    expect(res.warnings.some((w) => w.includes("document /Info"))).toBe(true);
+    expect(res.warnings.some((w) => w.includes("XMP /Metadata"))).toBe(true);
+    expect(res.warnings.some((w) => w.includes("bookmarks (/Outlines)"))).toBe(true);
+    expect(
+      res.warnings.every((w) => !w.includes("홍길동") && !w.includes("hong@example.com")),
+    ).toBe(true);
     const report = verifyRedactionIntegrity(res.bytes, ["홍길동", "hong@example.com"]);
-    expect(report.leakedTerms).toEqual([]);
-    expect(report.nonBodyLeaks).toEqual([]);
-    expect(decodeRawLatin1(res.bytes)).toContain(
-      encodePdfUnicodeString("유지할 책갈피").slice(1, -1),
-    );
+    expect(report.bodyLeakedTerms).toEqual([]);
+    expect(report.nonBodyLeaks.every((l) => l.location === "bookmarks (/Outlines)")).toBe(true);
   });
 
-  it("respects word/Hangul boundaries for 2-char Korean names and short ASCII numbers (#960, #3957)", () => {
+  it("clears /Info unconditionally regardless of tokens and keeps /Outlines intact (#3965)", () => {
     const pdf = buildPdf(
       [
         "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>",
@@ -195,12 +202,12 @@ describe("#3957 /Info, XMP /Metadata, and /Outlines redaction scrubbing", () => 
       ],
       6,
     );
-    const res = scrubRedactedSideCopies(pdf, ["이산", "10"]);
+    const res = scrubRedactedSideCopies(pdf, ["이름: 이산", "10"]);
     const raw = decodeRawLatin1(res.bytes);
     expect(raw).not.toContain(encodePdfUnicodeString("이산 이력서").slice(1, -1));
-    expect(raw).toContain(encodePdfUnicodeString("이산화가스 안전지침").slice(1, -1));
-    expect(raw).toContain(encodePdfUnicodeString("재이산, Sales chart 2010").slice(1, -1));
-    expect(raw).toContain("Chromium");
+    expect(raw).not.toContain(encodePdfUnicodeString("이산화가스 안전지침").slice(1, -1));
+    expect(raw).not.toContain("Chromium");
+    expect(raw).toContain(encodePdfUnicodeString("이산의 경력 (Page 10)").slice(1, -1));
   });
 
   it.skipIf(!HAS_WASM || !HAS_CHROMIUM)(
@@ -245,7 +252,9 @@ describe("#3957 /Info, XMP /Metadata, and /Outlines redaction scrubbing", () => 
         { core },
       );
       expect(res.rasterizedPages).toBeUndefined();
-      expect(res.warnings).toBeUndefined();
+      expect(
+        (res.warnings ?? []).every((w) => !w.includes("홍길동") && !w.includes("hong@example.com")),
+      ).toBe(true);
       const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
       pdfium._FPDF_CloseDocument(docHandle);
       pdfium._free(dataPtr);
@@ -279,7 +288,7 @@ describe("#3957 /Info, XMP /Metadata, and /Outlines redaction scrubbing", () => 
   );
 
   it.skipIf(!HAS_WASM)(
-    "blocks saving with location-specific error (instead of rasterizing) when XMP /Metadata cannot be scrubbed",
+    "strips unsupported-filter XMP /Metadata cleanly without cancelling or rasterizing (#3965)",
     async () => {
       const { pdfium, core } = await loadWasm();
       const cmap =
@@ -289,9 +298,7 @@ describe("#3957 /Info, XMP /Metadata, and /Outlines redaction scrubbing", () => 
         "<< /Type /Catalog /Pages 2 0 R /Metadata 8 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-        "4 0 R".length > 0
-          ? "<< /Length 34 >>\nstream\nBT /F1 20 Tf 20 100 Td <0102> Tj ET\nendstream"
-          : "",
+        "<< /Length 34 >>\nstream\nBT /F1 20 Tf 20 100 Td <0102> Tj ET\nendstream",
         "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 750 750] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /g1 6 0 R /g2 6 0 R >> /Encoding << /Type /Encoding /Differences [1 /g1 /g2] >> /FirstChar 1 /LastChar 2 /Widths [750 750] /ToUnicode 7 0 R >>",
         "<< /Length 35 >>\nstream\n750 0 0 0 750 750 d1 0 0 750 750 re f\nendstream",
         `<< /Length ${cmap.length} >>\nstream\n${cmap}\nendstream`,
@@ -299,18 +306,21 @@ describe("#3957 /Info, XMP /Metadata, and /Outlines redaction scrubbing", () => 
       ]);
       const { docHandle, dataPtr } = loadPdfBytesHandle(pdfium, pdf);
       try {
-        expect(() =>
-          applyPdfRedactions(
-            pdfium,
-            docHandle,
-            [{ pageIndex: 0, width: 200, height: 200, rotation: 0 }],
-            [{ pageIndex: 0, rect: { x: 0.17, y: 0.4, width: 0.1, height: 0.15 } }],
-            undefined,
-            pdf,
-            new Set(["S"]),
-            { core },
-          ),
-        ).toThrow(VellumError);
+        const res = applyPdfRedactions(
+          pdfium,
+          docHandle,
+          [{ pageIndex: 0, width: 200, height: 200, rotation: 0 }],
+          [{ pageIndex: 0, rect: { x: 0.17, y: 0.4, width: 0.1, height: 0.15 } }],
+          undefined,
+          pdf,
+          new Set(["S"]),
+          { core },
+        );
+        expect(res.rasterizedPages).toBeUndefined();
+        const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
+        const raw = decodeRawLatin1(saved);
+        expect(raw).not.toContain("/Metadata");
+        expect(raw).not.toContain(badXmp);
       } finally {
         pdfium._FPDF_CloseDocument(docHandle);
         pdfium._free(dataPtr);

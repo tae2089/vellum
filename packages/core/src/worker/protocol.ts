@@ -1,6 +1,7 @@
 import type {
   Annotation,
   AnnotationHistoryState,
+  ApplyRedactionsOptions,
   RedactionRegion,
   RedactionResult,
 } from "../annotation-types.js";
@@ -82,7 +83,12 @@ export type WorkerRequest =
   | { id: number; type: "movePage"; fromIndex: number; toIndex: number }
   | { id: number; type: "mergeDocument"; bytes: ArrayBuffer; fileName?: string }
   | { id: number; type: "saveDocument"; options?: SaveDocumentOptions }
-  | { id: number; type: "applyRedactions"; regions: RedactionRegion[] }
+  | {
+      id: number;
+      type: "applyRedactions";
+      regions: RedactionRegion[];
+      options?: ApplyRedactionsOptions;
+    }
   | { id: number; type: "getFormFields"; pageIndex: number }
   | {
       id: number;

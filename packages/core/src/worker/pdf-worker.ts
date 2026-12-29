@@ -105,9 +105,7 @@ async function dispatchSubHandlers(request: WorkerRequest): Promise<WorkerRespon
   );
 }
 
-function executeWorkerRedactions(
-  regions: Extract<WorkerRequest, { type: "applyRedactions" }>["regions"],
-) {
+function executeWorkerRedactions(req: Extract<WorkerRequest, { type: "applyRedactions" }>) {
   return executeWorkerRedactionsAtomic(
     {
       runtime,
@@ -117,7 +115,8 @@ function executeWorkerRedactions(
         annotationRevision++;
       },
     },
-    regions,
+    req.regions,
+    req.options,
   );
 }
 
@@ -342,7 +341,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "applyRedactions": {
-        const result = executeWorkerRedactions(request.regions);
+        const result = executeWorkerRedactions(request);
         workerSelf.postMessage({ id: request.id, ok: true, type: "applyRedactions", result });
         return;
       }

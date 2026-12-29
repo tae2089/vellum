@@ -1,8 +1,8 @@
 import type {
   Annotation,
   AnnotationHistoryState,
+  ApplyRedactionsOptions,
   RedactionRegion,
-  RedactionResult,
 } from "../annotation-types.js";
 import { runDocumentEdit } from "../document-edit.js";
 import { VellumError } from "../errors.js";
@@ -354,9 +354,9 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     );
   }
 
-  applyRedactions(regions: RedactionRegion[]): Promise<RedactionResult> {
+  applyRedactions(regions: RedactionRegion[], opts?: ApplyRedactionsOptions) {
     return this.edit(
-      (worker) => worker.applyRedactions(regions),
+      (worker) => worker.applyRedactions(regions, opts),
       (result) => {
         this.invalidateTiles();
         keepWarnings(this.info, result.warnings);

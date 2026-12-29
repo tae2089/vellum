@@ -32,8 +32,7 @@ fn build_classic_pdf(objs: &[String], info_id: usize) -> Vec<u8> {
     string_to_latin1(&pdf)
 }
 
-#[test]
-fn scrubs_korean_info_xmp_outlines_and_respects_boundaries() {
+fn build_sample_metadata_pdf() -> Vec<u8> {
     let xmp = "<x:xmpmeta><dc:title>&#xD64D;&#xAE38;&#xB3D9;</dc:title><dc:description>hong@example.com</dc:description><dc:subject>이산화가스 2010</dc:subject></x:xmpmeta>";
     let xmp_comp = zlib_deflate(xmp.as_bytes());
     let parts: Vec<Vec<u8>> = vec![
@@ -81,15 +80,15 @@ fn scrubs_korean_info_xmp_outlines_and_respects_boundaries() {
         "trailer\n<< /Size 8 /Root 1 0 R /Info 7 0 R >>\nstartxref\n{cur}\n%%EOF\n"
     );
     pdf.extend_from_slice(tail.as_bytes());
+    pdf
+}
 
+#[test]
+fn clears_info_and_xmp_unconditionally_and_warns_on_outlines() {
+    let pdf = build_sample_metadata_pdf();
     let req = PostRedactRequest {
         scrub_side_copies: true,
-        redacted_tokens: vec![
-            "홍길동".into(),
-            "hong@example.com".into(),
-            "이산".into(),
-            "10".into(),
-        ],
+        redacted_tokens: vec!["홍길동".into(), "hong@example.com".into()],
         verify_integrity: true,
         verify_terms: vec!["홍길동".into(), "hong@example.com".into()],
         ..Default::default()
@@ -97,13 +96,61 @@ fn scrubs_korean_info_xmp_outlines_and_respects_boundaries() {
     let out = scrub_and_verify_redacted_pdf(&pdf, &req);
     assert!(out.report.ok);
     assert!(out.report.changed);
-    let integrity = out.report.integrity.expect("integrity");
-    assert_eq!(integrity.leaked_terms, Vec::<String>::new());
-    assert!(integrity.non_body_leaks.is_empty());
     let saved_str = latin1_to_string(&out.pdf_bytes);
+    assert!(!saved_str.contains("/Metadata"));
+    assert!(!saved_str.contains("hong@example.com"));
     assert!(saved_str.contains(&text_scrub::encode_pdf_unicode_string(
-        "이산화가스 Sales 2010"
+        "홍길동과 이산의 보고서 10"
     )));
+    assert!(
+        out.report
+            .warnings
+            .iter()
+            .any(|w| w.contains("document /Info"))
+    );
+    assert!(
+        out.report
+            .warnings
+            .iter()
+            .any(|w| w.contains("XMP /Metadata"))
+    );
+    assert!(
+        out.report
+            .warnings
+            .iter()
+            .any(|w| w.contains("bookmarks (/Outlines)"))
+    );
+    assert!(
+        out.report
+            .warnings
+            .iter()
+            .all(|w| !w.contains("홍길동") && !w.contains("hong@example.com"))
+    );
+    let integrity = out.report.integrity.expect("integrity");
+    assert!(
+        integrity
+            .non_body_leaks
+            .iter()
+            .all(|l| l.location == "bookmarks (/Outlines)")
+    );
+    let preserved = scrub_and_verify_redacted_pdf(
+        &pdf,
+        &PostRedactRequest {
+            scrub_side_copies: true,
+            preserve_metadata: true,
+            redacted_tokens: vec!["홍길동".into()],
+            ..Default::default()
+        },
+    );
+    assert!(preserved.report.ok);
+    assert!(!preserved.report.changed);
+    assert!(
+        preserved
+            .report
+            .warnings
+            .iter()
+            .any(|w| w.contains("preserved"))
+    );
 }
 
 #[test]

@@ -1,22 +1,17 @@
-import { scanPdfDictEntries, stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
-import { zlibDeflateSync } from "../pdf-flate.js";
-import { zlibInflateSync } from "../pdf-flate-inflate.js";
+import { scanPdfDictEntries } from "../pdf-dict-strip.js";
 import { type ParsedIndirectObject, splitObjectStream } from "../pdf-object-parser.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
-import {
-  decodePdfMetadataString,
-  encodePdfUnicodeString,
-  scrubRedactedTokensFromText,
-  scrubXmpXmlText,
-} from "./pdf-redact-text-scrub.js";
+import { decodePdfMetadataString, scrubRedactedTokensFromText } from "./pdf-redact-text-scrub.js";
 
-const MAX_XMP_INFLATE_BYTES = 16 * 1024 * 1024;
-const SKIP_INFO_KEYS = new Set(["/CreationDate", "/ModDate", "/Trapped"]);
 const OUTLINE_KEYS = new Set(["/First", "/Last", "/Next", "/Prev", "/Parent", "/Kids"]);
-const UTF8_DECODER = new TextDecoder("utf-8", { fatal: false });
-const UTF8_ENCODER = new TextEncoder();
-const UTF16BE_DECODER = new TextDecoder("utf-16be", { fatal: false });
-const UTF16LE_DECODER = new TextDecoder("utf-16le", { fatal: false });
+const PDF_STRING_TOKEN_RE = /^(?:\([\s\S]*\)|<[0-9A-Fa-f\s]*>)$/;
+
+export const CLEARED_INFO_WARNING = "Cleared PDF document /Info metadata during redaction.";
+export const CLEARED_XMP_WARNING = "Cleared PDF XMP /Metadata streams during redaction.";
+export const PRESERVED_METADATA_WARNING =
+  "Document metadata (/Info, XMP /Metadata) was preserved and may still contain redacted information.";
+export const BOOKMARK_REMAINING_WARNING =
+  "Redacted information may remain in PDF bookmarks (/Outlines).";
 
 export interface MetadataScrubCounters {
   scrubbedThumbCount: number;
@@ -58,6 +53,20 @@ function walkOutlineIds(dicts: ReadonlyMap<number, string>, catalog: string): Se
   return outlineIds;
 }
 
+function collectMetadataRefsRecursive(dict: string, out: Set<number>): void {
+  for (const e of scanPdfDictEntries(dict)) {
+    const val = dict.slice(e.valueStart, e.valueEnd).trim();
+    if (e.decodedKey === "/Metadata") {
+      for (const m of val.matchAll(/(\d+)\s+\d+\s+R\b/g)) {
+        const id = Number.parseInt(m[1] ?? "0", 10);
+        if (id > 0) out.add(id);
+      }
+    } else if (val.startsWith("<<") && val.endsWith(">>")) {
+      collectMetadataRefsRecursive(val, out);
+    }
+  }
+}
+
 /** Collects `/Outlines` bookmark IDs, XMP `/Metadata` stream IDs, and indirect reference counts. */
 export function collectMetadataSets(
   objects: readonly ParsedIndirectObject[],
@@ -78,108 +87,73 @@ export function collectMetadataSets(
   const catalog = dicts.get(rootObjNum) ?? "";
   const outlineIds = walkOutlineIds(dicts, catalog);
   const xmpIds = new Set<number>();
-  const metaEntry = scanPdfDictEntries(catalog).find((e) => e.decodedKey === "/Metadata");
-  const metaRef = metaEntry
-    ? parseMetadataRefNum(catalog.slice(metaEntry.valueStart, metaEntry.valueEnd))
-    : 0;
-  if (metaRef > 0) xmpIds.add(metaRef);
   for (const [id, d] of dicts) {
-    if (id !== infoObjNum && /\/Type\s*\/Metadata\b/.test(d) && /\/Subtype\s*\/XML\b/.test(d)) {
+    if (id === infoObjNum) continue;
+    collectMetadataRefsRecursive(d, xmpIds);
+    if (/\/Type\s*\/Metadata\b/.test(d)) {
       xmpIds.add(id);
     }
     if (/\/Title\s*[<(]/.test(d) && /\/(?:Parent|Next|Prev|Dest)\b/.test(d)) {
       outlineIds.add(id);
     }
   }
+  xmpIds.delete(infoObjNum);
   return { outlineIds, xmpIds, refCounts };
 }
 
-/** Scrubs matching redacted tokens from `/Info` entries or `/Outlines /Title` fields (#3957). */
-export function scrubDictStringFields(
+/** Collects single-ref indirect string object IDs owned by `/Info` before clearing it (#3965). */
+export function collectInfoBlankIds(
   dict: string,
-  tokens: readonly string[],
-  label: string,
-  onlyKey: string | null,
   rawById: ReadonlyMap<number, string>,
   refCounts: ReadonlyMap<number, number>,
   blankObjIds: Set<number>,
-  warnings: string[],
-  counters: MetadataScrubCounters,
-): string {
-  const entries = scanPdfDictEntries(dict);
-  let out = dict;
-  for (let i = entries.length - 1; i >= 0; i--) {
-    const e = entries[i];
-    if (!e || (onlyKey && e.decodedKey !== onlyKey) || SKIP_INFO_KEYS.has(e.decodedKey)) continue;
-    const rawVal = out.slice(e.valueStart, e.valueEnd).trim();
-    const refId = parseMetadataRefNum(rawVal);
-    const strVal = refId > 0 ? (rawById.get(refId) ?? "") : rawVal;
-    if (!/^(?:\([\s\S]*\)|<[0-9A-Fa-f\s]*>)$/.test(strVal.trim())) continue;
-    const res = scrubRedactedTokensFromText(decodePdfMetadataString(strVal), tokens);
-    if (res.matchedTokens.length === 0) continue;
-    out = out.slice(0, e.valueStart) + encodePdfUnicodeString(res.text) + out.slice(e.valueEnd);
-    if (refId > 0 && (refCounts.get(refId) ?? 0) <= 1) blankObjIds.add(refId);
-    counters.changed = true;
-    warnings.push(`Scrubbed redacted text "${res.matchedTokens[0]}" from PDF ${label}.`);
+): void {
+  for (const e of scanPdfDictEntries(dict)) {
+    const rawVal = dict.slice(e.valueStart, e.valueEnd);
+    for (const m of rawVal.matchAll(/(\d+)\s+\d+\s+R\b/g)) {
+      const id = Number.parseInt(m[1] ?? "0", 10);
+      if (
+        id > 0 &&
+        (refCounts.get(id) ?? 0) <= 1 &&
+        PDF_STRING_TOKEN_RE.test(rawById.get(id) ?? "")
+      ) {
+        blankObjIds.add(id);
+      }
+    }
   }
-  return out;
 }
 
-export function stripOutlineActionIfMatching(
+/** Non-mutating check whether a bookmark dict's `/Title` or `/A` matches redacted tokens (#3965). */
+export function outlineMatchesTokens(
   dict: string,
   tokens: readonly string[],
   rawById: ReadonlyMap<number, string>,
-  warnings: string[],
-  counters: MetadataScrubCounters,
-): string {
-  const aEntry = scanPdfDictEntries(dict).find((e) => e.decodedKey === "/A");
-  if (!aEntry) return dict;
-  const aRaw = dict.slice(aEntry.valueStart, aEntry.valueEnd);
-  const aText =
-    parseMetadataRefNum(aRaw) > 0 ? (rawById.get(parseMetadataRefNum(aRaw)) ?? "") : aRaw;
-  const hit =
-    scrubRedactedTokensFromText(decodePdfMetadataString(aText), tokens).matchedTokens.length > 0 ||
-    tokens.some((t) => t.length >= 2 && aText.includes(t));
-  if (!hit) return dict;
-  counters.changed = true;
-  warnings.push("Scrubbed matching action from PDF bookmarks (/Outlines).");
-  return stripBalancedPdfDictEntry(dict, "/A").text;
-}
-
-function decodeXmpBytes(raw: Uint8Array): string {
-  if (raw.length >= 2 && raw[0] === 0xfe && raw[1] === 0xff) {
-    return UTF16BE_DECODER.decode(raw.subarray(2));
+): boolean {
+  const entries = scanPdfDictEntries(dict);
+  const titleEntry = entries.find((e) => e.decodedKey === "/Title");
+  if (titleEntry) {
+    const rawVal = dict.slice(titleEntry.valueStart, titleEntry.valueEnd).trim();
+    const refId = parseMetadataRefNum(rawVal);
+    const strVal = refId > 0 ? (rawById.get(refId) ?? "") : rawVal;
+    if (
+      PDF_STRING_TOKEN_RE.test(strVal.trim()) &&
+      scrubRedactedTokensFromText(decodePdfMetadataString(strVal), tokens).matchedTokens.length > 0
+    ) {
+      return true;
+    }
   }
-  if (raw.length >= 2 && raw[0] === 0xff && raw[1] === 0xfe) {
-    return UTF16LE_DECODER.decode(raw.subarray(2));
+  const aEntry = entries.find((e) => e.decodedKey === "/A");
+  if (aEntry) {
+    const aRaw = dict.slice(aEntry.valueStart, aEntry.valueEnd);
+    const refId = parseMetadataRefNum(aRaw);
+    const aText = refId > 0 ? (rawById.get(refId) ?? "") : aRaw;
+    if (
+      scrubRedactedTokensFromText(decodePdfMetadataString(aText), tokens).matchedTokens.length >
+        0 ||
+      tokens.some((t) => t.length >= 2 && aText.includes(t))
+    ) {
+      return true;
+    }
   }
-  if (raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf) {
-    return UTF8_DECODER.decode(raw.subarray(3));
-  }
-  return UTF8_DECODER.decode(raw);
-}
-
-/** Scrubs matching redacted tokens from plain or `/FlateDecode` XMP `/Metadata` streams (#3957). */
-export function scrubXmpStream(
-  dict: string,
-  streamData: Uint8Array,
-  tokens: readonly string[],
-  warnings: string[],
-  counters: MetadataScrubCounters,
-): Uint8Array {
-  const filterEntry = scanPdfDictEntries(dict).find((e) => e.decodedKey === "/Filter");
-  const filterVal = filterEntry
-    ? dict.slice(filterEntry.valueStart, filterEntry.valueEnd).trim()
-    : "";
-  const isPlain = !filterVal;
-  const isFlate = filterVal === "/FlateDecode" || filterVal === "[/FlateDecode]";
-  if (!isPlain && !isFlate) return streamData;
-  const inflated = isFlate ? zlibInflateSync(streamData, MAX_XMP_INFLATE_BYTES) : streamData;
-  if (!inflated) return streamData;
-  const res = scrubXmpXmlText(decodeXmpBytes(inflated), tokens);
-  if (res.matchedTokens.length === 0) return streamData;
-  counters.changed = true;
-  warnings.push(`Scrubbed redacted text "${res.matchedTokens[0]}" from PDF XMP /Metadata.`);
-  const encoded = UTF8_ENCODER.encode(res.xml);
-  return isFlate ? zlibDeflateSync(encoded) : encoded;
+  return false;
 }
