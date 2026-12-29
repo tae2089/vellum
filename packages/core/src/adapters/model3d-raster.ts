@@ -186,7 +186,7 @@ function rasterizeTriangle(
   target.remainingSteps -= boxArea;
 }
 
-function flushPixels(
+export function flushRasterPixels(
   ctx: CanvasRenderingContext2D,
   pixels: Uint8ClampedArray<ArrayBuffer>,
   rw: number,
@@ -344,7 +344,7 @@ export function renderMeshZBuffer(
     };
   }
 
-  flushPixels(ctx, target.pixels, rw, rh, w, h);
+  flushRasterPixels(ctx, target.pixels, rw, rh, w, h);
   return {
     rasterWidth: rw,
     rasterHeight: rh,
