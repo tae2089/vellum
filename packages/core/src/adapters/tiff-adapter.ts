@@ -1,5 +1,6 @@
 import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
+import type { RandomAccessSource } from "../random-access-source.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -9,12 +10,19 @@ import type {
 } from "../types.js";
 import { AdapterLoad } from "./adapter-load.js";
 import { decodeTiffPageWithFallback } from "./binary-wasm-helpers.js";
+import { isStreamingRandomAccessSource } from "./office-media-loader.js";
 import {
   isTiffMagic,
   parseTiffIfdDescriptors,
   readTiffDirectory,
   type TiffPageDescriptor,
 } from "./tiff-ifd.js";
+import {
+  decodeTiffStreamPage,
+  isAnyTiffMagic,
+  MAX_TIFF_STREAM_CACHE_PAGES,
+  readTiffStreamDirectory,
+} from "./tiff-ifd-stream.js";
 import { applyTiffOrientationRgba } from "./tiff-orientation.js";
 import { resolveTiffDisplaySize } from "./tiff-resolution.js";
 import { decodeTiffRgbaAsync, decodeTiffRgbaSync } from "./tiff-tiles.js";
@@ -73,9 +81,11 @@ export async function parseTiffIfdsAsync(bytes: Uint8Array): Promise<TiffPageDat
 
 export class TiffDocumentAdapter implements DocumentAdapter {
   readonly id = "tiff";
+  readonly supportsRandomAccess = true;
   private readonly loads = new AdapterLoad();
   private readonly renders = new WeakMap<HTMLCanvasElement, symbol>();
   private sourceBytes: Uint8Array | null = null;
+  private streamSource: RandomAccessSource | null = null;
   private descriptors: TiffPageDescriptor[] = [];
   private readonly pageCache = new Map<number, Uint8ClampedArray>();
   private info: DocumentInfo | null = null;
@@ -90,12 +100,25 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     if (lowerMime === "image/tiff" || lowerName.endsWith(".tif") || lowerName.endsWith(".tiff")) {
       return true;
     }
-    return isTiffMagic(bytes);
+    return isAnyTiffMagic(bytes);
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
-    const { descriptors, incomplete, incompleteTiles } = readTiffDirectory(source.bytes);
+    const streaming = isStreamingRandomAccessSource(source);
+    let descriptors: TiffPageDescriptor[];
+    let incomplete = false;
+    let incompleteTiles = false;
+    if (streaming) {
+      const res = await readTiffStreamDirectory(source.randomAccess);
+      descriptors = res.descriptors;
+    } else {
+      const res = readTiffDirectory(source.bytes);
+      descriptors = res.descriptors;
+      incomplete = res.incomplete;
+      incompleteTiles = res.incompleteTiles;
+    }
+    check();
     const warnings = new Set<string>();
     if (incomplete) warnings.add(documentWarnings.tiffPages);
     if (incompleteTiles) warnings.add(documentWarnings.tiffTiles);
@@ -126,7 +149,8 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     // Commit only after IFD parsing succeeds so failed loads preserve the active TIFF (#923).
     check.commit(() => {
       this.pageCache.clear();
-      this.sourceBytes = source.bytes;
+      this.sourceBytes = streaming ? null : source.bytes;
+      this.streamSource = streaming ? source.randomAccess : null;
       this.descriptors = descriptors;
       this.info = info;
     });
@@ -140,7 +164,7 @@ export class TiffDocumentAdapter implements DocumentAdapter {
   }> {
     const desc = this.descriptors[pageIndex];
     const page = this.info?.pages[pageIndex];
-    if (!desc || !this.sourceBytes || !page) {
+    if (!desc || (!this.sourceBytes && !this.streamSource) || !page) {
       throw new VellumError("DOCUMENT_OPEN_FAILED", `Invalid TIFF page index: ${pageIndex}`);
     }
     const cached = this.pageCache.get(pageIndex);
@@ -155,10 +179,13 @@ export class TiffDocumentAdapter implements DocumentAdapter {
         rgba: cached,
       };
     }
-    const decoded = await decodeTiffPageDescriptorAsync(this.sourceBytes, desc);
+    const decoded = this.streamSource
+      ? await decodeTiffStreamPage(this.streamSource, desc)
+      : await decodeTiffPageDescriptorAsync(this.sourceBytes as Uint8Array, desc);
     if (desc !== this.descriptors[pageIndex]) return decoded;
     this.pageCache.set(pageIndex, decoded.rgba);
-    if (this.pageCache.size > MAX_TIFF_CACHE_PAGES) {
+    const maxPages = this.streamSource ? MAX_TIFF_STREAM_CACHE_PAGES : MAX_TIFF_CACHE_PAGES;
+    if (this.pageCache.size > maxPages) {
       const oldest = this.pageCache.keys().next().value;
       if (oldest !== undefined) this.pageCache.delete(oldest);
     }
@@ -239,6 +266,7 @@ export class TiffDocumentAdapter implements DocumentAdapter {
     this.pageCache.clear();
     this.descriptors = [];
     this.sourceBytes = null;
+    this.streamSource = null;
     this.info = null;
   }
 }
