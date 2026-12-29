@@ -33,6 +33,18 @@ export interface Model3dWasmExports extends WasmHeapModule {
     outRgbaPtr: number,
     outStatsPtr: number,
   ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_model3d_parse_handle?(
+    bytesPtr: number,
+    bytesLen: number,
+    fileNamePtr: number,
+    fileNameLen: number,
+    mimePtr: number,
+    mimeLen: number,
+    outFrameLenPtr: number,
+  ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_model3d_free_frame?(ptr: number, len: number): void;
 }
 
 export interface PackedModel3dBuffers {

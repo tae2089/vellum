@@ -15,6 +15,17 @@ Measured on `2026-12-29` (macOS, Node.js, real `vellum_core.wasm` **`2,723,171` 
 | **500k faces `2560×1920`**      |          75.62 |                     **39.04** | **1.94×** |
 | **500k faces `Clip+2560×1920`** |         108.81 |                     **27.62** | **3.94×** |
 
+## 3D Parsers (STL · OBJ · glTF · GLB) Rust WASM + Worker (`2026-12-29`, `#3932`, `#3934`, `#3936`, `#3938`)
+
+Measured on `2026-12-29` (macOS, Node.js `--expose-gc`, real `vellum_core.wasm` **`2,782,178` bytes / `2.65 MiB`**, `+59,007` bytes over Phase 1). End-to-end `Model3dDocumentAdapter({ preferWorker: true }).load()` (dedicated Worker WASM parse + `V3M1` flat typed-array Transferable return, without lazy `getMesh()` materialization) vs pure TS `parseStlMesh` / `parseObjMesh` / `parseGlbMesh`:
+
+| Case                        | Size (MB) | TS Median (ms) | Worker WASM Median (ms) |   Speedup | TS JS Heap Δ (MB) | Worker WASM JS Heap Δ (MB) | Heap Saved |
+| --------------------------- | --------: | -------------: | ----------------------: | --------: | ----------------: | -------------------------: | ---------: |
+| **Binary STL `500k faces`** |     23.84 |          94.79 |               **25.84** | **3.67×** |           +197.92 |                  **+0.06** | **100.0%** |
+| **ASCII STL `50k faces`**   |      5.56 |          49.38 |               **17.05** | **2.90×** |            +48.01 |                  **+0.03** |  **99.9%** |
+| **OBJ `500k faces`**        |     14.51 |         181.25 |               **49.93** | **3.63×** |            +98.20 |                  **+0.02** | **100.0%** |
+| **GLB `500k faces`**        |      8.60 |          53.47 |               **12.36** | **4.33×** |           +118.95 |                  **+0.02** | **100.0%** |
+
 ## XLSX Rust WASM-Only Cutover (`2026-12-29`, `#3872`–`#3875`)
 
 Measured on `2026-12-29` (macOS, Node.js, 5 warmups + 15 rounds, realistic 20,000-cell DEFLATE-compressed XLSX `137 KB` with styles, custom number formats, dates, formulas, and shared strings) using `vellum_core.wasm` (**`1,480,627` bytes / `1.41 MiB`**, within the `<= 1.5 MiB` budget):

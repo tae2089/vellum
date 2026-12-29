@@ -1,7 +1,8 @@
 import type { ClipPlane3d } from "../adapters/model3d-gltf.js";
-import type { EngineOptions } from "../types.js";
+import type { EngineOptions, LoadedDocumentSource } from "../types.js";
 import { resolveSafeWasmBaseUrl } from "../url-policy.js";
 import type { Model3dWasmRenderResult, PackedModel3dBuffers } from "./model3d-wasm-bridge.js";
+import type { Model3dLoadedPayload } from "./model3d-wasm-parse.js";
 import { canUseNodeOfficeWorker, resolveNodeWasmBaseUrl } from "./office-node-worker.js";
 import { dispatchOfficeTask } from "./office-worker-session.js";
 
@@ -43,6 +44,28 @@ export interface Model3dRenderRequestParams {
   clipPlane?: ClipPlane3d | null;
   maxFaces: number;
   maxPixelSteps: number;
+}
+
+/** Parses raw 3D model bytes inside the shared Office Worker WASM store without detaching caller bytes. */
+export function loadModel3dOffThread(
+  source: LoadedDocumentSource,
+  options: Model3dAssetOptions = {},
+): Promise<Model3dLoadedPayload | null> {
+  const bytesCopy = source.bytes.slice().buffer;
+  return dispatchOfficeTask<Model3dLoadedPayload | null>(
+    resolveModel3dAssets(options),
+    (id) => ({
+      req: {
+        id,
+        kind: "model3d-load",
+        bytes: bytesCopy,
+        fileName: source.fileName,
+        mimeType: source.mimeType,
+      },
+      transfer: [bytesCopy],
+    }),
+    async () => null,
+  );
 }
 
 /** Uploads packed flat 3D buffers to the shared Office Worker WASM `Model3dStore`. */

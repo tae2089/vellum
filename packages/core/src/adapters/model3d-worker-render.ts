@@ -1,14 +1,16 @@
 import type { EngineOptions, RenderOptions } from "../types.js";
-import { packMesh3dBuffers } from "../worker/model3d-wasm-bridge.js";
+import { type PackedModel3dBuffers, packMesh3dBuffers } from "../worker/model3d-wasm-bridge.js";
+import type { Model3dLoadedPayload } from "../worker/model3d-wasm-parse.js";
 import {
   canUseModel3dWorker,
   disposeModel3dOffThread,
+  loadModel3dOffThread,
   type Model3dAssetOptions,
   renderModel3dOffThread,
   uploadModel3dOffThread,
 } from "../worker/model3d-worker-client.js";
 import type { Mesh3d } from "./model3d-adapter.js";
-import { renderSimplifiedFallback } from "./model3d-fallback.js";
+import { renderSimplifiedFallback, renderSimplifiedFallbackPacked } from "./model3d-fallback.js";
 import type { ClipPlane3d } from "./model3d-gltf.js";
 import {
   computeRasterSize,
@@ -19,9 +21,11 @@ import {
 } from "./model3d-raster.js";
 
 export const DEFAULT_MODEL3D_WORKER_FACE_THRESHOLD = 256;
+export const DEFAULT_MODEL3D_WORKER_BYTE_THRESHOLD = 8_192;
 
 export interface Model3dFrameState {
-  mesh: Mesh3d;
+  mesh: Mesh3d | null;
+  packed: PackedModel3dBuffers | null;
   clipPlane: ClipPlane3d | null;
   yaw: number;
   pitch: number;
@@ -30,6 +34,15 @@ export interface Model3dFrameState {
   viewH: number;
   maxRasterPixels: number;
   renderBudget: RenderBudget | undefined;
+}
+
+function extractAssetOptions(engineOptions: EngineOptions): Model3dAssetOptions {
+  return {
+    assetsPath: engineOptions.assetsPath,
+    allowedAssetOrigins: engineOptions.allowedAssetOrigins,
+    assetIntegrity: engineOptions.assetIntegrity,
+    trustedTypesPolicy: engineOptions.trustedTypesPolicy,
+  };
 }
 
 /**
@@ -49,6 +62,13 @@ export class Model3dWorkerRenderer {
     onFallback: (canvas: HTMLCanvasElement, options: RenderOptions) => void;
   } | null = null;
 
+  shouldLoadInWorker(byteLength: number, preferWorker?: boolean): boolean {
+    if (preferWorker === false) return false;
+    if (!canUseModel3dWorker()) return false;
+    if (preferWorker === true) return true;
+    return byteLength >= DEFAULT_MODEL3D_WORKER_BYTE_THRESHOLD;
+  }
+
   shouldUseWorker(mesh: Mesh3d, preferWorker?: boolean): boolean {
     if (preferWorker === false) return false;
     if (!canUseModel3dWorker()) return false;
@@ -60,13 +80,34 @@ export class Model3dWorkerRenderer {
     return this.handle > 0;
   }
 
+  async loadOffThread(
+    source: { bytes: Uint8Array; fileName: string; mimeType: string },
+    engineOptions: EngineOptions,
+  ): Promise<Model3dLoadedPayload | null> {
+    this.assets = extractAssetOptions(engineOptions);
+    return loadModel3dOffThread(source, this.assets);
+  }
+
+  adoptLoadedHandle(
+    handle: number,
+    faceCount: number,
+    engineOptions: EngineOptions,
+    preferWorker?: boolean,
+  ): void {
+    this.assets = extractAssetOptions(engineOptions);
+    const prev = this.handle;
+    this.handle = 0;
+    if (prev > 0) void disposeModel3dOffThread(prev, this.assets);
+    const keep = preferWorker === true || faceCount >= DEFAULT_MODEL3D_WORKER_FACE_THRESHOLD;
+    if (handle > 0 && keep) {
+      this.handle = handle;
+    } else if (handle > 0) {
+      void disposeModel3dOffThread(handle, this.assets);
+    }
+  }
+
   async upload(mesh: Mesh3d, engineOptions: EngineOptions): Promise<boolean> {
-    this.assets = {
-      assetsPath: engineOptions.assetsPath,
-      allowedAssetOrigins: engineOptions.allowedAssetOrigins,
-      assetIntegrity: engineOptions.assetIntegrity,
-      trustedTypesPolicy: engineOptions.trustedTypesPolicy,
-    };
+    this.assets = extractAssetOptions(engineOptions);
     const prev = this.handle;
     this.handle = 0;
     if (prev > 0) void disposeModel3dOffThread(prev, this.assets);
@@ -116,16 +157,29 @@ export class Model3dWorkerRenderer {
     ctx.translate(-state.viewW / 2, -state.viewH / 2);
     if (res.simplified || !res.pixels) {
       const reason = res.fallbackReason ?? "faces";
-      const sampled = renderSimplifiedFallback(
-        ctx,
-        state.mesh,
-        state.viewW,
-        state.viewH,
-        state.yaw,
-        state.pitch,
-        state.zoom,
-        reason,
-      );
+      const sampled = state.packed
+        ? renderSimplifiedFallbackPacked(
+            ctx,
+            state.packed,
+            state.viewW,
+            state.viewH,
+            state.yaw,
+            state.pitch,
+            state.zoom,
+            reason,
+          )
+        : state.mesh
+          ? renderSimplifiedFallback(
+              ctx,
+              state.mesh,
+              state.viewW,
+              state.viewH,
+              state.yaw,
+              state.pitch,
+              state.zoom,
+              reason,
+            )
+          : 0;
       onStats({
         rasterWidth: raster.width,
         rasterHeight: raster.height,
@@ -184,7 +238,9 @@ export class Model3dWorkerRenderer {
     if (gen !== this.generation) return undefined;
     if (res !== null) return res;
     // Recover transparently if the Worker session recycled after idle timeout.
-    const reuploaded = await uploadModel3dOffThread(packMesh3dBuffers(state.mesh), this.assets);
+    const buffers = state.packed ?? (state.mesh ? packMesh3dBuffers(state.mesh) : null);
+    if (!buffers) return null;
+    const reuploaded = await uploadModel3dOffThread(buffers, this.assets);
     if (gen !== this.generation) return undefined;
     if (reuploaded > 0) {
       this.handle = reuploaded;

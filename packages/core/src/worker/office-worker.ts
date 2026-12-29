@@ -19,6 +19,7 @@ import {
   setModel3dWasmModule,
   uploadModel3dBuffersToWasm,
 } from "./model3d-wasm-bridge.js";
+import { type Model3dLoadedPayload, parseModel3dInWasm } from "./model3d-wasm-parse.js";
 import { getNodeParentPort, loadNodeVellumCoreModule } from "./office-node-worker.js";
 import {
   type OoxmlWasmExports,
@@ -45,6 +46,13 @@ export type OfficeWorkerRequest =
       width: number;
       height: number;
       options?: VisualDiffOptions;
+    }
+  | {
+      id: number;
+      kind: "model3d-load";
+      bytes: ArrayBuffer;
+      fileName: string;
+      mimeType: string;
     }
   | {
       id: number;
@@ -86,6 +94,7 @@ export type OfficeWorkerResponse =
   | { id: number; ok: true; kind: "pptx"; result: PptxParsedPresentation }
   | { id: number; ok: true; kind: "xlsx"; result: XlsxParsedWorkbook }
   | { id: number; ok: true; kind: "diff-rgba"; result: VisualDiffResult }
+  | { id: number; ok: true; kind: "model3d-load"; result: Model3dLoadedPayload | null }
   | { id: number; ok: true; kind: "model3d-upload"; result: number }
   | { id: number; ok: true; kind: "model3d-render"; result: Model3dWasmRenderResult | null }
   | { id: number; ok: true; kind: "model3d-dispose"; result: boolean }
@@ -102,6 +111,47 @@ function loadOfficeWasm(wasmBaseUrl: string, assetIntegrity?: AssetIntegrityMap)
   return /^file:\/\//i.test(wasmBaseUrl)
     ? loadNodeVellumCoreModule(wasmBaseUrl, assetIntegrity)
     : loadVellumCoreModule(wasmBaseUrl, assetIntegrity);
+}
+
+async function handleModel3dRequest(
+  req: Extract<
+    OfficeWorkerRequest,
+    { kind: "model3d-load" | "model3d-upload" | "model3d-render" | "model3d-dispose" }
+  >,
+  postMessage: PostOfficeMessage,
+): Promise<void> {
+  await waitForOfficeWasmReady();
+  if (req.kind === "model3d-load") {
+    const result = parseModel3dInWasm(new Uint8Array(req.bytes), req.fileName, req.mimeType);
+    const transfer: Transferable[] = [];
+    if (result) {
+      transfer.push(result.packed.positions.buffer, result.packed.indices.buffer);
+      if (result.packed.faceColors) transfer.push(result.packed.faceColors.buffer);
+    }
+    postMessage({ id: req.id, ok: true, kind: "model3d-load", result }, transfer);
+    return;
+  }
+  if (req.kind === "model3d-upload") {
+    const handle = uploadModel3dBuffersToWasm({
+      positions: new Float32Array(req.positions),
+      vertCount: req.vertCount,
+      indices: new Uint32Array(req.indices),
+      faceCount: req.faceCount,
+      ...(req.faceColors ? { faceColors: new Uint8Array(req.faceColors) } : {}),
+      center: req.center,
+      radius: req.radius,
+    });
+    postMessage({ id: req.id, ok: true, kind: "model3d-upload", result: handle });
+    return;
+  }
+  if (req.kind === "model3d-render") {
+    const result = renderModel3dRgbaWithWasm(req);
+    const transfer = result?.pixels ? [result.pixels.buffer] : undefined;
+    postMessage({ id: req.id, ok: true, kind: "model3d-render", result }, transfer);
+    return;
+  }
+  const result = freeModel3dInWasm(req.handle);
+  postMessage({ id: req.id, ok: true, kind: "model3d-dispose", result });
 }
 
 async function handleOfficeRequest(
@@ -143,31 +193,13 @@ async function handleOfficeRequest(
       postMessage({ id: req.id, ok: true, kind: "diff-rgba", result }, [result.heatmap.buffer]);
       return;
     }
-    if (req.kind === "model3d-upload") {
-      await waitForOfficeWasmReady();
-      const handle = uploadModel3dBuffersToWasm({
-        positions: new Float32Array(req.positions),
-        vertCount: req.vertCount,
-        indices: new Uint32Array(req.indices),
-        faceCount: req.faceCount,
-        ...(req.faceColors ? { faceColors: new Uint8Array(req.faceColors) } : {}),
-        center: req.center,
-        radius: req.radius,
-      });
-      postMessage({ id: req.id, ok: true, kind: "model3d-upload", result: handle });
-      return;
-    }
-    if (req.kind === "model3d-render") {
-      await waitForOfficeWasmReady();
-      const result = renderModel3dRgbaWithWasm(req);
-      const transfer = result?.pixels ? [result.pixels.buffer] : undefined;
-      postMessage({ id: req.id, ok: true, kind: "model3d-render", result }, transfer);
-      return;
-    }
-    if (req.kind === "model3d-dispose") {
-      await waitForOfficeWasmReady();
-      const result = freeModel3dInWasm(req.handle);
-      postMessage({ id: req.id, ok: true, kind: "model3d-dispose", result });
+    if (
+      req.kind === "model3d-load" ||
+      req.kind === "model3d-upload" ||
+      req.kind === "model3d-render" ||
+      req.kind === "model3d-dispose"
+    ) {
+      await handleModel3dRequest(req, postMessage);
       return;
     }
     const bytes = new Uint8Array(req.bytes);
