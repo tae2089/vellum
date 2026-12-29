@@ -1,8 +1,15 @@
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
+import { normalizeOfficeXmlPrefixes } from "../office-xml-normalize.js";
 import { drawPresetShapePath, resolveLinearGradientFill } from "../pptx/pptx-geometry.js";
 import { type PptxTransformMeta, parseTransformMeta } from "../pptx/pptx-style-refs.js";
-import { parseGradientFill, parseThemeColors, resolveDrawingColor } from "../pptx/pptx-theme.js";
+import {
+  type PptxThemeColors,
+  parseGradientFill,
+  parseThemeColors,
+  resolveDrawingColor,
+} from "../pptx/pptx-theme.js";
+import { normalizeArgb } from "./xlsx-colors.js";
 import {
   positionShapeText,
   readShapeTextBox,
@@ -28,13 +35,81 @@ function drawPictureMarker(
   } else ctx.fillText("•", run.x, run.y);
 }
 
-const theme = parseThemeColors("");
+const defaultTheme = parseThemeColors("");
 type Bounds = { x: number; y: number; width: number; height: number };
 export interface ShapeStyle extends PptxTransformMeta {
   gradient?: ReturnType<typeof parseGradientFill>;
   textBox?: ShapeTextBox;
 }
-function readRun(body: string): ShapeTextRun {
+
+function firstShapeTag(xml: string, names: readonly string[]) {
+  for (const name of names) {
+    const hit = matchTagBlocks(xml, name)[0];
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+/** Merges workbook theme colors (from `chartTheme`) onto the default DrawingML palette. */
+export function toXlsxDrawingTheme(theme?: ReadonlyMap<string, string>): PptxThemeColors {
+  if (!theme || theme.size === 0) return defaultTheme;
+  const merged: PptxThemeColors = new Map(defaultTheme);
+  for (const [key, value] of theme) {
+    merged.set(key.toLowerCase(), value);
+  }
+  const aliases: ReadonlyArray<readonly [string, string]> = [
+    ["bg1", "lt1"],
+    ["tx1", "dk1"],
+    ["bg2", "lt2"],
+    ["tx2", "dk2"],
+  ];
+  for (const [alias, slot] of aliases) {
+    if (!theme.has(alias)) {
+      const resolved = merged.get(slot);
+      if (resolved) merged.set(alias, resolved);
+    }
+  }
+  return merged;
+}
+
+function resolveShapeColor(colorXml: string, drawingTheme: PptxThemeColors): string | undefined {
+  const normalized = normalizeOfficeXmlPrefixes(colorXml);
+  const resolved = resolveDrawingColor(normalized, drawingTheme);
+  if (resolved) return resolved;
+  const srgb = firstShapeTag(colorXml, ["a:srgbClr", "srgbClr"]);
+  return srgb ? normalizeArgb(getXmlAttr(srgb.header, "val")) : undefined;
+}
+
+/** Extracts fill, stroke, and preset geometry from `spPr`, resolving workbook theme colors (#3944). */
+export function extractShapeFillOrStroke(
+  xml: string,
+  theme?: ReadonlyMap<string, string>,
+): {
+  fill?: string;
+  stroke?: string;
+  prstGeom?: string;
+} {
+  const spPr = firstShapeTag(xml, ["xdr:spPr", "spPr"]);
+  if (!spPr) return {};
+  const drawingTheme = toXlsxDrawingTheme(theme);
+  const prst = firstShapeTag(spPr.body, ["a:prstGeom", "prstGeom"]);
+  const prstGeom = prst ? (getXmlAttr(prst.header, "prst") ?? undefined) : undefined;
+  const ln = firstShapeTag(spPr.body, ["a:ln", "ln"]);
+  const lnDisabled = ln ? Boolean(firstShapeTag(ln.body, ["a:noFill", "noFill"])) : true;
+  const lnSolid =
+    ln && !lnDisabled ? firstShapeTag(ln.body, ["a:solidFill", "solidFill"]) : undefined;
+  const stroke =
+    ln && !lnDisabled ? resolveShapeColor(lnSolid?.body ?? ln.body, drawingTheme) : undefined;
+  const solid = firstShapeTag(xlsxShapeBrushXml(spPr.body, ln), ["a:solidFill", "solidFill"]);
+  const fill = solid ? resolveShapeColor(solid.body, drawingTheme) : undefined;
+  return {
+    ...(fill ? { fill } : {}),
+    ...(stroke ? { stroke } : {}),
+    ...(prstGeom ? { prstGeom } : {}),
+  };
+}
+
+function readRun(body: string, drawingTheme: PptxThemeColors): ShapeTextRun {
   const props = matchTagBlocks(body, "a:rPr")[0];
   const header = props?.header ?? "";
   const size = Number.parseFloat(getXmlAttr(header, "sz") ?? "0") / 75;
@@ -46,7 +121,7 @@ function readRun(body: string): ShapeTextRun {
     bold: enabled("b"),
     italic: enabled("i"),
     fontSize: Number.isFinite(size) && size > 0 ? Math.min(512, size) : 12,
-    color: props ? (resolveDrawingColor(props.body, theme) ?? undefined) : undefined,
+    color: props ? (resolveDrawingColor(props.body, drawingTheme) ?? undefined) : undefined,
   };
 }
 /** A line has its own fill paint; exclude its complete element from the shape brush. */
@@ -55,18 +130,27 @@ export function xlsxShapeBrushXml(props: string, line = matchTagBlocks(props, "l
   return matchTagBlocks(brush, "noFill").length === 0 ? brush : "";
 }
 
-export function parseShapeStyle(xml: string, resolveBullet?: (id: string) => string | undefined) {
+export function parseShapeStyle(
+  xml: string,
+  resolveBullet?: (id: string) => string | undefined,
+  theme?: ReadonlyMap<string, string>,
+) {
+  const drawingTheme = toXlsxDrawingTheme(theme);
   const props = matchTagBlocks(xml, "spPr")[0]?.body ?? "";
   const body =
     matchTagBlocks(xml, "xdr:txBody")[0]?.body ?? matchTagBlocks(xml, "txBody")[0]?.body ?? "";
-  const textBox = readShapeTextBox(body, readRun, resolveBullet);
+  const textBox = readShapeTextBox(
+    body,
+    (runBody) => readRun(runBody, drawingTheme),
+    resolveBullet,
+  );
   const text = textBox.paragraphs
     .map((para) => para.runs.map((run) => run.text).join(""))
     .join("\n");
   return {
     text,
     textBox,
-    gradient: parseGradientFill(xlsxShapeBrushXml(props), theme),
+    gradient: parseGradientFill(xlsxShapeBrushXml(props), drawingTheme),
     ...parseTransformMeta(props),
   };
 }

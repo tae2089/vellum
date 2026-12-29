@@ -112,6 +112,7 @@ function savedShapes(
       [],
       items,
       [],
+      theme,
     );
     for (const shape of items) {
       shapes.push({

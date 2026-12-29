@@ -9,8 +9,7 @@ import {
 } from "../office-limits.js";
 import { parsePictureStyle } from "../office-picture.js";
 import { matchBalancedTags, visitOfficeTags } from "../office-xml-balance.js";
-import { normalizeArgb } from "./xlsx-colors.js";
-import { parseShapeStyle, xlsxShapeBrushXml } from "./xlsx-shape.js";
+import { extractShapeFillOrStroke, parseShapeStyle } from "./xlsx-shape.js";
 import type { XlsxSheet, XlsxSheetImage, XlsxSheetShape } from "./xlsx-types.js";
 
 const EMU_PER_PX = 9525;
@@ -209,28 +208,6 @@ export function filterAnchorsForSheetBounds<
   return kept;
 }
 
-function extractShapeFillOrStroke(xml: string): {
-  fill?: string;
-  stroke?: string;
-  prstGeom?: string;
-} {
-  const spPr = firstTag(xml, ["xdr:spPr", "spPr"]);
-  if (!spPr) return {};
-  const prst = firstTag(spPr.body, ["a:prstGeom", "prstGeom"]);
-  const prstGeom = prst ? (getXmlAttr(prst.header, "prst") ?? undefined) : undefined;
-  const ln = firstTag(spPr.body, ["a:ln", "ln"]);
-  const strokeSrgb = ln ? firstTag(ln.body, ["a:srgbClr", "srgbClr"]) : undefined;
-  const stroke = strokeSrgb ? normalizeArgb(getXmlAttr(strokeSrgb.header, "val")) : undefined;
-  const solid = firstTag(xlsxShapeBrushXml(spPr.body, ln), ["a:solidFill", "solidFill"]);
-  const fillSrgb = solid ? firstTag(solid.body, ["a:srgbClr", "srgbClr"]) : undefined;
-  const fill = fillSrgb ? normalizeArgb(getXmlAttr(fillSrgb.header, "val")) : undefined;
-  return {
-    ...(fill ? { fill } : {}),
-    ...(stroke ? { stroke } : {}),
-    ...(prstGeom ? { prstGeom } : {}),
-  };
-}
-
 function readChildRelativeGeom(
   parent: ParsedAnchorGeometry,
   childXml: string,
@@ -334,9 +311,13 @@ function shapeHref(xml: string, rels: ReadonlyMap<string, string>): string | und
 }
 
 /** Reads what a worksheet shape shows; `undefined` when it has nothing to paint. */
-export function readDrawingShape(xml: string, resolvePicture: (id: string) => string | undefined) {
-  const shape = parseShapeStyle(xml, resolvePicture);
-  const style = extractShapeFillOrStroke(xml);
+export function readDrawingShape(
+  xml: string,
+  resolvePicture: (id: string) => string | undefined,
+  theme?: ReadonlyMap<string, string>,
+) {
+  const shape = parseShapeStyle(xml, resolvePicture, theme);
+  const style = extractShapeFillOrStroke(xml, theme);
   const hasBullet = shape.textBox.paragraphs.some((para) => para.pictureBullet);
   const visible = shape.text || shape.gradient || style.fill || style.stroke || hasBullet;
   return visible ? { ...shape, ...style } : undefined;
@@ -351,6 +332,7 @@ export function extractAnchorPicsAndShapes(
   images: XlsxSheetImage[],
   shapes: XlsxSheetShape[],
   warnings: string[],
+  theme?: ReadonlyMap<string, string>,
 ): void {
   const hidden = hiddenDrawingStarts(anchorBody);
   const grp = matchBalancedTags(anchorBody, ["grpSp"], { allowPrefix: true })[0];
@@ -381,10 +363,14 @@ export function extractAnchorPicsAndShapes(
 
   spBlocks.forEach((sp, idx) => {
     if (hidden.has(scopeOffset + sp.start)) return;
-    const shape = readDrawingShape(sp.body, (id) => {
-      const path = drawRels.get(id);
-      return path?.toLowerCase().startsWith("xl/media/") && hasEntry(path) ? path : undefined;
-    });
+    const shape = readDrawingShape(
+      sp.body,
+      (id) => {
+        const path = drawRels.get(id);
+        return path?.toLowerCase().startsWith("xl/media/") && hasEntry(path) ? path : undefined;
+      },
+      theme,
+    );
     if (!shape) return;
     const g = grp
       ? computeChildGeom(geom, sp.body, picBlocks.length + idx, { ...grpXf, count: totalCount })

@@ -75,8 +75,8 @@ function processSteps(data: string): string[] {
 }
 
 /** The text of one step; steps are centred unless they say otherwise. */
-export function stepShape(textXml: string) {
-  const parsed = parseShapeStyle(textXml);
+export function stepShape(textXml: string, theme?: ReadonlyMap<string, string>) {
+  const parsed = parseShapeStyle(textXml, undefined, theme);
   return {
     ...parsed,
     textBox: {
@@ -115,7 +115,7 @@ export function rebuildXlsxSmartArtProcess(
     const start = inset + i * (size + gap);
     const box: XlsxSheetShape = {
       ...geometry,
-      ...stepShape(`<xdr:txBody>${step}</xdr:txBody>`),
+      ...stepShape(`<xdr:txBody>${step}</xdr:txBody>`, theme),
       fill,
       stroke,
       prstGeom: "roundRect",
