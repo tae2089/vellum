@@ -1,0 +1,381 @@
+{
+  "media": {},
+  "parserPath": "ts",
+  "slideHeightPt": 405,
+  "slideWidthPt": 720,
+  "slides": [
+    {
+      "backgroundColor": "#ffffff",
+      "backgroundGradient": {
+        "angleDeg": 90,
+        "stops": [
+          {
+            "color": "#ffffff",
+            "pos": 0
+          },
+          {
+            "color": "#d3e0fb",
+            "pos": 1
+          }
+        ]
+      },
+      "connectors": [
+        {
+          "connectorType": "line",
+          "height": 20,
+          "strokeColor": "#334155",
+          "strokeWidth": 1.5,
+          "tailEnd": "triangle",
+          "width": 180,
+          "x": 360,
+          "y": 280
+        }
+      ],
+      "elements": [
+        {
+          "item": {
+            "fillColor": "#2563eb",
+            "height": 30,
+            "paragraphs": [
+              {
+                "align": "left",
+                "bold": true,
+                "color": "#ffffff",
+                "fontSize": 12,
+                "runs": [
+                  {
+                    "bold": true,
+                    "color": "#ffffff",
+                    "fontSize": 12,
+                    "text": "MASTER"
+                  }
+                ],
+                "text": "MASTER"
+              }
+            ],
+            "shapeType": "rect",
+            "width": 100,
+            "x": 20,
+            "y": 20
+          },
+          "kind": "textBox"
+        },
+        {
+          "item": {
+            "height": 72,
+            "isTitle": true,
+            "paragraphs": [
+              {
+                "align": "left",
+                "bold": true,
+                "color": "#111827",
+                "fontSize": 32,
+                "runs": [
+                  {
+                    "bold": true,
+                    "color": "#111827",
+                    "fontSize": 32,
+                    "text": "테마 상속 제목"
+                  }
+                ],
+                "text": "테마 상속 제목"
+              }
+            ],
+            "width": 540,
+            "x": 36,
+            "y": 30
+          },
+          "kind": "textBox"
+        },
+        {
+          "item": {
+            "fillColor": "#dc2626",
+            "height": 100,
+            "paragraphs": [
+              {
+                "align": "left",
+                "bold": false,
+                "color": "#0f172a",
+                "fontSize": 16,
+                "runs": [
+                  {
+                    "bold": false,
+                    "color": "#0f172a",
+                    "fontSize": 16,
+                    "text": "Rounded"
+                  }
+                ],
+                "text": "Rounded"
+              }
+            ],
+            "shapeType": "roundRect",
+            "strokeColor": "#111827",
+            "strokeWidth": 2,
+            "width": 200,
+            "x": 36,
+            "y": 120
+          },
+          "kind": "textBox"
+        },
+        {
+          "item": {
+            "fillColor": "#79caaf",
+            "fillPattern": {
+              "bgColor": "#ecfdf5",
+              "fgColor": "#059669",
+              "preset": "dnDiag"
+            },
+            "height": 100,
+            "paragraphs": [],
+            "shapeType": "ellipse",
+            "width": 150,
+            "x": 260,
+            "y": 120
+          },
+          "kind": "textBox"
+        },
+        {
+          "item": {
+            "customGeom": {
+              "paths": [
+                {
+                  "commands": [
+                    {
+                      "cmd": "moveTo",
+                      "x": 50,
+                      "y": 0
+                    },
+                    {
+                      "cmd": "lnTo",
+                      "x": 100,
+                      "y": 100
+                    },
+                    {
+                      "cmd": "lnTo",
+                      "x": 0,
+                      "y": 100
+                    },
+                    {
+                      "cmd": "close"
+                    }
+                  ],
+                  "h": 100,
+                  "w": 100
+                }
+              ]
+            },
+            "fillColor": "#d97706",
+            "height": 100,
+            "paragraphs": [],
+            "shapeType": "custom",
+            "width": 120,
+            "x": 440,
+            "y": 120
+          },
+          "kind": "textBox"
+        },
+        {
+          "item": {
+            "fillColor": "#7c3aed",
+            "height": 60,
+            "paragraphs": [
+              {
+                "align": "left",
+                "bold": false,
+                "color": "#0f172a",
+                "fontSize": 16,
+                "runs": [
+                  {
+                    "bold": false,
+                    "color": "#0f172a",
+                    "fontSize": 16,
+                    "text": "Group"
+                  }
+                ],
+                "text": "Group"
+              }
+            ],
+            "shapeType": "rightArrow",
+            "width": 200,
+            "x": 56,
+            "y": 270
+          },
+          "kind": "textBox"
+        },
+        {
+          "item": {
+            "connectorType": "line",
+            "height": 20,
+            "strokeColor": "#334155",
+            "strokeWidth": 1.5,
+            "tailEnd": "triangle",
+            "width": 180,
+            "x": 360,
+            "y": 280
+          },
+          "kind": "connector"
+        }
+      ],
+      "images": [],
+      "slideIndex": 0,
+      "tables": [],
+      "textBoxes": [
+        {
+          "fillColor": "#2563eb",
+          "height": 30,
+          "paragraphs": [
+            {
+              "align": "left",
+              "bold": true,
+              "color": "#ffffff",
+              "fontSize": 12,
+              "runs": [
+                {
+                  "bold": true,
+                  "color": "#ffffff",
+                  "fontSize": 12,
+                  "text": "MASTER"
+                }
+              ],
+              "text": "MASTER"
+            }
+          ],
+          "shapeType": "rect",
+          "width": 100,
+          "x": 20,
+          "y": 20
+        },
+        {
+          "height": 72,
+          "isTitle": true,
+          "paragraphs": [
+            {
+              "align": "left",
+              "bold": true,
+              "color": "#111827",
+              "fontSize": 32,
+              "runs": [
+                {
+                  "bold": true,
+                  "color": "#111827",
+                  "fontSize": 32,
+                  "text": "테마 상속 제목"
+                }
+              ],
+              "text": "테마 상속 제목"
+            }
+          ],
+          "width": 540,
+          "x": 36,
+          "y": 30
+        },
+        {
+          "fillColor": "#dc2626",
+          "height": 100,
+          "paragraphs": [
+            {
+              "align": "left",
+              "bold": false,
+              "color": "#0f172a",
+              "fontSize": 16,
+              "runs": [
+                {
+                  "bold": false,
+                  "color": "#0f172a",
+                  "fontSize": 16,
+                  "text": "Rounded"
+                }
+              ],
+              "text": "Rounded"
+            }
+          ],
+          "shapeType": "roundRect",
+          "strokeColor": "#111827",
+          "strokeWidth": 2,
+          "width": 200,
+          "x": 36,
+          "y": 120
+        },
+        {
+          "fillColor": "#79caaf",
+          "fillPattern": {
+            "bgColor": "#ecfdf5",
+            "fgColor": "#059669",
+            "preset": "dnDiag"
+          },
+          "height": 100,
+          "paragraphs": [],
+          "shapeType": "ellipse",
+          "width": 150,
+          "x": 260,
+          "y": 120
+        },
+        {
+          "customGeom": {
+            "paths": [
+              {
+                "commands": [
+                  {
+                    "cmd": "moveTo",
+                    "x": 50,
+                    "y": 0
+                  },
+                  {
+                    "cmd": "lnTo",
+                    "x": 100,
+                    "y": 100
+                  },
+                  {
+                    "cmd": "lnTo",
+                    "x": 0,
+                    "y": 100
+                  },
+                  {
+                    "cmd": "close"
+                  }
+                ],
+                "h": 100,
+                "w": 100
+              }
+            ]
+          },
+          "fillColor": "#d97706",
+          "height": 100,
+          "paragraphs": [],
+          "shapeType": "custom",
+          "width": 120,
+          "x": 440,
+          "y": 120
+        },
+        {
+          "fillColor": "#7c3aed",
+          "height": 60,
+          "paragraphs": [
+            {
+              "align": "left",
+              "bold": false,
+              "color": "#0f172a",
+              "fontSize": 16,
+              "runs": [
+                {
+                  "bold": false,
+                  "color": "#0f172a",
+                  "fontSize": 16,
+                  "text": "Group"
+                }
+              ],
+              "text": "Group"
+            }
+          ],
+          "shapeType": "rightArrow",
+          "width": 200,
+          "x": 56,
+          "y": 270
+        }
+      ],
+      "title": "테마 상속 제목"
+    }
+  ],
+  "title": "master-theme-shapes",
+  "warnings": ["Skipped 1 hidden slide(s)."]
+}

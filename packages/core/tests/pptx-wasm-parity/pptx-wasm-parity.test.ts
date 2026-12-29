@@ -1,0 +1,84 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { parsePptxArchive } from "../../src/adapters/pptx/pptx-parser.js";
+import { VellumError } from "../../src/errors.js";
+import { type OoxmlWasmExports, setOfficeWasmModule } from "../../src/worker/office-wasm-bridge.js";
+import { loadRealVellumCoreWasm } from "../xlsx-wasm-parity/load-wasm.js";
+import { buildPptxErrorCorpus, buildPptxParityCorpus } from "./corpus.js";
+import { diffJsonValues, formatParityDiffs, normalizePresentationForBaseline } from "./diff.js";
+
+const BASELINE_DIR = resolve(import.meta.dirname, "baselines");
+
+describe("#3882 PPTX TS/Rust golden parity harness", () => {
+  let wasm: OoxmlWasmExports;
+  const corpus = buildPptxParityCorpus();
+  const errorCorpus = buildPptxErrorCorpus();
+
+  beforeAll(async () => {
+    setOfficeWasmModule(null);
+    wasm = await loadRealVellumCoreWasm();
+  });
+
+  afterAll(() => {
+    setOfficeWasmModule(null);
+  });
+
+  it("loads real vellum_core.wasm for future Rust PPTX parity checks", () => {
+    expect(typeof wasm._malloc).toBe("function");
+    expect(typeof wasm._free).toBe("function");
+  });
+
+  it("reports the exact JSON path when a parsed presentation is deliberately mutated", async () => {
+    const sample = corpus[0];
+    expect(sample).toBeDefined();
+    if (!sample) return;
+    const baselinePath = resolve(BASELINE_DIR, `${sample.id}.json`);
+    const expected = JSON.parse(readFileSync(baselinePath, "utf8")) as Record<string, unknown>;
+    const mutated = structuredClone(expected) as {
+      slides: Array<{ title: string }>;
+    };
+    expect(mutated.slides[0]).toBeDefined();
+    if (mutated.slides[0]) mutated.slides[0].title = "__MUTATED__";
+    const diffs = diffJsonValues(expected, mutated);
+    expect(diffs).toHaveLength(1);
+    expect(diffs[0]?.path).toBe("$.slides[0].title");
+    expect(formatParityDiffs(diffs)).toContain("$.slides[0].title");
+  });
+
+  it("pure TS parsePptxArchive matches all 3 committed golden baselines with 0 diffs", async () => {
+    setOfficeWasmModule(null);
+    for (const sample of corpus) {
+      const pres = await parsePptxArchive(sample.bytes, sample.fileName);
+      expect(pres.parserPath, `[${sample.id}] expected pure TS path`).toBe("ts");
+      const actual = normalizePresentationForBaseline(pres);
+      const baselinePath = resolve(BASELINE_DIR, `${sample.id}.json`);
+      if (process.env.UPDATE_PPTX_BASELINES === "1") {
+        mkdirSync(BASELINE_DIR, { recursive: true });
+        writeFileSync(baselinePath, `${JSON.stringify(actual, null, 2)}\n`);
+        continue;
+      }
+      expect(existsSync(baselinePath), `Missing baseline file: ${baselinePath}`).toBe(true);
+      const expected = JSON.parse(readFileSync(baselinePath, "utf8")) as Record<string, unknown>;
+      const diffs = diffJsonValues(expected, actual);
+      expect(
+        diffs,
+        `[${sample.id}] TS vs committed baseline mismatch:\n${formatParityDiffs(diffs)}`,
+      ).toEqual([]);
+    }
+  });
+
+  it("rejects corrupt and limit-exceeding PPTX files with expected VellumError codes", async () => {
+    setOfficeWasmModule(null);
+    for (const sample of errorCorpus) {
+      let caught: unknown;
+      try {
+        await parsePptxArchive(sample.bytes, sample.fileName, false, sample.options);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught, `[${sample.id}] expected VellumError`).toBeInstanceOf(VellumError);
+      expect((caught as VellumError).code, `[${sample.id}] error code`).toBe(sample.expectedCode);
+    }
+  });
+});
