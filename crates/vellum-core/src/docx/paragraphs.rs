@@ -98,6 +98,8 @@ pub(crate) fn direct_inline_children(xml: &str) -> Vec<(&'static str, &str)> {
         let local = full.rsplit(':').next().unwrap_or(full);
         let kind = match local {
             "r" => Some("r"),
+            "fld" => Some("fld"),
+            "bdo" => Some("bdo"),
             "hyperlink" => Some("hyperlink"),
             "bookmarkStart" => Some("bookmarkStart"),
             "ins" => Some("ins"),
@@ -230,12 +232,17 @@ pub(crate) fn parse_paragraph_xml_with_rels(
         strike: eff.strike.unwrap_or(false),
         font_size: default_font_size,
         color: eff.color.clone().unwrap_or_else(|| "#111827".to_string()),
-        highlight: None,
+        highlight: eff.highlight.clone(),
         font_family: default_font_family.clone(),
         east_asia_font_family: None,
         page_field: None,
         inline: None,
         ruby: None,
+        shading: eff.shading.clone(),
+        shading_pattern: eff.shading_pattern.clone(),
+        text_border: eff.text_border.clone(),
+        direction_override: None,
+        east_asian_layout: eff.east_asian_layout.clone(),
     };
 
     let runs = parse_para_inline_runs(p_body, &eff, &base_style, rels, run_count, max_runs);

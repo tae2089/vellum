@@ -2,6 +2,10 @@
 
 use std::collections::HashMap;
 
+use crate::docx::run_effects::{
+    DocxEastAsianLayout, DocxShadingPattern, parse_east_asian_layout, parse_highlight,
+    parse_shading_fill_and_pattern, parse_text_border,
+};
 use crate::docx::types::{DocxBorderEdge, DocxParagraphBorders};
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
@@ -19,6 +23,11 @@ pub struct DocxStyleDef {
     pub color: Option<String>,
     pub font_family: Option<String>,
     pub east_asia_font: Option<String>,
+    pub highlight: Option<String>,
+    pub shading: Option<String>,
+    pub shading_pattern: Option<DocxShadingPattern>,
+    pub text_border: Option<DocxBorderEdge>,
+    pub east_asian_layout: Option<DocxEastAsianLayout>,
     pub align: Option<String>,
     pub space_before: Option<f64>,
     pub space_after: Option<f64>,
@@ -56,6 +65,21 @@ impl DocxStyleDef {
         }
         if other.east_asia_font.is_some() {
             self.east_asia_font.clone_from(&other.east_asia_font);
+        }
+        if other.highlight.is_some() {
+            self.highlight.clone_from(&other.highlight);
+        }
+        if other.shading.is_some() {
+            self.shading.clone_from(&other.shading);
+        }
+        if other.shading_pattern.is_some() {
+            self.shading_pattern.clone_from(&other.shading_pattern);
+        }
+        if other.text_border.is_some() {
+            self.text_border.clone_from(&other.text_border);
+        }
+        if other.east_asian_layout.is_some() {
+            self.east_asian_layout.clone_from(&other.east_asian_layout);
         }
         if other.align.is_some() {
             self.align.clone_from(&other.align);
@@ -99,7 +123,7 @@ fn parse_toggle(body: &str, tag: &str) -> Option<bool> {
     Some(!matches!(val, Some("0" | "false" | "none")))
 }
 
-fn normalize_hex(raw: &str) -> Option<String> {
+pub(crate) fn normalize_hex(raw: &str) -> Option<String> {
     let s = raw.trim().trim_start_matches('#');
     if s.eq_ignore_ascii_case("auto") || s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -173,6 +197,12 @@ pub(crate) fn parse_rpr_style(rpr_body: &str) -> DocxStyleDef {
             .map(str::to_string);
         s.east_asia_font = w_attr(a, "eastAsia").map(str::to_string);
     }
+    s.highlight = parse_highlight(rpr_body);
+    let (shd, pat) = parse_shading_fill_and_pattern(rpr_body);
+    s.shading = shd;
+    s.shading_pattern = pat;
+    s.text_border = parse_text_border(rpr_body);
+    s.east_asian_layout = parse_east_asian_layout(rpr_body);
     s
 }
 

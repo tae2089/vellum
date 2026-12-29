@@ -80,7 +80,7 @@ fn parse_border_side(
     Some(PptxTableBorderSide { color, width })
 }
 
-#[allow(clippy::similar_names)]
+#[allow(clippy::similar_names, clippy::too_many_lines)]
 fn parse_cell_paragraphs(
     tc_body: &str,
     theme: &PptxThemeColors,
@@ -109,7 +109,10 @@ fn parse_cell_paragraphs(
         let mut runs = Vec::new();
         let mut overrides = Vec::new();
         let mut p_text = String::new();
-        for r_blk in find_tag_blocks(p_body, "r") {
+        for (tag, r_blk) in crate::docx::paragraphs::direct_inline_children(p_body) {
+            if tag != "r" && tag != "fld" {
+                continue;
+            }
             let r_body = split_block(r_blk).1;
             let t_raw = find_tag_blocks(r_body, "t")
                 .into_iter()

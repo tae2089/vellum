@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use crate::pptx::media::{PptxChartRef, PptxImage, parse_graphic_frame_chart, parse_pic};
 pub use crate::pptx::shapes_geom::{BoxPt, GroupTransform};
 use crate::pptx::shapes_geom::{
-    direct_child_blocks, parse_custom_geom, parse_emu_pt, parse_stroke, read_box_from_xfrm,
+    DEFAULT_BOX, direct_child_blocks, is_pptx_node_hidden, parse_custom_geom, parse_emu_pt,
+    parse_stroke, read_box_from_xfrm,
 };
 use crate::pptx::tables::{PptxTable, PptxTablePalette, parse_graphic_frame_table};
 use crate::pptx::text::{parse_body_props, parse_rich_paragraphs};
@@ -165,6 +166,9 @@ pub fn walk_shape_tree(
 ) -> Result<(), PptxParseError> {
     for (kind, blk) in direct_child_blocks(sp_tree_body) {
         let body = split_block(blk).1;
+        if is_pptx_node_hidden(body) {
+            continue;
+        }
         if kind == "pic" {
             if let Some((raw_box, mut img)) = parse_pic(body, theme, rels) {
                 let b = transform.map(raw_box);
@@ -315,9 +319,8 @@ pub fn walk_shape_tree(
                     .as_deref()
                     .and_then(|t| placeholders.get(t).copied())
             });
-        let Some(raw_box) = raw_box else {
-            continue;
-        };
+        let has_explicit_box = raw_box.is_some();
+        let raw_box = raw_box.unwrap_or(DEFAULT_BOX);
         *shape_count += 1;
         if *shape_count > max_shapes {
             return Err(PptxParseError::document_open_failed(format!(
@@ -350,6 +353,18 @@ pub fn walk_shape_tree(
         }
         let (stroke_color, stroke_width, _, _) = parse_stroke(sp_pr_body, theme);
         let paragraphs = parse_rich_paragraphs(body, theme, ph_type.as_deref(), tx_styles, rels);
+        let has_visible_text = paragraphs.iter().any(|p| !p.text.trim().is_empty());
+        if !has_explicit_box
+            && !has_visible_text
+            && fill_color.is_none()
+            && fill_gradient.is_none()
+            && fill_pattern.is_none()
+            && stroke_color.is_none()
+            && custom_geom.is_none()
+        {
+            *shape_count -= 1;
+            continue;
+        }
         let bp = parse_body_props(body);
         let tb = PptxTextBox {
             x: b.x,

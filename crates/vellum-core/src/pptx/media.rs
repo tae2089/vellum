@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::pptx::ancestors::read_text_opt;
-use crate::pptx::shapes_geom::{BoxPt, read_box_from_xfrm};
+use crate::pptx::shapes_geom::{BoxPt, DEFAULT_BOX, read_box_from_xfrm};
 use crate::pptx::theme::{PptxThemeColors, resolve_drawing_color, split_block};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::SheetRel;
@@ -142,10 +142,15 @@ pub(crate) fn parse_pic(
     theme: &PptxThemeColors,
     rels: &HashMap<String, SheetRel>,
 ) -> Option<(BoxPt, PptxImage)> {
-    let sp_pr = find_tag_blocks(pic_body, "spPr").into_iter().next()?;
-    let sp_pr_body = split_block(sp_pr).1;
-    let xfrm = find_tag_blocks(sp_pr_body, "xfrm").into_iter().next()?;
-    let raw_box = read_box_from_xfrm(split_block(xfrm).1)?;
+    let sp_pr_body = find_tag_blocks(pic_body, "spPr")
+        .into_iter()
+        .next()
+        .map_or("", |sp_pr| split_block(sp_pr).1);
+    let raw_box = find_tag_blocks(sp_pr_body, "xfrm")
+        .into_iter()
+        .next()
+        .and_then(|xfrm| read_box_from_xfrm(split_block(xfrm).1))
+        .unwrap_or(DEFAULT_BOX);
     let blip_fill = find_tag_blocks(pic_body, "blipFill").into_iter().next()?;
     let bf_body = split_block(blip_fill).1;
     let blip = find_tag_blocks(bf_body, "blip").into_iter().next()?;

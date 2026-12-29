@@ -1,6 +1,7 @@
 //! Full Rust PPTX presentation parser: ZIP -> slides, master/layout cache, theme, shapes (#3883).
 
 pub mod ancestors;
+pub mod embedded_media;
 pub mod media;
 pub mod shapes;
 pub mod shapes_geom;
@@ -18,6 +19,7 @@ use crate::pptx::ancestors::{
     CachedLayout, CachedMaster, find_entry, load_layout, part_rels_path, pick_slide_title,
     read_text_opt, show_master_sp,
 };
+use crate::pptx::embedded_media::parse_embedded_media;
 use crate::pptx::media::{parse_comment_authors, parse_slide_comments};
 use crate::pptx::shapes::{GroupTransform, MasterTxStyles, SlideWalkOut, walk_shape_tree};
 use crate::pptx::tables::{PptxTablePalette, parse_table_styles_xml};
@@ -132,8 +134,10 @@ pub fn parse_pptx_archive(
             continue;
         }
         let (dir, rels_path) = part_rels_path(slide_path);
-        let slide_rels = read_text_opt(bytes, &entries, &rels_path, &mut budget)
-            .map_or_default(|r| parse_sheet_rels(&r, &dir));
+        let slide_rels_xml = read_text_opt(bytes, &entries, &rels_path, &mut budget);
+        let slide_rels = slide_rels_xml
+            .as_deref()
+            .map_or_default(|r| parse_sheet_rels(r, &dir));
         let layout_path = slide_rels
             .values()
             .find(|r| !r.is_external && r.rel_type.ends_with("/slideLayout"))
@@ -242,6 +246,9 @@ pub fn parse_pptx_archive(
             .or_else(|| layout.and_then(|l| l.bg_grad.clone()))
             .or_else(|| master.and_then(|m| m.bg_grad.clone()));
 
+        let embedded_media = slide_rels_xml.as_deref().map_or_else(Vec::new, |rx| {
+            parse_embedded_media(&slide_xml, rx, &slide_rels, &entries, &images)
+        });
         visible_slide_paths.push(slide_path.clone());
         slides.push(PptxSlide {
             slide_index: slides.len(),
@@ -255,6 +262,7 @@ pub fn parse_pptx_archive(
             elements: (!elements.is_empty()).then_some(elements),
             charts: (!charts.is_empty()).then_some(charts),
             comments: (!comments.is_empty()).then_some(comments),
+            embedded_media: (!embedded_media.is_empty()).then_some(embedded_media),
         });
     }
 

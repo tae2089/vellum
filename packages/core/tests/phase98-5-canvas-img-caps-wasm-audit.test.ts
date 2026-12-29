@@ -695,7 +695,53 @@ describe("Phase 98-5 #1160: WASM bridge active path verification", () => {
       // biome-ignore lint/style/useNamingConvention: Rust C ABI export
       _vellum_rs_parse_docx_stream_xml: docxSpy,
       // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+      _vellum_rs_parse_docx_archive: () => {
+        docxSpy();
+        return heap.writeStr(
+          JSON.stringify({
+            ok: true,
+            document: {
+              title: "a.docx",
+              addParagraphSpacing: false,
+              pageSetup: {
+                widthPt: 595,
+                heightPt: 842,
+                marginTop: 54,
+                marginRight: 54,
+                marginBottom: 54,
+                marginLeft: 54,
+                headers: { defaultText: "" },
+                footers: { defaultText: "" },
+              },
+              blocks: [],
+              headerText: "",
+              footerText: "",
+              headers: { defaultText: "" },
+              footers: { defaultText: "" },
+              comments: [],
+              parserPath: "wasm",
+            },
+          }),
+        );
+      },
+      // biome-ignore lint/style/useNamingConvention: Rust C ABI export
       _vellum_rs_parse_pptx_slide_xml: pptxSpy,
+      // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+      _vellum_rs_parse_pptx_archive: () => {
+        pptxSpy(0);
+        return heap.writeStr(
+          JSON.stringify({
+            ok: true,
+            presentation: {
+              title: "a",
+              slideWidthPt: 720,
+              slideHeightPt: 405,
+              slides: [],
+              parserPath: "wasm",
+            },
+          }),
+        );
+      },
       // biome-ignore lint/style/useNamingConvention: Rust C ABI export
       _vellum_rs_parse_xlsx_workbook: () => {
         xlsxSpy();
@@ -724,7 +770,7 @@ describe("Phase 98-5 #1160: WASM bridge active path verification", () => {
       },
     };
 
-    // Unregistered -> pure TS fallback
+    // Unregistered -> mock spy is not called (Node worker uses real bundled WASM when available)
     setOfficeWasmModule(null);
     const docxTs = new DocxDocumentAdapter();
     await docxTs.load({ bytes: docxBytes, fileName: "a.docx", mimeType: "application/zip" }, {});

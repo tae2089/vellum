@@ -1,8 +1,64 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
+import { setOfficeWasmModule } from "../src/worker/office-wasm-bridge.js";
 import type { OfficeWorkerRequest, OfficeWorkerResponse } from "../src/worker/office-worker.js";
 import { parseDocxOffThread } from "../src/worker/office-worker-client.js";
+
+function installMockDocxWasm() {
+  const heap = new Uint8Array(64 * 1024);
+  const strings = new Map<number, string>();
+  let nextPtr = 16;
+  setOfficeWasmModule({
+    // biome-ignore lint/style/useNamingConvention: Emscripten heap mock
+    HEAPU8: heap,
+    _malloc: (size: number) => {
+      const ptr = nextPtr;
+      nextPtr += Math.max(8, size);
+      return ptr;
+    },
+    _free: () => {},
+    // biome-ignore lint/style/useNamingConvention: Emscripten heap mock
+    UTF8ToString: (ptr: number) => strings.get(ptr) ?? "",
+    // biome-ignore lint/style/useNamingConvention: Emscripten heap mock
+    _vellum_rs_free_string: (ptr: number) => {
+      strings.delete(ptr);
+    },
+    // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+    _vellum_rs_parse_docx_archive: (_bp: number, _bl: number, namePtr: number) => {
+      const ptr = nextPtr++;
+      const title = strings.get(namePtr) || "fixture.docx";
+      strings.set(
+        ptr,
+        JSON.stringify({
+          ok: true,
+          document: {
+            title,
+            addParagraphSpacing: false,
+            pageSetup: {
+              widthPt: 595,
+              heightPt: 842,
+              marginTop: 54,
+              marginRight: 54,
+              marginBottom: 54,
+              marginLeft: 54,
+              headers: { defaultText: "" },
+              footers: { defaultText: "" },
+            },
+            blocks: [],
+            headerText: "",
+            footerText: "",
+            headers: { defaultText: "" },
+            footers: { defaultText: "" },
+            comments: [],
+            parserPath: "wasm",
+          },
+        }),
+      );
+      return ptr;
+    },
+  });
+}
 
 const fixture = buildStoredZip([
   {
@@ -20,6 +76,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setOfficeWasmModule(null);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -27,6 +84,7 @@ afterEach(() => {
 describe("Office asset checks on no Worker (#1159)", () => {
   beforeEach(() => {
     vi.stubGlobal("Worker", undefined);
+    installMockDocxWasm();
   });
 
   it("respects an explicit origin-root assetsPath", async () => {
@@ -39,7 +97,7 @@ describe("Office asset checks on no Worker (#1159)", () => {
     expect(fetchAsset).toHaveBeenCalledWith("https://viewer.invalid/wasm/vellum_core.wasm");
   });
 
-  it("checks both assets before JS parsing and keeps an input snapshot", async () => {
+  it("checks both assets before WASM parsing and keeps an input snapshot", async () => {
     const fetchAsset = vi.fn(async () => new Response(content));
     vi.stubGlobal("fetch", fetchAsset);
     const compile = vi.spyOn(WebAssembly, "compile");
@@ -48,7 +106,7 @@ describe("Office asset checks on no Worker (#1159)", () => {
     const open = parseDocxOffThread(input, "fixture.docx", { assetIntegrity });
     input.fill(0);
     assetIntegrity["vellum_core.mjs"] = "";
-    await expect(open).resolves.toMatchObject({ title: "fixture.docx" });
+    await expect(open).resolves.toMatchObject({ parserPath: "wasm" });
     expect(fetchAsset.mock.calls).toEqual([
       [`${base}/vellum_core.wasm`],
       [`${base}/vellum_core.mjs`],
@@ -76,7 +134,7 @@ describe("Office asset checks on no Worker (#1159)", () => {
     await expect(parseDocxOffThread(fixture, "file.docx", options)).rejects.toMatchObject(failure);
     await expect(parseDocxOffThread(fixture, "file.docx", options)).rejects.toMatchObject(failure);
     await expect(parseDocxOffThread(fixture, "file.docx")).resolves.toMatchObject({
-      title: "file.docx",
+      parserPath: "wasm",
     });
     expect(fetchAsset).toHaveBeenCalledTimes(2);
     expect(fetchAsset).toHaveBeenCalledWith("https://viewer.invalid/office/wasm/vellum_core.mjs");

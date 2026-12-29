@@ -5,6 +5,22 @@ use crate::pptx::types::{PptxCustomGeom, PptxCustomPath, PptxPathCommand};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xml_stream::find_attr;
 
+pub(crate) const DEFAULT_BOX: BoxPt = BoxPt {
+    x: 40.0,
+    y: 40.0,
+    w: 640.0,
+    h: 120.0,
+};
+
+#[must_use]
+pub(crate) fn is_pptx_node_hidden(body: &str) -> bool {
+    let Some(c_nv_pr) = find_tag_blocks(body, "cNvPr").into_iter().next() else {
+        return false;
+    };
+    let hidden = find_attr(split_block(c_nv_pr).0, "hidden");
+    hidden.is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct BoxPt {
     pub x: f64,
