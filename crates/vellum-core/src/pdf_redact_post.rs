@@ -7,9 +7,11 @@ mod annot_scrub;
 mod dict_scan;
 mod meta_scrub;
 mod meta_side_helpers;
+mod pattern_scan;
 mod rebuild;
 mod remaining_scan;
 mod remaining_terms;
+mod resource_prune;
 mod struct_scrub;
 mod text_scrub;
 mod types;
@@ -217,8 +219,15 @@ fn run_unencrypted_scrub(
             removed_obj_nums: BTreeSet::new(),
         }
     };
+    let pruned_resources = req.scrub_side_copies
+        && resource_prune::prune_unused_resources_in_place(
+            &mut unpacked.entries,
+            unpacked.root_obj_num,
+            req.preserve_metadata,
+        );
     let should_rebuild = side_stats.changed
         || annot_res.changed
+        || pruned_resources
         || (unpacked.was_compressed
             && (req.scrub_side_copies
                 || req.prune_unreachable_annots

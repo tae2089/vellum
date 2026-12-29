@@ -179,6 +179,7 @@ export function formatRemainingLocationWarnings(
     link: "a link",
     bookmark: "a bookmark",
     attachment: "an embedded attachment",
+    pattern: "a pattern",
   } as const;
   return sortAndDedupeRemainingLocations(locs).map((loc) => {
     if (loc.kind === "bookmark" && loc.pageIndex === undefined) {

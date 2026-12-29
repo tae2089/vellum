@@ -69,7 +69,8 @@ export interface RedactionRegion {
   rect: AnnotationRect;
 }
 
-export type RedactionRemainingKind = "note" | "field" | "bookmark" | "link" | "attachment";
+export type RedactionRemainingKind =
+  "note" | "field" | "bookmark" | "link" | "attachment" | "pattern";
 
 export interface RedactionRemainingLocation {
   kind: RedactionRemainingKind;
