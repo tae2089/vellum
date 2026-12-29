@@ -11,6 +11,7 @@ pub mod note_labels;
 pub mod notes;
 pub mod numbering;
 pub mod numbering_fmt;
+pub mod page_types;
 pub mod para_runs;
 pub mod para_text;
 pub mod paragraphs;
