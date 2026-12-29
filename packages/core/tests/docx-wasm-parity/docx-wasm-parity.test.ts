@@ -3,7 +3,11 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { VellumError } from "../../src/errors.js";
-import { type OoxmlWasmExports, setOfficeWasmModule } from "../../src/worker/office-wasm-bridge.js";
+import {
+  type OoxmlWasmExports,
+  parseDocxArchiveWithWasm,
+  setOfficeWasmModule,
+} from "../../src/worker/office-wasm-bridge.js";
 import { loadRealVellumCoreWasm } from "../xlsx-wasm-parity/load-wasm.js";
 import { buildDocxParityCorpus } from "./corpus.js";
 import { diffJsonValues, formatParityDiffs, normalizeDocxForBaseline } from "./diff.js";
@@ -77,6 +81,39 @@ describe("#3889 DOCX TS/Rust golden parity harness", () => {
       }
       expect(caught, `[${sample.id}] expected VellumError`).toBeInstanceOf(VellumError);
       expect((caught as VellumError).code, `[${sample.id}] error code`).toBe(sample.expectedCode);
+    }
+  });
+
+  it("Rust WASM parseDocxArchiveWithWasm matches styles-numbering-revisions baseline with 0 diffs", () => {
+    const sample = corpus.find((s) => s.id === "styles-numbering-revisions");
+    expect(sample).toBeDefined();
+    if (!sample) return;
+    const res = parseDocxArchiveWithWasm(sample.bytes, sample.fileName, undefined, wasm);
+    expect(res).not.toBeNull();
+    expect(res?.ok).toBe(true);
+    if (!res?.ok) return;
+    expect(res.document.parserPath).toBe("wasm");
+    const actual = normalizeDocxForBaseline({
+      ...res.document,
+      parserPath: "ts",
+    } as Parameters<typeof normalizeDocxForBaseline>[0]);
+    const baselinePath = resolve(BASELINE_DIR, `${sample.id}.json`);
+    const expected = JSON.parse(readFileSync(baselinePath, "utf8")) as Record<string, unknown>;
+    const diffs = diffJsonValues(expected, actual);
+    expect(
+      diffs,
+      `[${sample.id}] WASM vs committed baseline mismatch:\n${formatParityDiffs(diffs)}`,
+    ).toEqual([]);
+  });
+
+  it("Rust WASM rejects all error corpus DOCX files with expected VellumError codes", () => {
+    for (const sample of errorCorpus) {
+      const res = parseDocxArchiveWithWasm(sample.bytes, sample.fileName, undefined, wasm);
+      expect(res, `[${sample.id}] expected non-null envelope`).not.toBeNull();
+      expect(res?.ok, `[${sample.id}] expected ok=false`).toBe(false);
+      if (res && !res.ok) {
+        expect(res.code, `[${sample.id}] error code`).toBe(sample.expectedCode);
+      }
     }
   });
 });
