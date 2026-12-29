@@ -1,13 +1,16 @@
-//! DOCX paragraph, run, revision, AlternateContent, and CJK script-split parser (#3890).
+//! DOCX paragraph, revision, AlternateContent parser (#3890, #3892).
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use crate::docx::numbering::DocxNumbering;
-use crate::docx::styles::{ParsedStyles, parse_ppr_style, parse_rpr_style, resolve_style, w_attr};
-use crate::docx::types::{DocxParagraph, DocxRun, DocxRunStyle};
+use crate::docx::para_runs::parse_para_inline_runs;
+use crate::docx::styles::{ParsedStyles, parse_ppr_style, resolve_style, w_attr};
+use crate::docx::types::{DocxParagraph, DocxRunStyle};
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
-use crate::xml_stream::{decode_entities_bounded, find_attr};
+use crate::xlsx::links::SheetRel;
+use crate::xml_stream::decode_entities_bounded;
 
 pub const DOCX_MAX_RUNS: usize = 200_000;
 
@@ -66,114 +69,6 @@ pub fn strip_deleted_revisions(xml: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-fn is_east_asia_char(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x1100..=0x11FF
-            | 0x2E80..=0x9FFF
-            | 0xAC00..=0xD7AF
-            | 0xF900..=0xFAFF
-            | 0xFE30..=0xFE4F
-            | 0xFF00..=0xFFEF
-    )
-}
-
-fn push_script_split_runs(
-    out: &mut Vec<DocxRun>,
-    text: &str,
-    base_style: &DocxRunStyle,
-    ea_font: Option<&str>,
-) {
-    let Some(ea) = ea_font.filter(|f| *f != base_style.font_family) else {
-        out.push(DocxRun {
-            text: text.to_string(),
-            style: base_style.clone(),
-            hyperlink: None,
-            tooltip: None,
-            bookmarks: None,
-            footnote_ref_id: None,
-            endnote_ref_id: None,
-        });
-        return;
-    };
-    let mut has_ea = false;
-    let mut has_latin = false;
-    for ch in text.chars() {
-        if is_east_asia_char(ch) {
-            has_ea = true;
-        } else if ch.is_ascii_alphanumeric() {
-            has_latin = true;
-        }
-    }
-    if !has_ea {
-        out.push(DocxRun {
-            text: text.to_string(),
-            style: base_style.clone(),
-            hyperlink: None,
-            tooltip: None,
-            bookmarks: None,
-            footnote_ref_id: None,
-            endnote_ref_id: None,
-        });
-        return;
-    }
-    if !has_latin {
-        let mut st = base_style.clone();
-        st.font_family = ea.to_string();
-        out.push(DocxRun {
-            text: text.to_string(),
-            style: st,
-            hyperlink: None,
-            tooltip: None,
-            bookmarks: None,
-            footnote_ref_id: None,
-            endnote_ref_id: None,
-        });
-        return;
-    }
-    let mut cur_ea = is_east_asia_char(text.chars().next().unwrap_or(' '));
-    let mut buf = String::new();
-    for ch in text.chars() {
-        let ch_ea = if ch == ' ' {
-            cur_ea
-        } else {
-            is_east_asia_char(ch)
-        };
-        if ch_ea != cur_ea && !buf.is_empty() {
-            let mut st = base_style.clone();
-            if cur_ea {
-                st.font_family = ea.to_string();
-            }
-            out.push(DocxRun {
-                text: std::mem::take(&mut buf),
-                style: st,
-                hyperlink: None,
-                tooltip: None,
-                bookmarks: None,
-                footnote_ref_id: None,
-                endnote_ref_id: None,
-            });
-            cur_ea = ch_ea;
-        }
-        buf.push(ch);
-    }
-    if !buf.is_empty() {
-        let mut st = base_style.clone();
-        if cur_ea {
-            st.font_family = ea.to_string();
-        }
-        out.push(DocxRun {
-            text: buf,
-            style: st,
-            hyperlink: None,
-            tooltip: None,
-            bookmarks: None,
-            footnote_ref_id: None,
-            endnote_ref_id: None,
-        });
-    }
-}
-
 pub(crate) fn extract_run_text(r_body: &str, budget: &mut usize) -> String {
     let mut text = String::new();
     for t_blk in find_tag_blocks(r_body, "t") {
@@ -183,11 +78,22 @@ pub(crate) fn extract_run_text(r_body: &str, budget: &mut usize) -> String {
     text
 }
 
-#[allow(clippy::too_many_lines)]
 pub(crate) fn parse_paragraph_xml(
     p_xml: &str,
     styles: &ParsedStyles,
     numbering: &mut DocxNumbering,
+    run_count: &mut usize,
+    max_runs: usize,
+) -> DocxParagraph {
+    let empty_rels = HashMap::new();
+    parse_paragraph_xml_with_rels(p_xml, styles, numbering, &empty_rels, run_count, max_runs)
+}
+
+pub(crate) fn parse_paragraph_xml_with_rels(
+    p_xml: &str,
+    styles: &ParsedStyles,
+    numbering: &mut DocxNumbering,
+    rels: &HashMap<String, SheetRel>,
     run_count: &mut usize,
     max_runs: usize,
 ) -> DocxParagraph {
@@ -244,50 +150,12 @@ pub(crate) fn parse_paragraph_xml(
         highlight: None,
         font_family: default_font_family.clone(),
         east_asia_font_family: None,
+        page_field: None,
         inline: None,
         ruby: None,
     };
 
-    let mut runs = Vec::new();
-    let mut decode_budget = 0usize;
-    for r_blk in find_tag_blocks(p_body, "r") {
-        let r_body = split_block(r_blk).1;
-        let mut r_def = eff.clone();
-        if let Some(rpr) = find_tag_blocks(r_body, "rPr").into_iter().next() {
-            r_def.apply_over(&parse_rpr_style(split_block(rpr).1));
-        }
-        if r_def.vanish == Some(true) {
-            continue;
-        }
-        let text = extract_run_text(r_body, &mut decode_budget);
-        if text.is_empty() {
-            continue;
-        }
-        if *run_count >= max_runs {
-            break;
-        }
-        *run_count += 1;
-        let st = DocxRunStyle {
-            bold: r_def.bold.unwrap_or(base_style.bold),
-            italic: r_def.italic.unwrap_or(base_style.italic),
-            underline: r_def.underline.unwrap_or(base_style.underline),
-            strike: r_def.strike.unwrap_or(base_style.strike),
-            font_size: r_def.font_size.unwrap_or(default_font_size),
-            color: r_def
-                .color
-                .clone()
-                .unwrap_or_else(|| base_style.color.clone()),
-            highlight: None,
-            font_family: r_def
-                .font_family
-                .clone()
-                .unwrap_or_else(|| default_font_family.clone()),
-            east_asia_font_family: None,
-            inline: None,
-            ruby: None,
-        };
-        push_script_split_runs(&mut runs, &text, &st, r_def.east_asia_font.as_deref());
-    }
+    let runs = parse_para_inline_runs(p_body, &eff, &base_style, rels, run_count, max_runs);
 
     let heading_level = eff.outline_lvl.map(|l| l + 1).or_else(|| {
         style_id
@@ -296,9 +164,6 @@ pub(crate) fn parse_paragraph_xml(
             .and_then(|n| n.parse::<usize>().ok())
             .filter(|l| (1..=6).contains(l))
     });
-
-    // Keep unused import check happy across editions.
-    let _ = find_attr;
 
     DocxParagraph {
         kind: "paragraph",

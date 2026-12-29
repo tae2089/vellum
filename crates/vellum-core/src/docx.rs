@@ -1,7 +1,10 @@
 //! Full Rust DOCX document parser: ZIP -> styles, numbering, revisions, paragraphs (#3890).
 
+pub mod notes;
 pub mod numbering;
+pub mod para_runs;
 pub mod paragraphs;
+pub mod sections;
 pub mod styles;
 pub mod tables;
 pub mod types;
@@ -10,49 +13,22 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::docx::notes::{parse_comments_xml, parse_notes_xml};
 use crate::docx::numbering::parse_numbering_xml;
-use crate::docx::paragraphs::{DOCX_MAX_RUNS, parse_paragraph_xml};
-use crate::docx::styles::{parse_styles_xml, twips_pt};
+use crate::docx::paragraphs::{DOCX_MAX_RUNS, parse_paragraph_xml_with_rels};
+use crate::docx::sections::parse_sect_pr_full;
+use crate::docx::styles::parse_styles_xml;
 use crate::docx::tables::parse_table_xml;
 use crate::docx::types::{
-    DocxBlock, DocxDocumentModel, DocxHeaderFooterSet, DocxPageSetup, DocxParseError,
-    DocxParseOptions,
+    DocxBlock, DocxDocumentModel, DocxPageSetup, DocxParseError, DocxParseOptions, DocxSectionBreak,
 };
 use crate::pptx::ancestors::read_text_opt;
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
+use crate::xlsx::links::parse_sheet_rels;
 use crate::xlsx::zip::{ZIP_MAX_TOTAL_BYTES, ZipReadBudget, list_zip_entries};
 
 const MAGIC_VDW1: [u8; 4] = *b"VDW1";
-
-pub(crate) fn parse_sect_pr(sect_pr_xml: &str) -> DocxPageSetup {
-    let mut ps = DocxPageSetup::default();
-    if let Some(pg_sz) = find_tag_blocks(sect_pr_xml, "pgSz").into_iter().next() {
-        let a = split_block(pg_sz).0;
-        if let Some(w) = twips_pt(a, "w") {
-            ps.width_pt = w;
-        }
-        if let Some(h) = twips_pt(a, "h") {
-            ps.height_pt = h;
-        }
-    }
-    if let Some(pg_mar) = find_tag_blocks(sect_pr_xml, "pgMar").into_iter().next() {
-        let a = split_block(pg_mar).0;
-        if let Some(v) = twips_pt(a, "top") {
-            ps.margin_top = v;
-        }
-        if let Some(v) = twips_pt(a, "right") {
-            ps.margin_right = v;
-        }
-        if let Some(v) = twips_pt(a, "bottom") {
-            ps.margin_bottom = v;
-        }
-        if let Some(v) = twips_pt(a, "left") {
-            ps.margin_left = v;
-        }
-    }
-    ps
-}
 
 pub(crate) fn direct_body_blocks(xml: &str) -> Vec<(&'static str, &str)> {
     let mut out = Vec::new();
@@ -138,6 +114,7 @@ pub(crate) fn direct_body_blocks(xml: &str) -> Vec<(&'static str, &str)> {
 }
 
 /// Parses raw `.docx` bytes into `DocxDocumentModel` (#3890).
+#[allow(clippy::too_many_lines)]
 pub fn parse_docx_archive(
     bytes: &[u8],
     file_name: &str,
@@ -150,6 +127,8 @@ pub fn parse_docx_archive(
         read_text_opt(bytes, &entries, "word/document.xml", &mut budget).ok_or_else(|| {
             DocxParseError::document_open_failed("Missing word/document.xml in DOCX archive.")
         })?;
+    let doc_rels = read_text_opt(bytes, &entries, "word/_rels/document.xml.rels", &mut budget)
+        .map_or_default(|r| parse_sheet_rels(&r, "word"));
     let styles_xml = read_text_opt(bytes, &entries, "word/styles.xml", &mut budget);
     let styles = styles_xml
         .as_deref()
@@ -167,19 +146,88 @@ pub fn parse_docx_archive(
     let max_runs = options.max_runs.unwrap_or(DOCX_MAX_RUNS);
     let mut run_count = 0usize;
     let mut blocks = Vec::new();
-    let mut page_setup = DocxPageSetup::default();
+    let mut first_page_setup: Option<DocxPageSetup> = None;
+    let mut last_page_setup: Option<DocxPageSetup> = None;
 
     for (kind, blk) in direct_body_blocks(body_xml) {
         if kind == "p" {
-            let p = parse_paragraph_xml(blk, &styles, &mut numbering, &mut run_count, max_runs);
+            let p = parse_paragraph_xml_with_rels(
+                blk,
+                &styles,
+                &mut numbering,
+                &doc_rels,
+                &mut run_count,
+                max_runs,
+            );
             blocks.push(DocxBlock::Paragraph(p));
+            if let Some(ppr) = find_tag_blocks(split_block(blk).1, "pPr")
+                .into_iter()
+                .next()
+                && let Some(sect_pr) = find_tag_blocks(split_block(ppr).1, "sectPr")
+                    .into_iter()
+                    .next()
+            {
+                let ps = parse_sect_pr_full(
+                    sect_pr,
+                    bytes,
+                    &entries,
+                    &doc_rels,
+                    &styles,
+                    &mut budget,
+                    last_page_setup.as_ref(),
+                );
+                if first_page_setup.is_none() {
+                    first_page_setup = Some(ps.clone());
+                }
+                last_page_setup = Some(ps.clone());
+                blocks.push(DocxBlock::SectionBreak(DocxSectionBreak {
+                    kind: "sectionBreak",
+                    page_setup: ps,
+                }));
+            }
         } else if kind == "tbl" {
             let t = parse_table_xml(blk, &styles, &mut numbering, &mut run_count, max_runs, 0);
             blocks.push(DocxBlock::Table(Box::new(t)));
         } else if kind == "sectPr" {
-            page_setup = parse_sect_pr(blk);
+            let ps = parse_sect_pr_full(
+                blk,
+                bytes,
+                &entries,
+                &doc_rels,
+                &styles,
+                &mut budget,
+                last_page_setup.as_ref(),
+            );
+            if first_page_setup.is_none() {
+                first_page_setup = Some(ps.clone());
+            } else {
+                // Patch the immediately preceding sectionBreak with the trailing sectPr.
+                if let Some(DocxBlock::SectionBreak(sb)) = blocks
+                    .iter_mut()
+                    .rev()
+                    .find(|b| matches!(b, DocxBlock::SectionBreak(_)))
+                {
+                    sb.page_setup = ps.clone();
+                }
+            }
+            last_page_setup = Some(ps);
         }
     }
+
+    let page_setup = first_page_setup.unwrap_or_default();
+    let header_text = page_setup.headers.default_text.clone();
+    let footer_text = page_setup.footers.default_text.clone();
+    let headers = page_setup.headers.clone();
+    let footers = page_setup.footers.clone();
+
+    let footnotes = read_text_opt(bytes, &entries, "word/footnotes.xml", &mut budget)
+        .map(|xml| parse_notes_xml(&xml, "footnote"))
+        .filter(|v| !v.is_empty());
+    let endnotes = read_text_opt(bytes, &entries, "word/endnotes.xml", &mut budget)
+        .map(|xml| parse_notes_xml(&xml, "endnote"))
+        .filter(|v| !v.is_empty());
+    let comments = read_text_opt(bytes, &entries, "word/comments.xml", &mut budget)
+        .map_or_else(Vec::new, |xml| parse_comments_xml(&xml));
 
     let title = file_name
         .rsplit(['/', '\\'])
@@ -192,14 +240,14 @@ pub fn parse_docx_archive(
         add_paragraph_spacing: false,
         page_setup,
         blocks,
-        header_text: String::new(),
-        footer_text: String::new(),
-        headers: DocxHeaderFooterSet::default(),
-        footers: DocxHeaderFooterSet::default(),
+        header_text,
+        footer_text,
+        headers,
+        footers,
         media: BTreeMap::new(),
-        comments: Vec::new(),
-        footnotes: None,
-        endnotes: None,
+        comments,
+        footnotes,
+        endnotes,
         warnings: None,
         parser_path: "wasm",
     })
