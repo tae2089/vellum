@@ -1,30 +1,14 @@
 import type { AnnotationRect, RedactionRegion, RedactionResult } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type { PageInfo, Rotation } from "../types.js";
-import { redactPageAnnotations } from "./pdfium-redaction-annot.js";
-import { extractTextInBoxes } from "./pdfium-redaction-metadata.js";
-import { redactPageObjects } from "./pdfium-redaction-page.js";
 import { createWorkBudget, type PageTextWorkBudget } from "./pdfium-redaction-partial.js";
-import {
-  countUnredactedChars,
-  padDegenerateBox,
-  pageObjectsUseType3Font,
-  pageUsesType3Font,
-  readPageCropBox,
-} from "./pdfium-redaction-type3.js";
-import {
-  redactType3SinglePage,
-  type SinglePageRedactResult,
-} from "./pdfium-redaction-type3-exec.js";
+import { executeType3BatchRedactions, runPhaseABatch } from "./pdfium-redaction-type3-exec.js";
 import {
   assertNoTextRemainsInBoxes,
   canVerifySavedBytes,
-  countUnredactedGraphics,
-  type SavedPageRedactionExpectation,
   verifySavedRedaction,
 } from "./pdfium-redaction-verify.js";
-import type { PdfiumModule } from "./pdfium-types.js";
-import { checkedMalloc } from "./wasm-memory.js";
+import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 
 const FPDF_FILLMODE_WINDING = 2;
 const DEVICE_COORD_SCALE = 10000;
@@ -38,6 +22,8 @@ export interface RedactionApplyOptions {
   verifySaved?: boolean;
   /** Optional password used when re-opening saved encrypted PDF bytes for verification (#1336). */
   password?: string;
+  /** Optional Rust WASM core module to accelerate batch Type 3 content-stream redaction (#3956). */
+  core?: VellumCoreModule;
 }
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
@@ -196,103 +182,6 @@ function commitMasksAndVerify(
   assertNoTextRemainsInBoxes(pdfium, page, [...boxes], pageIndex);
 }
 
-function redactSinglePage(
-  pdfium: ExtendedPdfiumModule,
-  docHandle: number,
-  pageInfo: PageInfo,
-  rects: AnnotationRect[],
-  budget: PageTextWorkBudget,
-  redactedFieldNames?: Set<string>,
-  useType3Raster = false,
-  redactedTokens?: Set<string>,
-  workingDocBytes?: Uint8Array,
-  password?: string,
-): SinglePageRedactResult {
-  let page = pdfium._FPDF_LoadPage(docHandle, pageInfo.pageIndex);
-  if (!page) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      `Failed to load page ${pageInfo.pageIndex + 1} for redaction.`,
-      { details: { pageIndex: pageInfo.pageIndex } },
-    );
-  }
-  const closePage = () => {
-    if (!page) return;
-    pdfium._FPDF_ClosePage(page);
-    page = 0;
-  };
-  const boundsPtr = checkedMalloc(pdfium, 16, "redaction bounds");
-  try {
-    const [cx0, cy0, cx1, cy1] = readPageCropBox(pdfium, page, pageInfo);
-    const cropBox: PdfBox = { left: cx0, bottom: cy0, right: cx1, top: cy1 };
-    const boxes = rects.map((r) =>
-      padDegenerateBox(
-        rectToPdfBoxViaDevice(pdfium, page, r, boundsPtr) ??
-          denormalizeToPdfRect(r, pageInfo.width, pageInfo.height, pageInfo.rotation, cropBox),
-      ),
-    );
-    const pageTokens = extractTextInBoxes(pdfium, page, boxes);
-    if (redactedTokens) for (const token of pageTokens) redactedTokens.add(token);
-    const effectiveType3 = useType3Raster || pageObjectsUseType3Font(pdfium, page);
-    const preUnredacted = countUnredactedChars(pdfium, page, boxes);
-    const expectation: SavedPageRedactionExpectation = {
-      pageIndex: pageInfo.pageIndex,
-      boxes,
-      preOutsideChars: preUnredacted,
-      preOutsideGraphics: countUnredactedGraphics(pdfium, page, boxes, pageInfo.pageIndex),
-      strictPreservation: !effectiveType3,
-    };
-    if (effectiveType3) {
-      return redactType3SinglePage(
-        pdfium,
-        docHandle,
-        page,
-        pageInfo,
-        boxes,
-        boundsPtr,
-        expectation,
-        pageTokens,
-        () => commitMasksAndVerify(pdfium, page, pageInfo.pageIndex, boxes),
-        redactedFieldNames,
-        workingDocBytes,
-        password,
-        closePage,
-      );
-    }
-    const objRes = redactPageObjects(pdfium, docHandle, page, boxes, boundsPtr, budget);
-    const removedAnnots = redactPageAnnotations(
-      pdfium,
-      docHandle,
-      page,
-      boxes,
-      boundsPtr,
-      redactedFieldNames,
-    );
-    commitMasksAndVerify(pdfium, page, pageInfo.pageIndex, boxes);
-    const strictPreservation = objRes.widenedCount === 0;
-    if (
-      strictPreservation &&
-      preUnredacted > 0 &&
-      countUnredactedChars(pdfium, page, boxes) < preUnredacted
-    ) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        `Redaction removed unexpected text outside masked region on page ${pageInfo.pageIndex + 1}.`,
-        { details: { pageIndex: pageInfo.pageIndex } },
-      );
-    }
-    return {
-      removed: objRes.removed + removedAnnots,
-      widenedCount: objRes.widenedCount,
-      rasterized: false,
-      expectation: { ...expectation, strictPreservation },
-    };
-  } finally {
-    pdfium._free(boundsPtr);
-    closePage();
-  }
-}
-
 export function applyPdfRedactions(
   pdfium: PdfiumModule,
   docHandle: number,
@@ -306,65 +195,60 @@ export function applyPdfRedactions(
   if (regions.length === 0) {
     return { pagesModified: 0, removedObjects: 0, appliedRegions: 0 };
   }
-
   const budget = options?.budget ?? createWorkBudget(options?.maxWorkItems);
   const grouped = groupByPage(regions);
-  let pagesModified = 0;
-  let removedObjects = 0;
-  let appliedRegions = 0;
-  const rasterizedPages: number[] = [];
-  const warnings: string[] = [];
-  const expectations: SavedPageRedactionExpectation[] = [];
-
-  let workingDocBytes = docBytes;
-  for (const [pageIndex, rects] of grouped.entries()) {
-    const pageInfo = pages[pageIndex];
-    if (!pageInfo) {
+  for (const pageIndex of grouped.keys()) {
+    if (!pages[pageIndex]) {
       throw new VellumError("INVALID_PAGE_INDEX", `Invalid PDF page index: ${pageIndex}`, {
         details: { pageIndex },
       });
     }
-    const useType3Raster = pageUsesType3Font(workingDocBytes, pageIndex);
-    const res = redactSinglePage(
-      pdfium,
+  }
+  const extPdfium = pdfium as ExtendedPdfiumModule;
+  const phaseA = runPhaseABatch(
+    extPdfium,
+    docHandle,
+    pages,
+    grouped,
+    budget,
+    redactedFieldNames,
+    docBytes,
+    redactedTokens,
+    (page, pageInfo, rects, cropBox, boundsPtr) =>
+      rects.map(
+        (r) =>
+          rectToPdfBoxViaDevice(extPdfium, page, r, boundsPtr) ??
+          denormalizeToPdfRect(r, pageInfo.width, pageInfo.height, pageInfo.rotation, cropBox),
+      ),
+    (p, idx, b) => commitMasksAndVerify(extPdfium, p, idx, b),
+  );
+  let removedObjects = phaseA.removedObjects;
+  const rasterizedPages: number[] = [];
+  const warnings = [...phaseA.warnings];
+  const expectations = [...phaseA.expectations];
+  if (phaseA.type3Targets.length > 0) {
+    const batchRes = executeType3BatchRedactions(
+      extPdfium,
       docHandle,
-      pageInfo,
-      rects,
-      budget,
-      redactedFieldNames,
-      useType3Raster,
-      redactedTokens,
-      workingDocBytes,
+      phaseA.type3Targets,
+      (p, idx, b) => commitMasksAndVerify(extPdfium, p, idx, b),
+      docBytes,
+      phaseA.needsFreshSnapshot,
       options?.password,
     );
-    workingDocBytes = res.updatedBytes;
-    removedObjects += res.removed;
-    expectations.push(res.expectation);
-    // Type 3 fonts are also found on the loaded page, where the file bytes do not show them (#2538).
-    if (res.rasterized) {
-      rasterizedPages.push(pageIndex);
-      warnings.push(
-        `Page ${pageIndex + 1} uses Type 3 fonts and was turned into an image: none of its text can be searched, selected or copied any more.`,
-      );
-    }
-    if (res.widenedCount > 0) {
-      warnings.push(
-        `Page ${pageIndex + 1} removed ${res.widenedCount} object(s) wholly because partial redaction was unavailable.`,
-      );
-    }
-    pagesModified++;
-    appliedRegions += rects.length;
+    removedObjects += batchRes.removedObjects;
+    rasterizedPages.push(...batchRes.rasterizedPages);
+    warnings.push(...batchRes.warnings);
+    expectations.push(...batchRes.expectations);
   }
-
-  // Re-verify against saved PDF bytes whenever PDFium save/reopen APIs exist (or explicitly requested) (#1336).
+  const pagesModified = grouped.size;
   if (pagesModified > 0 && (options?.verifySaved ?? canVerifySavedBytes(pdfium))) {
     verifySavedRedaction(pdfium, docHandle, expectations, { password: options?.password });
   }
-
   return {
     pagesModified,
     removedObjects,
-    appliedRegions,
+    appliedRegions: phaseA.appliedRegions,
     ...(rasterizedPages.length > 0 ? { rasterizedPages } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
   };

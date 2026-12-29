@@ -4,29 +4,19 @@ import { scanPdfDictEntries, stripBalancedPdfDictEntry } from "../pdf-dict-strip
 import { zlibDeflateSync } from "../pdf-flate.js";
 import { splitObjectStream } from "../pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
-import { verifyRedactionIntegrity } from "../redaction-verify.js";
 import { resolveOrderedPages } from "../searchable-pdf-writer.js";
 import {
   markDocNeedsPagesResourceScrub,
   rebuildReachableClassicPdf,
 } from "./pdf-type3-classic-rebuild.js";
 import { pruneFontSideChannels, resolvePageStreamBytes } from "./pdf-type3-cmap-prune.js";
-import { resolveEffectiveResources } from "./pdf-type3-font-metrics.js";
+import { type FontMetrics, resolveEffectiveResources } from "./pdf-type3-font-metrics.js";
+import { type Type3BatchVerifyTarget, verifyAndImportType3Batch } from "./pdf-type3-page-verify.js";
 import { redactContentStream, type StreamRewriteContext } from "./pdf-type3-stream-redactor.js";
-import { loadPdfBytesHandle } from "./pdfium-page-ops.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import { IDENTITY_MATRIX } from "./pdfium-redaction-geometry.js";
-import { isSimpleStructuralPath } from "./pdfium-redaction-path.js";
-import { hasNonAscii } from "./pdfium-redaction-side-helpers.js";
-import {
-  type SavedPageRedactionExpectation,
-  verifySavedRedactionBytes,
-} from "./pdfium-redaction-verify.js";
+import type { SavedPageRedactionExpectation } from "./pdfium-redaction-verify.js";
 import type { PdfiumModule } from "./pdfium-types.js";
-import { checkedMalloc } from "./wasm-memory.js";
-
-const FPDF_PAGEOBJ_PATH = 2;
-const FPDF_PAGEOBJ_IMAGE = 3;
 
 function parseRefNum(raw: string | undefined): number | null {
   const m = /^(\d+)\s+\d+\s+R$/.exec(raw?.trim() ?? "");
@@ -86,113 +76,12 @@ function buildMaskOverlayCommands(boxes: readonly PdfBox[]): Uint8Array {
   return encodeRawLatin1(`\nQ\n${cmds.join("\n")}\n`);
 }
 
-function extractSurvivingPageText(
-  pdfium: PdfiumModule,
-  bytes: Uint8Array,
-  pageIndex: number,
-): string {
-  const loaded = loadPdfBytesHandle(pdfium, bytes);
-  try {
-    const page = pdfium._FPDF_LoadPage(loaded.docHandle, pageIndex);
-    if (!page) return "";
-    try {
-      const tp = pdfium._FPDFText_LoadPage(page);
-      if (!tp) return "";
-      try {
-        const count = pdfium._FPDFText_CountChars(tp);
-        let out = "";
-        for (let i = 0; i < count; i++) {
-          const cp = pdfium._FPDFText_GetUnicode(tp, i);
-          if (cp > 0) out += String.fromCodePoint(cp);
-        }
-        return out;
-      } finally {
-        pdfium._FPDFText_ClosePage(tp);
-      }
-    } finally {
-      pdfium._FPDF_ClosePage(page);
-    }
-  } finally {
-    pdfium._FPDF_CloseDocument(loaded.docHandle);
-    pdfium._free(loaded.dataPtr);
-  }
-}
-
-function checkIntersectingGraphicsObject(
-  pdfium: PdfiumModule,
-  obj: number,
-  bPtr: number,
-  boxes: readonly PdfBox[],
-): "ok" | "image" | "path" {
-  if (!obj || !pdfium._FPDFPageObj_GetBounds(obj, bPtr, bPtr + 4, bPtr + 8, bPtr + 12)) return "ok";
-  const bb = bPtr >> 2;
-  const box: PdfBox = {
-    left: pdfium.HEAPF32[bb] ?? 0,
-    bottom: pdfium.HEAPF32[bb + 1] ?? 0,
-    right: pdfium.HEAPF32[bb + 2] ?? 0,
-    top: pdfium.HEAPF32[bb + 3] ?? 0,
-  };
-  const hit = boxes.some(
-    (m) => box.left < m.right && box.right > m.left && box.bottom < m.top && box.top > m.bottom,
-  );
-  if (!hit) return "ok";
-  const type = pdfium._FPDFPageObj_GetType(obj);
-  if (type === FPDF_PAGEOBJ_IMAGE) return "image";
-  if (type === FPDF_PAGEOBJ_PATH && !isSimpleStructuralPath(pdfium, obj, box, [...boxes])) {
-    return "path";
-  }
-  return "ok";
-}
-
-function verifyNoLeakedIntersectingGraphics(
-  pdfium: PdfiumModule,
-  bytes: Uint8Array,
-  pageIndex: number,
-  boxes: readonly PdfBox[],
-): boolean {
-  const loaded = loadPdfBytesHandle(pdfium, bytes);
-  const bPtr = checkedMalloc(pdfium, 16, "type3 gfx check");
-  try {
-    const page = pdfium._FPDF_LoadPage(loaded.docHandle, pageIndex);
-    if (!page) return false;
-    try {
-      const count = pdfium._FPDFPage_CountObjects(page);
-      let hitPaths = 0;
-      for (let i = 0; i < count; i++) {
-        const res = checkIntersectingGraphicsObject(
-          pdfium,
-          pdfium._FPDFPage_GetObject(page, i),
-          bPtr,
-          boxes,
-        );
-        if (res === "image") return false;
-        if (res === "path") hitPaths += 1;
-      }
-      // Allow up to `boxes.length` opaque mask rectangles inserted by redaction.
-      return hitPaths <= boxes.length;
-    } finally {
-      pdfium._FPDF_ClosePage(page);
-    }
-  } finally {
-    pdfium._free(bPtr);
-    pdfium._FPDF_CloseDocument(loaded.docHandle);
-    pdfium._free(loaded.dataPtr);
-  }
-}
-
-export interface Type3StreamRedactResult {
-  ok: boolean;
-  bytes?: Uint8Array;
-  removedCount: number;
-  adjustedPreOutsideChars?: number;
-}
-
 function buildObjectMaps(sourceBytes: Uint8Array): {
   rootObjNum: number;
   infoObjNum: number;
   objMap: Map<number, string>;
   rawObjMap: Map<number, Uint8Array>;
-  allocObjNum: () => number;
+  nextObjNum: number;
 } | null {
   const source = readPdfForRewrite(sourceBytes);
   if (source.fields.has("Encrypt")) return null;
@@ -211,80 +100,206 @@ function buildObjectMaps(sourceBytes: Uint8Array): {
       decodeRawLatin1(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes),
     );
   }
-  return { rootObjNum, infoObjNum, objMap, rawObjMap, allocObjNum: () => nextObjNum++ };
+  return { rootObjNum, infoObjNum, objMap, rawObjMap, nextObjNum };
 }
 
-function verifyAndImportType3Candidate(
-  pdfium: PdfiumModule,
-  docHandle: number,
-  sourceBytes: Uint8Array,
-  candidateBytes: Uint8Array,
-  pageIndex: number,
-  pagesToImport: readonly number[],
-  boxes: readonly PdfBox[],
-  expectation: SavedPageRedactionExpectation,
-  redactedTokens: readonly string[],
-  ctx: StreamRewriteContext,
-  password?: string,
-  beforeCommit?: () => void,
-): number | null {
-  // PDFium reports Form-local coordinates for /ActualText inside Form XObjects, which can
-  // inflate `preOutsideChars` with glyphs inside masked regions. Reconcile strictly via
-  // `preTotalChars - droppedTextCount` only when glyphs were dropped inside a Form XObject.
-  let adjustedPreOutsideChars = expectation.preOutsideChars;
-  if (ctx.droppedInFormCount > 0) {
-    const preText = extractSurvivingPageText(pdfium, sourceBytes, pageIndex).replace(/\s/g, "");
-    adjustedPreOutsideChars = Math.min(
-      expectation.preOutsideChars,
-      Math.max(0, preText.length - ctx.droppedTextCount),
-    );
-  }
-  verifySavedRedactionBytes(
-    pdfium,
-    candidateBytes,
-    [{ ...expectation, preOutsideChars: adjustedPreOutsideChars, strictPreservation: true }],
-    { password },
+export interface Type3BatchPageInput {
+  pageIndex: number;
+  boxes: readonly PdfBox[];
+  expectation: SavedPageRedactionExpectation;
+  pageTokens: readonly string[];
+}
+
+export interface Type3BatchStreamRedactResult {
+  succeeded: Map<number, { removedCount: number; adjustedPreOutsideChars: number }>;
+  fallbackTargets: Type3BatchPageInput[];
+}
+
+export interface Type3StreamRedactResult {
+  ok: boolean;
+  bytes?: Uint8Array;
+  removedCount: number;
+  adjustedPreOutsideChars?: number;
+}
+
+function stageSingleBatchPage(
+  target: Type3BatchPageInput,
+  orderedPages: ReturnType<typeof resolveOrderedPages>,
+  objMap: Map<number, string>,
+  rawObjMap: Map<number, Uint8Array>,
+  nextObjNumRef: { value: number },
+  fontCache: Map<number, FontMetrics | null>,
+  allTouchedFonts: Set<number>,
+): Type3BatchVerifyTarget | null {
+  const pageMeta = orderedPages[target.pageIndex];
+  const contentBytes = pageMeta
+    ? resolvePageStreamBytes(pageMeta.dictBody, objMap, rawObjMap)
+    : null;
+  if (!pageMeta || !contentBytes) return null;
+
+  const stagedObj = new Map(objMap);
+  const stagedRaw = new Map(rawObjMap);
+  let stagedNext = nextObjNumRef.value;
+  const alloc = () => stagedNext++;
+  const inherited = pageMeta.inheritedResources
+    ? resolveEffectiveResources(`<< /Resources ${pageMeta.inheritedResources} >>`, stagedObj)
+    : undefined;
+  const resources = resolveEffectiveResources(pageMeta.dictBody, stagedObj, inherited);
+  const ctx: StreamRewriteContext = {
+    objMap: stagedObj,
+    rawObjMap: stagedRaw,
+    allocObjNum: alloc,
+    boxes: target.boxes,
+    redactedTokens: target.pageTokens,
+    fontCache,
+    touchedFonts: new Set(),
+    removedCount: 0,
+    droppedTextCount: 0,
+    droppedInFormCount: 0,
+    modified: false,
+  };
+  const rewritten = redactContentStream(contentBytes, resources, IDENTITY_MATRIX, ctx);
+  if (!rewritten) return null;
+
+  const wrapped = concatBytes([
+    encodeRawLatin1("q\n"),
+    rewritten.bytes,
+    buildMaskOverlayCommands(target.boxes),
+  ]);
+  const comp = zlibDeflateSync(wrapped);
+  const newContentId = alloc();
+  const head = encodeRawLatin1(`<< /Filter /FlateDecode /Length ${comp.byteLength} >>\nstream\n`);
+  stagedRaw.set(newContentId, concatBytes([head, comp, encodeRawLatin1("\nendstream")]));
+  stagedObj.set(newContentId, decodeRawLatin1(head.subarray(0, head.length - 8)));
+
+  let nextPageDict = stripBalancedPdfDictEntry(pageMeta.dictBody, "/Contents").text.replace(
+    />>\s*$/,
+    ` /Contents ${newContentId} 0 R >>`,
   );
-  if (!verifyNoLeakedIntersectingGraphics(pdfium, candidateBytes, pageIndex, boxes)) return null;
-  const survivingText = extractSurvivingPageText(pdfium, candidateBytes, pageIndex);
-  const exclusiveTerms = redactedTokens
-    .map((t) => t.trim())
-    .filter((t) => (t.length >= 2 || hasNonAscii(t)) && !survivingText.includes(t));
-  if (exclusiveTerms.length > 0) {
-    const report = verifyRedactionIntegrity(candidateBytes, exclusiveTerms);
-    if (report.leakedTerms.length > 0 || report.uninspectedStreams > 0) return null;
-  }
-  if (
-    typeof pdfium._FPDF_ImportPagesByIndex !== "function" ||
-    typeof pdfium._FPDFPage_Delete !== "function"
-  ) {
-    return null;
-  }
-  beforeCommit?.();
-  const loaded = loadPdfBytesHandle(pdfium, candidateBytes, password);
-  const idxPtr = checkedMalloc(pdfium, 4, "type3 import idx");
-  try {
-    for (const p of pagesToImport) {
-      pdfium.HEAP32[idxPtr >> 2] = p;
-      if (!pdfium._FPDF_ImportPagesByIndex(docHandle, loaded.docHandle, idxPtr, 1, p)) {
-        return null;
-      }
-      pdfium._FPDFPage_Delete(docHandle, p + 1);
+  nextPageDict = patchPageResources(
+    nextPageDict,
+    pageMeta.inheritedResources,
+    rewritten.extraXObjects,
+    rewritten.extraProperties,
+    stagedObj,
+    stagedRaw,
+    alloc,
+  );
+  stagedObj.set(pageMeta.objNum, nextPageDict);
+  stagedRaw.set(pageMeta.objNum, encodeRawLatin1(nextPageDict));
+
+  for (const [k, v] of stagedObj) objMap.set(k, v);
+  for (const [k, v] of stagedRaw) rawObjMap.set(k, v);
+  nextObjNumRef.value = stagedNext;
+  for (const f of ctx.touchedFonts) allTouchedFonts.add(f);
+  return {
+    pageIndex: target.pageIndex,
+    boxes: target.boxes,
+    expectation: target.expectation,
+    pageTokens: target.pageTokens,
+    removedCount: ctx.removedCount,
+    droppedTextCount: ctx.droppedTextCount,
+    droppedInFormCount: ctx.droppedInFormCount,
+  };
+}
+
+function collectRefIdsFromRaw(raw: string, out: Set<number>): void {
+  for (const m of raw.matchAll(/(\d+)\s+\d+\s+R\b/g)) out.add(Number.parseInt(m[1], 10));
+}
+
+function collectFallbackContentObjNums(
+  fallbackTargets: readonly Type3BatchPageInput[],
+  orderedPages: ReturnType<typeof resolveOrderedPages>,
+  objMap: ReadonlyMap<number, string>,
+): Set<number> {
+  const out = new Set<number>();
+  for (const t of fallbackTargets) {
+    const dict = orderedPages[t.pageIndex]?.dictBody;
+    const raw = dict ? getDictValue(dict, "/Contents") : undefined;
+    if (!raw) continue;
+    if (raw.startsWith("[")) {
+      collectRefIdsFromRaw(raw, out);
+      continue;
     }
-  } finally {
-    pdfium._free(idxPtr);
-    pdfium._FPDF_CloseDocument(loaded.docHandle);
-    pdfium._free(loaded.dataPtr);
+    const id = parseRefNum(raw);
+    if (id === null) continue;
+    const target = objMap.get(id) ?? "";
+    if (target.trim().startsWith("[")) collectRefIdsFromRaw(target, out);
+    else out.add(id);
   }
-  return adjustedPreOutsideChars;
+  return out;
 }
 
 /**
- * Attempts lossless content-stream redaction on a Type 3 font page (preserving all unmasked
- * searchable/selectable text, positions, and layout), verifying the saved PDF bytes in both
- * PDFium and `verifyRedactionIntegrity`. Returns `{ ok: false }` on any unsupported structure
- * or verification failure so callers fail closed to rasterization (#3946).
+ * Redacts multiple Type 3 font pages in a single PDF parse, font/resource prune,
+ * classic-xref rebuild, PDFium verification, `verifyRedactionIntegrity`, and import pass.
+ * Unsupported pages fail closed individually into `fallbackTargets` (#3955).
  */
+export function tryRedactType3PagesBatchViaStream(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  sourceBytes: Uint8Array,
+  targets: readonly Type3BatchPageInput[],
+  password?: string,
+  beforeCommit?: () => void,
+): Type3BatchStreamRedactResult {
+  if (targets.length === 0) return { succeeded: new Map(), fallbackTargets: [] };
+  try {
+    const maps = buildObjectMaps(sourceBytes);
+    if (!maps) return { succeeded: new Map(), fallbackTargets: [...targets] };
+    const { rootObjNum, infoObjNum, objMap, rawObjMap } = maps;
+    const nextObjNumRef = { value: maps.nextObjNum };
+    const allocObjNum = () => nextObjNumRef.value++;
+    const orderedPages = resolveOrderedPages(rootObjNum, objMap);
+    const fontCache = new Map<number, FontMetrics | null>();
+    const allTouchedFonts = new Set<number>();
+    const stagedSucceeded: Type3BatchVerifyTarget[] = [];
+    const fallbackTargets: Type3BatchPageInput[] = [];
+    for (const target of targets) {
+      const hit = stageSingleBatchPage(
+        target,
+        orderedPages,
+        objMap,
+        rawObjMap,
+        nextObjNumRef,
+        fontCache,
+        allTouchedFonts,
+      );
+      if (hit) stagedSucceeded.push(hit);
+      else fallbackTargets.push(target);
+    }
+    if (stagedSucceeded.length === 0) {
+      return { succeeded: new Map(), fallbackTargets };
+    }
+    const pruneRes = pruneFontSideChannels(
+      rootObjNum,
+      allTouchedFonts,
+      objMap,
+      rawObjMap,
+      allocObjNum,
+    );
+    const candidateBytes = rebuildReachableClassicPdf(rawObjMap, rootObjNum, infoObjNum);
+    const fallbackStreamIds = collectFallbackContentObjNums(fallbackTargets, orderedPages, objMap);
+    const verified = verifyAndImportType3Batch(
+      pdfium,
+      docHandle,
+      sourceBytes,
+      candidateBytes,
+      stagedSucceeded,
+      pruneRes.affectedPages,
+      password,
+      beforeCommit,
+      fallbackStreamIds,
+    );
+    if (!verified) return { succeeded: new Map(), fallbackTargets: [...targets] };
+    if (pruneRes.hadPagesResources) markDocNeedsPagesResourceScrub(pdfium, docHandle);
+    return { succeeded: verified, fallbackTargets };
+  } catch {
+    return { succeeded: new Map(), fallbackTargets: [...targets] };
+  }
+}
+
+/** Single-page convenience wrapper around `tryRedactType3PagesBatchViaStream` (#3946, #3955). */
 export function tryRedactType3PageViaStream(
   pdfium: PdfiumModule,
   docHandle: number,
@@ -296,97 +311,19 @@ export function tryRedactType3PageViaStream(
   password?: string,
   beforeCommit?: () => void,
 ): Type3StreamRedactResult {
-  try {
-    const maps = buildObjectMaps(sourceBytes);
-    if (!maps) return { ok: false, removedCount: 0 };
-    const { rootObjNum, infoObjNum, objMap, rawObjMap, allocObjNum } = maps;
-    const pageMeta = resolveOrderedPages(rootObjNum, objMap)[pageIndex];
-    const contentBytes = pageMeta
-      ? resolvePageStreamBytes(pageMeta.dictBody, objMap, rawObjMap)
-      : null;
-    if (!pageMeta || !contentBytes) return { ok: false, removedCount: 0 };
-
-    const inherited = pageMeta.inheritedResources
-      ? resolveEffectiveResources(`<< /Resources ${pageMeta.inheritedResources} >>`, objMap)
-      : undefined;
-    const resources = resolveEffectiveResources(pageMeta.dictBody, objMap, inherited);
-    const ctx: StreamRewriteContext = {
-      objMap,
-      rawObjMap,
-      allocObjNum,
-      boxes,
-      redactedTokens,
-      fontCache: new Map(),
-      touchedFonts: new Set(),
-      removedCount: 0,
-      droppedTextCount: 0,
-      droppedInFormCount: 0,
-      modified: false,
-    };
-    const rewritten = redactContentStream(contentBytes, resources, IDENTITY_MATRIX, ctx);
-    if (!rewritten) return { ok: false, removedCount: 0 };
-
-    const wrapped = concatBytes([
-      encodeRawLatin1("q\n"),
-      rewritten.bytes,
-      buildMaskOverlayCommands(boxes),
-    ]);
-    const comp = zlibDeflateSync(wrapped);
-    const newContentId = allocObjNum();
-    const head = encodeRawLatin1(`<< /Filter /FlateDecode /Length ${comp.byteLength} >>\nstream\n`);
-    rawObjMap.set(newContentId, concatBytes([head, comp, encodeRawLatin1("\nendstream")]));
-    objMap.set(newContentId, decodeRawLatin1(head.subarray(0, head.length - 8)));
-
-    let nextPageDict = stripBalancedPdfDictEntry(pageMeta.dictBody, "/Contents").text.replace(
-      />>\s*$/,
-      ` /Contents ${newContentId} 0 R >>`,
-    );
-    nextPageDict = patchPageResources(
-      nextPageDict,
-      pageMeta.inheritedResources,
-      rewritten.extraXObjects,
-      rewritten.extraProperties,
-      objMap,
-      rawObjMap,
-      allocObjNum,
-    );
-    objMap.set(pageMeta.objNum, nextPageDict);
-    rawObjMap.set(pageMeta.objNum, encodeRawLatin1(nextPageDict));
-
-    const pruneRes = pruneFontSideChannels(
-      rootObjNum,
-      ctx.touchedFonts,
-      objMap,
-      rawObjMap,
-      allocObjNum,
-    );
-    const candidateBytes = rebuildReachableClassicPdf(rawObjMap, rootObjNum, infoObjNum);
-    const pagesToImport = [...new Set([pageIndex, ...pruneRes.affectedPages])].sort(
-      (a, b) => a - b,
-    );
-    const adjusted = verifyAndImportType3Candidate(
-      pdfium,
-      docHandle,
-      sourceBytes,
-      candidateBytes,
-      pageIndex,
-      pagesToImport,
-      boxes,
-      expectation,
-      redactedTokens,
-      ctx,
-      password,
-      beforeCommit,
-    );
-    if (adjusted === null) return { ok: false, removedCount: 0 };
-    if (pruneRes.hadPagesResources) markDocNeedsPagesResourceScrub(pdfium, docHandle);
-    return {
-      ok: true,
-      bytes: candidateBytes,
-      removedCount: ctx.removedCount,
-      adjustedPreOutsideChars: adjusted,
-    };
-  } catch {
-    return { ok: false, removedCount: 0 };
-  }
+  const res = tryRedactType3PagesBatchViaStream(
+    pdfium,
+    docHandle,
+    sourceBytes,
+    [{ pageIndex, boxes, expectation, pageTokens: redactedTokens }],
+    password,
+    beforeCommit,
+  );
+  const hit = res.succeeded.get(pageIndex);
+  if (!hit) return { ok: false, removedCount: 0 };
+  return {
+    ok: true,
+    removedCount: hit.removedCount,
+    adjustedPreOutsideChars: hit.adjustedPreOutsideChars,
+  };
 }
