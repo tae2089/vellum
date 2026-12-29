@@ -1,7 +1,7 @@
 //! DrawingML and imported HTML model parity regressions (#3930).
 
 use vellum_core::docx::parse_docx_archive;
-use vellum_core::docx::types::{DocxDocumentModel, DocxParseError, DocxParseOptions};
+use vellum_core::docx::types::{DocxBlock, DocxDocumentModel, DocxParseError, DocxParseOptions};
 
 fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -222,4 +222,23 @@ fn alt_chunk_uses_normal_body_parsing_and_only_imports_internal_parts() {
         doc["warnings"][0],
         "Unsupported DOCX altChunk (fragment.xhtml) omitted."
     );
+}
+
+#[test]
+fn a_paragraph_does_not_take_the_properties_of_its_text_box() {
+    let inner = r#"<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:line="480" w:lineRule="auto"/></w:pPr><w:r><w:t>inside</w:t></w:r></w:p>"#;
+    let xml = format!(
+        r#"<w:document><w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="1270000" cy="381000"/><a:graphic><a:graphicData><wps:wsp><wps:spPr><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>{inner}</w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r><w:r><w:t>outside</w:t></w:r></w:p></w:body></w:document>"#
+    );
+    let zip = build_stored_zip(&[("word/document.xml", xml.as_bytes())]);
+    let model = parse_docx_archive(&zip, "a.docx", &DocxParseOptions::default()).expect("parses");
+    let DocxBlock::Paragraph(outer) = &model.blocks[0] else {
+        panic!("expected a paragraph");
+    };
+    assert_eq!(
+        outer.runs.last().map(|run| run.text.as_str()),
+        Some("outside")
+    );
+    assert_eq!(outer.align, "left");
+    assert!(outer.line_spacing.is_none());
 }
