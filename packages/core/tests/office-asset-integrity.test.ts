@@ -4,6 +4,7 @@ import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
 import { setOfficeWasmModule } from "../src/worker/office-wasm-bridge.js";
 import type { OfficeWorkerRequest, OfficeWorkerResponse } from "../src/worker/office-worker.js";
 import { parseDocxOffThread } from "../src/worker/office-worker-client.js";
+import { officeFrame } from "./helpers/wasm-frames.js";
 
 function installMockDocxWasm() {
   const heap = new Uint8Array(64 * 1024);
@@ -25,36 +26,43 @@ function installMockDocxWasm() {
       strings.delete(ptr);
     },
     // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-    _vellum_rs_parse_docx_archive: (_bp: number, _bl: number, namePtr: number) => {
+    _vellum_rs_free_bytes: () => {},
+    // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+    _vellum_rs_parse_docx_archive_bin: (
+      _bp: number,
+      _bl: number,
+      namePtr: number,
+      _opts: number,
+      lengthPtr: number,
+    ) => {
       const ptr = nextPtr++;
       const title = strings.get(namePtr) || "fixture.docx";
-      strings.set(
-        ptr,
-        JSON.stringify({
-          ok: true,
-          document: {
-            title,
-            addParagraphSpacing: false,
-            pageSetup: {
-              widthPt: 595,
-              heightPt: 842,
-              marginTop: 54,
-              marginRight: 54,
-              marginBottom: 54,
-              marginLeft: 54,
-              headers: { defaultText: "" },
-              footers: { defaultText: "" },
-            },
-            blocks: [],
-            headerText: "",
-            footerText: "",
+      const frame = officeFrame("VDW1", {
+        ok: true,
+        document: {
+          title,
+          addParagraphSpacing: false,
+          pageSetup: {
+            widthPt: 595,
+            heightPt: 842,
+            marginTop: 54,
+            marginRight: 54,
+            marginBottom: 54,
+            marginLeft: 54,
             headers: { defaultText: "" },
             footers: { defaultText: "" },
-            comments: [],
-            parserPath: "wasm",
           },
-        }),
-      );
+          blocks: [],
+          headerText: "",
+          footerText: "",
+          headers: { defaultText: "" },
+          footers: { defaultText: "" },
+          comments: [],
+          parserPath: "wasm",
+        },
+      });
+      heap.set(frame, ptr);
+      new DataView(heap.buffer).setUint32(lengthPtr, frame.length, true);
       return ptr;
     },
   });

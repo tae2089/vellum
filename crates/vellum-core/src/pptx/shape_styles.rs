@@ -26,6 +26,7 @@ pub struct MasterTxStyles {
     pub(crate) title_levels: HashMap<i8, PptxLevelStyle>,
     pub(crate) body_levels: HashMap<i8, PptxLevelStyle>,
     pub(crate) other_levels: HashMap<i8, PptxLevelStyle>,
+    pub(crate) placeholders: crate::pptx::text::placeholders::PlaceholderStyles,
 }
 
 impl Default for MasterTxStyles {
@@ -47,6 +48,7 @@ impl Default for MasterTxStyles {
             title_levels: HashMap::new(),
             body_levels: HashMap::new(),
             other_levels: HashMap::new(),
+            placeholders: crate::pptx::text::placeholders::PlaceholderStyles::default(),
         }
     }
 }
@@ -113,6 +115,7 @@ pub fn parse_master_tx_styles(
         title_levels: parse_lvls("titleStyle"),
         body_levels: parse_lvls("bodyStyle"),
         other_levels: parse_lvls("otherStyle"),
+        placeholders: crate::pptx::text::placeholders::PlaceholderStyles::default(),
     }
 }
 

@@ -1,6 +1,8 @@
 import { fitGroup } from "../adapters/docx/docx-page/shape-group.js";
 import { fittedHeight } from "../adapters/docx/docx-page/textbox.js";
+import type { DocxRun } from "../adapters/docx/docx-types.js";
 import { parseOoxmlChartXml } from "../adapters/office-charts-omml.js";
+import { hydrateDocxRun } from "./docx-wasm-tokens.js";
 import type { OoxmlWasmExports } from "./office-wasm-bridge.js";
 import { withWasmBuffers } from "./wasm-memory.js";
 
@@ -22,38 +24,22 @@ export function parseDocxArchiveWithWasm(
   if (!mod) return null;
   const parseBin = mod._vellum_rs_parse_docx_archive_bin;
   const freeBytes = mod._vellum_rs_free_bytes;
-  if (parseBin && freeBytes) {
-    return withWasmBuffers(mod, ({ bytes: allocBytes, malloc, utf8 }) => {
-      const bytesPtr = bytes.byteLength > 0 ? allocBytes(bytes, "docx-archive") : 0;
-      const namePtr = utf8(fileName, "docx-file-name");
-      const optsPtr = options ? utf8(JSON.stringify(options), "docx-options") : 0;
-      const outLenPtr = malloc(4, "docx-bin-len");
-      const outPtr = parseBin.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr, outLenPtr);
-      if (!outPtr) return null;
-      const outLen = new DataView(
-        mod.HEAPU8.buffer,
-        mod.HEAPU8.byteOffset + outLenPtr,
-        4,
-      ).getUint32(0, true);
-      try {
-        return decodeDocxArchiveBinary(mod.HEAPU8.subarray(outPtr, outPtr + outLen));
-      } finally {
-        freeBytes.call(mod, outPtr, outLen);
-      }
-    });
-  }
-  const parse = mod._vellum_rs_parse_docx_archive;
-  if (!parse) return null;
-  return withWasmBuffers(mod, ({ bytes: allocBytes, utf8 }) => {
+  if (!parseBin || !freeBytes) return null;
+  return withWasmBuffers(mod, ({ bytes: allocBytes, malloc, utf8 }) => {
     const bytesPtr = bytes.byteLength > 0 ? allocBytes(bytes, "docx-archive") : 0;
     const namePtr = utf8(fileName, "docx-file-name");
     const optsPtr = options ? utf8(JSON.stringify(options), "docx-options") : 0;
-    const outPtr = parse.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr);
+    const outLenPtr = malloc(4, "docx-bin-len");
+    const outPtr = parseBin.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr, outLenPtr);
     if (!outPtr) return null;
+    const outLen = new DataView(mod.HEAPU8.buffer, mod.HEAPU8.byteOffset + outLenPtr, 4).getUint32(
+      0,
+      true,
+    );
     try {
-      return JSON.parse(mod.UTF8ToString(outPtr)) as DecodedDocxEnvelope;
+      return decodeDocxArchiveBinary(mod.HEAPU8.subarray(outPtr, outPtr + outLen));
     } finally {
-      mod._vellum_rs_free_string(outPtr);
+      freeBytes.call(mod, outPtr, outLen);
     }
   });
 }
@@ -86,6 +72,7 @@ function hydrateDocxCharts(document: Record<string, unknown>): void {
     align?: string;
     chartXml?: string;
     chartPath?: string;
+    anchor?: unknown;
   }>;
   if (!Array.isArray(blocks)) return;
   const warnings = new Set<string>(
@@ -95,14 +82,15 @@ function hydrateDocxCharts(document: Record<string, unknown>): void {
     const blk = blocks[i];
     if (blk?.kind === "chart" && blk.chartXml !== undefined) {
       const chart = parseOoxmlChartXml(blk.chartXml);
-      if (chart.unsupportedType === "limitExceeded" && blk.chartPath) {
-        warnings.add(`Skipped oversized chart (${blk.chartPath}): exceeds limit.`);
+      for (const reason of chart.warnings ?? []) {
+        warnings.add(`Chart skipped (${blk.chartPath}): ${reason}`);
       }
       blocks[i] = {
         kind: "chart",
         widthPt: blk.widthPt,
         heightPt: blk.heightPt,
         ...(blk.align ? { align: blk.align } : {}),
+        ...(blk.anchor ? { anchor: blk.anchor } : {}),
         chart,
       } as unknown as (typeof blocks)[number];
     }
@@ -110,6 +98,19 @@ function hydrateDocxCharts(document: Record<string, unknown>): void {
   if (warnings.size > 0) {
     document.warnings = [...warnings];
   }
+}
+
+/** Finishes the runs of the whole model, and drops those that turned out to show nothing. */
+function hydrateDocxRuns(node: unknown): void {
+  if (!node || typeof node !== "object" || ArrayBuffer.isView(node) || node instanceof Map) return;
+  const { runs } = node as { runs?: DocxRun[] };
+  if (Array.isArray(runs)) {
+    for (const run of runs) hydrateDocxRun(run);
+    (node as { runs: DocxRun[] }).runs = runs.filter(
+      (run) => run.text || run.style.inline || run.footnoteRefId || run.endnoteRefId,
+    );
+  }
+  for (const value of Array.isArray(node) ? node : Object.values(node)) hydrateDocxRuns(value);
 }
 
 function hydrateDocxShapes(node: unknown): void {
@@ -158,6 +159,7 @@ export function decodeDocxArchiveBinary(bytes: Uint8Array): DecodedDocxEnvelope 
   const env = JSON.parse(textDecoder.decode(bytes.subarray(8, metaEnd))) as DecodedDocxEnvelope;
   if (!env.ok) return env;
   env.document.media = readMediaMap(bytes, view, metaEnd);
+  hydrateDocxRuns(env.document);
   hydrateDocxCharts(env.document);
   hydrateDocxShapes(env.document.blocks);
   return env;

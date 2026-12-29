@@ -1,9 +1,8 @@
-import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
-import { build } from "vite";
 import { buildStoredZip } from "../../../packages/core/src/adapters/docx/docx-serializer.js";
 import { button } from "../edit-fixture";
 import { captureSheet } from "../xlsx-style-fixture";
+import { loadExporter } from "./docx-export-load";
 
 const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
 const emu = (pt: number) => pt * 12700;
@@ -20,28 +19,11 @@ function docx() {
   );
 }
 
-async function exporter() {
-  const output = await build({
-    configFile: false,
-    logLevel: "silent",
-    build: {
-      write: false,
-      lib: {
-        entry: resolve("tests/hosts/xlsx-cell/docx-export-entry.ts"),
-        formats: ["iife"],
-        name: "vellumExport",
-      },
-    },
-  });
-  const [{ output: chunks }] = [output].flat() as { output: { code?: string }[] }[];
-  return chunks[0]?.code ?? "";
-}
-
 test("#3753 an exported PDF keeps a shape's gradient", async ({ page: p }, info) => {
   // Bundling the exporter in the test is slow on a busy machine.
   test.setTimeout(120000);
   await p.goto("/");
-  await p.addScriptTag({ content: await exporter() });
+  await loadExporter(p);
   const pdf = await p.evaluate(
     (bytes) =>
       (

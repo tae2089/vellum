@@ -42,6 +42,7 @@ use crate::docx::run_effects::{
     DocxShadingPattern,
 };
 use crate::docx::shapes::DocxShapeBlock;
+pub use crate::docx::styles::text_paint::{DocxGlow, DocxTextGradient};
 pub use crate::docx::table_types::{
     DocxCellMargins, DocxNestedTable, DocxRowHeight, DocxTable, DocxTableBorderSide,
     DocxTableBorders, DocxTableCell,
@@ -65,6 +66,22 @@ pub struct DocxRunStyle {
     pub emphasis_mark: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outline: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emboss: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imprint: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kern_from_pt: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit_width_pt: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_fill_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_gradient: Option<DocxTextGradient>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glow: Option<DocxGlow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub char_spacing_pt: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -117,6 +134,14 @@ impl Default for DocxRunStyle {
             underline_color: None,
             emphasis_mark: None,
             outline: None,
+            emboss: None,
+            imprint: None,
+            shadow: None,
+            kern_from_pt: None,
+            fit_width_pt: None,
+            text_fill_color: None,
+            text_gradient: None,
+            glow: None,
             char_spacing_pt: None,
             char_scale_pct: None,
             position_pt: None,
@@ -142,7 +167,7 @@ impl Default for DocxRunStyle {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocxRun {
     pub text: String,
@@ -170,7 +195,7 @@ pub struct DocxTabStop {
     pub leader: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocxParagraph {
     pub kind: &'static str,
@@ -224,6 +249,20 @@ pub struct DocxParagraph {
     pub default_font_size: f64,
     pub default_font_family: String,
     pub kinsoku: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bidi: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "autoSpaceDE")]
+    pub auto_space_de: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "autoSpaceDN")]
+    pub auto_space_dn: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_alignment: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suppress_line_numbers: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list_suffix: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list_marker_align: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub word_wrap: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

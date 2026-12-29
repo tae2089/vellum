@@ -8,6 +8,7 @@ import {
   setOfficeWasmModule,
   shouldUseOoxmlWasm,
 } from "../src/worker/office-wasm-bridge.js";
+import { xlsxFrame } from "./helpers/wasm-frames.js";
 
 function createMockWasmModule(overrides?: Partial<OoxmlWasmExports>): OoxmlWasmExports {
   const heap = new Uint8Array(256 * 1024);
@@ -42,21 +43,21 @@ function createMockWasmModule(overrides?: Partial<OoxmlWasmExports>): OoxmlWasmE
       freed.push(ptr);
     },
     // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-    _vellum_rs_parse_xlsx_workbook: (_bytesPtr: number, _bytesLen: number, namePtr: number) => {
-      const name = mod.UTF8ToString(namePtr);
-      const ptr = cursor;
-      cursor += 16;
-      allocs.set(
-        ptr,
-        JSON.stringify({
-          ok: true,
-          workbook: {
-            title: name,
-            sheets: [],
-            hiddenSummary: { hiddenSheets: [], hiddenRowCount: 0, hiddenColCount: 0 },
-          },
-        }),
-      );
+    _vellum_rs_free_bytes: () => {},
+    // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+    _vellum_rs_parse_xlsx_workbook_bin: (_bytesPtr, _bytesLen, namePtr, _opts, lengthPtr) => {
+      const frame = xlsxFrame({
+        ok: true,
+        title: mod.UTF8ToString(namePtr),
+        hiddenSummary: { hiddenSheets: [], hiddenRowCount: 0, hiddenColCount: 0 },
+        styles: [],
+        runsTable: [],
+        sheets: [],
+      });
+      const ptr = Math.ceil(cursor / 8) * 8;
+      cursor = ptr + frame.length;
+      mod.HEAPU8.set(frame, ptr);
+      new DataView(mod.HEAPU8.buffer).setUint32(lengthPtr, frame.length, true);
       return ptr;
     },
     ...overrides,
@@ -95,7 +96,7 @@ describe("Phase 38: Office Worker ↔ vellum_core.wasm OOXML bridge", () => {
 
   it("roundtrips XLSX workbook through checkedMalloc", () => {
     const freeSpy = vi.fn();
-    const freeStrSpy = vi.fn();
+    const freeBytesSpy = vi.fn();
     const base = createMockWasmModule();
     const mod = createMockWasmModule({
       _free: (ptr: number) => {
@@ -103,17 +104,14 @@ describe("Phase 38: Office Worker ↔ vellum_core.wasm OOXML bridge", () => {
         base._free(ptr);
       },
       // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-      _vellum_rs_free_string: (ptr: number) => {
-        freeStrSpy(ptr);
-        base._vellum_rs_free_string(ptr);
-      },
+      _vellum_rs_free_bytes: freeBytesSpy,
     });
 
     const wb = parseXlsxWorkbookWithWasm(new Uint8Array([80, 75]), "book.xlsx", undefined, mod);
     expect(wb?.ok).toBe(true);
 
-    expect(freeSpy).toHaveBeenCalledTimes(2);
-    expect(freeStrSpy).toHaveBeenCalledTimes(1);
+    expect(freeSpy).toHaveBeenCalledTimes(3);
+    expect(freeBytesSpy).toHaveBeenCalledTimes(1);
   });
 
   it("falls back safely when WASM returns null or malloc fails", () => {
@@ -121,7 +119,7 @@ describe("Phase 38: Office Worker ↔ vellum_core.wasm OOXML bridge", () => {
 
     const nullMod = createMockWasmModule({
       // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-      _vellum_rs_parse_xlsx_workbook: () => 0,
+      _vellum_rs_parse_xlsx_workbook_bin: () => 0,
     });
     const nullRes = runOoxmlWithWasmFallback(
       large,

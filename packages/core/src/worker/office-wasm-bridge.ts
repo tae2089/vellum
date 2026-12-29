@@ -23,13 +23,6 @@ export interface OoxmlWasmExports extends WasmHeapModule {
   // biome-ignore lint/style/useNamingConvention: Rust C ABI export
   _vellum_rs_free_bytes?(ptr: number, len: number): void;
   // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-  _vellum_rs_parse_xlsx_workbook?(
-    bytesPtr: number,
-    bytesLen: number,
-    fileNamePtr: number,
-    optionsJsonPtr: number,
-  ): number;
-  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
   _vellum_rs_parse_xlsx_workbook_bin?(
     bytesPtr: number,
     bytesLen: number,
@@ -38,26 +31,12 @@ export interface OoxmlWasmExports extends WasmHeapModule {
     outLenPtr: number,
   ): number;
   // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-  _vellum_rs_parse_pptx_archive?(
-    bytesPtr: number,
-    bytesLen: number,
-    fileNamePtr: number,
-    optionsJsonPtr: number,
-  ): number;
-  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
   _vellum_rs_parse_pptx_archive_bin?(
     bytesPtr: number,
     bytesLen: number,
     fileNamePtr: number,
     optionsJsonPtr: number,
     outLenPtr: number,
-  ): number;
-  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-  _vellum_rs_parse_docx_archive?(
-    bytesPtr: number,
-    bytesLen: number,
-    fileNamePtr: number,
-    optionsJsonPtr: number,
   ): number;
   // biome-ignore lint/style/useNamingConvention: Rust C ABI export
   _vellum_rs_parse_docx_archive_bin?(
@@ -142,16 +121,6 @@ export function shouldUseOoxmlWasm(
   return textEncoder.encode(xml).byteLength >= thresholdBytes;
 }
 
-function readAndFreeJson<T>(mod: OoxmlWasmExports, outPtr: number): T | null {
-  if (!outPtr) return null;
-  try {
-    const json = mod.UTF8ToString(outPtr);
-    return JSON.parse(json) as T;
-  } finally {
-    mod._vellum_rs_free_string(outPtr);
-  }
-}
-
 export interface WasmXlsxWorkbookOptions {
   maxTotalCellChars?: number;
   maxSharedStringsChars?: number;
@@ -170,34 +139,23 @@ export function parseXlsxWorkbookWithWasm(
   if (!mod) return null;
   const parseBin = mod._vellum_rs_parse_xlsx_workbook_bin;
   const freeBytes = mod._vellum_rs_free_bytes;
-  if (parseBin && freeBytes) {
-    return withWasmBuffers(mod, ({ bytes: allocBytes, malloc, utf8 }) => {
-      const bytesPtr = bytes.byteLength > 0 ? allocBytes(bytes, "xlsx-archive") : 0;
-      const namePtr = utf8(fileName, "xlsx-file-name");
-      const optsPtr = options ? utf8(JSON.stringify(options), "xlsx-options") : 0;
-      const outLenPtr = malloc(4, "xlsx-bin-len");
-      const outPtr = parseBin.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr, outLenPtr);
-      if (!outPtr) return null;
-      const outLen = new DataView(
-        mod.HEAPU8.buffer,
-        mod.HEAPU8.byteOffset + outLenPtr,
-        4,
-      ).getUint32(0, true);
-      try {
-        return decodeXlsxWorkbookBinary(mod.HEAPU8.subarray(outPtr, outPtr + outLen), useMaps);
-      } finally {
-        freeBytes.call(mod, outPtr, outLen);
-      }
-    });
-  }
-  const parse = mod._vellum_rs_parse_xlsx_workbook;
-  if (!parse) return null;
-  return withWasmBuffers(mod, ({ bytes: allocBytes, utf8 }) => {
+  if (!parseBin || !freeBytes) return null;
+  return withWasmBuffers(mod, ({ bytes: allocBytes, malloc, utf8 }) => {
     const bytesPtr = bytes.byteLength > 0 ? allocBytes(bytes, "xlsx-archive") : 0;
     const namePtr = utf8(fileName, "xlsx-file-name");
     const optsPtr = options ? utf8(JSON.stringify(options), "xlsx-options") : 0;
-    const outPtr = parse.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr);
-    return readAndFreeJson<WasmXlsxWorkbookEnvelope>(mod, outPtr);
+    const outLenPtr = malloc(4, "xlsx-bin-len");
+    const outPtr = parseBin.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr, outLenPtr);
+    if (!outPtr) return null;
+    const outLen = new DataView(mod.HEAPU8.buffer, mod.HEAPU8.byteOffset + outLenPtr, 4).getUint32(
+      0,
+      true,
+    );
+    try {
+      return decodeXlsxWorkbookBinary(mod.HEAPU8.subarray(outPtr, outPtr + outLen), useMaps);
+    } finally {
+      freeBytes.call(mod, outPtr, outLen);
+    }
   });
 }
 
@@ -219,34 +177,23 @@ export function parsePptxArchiveWithWasm(
   if (!mod) return null;
   const parseBin = mod._vellum_rs_parse_pptx_archive_bin;
   const freeBytes = mod._vellum_rs_free_bytes;
-  if (parseBin && freeBytes) {
-    return withWasmBuffers(mod, ({ bytes: allocBytes, malloc, utf8 }) => {
-      const bytesPtr = bytes.byteLength > 0 ? allocBytes(bytes, "pptx-archive") : 0;
-      const namePtr = utf8(fileName, "pptx-file-name");
-      const optsPtr = options ? utf8(JSON.stringify(options), "pptx-options") : 0;
-      const outLenPtr = malloc(4, "pptx-bin-len");
-      const outPtr = parseBin.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr, outLenPtr);
-      if (!outPtr) return null;
-      const outLen = new DataView(
-        mod.HEAPU8.buffer,
-        mod.HEAPU8.byteOffset + outLenPtr,
-        4,
-      ).getUint32(0, true);
-      try {
-        return decodePptxArchiveBinary(mod.HEAPU8.subarray(outPtr, outPtr + outLen));
-      } finally {
-        freeBytes.call(mod, outPtr, outLen);
-      }
-    });
-  }
-  const parse = mod._vellum_rs_parse_pptx_archive;
-  if (!parse) return null;
-  return withWasmBuffers(mod, ({ bytes: allocBytes, utf8 }) => {
+  if (!parseBin || !freeBytes) return null;
+  return withWasmBuffers(mod, ({ bytes: allocBytes, malloc, utf8 }) => {
     const bytesPtr = bytes.byteLength > 0 ? allocBytes(bytes, "pptx-archive") : 0;
     const namePtr = utf8(fileName, "pptx-file-name");
     const optsPtr = options ? utf8(JSON.stringify(options), "pptx-options") : 0;
-    const outPtr = parse.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr);
-    return readAndFreeJson<WasmPptxArchiveEnvelope>(mod, outPtr);
+    const outLenPtr = malloc(4, "pptx-bin-len");
+    const outPtr = parseBin.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr, outLenPtr);
+    if (!outPtr) return null;
+    const outLen = new DataView(mod.HEAPU8.buffer, mod.HEAPU8.byteOffset + outLenPtr, 4).getUint32(
+      0,
+      true,
+    );
+    try {
+      return decodePptxArchiveBinary(mod.HEAPU8.subarray(outPtr, outPtr + outLen));
+    } finally {
+      freeBytes.call(mod, outPtr, outLen);
+    }
   });
 }
 

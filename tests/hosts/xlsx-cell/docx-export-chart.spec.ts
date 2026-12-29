@@ -1,30 +1,12 @@
-import { resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { build } from "vite";
 import { button } from "../edit-fixture";
 import { captureSheet } from "../xlsx-style-fixture";
 import { chartDocx, series } from "./docx-chart-fixture";
-
-async function exporter() {
-  const output = await build({
-    configFile: false,
-    logLevel: "silent",
-    build: {
-      write: false,
-      lib: {
-        entry: resolve("tests/hosts/xlsx-cell/docx-export-entry.ts"),
-        formats: ["iife"],
-        name: "vellumExport",
-      },
-    },
-  });
-  const [{ output: chunks }] = [output].flat() as { output: { code?: string }[] }[];
-  return chunks[0]?.code ?? "";
-}
+import { loadExporter } from "./docx-export-load";
 
 async function openExport(p: Page, bytes: number[]) {
   await p.goto("/");
-  await p.addScriptTag({ content: await exporter() });
+  await loadExporter(p);
   const pdf = await p.evaluate(
     (b) =>
       (

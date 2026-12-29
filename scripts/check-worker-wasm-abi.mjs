@@ -83,7 +83,6 @@ export const WASM_ABI_SPEC = {
       "_vellum_rs_index_clear",
       "_vellum_rs_index_set_page",
       "_vellum_rs_index_search_json",
-      "_vellum_rs_parse_office_xml",
       "_vellum_rs_verify_pdf_signatures",
       "_vellum_rs_validate_pdf_compliance",
       "_vellum_rs_redact_content_stream",

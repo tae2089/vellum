@@ -97,12 +97,9 @@ fn parses_table_merges_borders_fills_vertical_text_and_style_palette() {
     assert_eq!(tbl.row_heights.as_deref(), Some(&[40.0, 40.0][..]));
     assert_eq!(tbl.first_row, Some(true));
     assert_eq!(tbl.band_row, Some(true));
-    assert_eq!(
-        tbl.table_style_palette
-            .as_ref()
-            .and_then(|p| p.header_fill.as_deref()),
-        Some("#2563eb")
-    );
+    assert_eq!(tbl.custom_style, Some(true));
+    assert_eq!(tbl.cells[0][2].fill_color.as_deref(), Some("#2563eb"));
+    assert_ne!(tbl.cells[1][0].fill_color.as_deref(), Some("#2563eb"));
     assert_eq!(tbl.cells[0][0].col_span, Some(2));
     assert_eq!(tbl.cells[0][0].fill_color.as_deref(), Some("#dbeafe"));
     assert_eq!(tbl.cells[0][0].border_color.as_deref(), Some("#1e3a8a"));

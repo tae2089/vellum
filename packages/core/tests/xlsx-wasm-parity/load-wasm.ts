@@ -26,12 +26,9 @@ export async function loadRealVellumCoreWasm(
     };
     const wasmBinary = new Uint8Array(readFileSync(wasmPath));
     const mod = await factoryMod.default({ wasmBinary });
-    if (
-      typeof mod._vellum_rs_parse_xlsx_workbook_bin !== "function" ||
-      typeof mod._vellum_rs_parse_xlsx_workbook !== "function"
-    ) {
+    if (typeof mod._vellum_rs_parse_xlsx_workbook_bin !== "function") {
       throw new Error(
-        "Loaded vellum_core.wasm is missing required XLSX workbook exports (_vellum_rs_parse_xlsx_workbook_bin / _vellum_rs_parse_xlsx_workbook).",
+        "Loaded vellum_core.wasm is missing required XLSX workbook exports (_vellum_rs_parse_xlsx_workbook_bin).",
       );
     }
     return mod;

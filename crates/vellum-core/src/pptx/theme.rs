@@ -1,6 +1,6 @@
 //! PPTX theme color/font parsing, DrawingML color transforms, and fills/backgrounds (#3883).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub use crate::pptx::theme_extra::parse_pattern_fill;
 use crate::pptx::types::{PptxGradientFill, PptxGradientStop};
@@ -11,6 +11,8 @@ use crate::xml_stream::find_attr;
 pub struct PptxThemeColors {
     pub colors: HashMap<String, String>,
     pub color_map: HashMap<String, String>,
+    /// The slots the theme states itself; the others hold defaults.
+    pub defined_slots: HashSet<String>,
     pub major_font: Option<String>,
     pub major_ea: Option<String>,
     pub major_cs: Option<String>,
@@ -37,7 +39,7 @@ impl PptxThemeColors {
             ("accent3", "#10b981"),
             ("accent4", "#8b5cf6"),
             ("accent5", "#06b6d4"),
-            ("accent6", "#ec4899"),
+            ("accent6", "#eab308"),
             ("hlink", "#2563eb"),
             ("folhlink", "#7c3aed"),
         ] {
@@ -46,6 +48,7 @@ impl PptxThemeColors {
         Self {
             colors,
             color_map: HashMap::new(),
+            defined_slots: HashSet::new(),
             major_font: None,
             major_ea: None,
             major_cs: None,
@@ -60,13 +63,9 @@ impl PptxThemeColors {
         crate::pptx::theme_extra::resolve_font_token(self, raw)
     }
 
-    #[must_use]
-    pub fn get(&self, name: &str) -> Option<&str> {
-        let lower = name.trim().to_ascii_lowercase();
-        let mapped = self
-            .color_map
-            .get(&lower)
-            .map_or(lower.as_str(), String::as_str);
+    /// The slot a colour name stands for, through the colour map of the slide.
+    fn slot<'a>(&'a self, lower: &'a str) -> (&'a str, &'a str) {
+        let mapped = self.color_map.get(lower).map_or(lower, String::as_str);
         let key = match mapped {
             "bg1" => "lt1",
             "bg2" => "lt2",
@@ -74,6 +73,22 @@ impl PptxThemeColors {
             "tx2" => "dk2",
             other => other,
         };
+        (key, mapped)
+    }
+
+    /// A colour the theme states itself, never a default.
+    #[must_use]
+    pub fn get_defined(&self, name: &str) -> Option<&str> {
+        let lower = name.trim().to_ascii_lowercase();
+        let (key, _) = self.slot(&lower);
+        let stated = self.defined_slots.contains(key);
+        self.colors.get(key).filter(|_| stated).map(String::as_str)
+    }
+
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&str> {
+        let lower = name.trim().to_ascii_lowercase();
+        let (key, mapped) = self.slot(&lower);
         self.colors
             .get(key)
             .or_else(|| self.colors.get(mapped))
@@ -283,6 +298,7 @@ pub fn parse_theme_xml(xml: &str) -> PptxThemeColors {
             if let Some(entry) = find_tag_blocks(body, name).into_iter().next()
                 && let Some(hex) = resolve_drawing_color(split_block(entry).1, &theme)
             {
+                theme.defined_slots.insert(name.to_ascii_lowercase());
                 theme.colors.insert(name.to_ascii_lowercase(), hex);
             }
         }

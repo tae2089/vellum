@@ -1,5 +1,8 @@
 //! PPTX table and table-style parser (`p:graphicFrame` -> `a:tbl`) (#3885).
 
+mod paint;
+mod styles;
+
 use std::collections::HashMap;
 
 use crate::pptx::shapes::BoxPt;
@@ -8,77 +11,86 @@ pub use crate::pptx::table_types::{
     PptxRunOverride, PptxTable, PptxTableBorderSide, PptxTableBorders, PptxTableCell,
     PptxTablePalette,
 };
+use crate::pptx::text::xml::{body, child, flag};
+use crate::pptx::text_types::PptxBoxInsets;
 use crate::pptx::theme::{PptxThemeColors, resolve_drawing_color, split_block};
 use crate::pptx::types::{PptxParagraph, PptxRun};
+use crate::xlsx::links::SheetRel;
+
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xml_stream::{decode_entities_bounded, find_attr};
+use paint::direct_cell_paint;
+use styles::{apply_table_style, default_palette};
 
-#[must_use]
-pub fn parse_table_styles_xml(
-    xml: &str,
-    theme: &PptxThemeColors,
+pub(crate) fn read_table_styles(
+    bytes: &[u8],
+    entries: &[crate::xlsx::zip::ZipEntryMeta],
+    budget: &mut crate::xlsx::zip::ZipReadBudget,
 ) -> HashMap<String, PptxTablePalette> {
-    let mut map = HashMap::new();
-    for st in find_tag_blocks(xml, "tblStyle") {
-        let (attrs, body) = split_block(st);
-        let Some(id) = find_attr(attrs, "styleId") else {
-            continue;
-        };
-        let fill_of = |tag: &str| {
-            find_tag_blocks(body, tag)
-                .into_iter()
-                .next()
-                .and_then(|b| {
-                    find_tag_blocks(split_block(b).1, "solidFill")
-                        .into_iter()
-                        .next()
-                })
-                .and_then(|f| resolve_drawing_color(split_block(f).1, theme))
-        };
-        let text_of = |tag: &str| {
-            find_tag_blocks(body, tag)
-                .into_iter()
-                .next()
-                .and_then(|b| {
-                    find_tag_blocks(split_block(b).1, "tcTxStyle")
-                        .into_iter()
-                        .next()
-                })
-                .and_then(|t| resolve_drawing_color(split_block(t).1, theme))
-        };
-        let border_color = find_tag_blocks(body, "wholeTbl")
-            .into_iter()
-            .next()
-            .and_then(|b| find_tag_blocks(split_block(b).1, "ln").into_iter().next())
-            .and_then(|ln| resolve_drawing_color(split_block(ln).1, theme));
-        map.insert(
-            id.to_ascii_lowercase(),
-            PptxTablePalette {
-                header_fill: fill_of("firstRow"),
-                header_text: text_of("firstRow"),
-                band_fill: fill_of("band1H"),
-                body_fill: fill_of("wholeTbl"),
-                border_color,
-            },
-        );
-    }
-    map
+    use crate::pptx::ancestors::read_text_opt;
+    let Some(xml) = read_text_opt(bytes, entries, "ppt/tableStyles.xml", budget) else {
+        return HashMap::new();
+    };
+    let rels = read_text_opt(bytes, entries, "ppt/_rels/tableStyles.xml.rels", budget)
+        .map_or_else(HashMap::new, |xml| {
+            crate::xlsx::links::parse_sheet_rels(&xml, "ppt")
+        });
+    styles::read_table_styles_xml(&xml, rels)
 }
 
-#[allow(clippy::option_option)]
-fn parse_border_side(
-    tc_pr_body: &str,
-    tag: &str,
-    theme: &PptxThemeColors,
-) -> Option<Option<PptxTableBorderSide>> {
-    let ln = find_tag_blocks(tc_pr_body, tag).into_iter().next()?;
-    let (attrs, body) = split_block(ln);
-    if !find_tag_blocks(body, "noFill").is_empty() {
-        return Some(None);
+pub(crate) fn collect_table_media(tables: &[PptxTable], media: &mut Vec<String>) {
+    for table in tables {
+        if let Some(image) = &table.background_image {
+            media.push(image.path.to_ascii_lowercase());
+        }
+        for cell in table.cells.iter().flatten() {
+            if let Some(path) = &cell.fill_image_path {
+                media.push(path.to_ascii_lowercase());
+            }
+            for p in &cell.paragraphs {
+                if let Some(path) = &p.bullet_image_path {
+                    media.push(path.to_ascii_lowercase());
+                }
+            }
+        }
     }
-    let width = parse_emu_pt(attrs, "w").unwrap_or(1.0);
-    let color = resolve_drawing_color(body, theme)?;
-    Some(Some(PptxTableBorderSide { color, width }))
+}
+
+fn cell_text_meta(cell: &mut PptxTableCell, xml: &str, properties: &str, theme: &PptxThemeColors) {
+    let [left, right, top, bottom] = ["marL", "marR", "marT", "marB"].map(|key| {
+        parse_emu_pt(properties, key)
+            .filter(|n| n.is_finite())
+            .map(|n| n.max(0.0))
+    });
+    if left.is_some() || right.is_some() || top.is_some() || bottom.is_some() {
+        cell.insets = Some(PptxBoxInsets {
+            left: left.unwrap_or(5.0),
+            right: right.unwrap_or(5.0),
+            top: top.unwrap_or(5.0),
+            bottom: bottom.unwrap_or(5.0),
+        });
+    }
+    if let Some(attrs) = find_tag_blocks(xml, "pPr")
+        .first()
+        .map(|p| split_block(p).0)
+    {
+        cell.align = match find_attr(attrs, "algn") {
+            Some("ctr") => Some("center".into()),
+            Some("r") => Some("right".into()),
+            Some("l") => Some("left".into()),
+            _ => None,
+        };
+    }
+    if let Some(run) = find_tag_blocks(xml, "rPr").first() {
+        let (attrs, inner) = split_block(run);
+        cell.font_size = find_attr(attrs, "sz")
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|n| n.is_finite() && *n > 0.0)
+            .map(|n| n / 100.0);
+        cell.bold = flag(find_attr(attrs, "b"));
+        cell.italic = flag(find_attr(attrs, "i"));
+        cell.color = child(inner, "solidFill").and_then(|b| resolve_drawing_color(body(b), theme));
+    }
 }
 
 #[allow(clippy::similar_names, clippy::too_many_lines)]
@@ -160,6 +172,7 @@ fn parse_cell_paragraphs(
                 hyperlink: None,
                 dest_slide_path: None,
                 dest_slide_index: None,
+                ..PptxRun::default()
             });
         }
         let first_fs = runs.first().map_or(11.0, |r| r.font_size);
@@ -188,6 +201,7 @@ fn parse_cell_paragraphs(
             tab_stops: None,
             rtl: None,
             warning: None,
+            ..PptxParagraph::default()
         });
         run_overrides.push(overrides);
     }
@@ -199,6 +213,7 @@ pub(crate) fn parse_graphic_frame_table(
     gf_body: &str,
     theme: &PptxThemeColors,
     table_styles: &HashMap<String, PptxTablePalette>,
+    rels: &HashMap<String, SheetRel>,
 ) -> Option<(BoxPt, PptxTable)> {
     let tbl_blk = find_tag_blocks(gf_body, "tbl").into_iter().next()?;
     let xfrm = find_tag_blocks(gf_body, "xfrm").into_iter().next()?;
@@ -217,9 +232,7 @@ pub(crate) fn parse_graphic_frame_table(
         .next()
         .map(|b| split_block(b).1.trim().to_string())
         .filter(|s| !s.is_empty());
-    let table_style_palette = table_style_id
-        .as_deref()
-        .and_then(|id| table_styles.get(&id.to_ascii_lowercase()).cloned());
+    let table_style_palette = table_style_id.as_ref().map(|_| default_palette());
 
     let col_widths: Vec<f64> = find_tag_blocks(tbl_body, "tblGrid")
         .into_iter()
@@ -259,30 +272,6 @@ pub(crate) fn parse_graphic_frame_table(
                 .into_iter()
                 .next()
                 .map_or(("", ""), split_block);
-            let fill_color = find_tag_blocks(tc_pr_body, "solidFill")
-                .into_iter()
-                .next()
-                .and_then(|f| resolve_drawing_color(split_block(f).1, theme));
-            let left = parse_border_side(tc_pr_body, "lnL", theme);
-            let right = parse_border_side(tc_pr_body, "lnR", theme);
-            let top = parse_border_side(tc_pr_body, "lnT", theme);
-            let bottom = parse_border_side(tc_pr_body, "lnB", theme);
-            let first_side = left
-                .as_ref()
-                .and_then(Option::as_ref)
-                .or_else(|| right.as_ref().and_then(Option::as_ref))
-                .or_else(|| top.as_ref().and_then(Option::as_ref))
-                .or_else(|| bottom.as_ref().and_then(Option::as_ref));
-            let border_color = first_side.map(|s| s.color.clone());
-            let border_width = first_side.map(|s| s.width);
-            let has_borders =
-                left.is_some() || right.is_some() || top.is_some() || bottom.is_some();
-            let borders = has_borders.then_some(PptxTableBorders {
-                left,
-                right,
-                top,
-                bottom,
-            });
             let anchor = find_attr(tc_pr_attrs, "anchor")
                 .filter(|v| matches!(*v, "t" | "ctr" | "b"))
                 .map(str::to_string);
@@ -291,27 +280,27 @@ pub(crate) fn parse_graphic_frame_table(
                 .map(str::to_string);
             let (text, paragraphs, run_overrides) = parse_cell_paragraphs(tc_body, theme);
             row_texts.push(text.clone());
-            row_cells.push(PptxTableCell {
+            let mut cell = PptxTableCell {
                 text,
                 paragraphs,
                 run_overrides,
-                fill_color,
-                border_color,
-                border_width,
-                borders,
                 col_span,
                 row_span,
                 h_merge,
                 v_merge,
                 anchor,
                 vert,
-            });
+                ..PptxTableCell::default()
+            };
+            direct_cell_paint(&mut cell, tc_pr_body, theme, rels);
+            cell_text_meta(&mut cell, tc_body, tc_pr_attrs, theme);
+            row_cells.push(cell);
         }
         rows.push(row_texts);
         cells.push(row_cells);
     }
 
-    let table = PptxTable {
+    let mut table = PptxTable {
         x: raw_box.x,
         y: raw_box.y,
         width: raw_box.w,
@@ -329,6 +318,8 @@ pub(crate) fn parse_graphic_frame_table(
         band_col: bool_flag("bandCol").filter(|b| *b),
         table_style_id,
         table_style_palette,
+        ..PptxTable::default()
     };
+    apply_table_style(&mut table, tbl_pr_body, theme, table_styles, rels);
     Some((raw_box, table))
 }

@@ -25,7 +25,7 @@ describe("#3869/#3875 XLSX Rust WASM golden parity harness", () => {
   });
 
   it("loads real vellum_core.wasm and fails loudly when artifacts are missing", async () => {
-    expect(typeof wasm._vellum_rs_parse_xlsx_workbook).toBe("function");
+    expect(typeof wasm._vellum_rs_parse_xlsx_workbook_bin).toBe("function");
     expect(typeof wasm._vellum_rs_parse_xlsx_workbook_bin).toBe("function");
     await expect(
       loadRealVellumCoreWasm(resolve(import.meta.dirname, "nonexistent-wasm-dir")),

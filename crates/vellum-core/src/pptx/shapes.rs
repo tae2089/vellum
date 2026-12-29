@@ -107,7 +107,9 @@ pub fn walk_shape_tree(
             continue;
         }
         if kind == "graphicFrame" {
-            if let Some((raw_box, mut tbl)) = parse_graphic_frame_table(body, theme, table_styles) {
+            if let Some((raw_box, mut tbl)) =
+                parse_graphic_frame_table(body, theme, table_styles, rels)
+            {
                 let b = transform.map(raw_box);
                 tbl.x = b.x;
                 tbl.y = b.y;
@@ -364,7 +366,9 @@ pub fn walk_shape_tree(
             *shape_count -= 1;
             continue;
         }
-        let bp = parse_body_props(body);
+        let bp = tx_styles
+            .placeholders
+            .inherit_body(parse_body_props(body), ph_type, ph_idx);
         let tb = PptxTextBox {
             x: b.x,
             y: b.y,

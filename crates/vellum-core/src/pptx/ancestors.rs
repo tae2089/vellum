@@ -68,6 +68,25 @@ pub(crate) fn find_rel_target(
         .map(|r| r.target.clone())
 }
 
+/// The theme a master links, or else `theme1.xml`, or else any numbered theme of the package.
+pub(crate) fn theme_entry<'a>(
+    entries: &'a [ZipEntryMeta],
+    linked: Option<&str>,
+) -> Option<&'a ZipEntryMeta> {
+    let numbered = |entry: &&ZipEntryMeta| {
+        entry
+            .name
+            .to_ascii_lowercase()
+            .strip_prefix("ppt/theme/theme")
+            .and_then(|rest| rest.strip_suffix(".xml"))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    linked
+        .and_then(|path| find_entry(entries, path))
+        .or_else(|| find_entry(entries, "ppt/theme/theme1.xml"))
+        .or_else(|| entries.iter().find(numbered))
+}
+
 pub(crate) fn show_master_sp(xml: &str, tag: &str) -> bool {
     let Some(root) = find_tag_blocks(xml, tag).into_iter().next() else {
         return true;
@@ -149,10 +168,9 @@ pub(crate) fn load_master(
     let (dir, rels_path) = part_rels_path(path);
     let rels = read_text_checked(bytes, entries, &rels_path, budget)?
         .map_or_default(|r| parse_sheet_rels(&r, &dir));
-    let theme_path = find_rel_target(&rels, "/theme", "theme/");
-    let mut theme = theme_path
-        .as_deref()
-        .and_then(|tp| read_text_opt(bytes, entries, tp, budget))
+    let linked = find_rel_target(&rels, "/theme", "theme/");
+    let mut theme = theme_entry(entries, linked.as_deref())
+        .and_then(|entry| read_zip_entry_text(bytes, entry, budget).ok())
         .map_or_else(PptxThemeColors::with_defaults, |tx| parse_theme_xml(&tx));
     apply_master_clr_map(&mut theme, &xml);
     let mut tx_styles = parse_master_tx_styles(&xml, &theme, &rels);

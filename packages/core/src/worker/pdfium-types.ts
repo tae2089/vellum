@@ -293,7 +293,6 @@ export interface VellumCoreModule {
   _vellum_rs_index_clear(index: number): void;
   _vellum_rs_index_set_page(index: number, pageIndex: number, textPtr: number): number;
   _vellum_rs_index_search_json(index: number, queryJsonPtr: number): number;
-  _vellum_rs_parse_office_xml(formatPtr: number, titlePtr: number, xmlPtr: number): number;
   _vellum_rs_verify_pdf_signatures(bytesPtr: number, len: number): number;
   _vellum_rs_verify_pdf_signatures_with_options?(
     bytesPtr: number,

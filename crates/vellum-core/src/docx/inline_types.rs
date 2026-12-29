@@ -26,6 +26,8 @@ pub struct DocxParagraphBorders {
     pub left: Option<DocxBorderEdge>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub right: Option<DocxBorderEdge>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub between: Option<DocxBorderEdge>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -39,11 +41,37 @@ pub struct DocxRuby {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DocxPictureBorder {
+    pub color: String,
+    pub width: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DocxPictureCrop {
+    pub l: f64,
+    pub t: f64,
+    pub r: f64,
+    pub b: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocxPictureStyle {
     pub gray: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub href: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rot: Option<f64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub flip_h: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub flip_v: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crop: Option<DocxPictureCrop>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border: Option<DocxPictureBorder>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -78,6 +106,8 @@ pub struct DocxChartRef {
     pub chart_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub align: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<DocxAnchor>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

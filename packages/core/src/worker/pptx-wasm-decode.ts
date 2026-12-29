@@ -1,5 +1,7 @@
 import { attachChartUserShapes } from "../adapters/office-chart/extras/index.js";
-import { parseOoxmlChartXml } from "../adapters/office-charts-omml.js";
+import { resolveChartTheme } from "../adapters/office-chart/theme-fill.js";
+import { type OoxmlChart, parseOoxmlChartXml } from "../adapters/office-charts-omml.js";
+import { normalizeOfficeXml } from "../adapters/office-zip.js";
 
 const textDecoder = new TextDecoder();
 
@@ -20,26 +22,36 @@ interface RawChartRef {
   chart?: unknown;
 }
 
-function hydrateChartRef(raw: RawChartRef, warnings: Set<string>): Record<string, unknown> {
-  if (raw.chartXml === undefined) return raw as unknown as Record<string, unknown>;
-  let chart = parseOoxmlChartXml(raw.chartXml);
-  if (chart.unsupportedType === "limitExceeded" && raw.chartPath) {
-    warnings.add(`Skipped oversized chart (${raw.chartPath}): exceeds limit.`);
+function readChart(xml: string, raw: RawChartRef, warnings: Set<string>): OoxmlChart {
+  let chart = parseOoxmlChartXml(normalizeOfficeXml(xml));
+  if (raw.chartPath) {
+    for (const warning of chart.warnings ?? []) {
+      warnings.add(`Chart skipped (${raw.chartPath}): ${warning}`);
+    }
   }
   if (raw.userShapesXml) {
     const imgs = raw.userShapesImages ? new Map(Object.entries(raw.userShapesImages)) : undefined;
-    chart = attachChartUserShapes(chart, raw.userShapesXml, imgs);
+    chart = attachChartUserShapes(chart, normalizeOfficeXml(raw.userShapesXml), imgs);
   } else if (raw.omittedUserShapes) {
     const omitted = [...(chart.omittedFeatures ?? [])];
     if (!omitted.includes("user shapes")) omitted.push("user shapes");
     chart = { ...chart, omittedFeatures: omitted };
   }
-  return {
-    x: raw.x,
-    y: raw.y,
-    width: raw.width,
-    height: raw.height,
-    chart,
+  return chart;
+}
+
+function slideChartHydrator(theme: ReadonlyMap<string, string>, warnings: Set<string>) {
+  const parsedByPath = new Map<string, OoxmlChart>();
+  return (raw: RawChartRef): RawChartRef => {
+    if (raw.chartXml === undefined) return raw;
+    const path = raw.chartPath;
+    let chart = path ? parsedByPath.get(path) : undefined;
+    if (!chart) {
+      chart = resolveChartTheme(readChart(raw.chartXml, raw, warnings), theme);
+      if (path) parsedByPath.set(path, chart);
+    }
+    const { x, y, width, height } = raw;
+    return { x, y, width, height, chart };
   };
 }
 
@@ -65,6 +77,7 @@ function readMediaMap(bytes: Uint8Array, view: DataView, start: number): Map<str
 
 function hydrateSlideCharts(presentation: Record<string, unknown>): void {
   const slides = presentation.slides as Array<{
+    chartTheme?: Record<string, string>;
     charts?: RawChartRef[];
     elements?: Array<{ kind: string; item: RawChartRef }>;
   }>;
@@ -73,16 +86,12 @@ function hydrateSlideCharts(presentation: Record<string, unknown>): void {
     Array.isArray(presentation.warnings) ? (presentation.warnings as string[]) : [],
   );
   for (const slide of slides) {
-    if (Array.isArray(slide.charts)) {
-      slide.charts = slide.charts.map((c) =>
-        hydrateChartRef(c, warnings),
-      ) as unknown as RawChartRef[];
-    }
+    const hydrate = slideChartHydrator(new Map(Object.entries(slide.chartTheme ?? {})), warnings);
+    delete slide.chartTheme;
+    if (Array.isArray(slide.charts)) slide.charts = slide.charts.map(hydrate);
     if (!Array.isArray(slide.elements)) continue;
     for (const el of slide.elements) {
-      if (el.kind === "chart" && el.item?.chartXml !== undefined) {
-        el.item = hydrateChartRef(el.item, warnings) as unknown as RawChartRef;
-      }
+      if (el.kind === "chart" && el.item) el.item = hydrate(el.item);
     }
   }
   if (warnings.size > 0) {

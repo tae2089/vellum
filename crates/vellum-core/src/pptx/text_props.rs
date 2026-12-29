@@ -1,95 +1,11 @@
-//! PPTX paragraph property parsers, autonumber formatting, hyperlinks, and bodyPr helpers.
-
-use std::collections::HashMap;
+//! PPTX tab stops and body properties.
 
 use crate::pptx::shapes_geom::parse_emu_pt;
-use crate::pptx::theme::{PptxThemeColors, split_block};
+use crate::pptx::text::xml::{attrs, child};
+use crate::pptx::theme::split_block;
 use crate::pptx::types::{PptxBodyText, PptxBoxInsets, PptxTabStop};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
-use crate::xlsx::links::SheetRel;
 use crate::xml_stream::find_attr;
-
-fn format_roman(mut n: usize, upper: bool) -> String {
-    let pairs: &[(usize, &str)] = &[
-        (1000, "m"),
-        (900, "cm"),
-        (500, "d"),
-        (400, "cd"),
-        (100, "c"),
-        (90, "xc"),
-        (50, "l"),
-        (40, "xl"),
-        (10, "x"),
-        (9, "ix"),
-        (5, "v"),
-        (4, "iv"),
-        (1, "i"),
-    ];
-    let mut out = String::new();
-    for &(val, sym) in pairs {
-        while n >= val {
-            out.push_str(sym);
-            n -= val;
-        }
-    }
-    if upper { out.to_ascii_uppercase() } else { out }
-}
-
-fn format_alpha(mut n: usize, upper: bool) -> String {
-    let mut chars = Vec::new();
-    while n > 0 {
-        n -= 1;
-        let ch = char::from(b'a' + u8::try_from(n % 26).unwrap_or(0));
-        chars.push(if upper { ch.to_ascii_uppercase() } else { ch });
-        n /= 26;
-    }
-    chars.into_iter().rev().collect()
-}
-
-pub(crate) fn format_autonum(kind: &str, n: usize) -> String {
-    match kind {
-        "arabicParenR" => format!("{n})"),
-        "arabicParenBoth" => format!("({n})"),
-        "arabicPlain" => format!("{n}"),
-        "alphaLcPeriod" => format!("{}.", format_alpha(n, false)),
-        "alphaUcPeriod" => format!("{}.", format_alpha(n, true)),
-        "alphaLcParenR" => format!("{})", format_alpha(n, false)),
-        "alphaUcParenR" => format!("{})", format_alpha(n, true)),
-        "romanLcPeriod" => format!("{}.", format_roman(n, false)),
-        "romanUcPeriod" => format!("{}.", format_roman(n, true)),
-        _ => format!("{n}."),
-    }
-}
-
-pub(crate) fn parse_spacing(parent_body: &str, tag: &str) -> Option<f64> {
-    let blk = find_tag_blocks(parent_body, tag).into_iter().next()?;
-    let pts = find_tag_blocks(split_block(blk).1, "spcPts")
-        .into_iter()
-        .next()?;
-    find_attr(split_block(pts).0, "val")
-        .and_then(|v| v.parse::<f64>().ok())
-        .map(|v| v / 100.0)
-}
-
-pub(crate) fn parse_line_spacing(ppr_body: &str) -> (Option<f64>, Option<f64>) {
-    let Some(ln_spc) = find_tag_blocks(ppr_body, "lnSpc").into_iter().next() else {
-        return (None, None);
-    };
-    let inner = split_block(ln_spc).1;
-    let pct = find_tag_blocks(inner, "spcPct")
-        .into_iter()
-        .next()
-        .and_then(|b| find_attr(split_block(b).0, "val"))
-        .and_then(|v| v.parse::<f64>().ok())
-        .map(|v| v / 100_000.0);
-    let pts = find_tag_blocks(inner, "spcPts")
-        .into_iter()
-        .next()
-        .and_then(|b| find_attr(split_block(b).0, "val"))
-        .and_then(|v| v.parse::<f64>().ok())
-        .map(|v| v / 100.0);
-    (pct, pts)
-}
 
 pub(crate) fn parse_tab_stops(ppr_body: &str) -> Option<Vec<PptxTabStop>> {
     let lst = find_tag_blocks(ppr_body, "tabLst").into_iter().next()?;
@@ -111,45 +27,11 @@ pub(crate) fn parse_tab_stops(ppr_body: &str) -> Option<Vec<PptxTabStop>> {
     (!tabs.is_empty()).then_some(tabs)
 }
 
-pub(crate) fn resolve_hlink(
-    rpr_body: &str,
-    rels: &HashMap<String, SheetRel>,
-) -> (Option<String>, Option<String>) {
-    let Some(hlink) = find_tag_blocks(rpr_body, "hlinkClick").into_iter().next() else {
-        return (None, None);
-    };
-    let attrs = split_block(hlink).0;
-    let action = find_attr(attrs, "action").unwrap_or("");
-    let Some(rid) = find_attr(attrs, "r:id").or_else(|| find_attr(attrs, "id")) else {
-        return (None, None);
-    };
-    let Some(rel) = rels.get(rid) else {
-        return (None, None);
-    };
-    if action.eq_ignore_ascii_case("ppaction://hlinksldjump")
-        || (!rel.is_external && rel.rel_type.ends_with("/slide"))
-    {
-        return (None, Some(rel.target.clone()));
-    }
-    if rel.is_external
-        && (rel.target.starts_with("http://")
-            || rel.target.starts_with("https://")
-            || rel.target.starts_with("mailto:"))
-    {
-        return (Some(rel.target.clone()), None);
-    }
-    (None, None)
-}
-
-pub(crate) fn parse_typeface(rpr_body: &str, tag: &str, theme: &PptxThemeColors) -> Option<String> {
-    let blk = find_tag_blocks(rpr_body, tag).into_iter().next()?;
-    let tf = find_attr(split_block(blk).0, "typeface")?;
-    theme.resolve_font_token(tf)
-}
-
-#[derive(Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct ParsedBodyProps {
     pub insets: Option<PptxBoxInsets>,
+    /// Which of left, top, right and bottom are written: they alone replace inherited ones.
+    written: [bool; 4],
     pub anchor: Option<String>,
     pub vert: Option<String>,
     pub num_col: Option<usize>,
@@ -158,64 +40,104 @@ pub(crate) struct ParsedBodyProps {
     pub body_text: Option<PptxBodyText>,
 }
 
+impl ParsedBodyProps {
+    /// These properties over `inherited`; columns, wrapping and scale are not inherited.
+    #[must_use]
+    pub(crate) fn over(mut self, inherited: &Self) -> Self {
+        self.insets = match (self.insets.take(), &inherited.insets) {
+            (Some(own), Some(base)) => {
+                let pick = |i: usize, own: f64, base: f64| if self.written[i] { own } else { base };
+                Some(PptxBoxInsets {
+                    left: pick(0, own.left, base.left),
+                    top: pick(1, own.top, base.top),
+                    right: pick(2, own.right, base.right),
+                    bottom: pick(3, own.bottom, base.bottom),
+                })
+            }
+            (own, base) => own.or_else(|| base.clone()),
+        };
+        for i in 0..4 {
+            self.written[i] |= inherited.written[i];
+        }
+        self.anchor = self.anchor.or_else(|| inherited.anchor.clone());
+        self.vert = self.vert.or_else(|| inherited.vert.clone());
+        self.body_text = self.body_text.or_else(|| inherited.body_text.clone());
+        self
+    }
+}
+
+fn body_text(header: &str, inner: &str) -> Option<PptxBodyText> {
+    let set = |name: &str| matches!(find_attr(header, name), Some("true" | "1"));
+    let rotation = find_attr(header, "rot")
+        .and_then(|v| v.parse::<f64>().ok())
+        .map(|v| v / 60_000.0)
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0);
+    let warp = child(inner, "prstTxWarp")
+        .and_then(|w| find_attr(attrs(w), "prst"))
+        .filter(|p| *p != "textNoShape");
+    let arch = warp == Some("textArchUp");
+    let overflow = find_attr(header, "vertOverflow");
+    let text = PptxBodyText {
+        anchor_center: set("anchorCtr"),
+        rotation,
+        arch,
+        rtl_col: set("rtlCol").then_some(true),
+        clip: (overflow == Some("clip")).then_some(true),
+        ellipsis: (overflow == Some("ellipsis")).then_some(true),
+        upright: set("upright").then_some(true),
+        warp_preset: warp.map(str::to_string),
+    };
+    let any = text.anchor_center
+        || rotation != 0.0
+        || warp.is_some()
+        || text.rtl_col.is_some()
+        || text.clip.is_some()
+        || text.ellipsis.is_some()
+        || text.upright.is_some();
+    any.then_some(text)
+}
+
 pub(crate) fn parse_body_props(sp_body: &str) -> ParsedBodyProps {
     let Some(tx_body) = find_tag_blocks(sp_body, "txBody").into_iter().next() else {
         return ParsedBodyProps::default();
     };
-    let Some(body_pr) = find_tag_blocks(split_block(tx_body).1, "bodyPr")
-        .into_iter()
-        .next()
-    else {
+    let Some(body_pr) = child(split_block(tx_body).1, "bodyPr") else {
         return ParsedBodyProps::default();
     };
-    let (attrs, inner) = split_block(body_pr);
-    let (l, t, r, b) = (
-        parse_emu_pt(attrs, "lIns"),
-        parse_emu_pt(attrs, "tIns"),
-        parse_emu_pt(attrs, "rIns"),
-        parse_emu_pt(attrs, "bIns"),
-    );
-    let insets =
-        (l.is_some() || t.is_some() || r.is_some() || b.is_some()).then_some(PptxBoxInsets {
-            left: l.unwrap_or(7.2),
-            top: t.unwrap_or(3.6),
-            right: r.unwrap_or(7.2),
-            bottom: b.unwrap_or(3.6),
-        });
-    let anchor = find_attr(attrs, "anchor")
-        .filter(|v| matches!(*v, "t" | "ctr" | "b"))
-        .map(str::to_string);
-    let vert = find_attr(attrs, "vert")
-        .filter(|v| *v != "horz")
-        .map(str::to_string);
-    let num_col = find_attr(attrs, "numCol")
-        .and_then(|v| v.parse::<usize>().ok())
-        .filter(|n| *n > 1);
-    let no_wrap = find_attr(attrs, "wrap")
-        .is_some_and(|w| w == "none")
-        .then_some(true);
-    let font_scale = find_tag_blocks(inner, "normAutofit")
-        .into_iter()
-        .next()
-        .and_then(|nf| find_attr(split_block(nf).0, "fontScale"))
-        .and_then(|v| v.parse::<f64>().ok())
-        .map(|v| v / 100_000.0)
-        .filter(|v| *v > 0.0 && (*v - 1.0).abs() > 1e-4);
-    let body_text = find_tag_blocks(inner, "prstTxWarp")
-        .into_iter()
-        .next()
-        .and_then(|w| find_attr(split_block(w).0, "prst"))
-        .filter(|p| *p != "textNoShape")
-        .map(|p| PptxBodyText {
-            warp_preset: Some(p.to_string()),
-        });
+    let (header, inner) = split_block(body_pr);
+    let sides = ["lIns", "tIns", "rIns", "bIns"]
+        .map(|name| parse_emu_pt(header, name).filter(|v| *v >= 0.0));
+    let written = sides.map(|s| s.is_some());
+    let [left, top, right, bottom] = sides;
+    let insets = written.contains(&true).then_some(PptxBoxInsets {
+        left: left.unwrap_or(7.2),
+        top: top.unwrap_or(3.6),
+        right: right.unwrap_or(7.2),
+        bottom: bottom.unwrap_or(3.6),
+    });
+    let font_scale = child(inner, "normAutofit")
+        .and_then(|nf| find_attr(attrs(nf), "fontScale"))
+        .and_then(|v| v.parse::<i64>().ok())
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|v| *v > 0 && *v < 100_000)
+        .map(|v| f64::from(v) / 100_000.0);
     ParsedBodyProps {
         insets,
-        anchor,
-        vert,
-        num_col,
-        no_wrap,
+        written,
+        anchor: find_attr(header, "anchor")
+            .filter(|v| matches!(*v, "t" | "ctr" | "b"))
+            .map(str::to_string),
+        vert: find_attr(header, "vert")
+            .filter(|v| !v.is_empty())
+            .map(str::to_string),
+        num_col: find_attr(header, "numCol")
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|n| *n > 1),
+        no_wrap: find_attr(header, "wrap")
+            .is_some_and(|w| w.eq_ignore_ascii_case("none"))
+            .then_some(true),
         font_scale,
-        body_text,
+        body_text: body_text(header, inner),
     }
 }

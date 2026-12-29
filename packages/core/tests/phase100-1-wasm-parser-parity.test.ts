@@ -20,6 +20,7 @@ import {
   setOfficeWasmModule,
 } from "../src/worker/office-wasm-bridge.js";
 import { parseDocxArchive } from "./docx-test-parse.js";
+import { officeFrame } from "./helpers/wasm-frames.js";
 
 const enc = new TextEncoder();
 const PAD = " ".repeat(DEFAULT_OOXML_WASM_THRESHOLD_BYTES + 256);
@@ -227,38 +228,38 @@ describe("Phase 100-1 (#1181): DOCX Rust WASM parity", () => {
 
   it("records parserPath='wasm' on DOCX across parsed doc, adapter, and DocumentInfo (#3894)", async () => {
     const { mod, docxSpy } = makeOfficeMock();
-    mod._vellum_rs_parse_docx_archive = () => {
+    mod._vellum_rs_free_bytes = () => {};
+    mod._vellum_rs_parse_docx_archive_bin = (_bp, _bl, _name, _opts, lengthPtr) => {
       docxSpy();
-      return mod._malloc(1);
+      const frame = officeFrame("VDW1", {
+        ok: true,
+        document: {
+          title: "wasm-doc",
+          addParagraphSpacing: false,
+          pageSetup: {
+            widthPt: 595,
+            heightPt: 842,
+            marginTop: 54,
+            marginRight: 54,
+            marginBottom: 54,
+            marginLeft: 54,
+            headers: { defaultText: "" },
+            footers: { defaultText: "" },
+          },
+          blocks: [],
+          headerText: "",
+          footerText: "",
+          headers: { defaultText: "" },
+          footers: { defaultText: "" },
+          comments: [],
+          parserPath: "wasm",
+        },
+      });
+      const ptr = 512 * 1024;
+      mod.HEAPU8.set(frame, ptr);
+      new DataView(mod.HEAPU8.buffer).setUint32(lengthPtr, frame.length, true);
+      return ptr;
     };
-    const origUtf8 = mod.UTF8ToString;
-    mod.UTF8ToString = (ptr: number) =>
-      ptr === 0
-        ? ""
-        : JSON.stringify({
-            ok: true,
-            document: {
-              title: "wasm-doc",
-              addParagraphSpacing: false,
-              pageSetup: {
-                widthPt: 595,
-                heightPt: 842,
-                marginTop: 54,
-                marginRight: 54,
-                marginBottom: 54,
-                marginLeft: 54,
-                headers: { defaultText: "" },
-                footers: { defaultText: "" },
-              },
-              blocks: [],
-              headerText: "",
-              footerText: "",
-              headers: { defaultText: "" },
-              footers: { defaultText: "" },
-              comments: [],
-              parserPath: "wasm",
-            },
-          });
     setOfficeWasmModule(mod);
     const bytes = buildDocx(`<w:p><w:r><w:t>Plain</w:t></w:r></w:p>${PAD}`);
     const adapter = new DocxDocumentAdapter();
@@ -283,7 +284,6 @@ describe("Phase 100-1 (#1181): DOCX Rust WASM parity", () => {
     expect(smallAdapter.parserPath).toBe("wasm");
     expect(smallInfo.parserPath).toBe("wasm");
     smallAdapter.dispose();
-    mod.UTF8ToString = origUtf8;
   });
 });
 

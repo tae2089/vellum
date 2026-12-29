@@ -1,109 +1,208 @@
-//! PPTX rich text, paragraph layout, bullets/autonum, body props, and hyperlinks (#3884).
+//! PPTX rich text: paragraphs with their inherited styles and list markers (#3884).
 
 use std::collections::HashMap;
 
 use crate::pptx::bullets::{
-    PptxLevelStyle, UNRESOLVED_BLIP_WARNING, UNSUPPORTED_MATH_WARNING, apply_level_map,
-    format_omml_plain, map_symbol_bullet_char, parse_lst_style, parse_ppr_style,
+    Bullet, PptxLevelStyle, UNRESOLVED_BLIP_WARNING, alignment, apply_levels, emu, parse_lst_style,
 };
 use crate::pptx::shapes::MasterTxStyles;
+use crate::pptx::text::autonum::{Counters, UNSUPPORTED_WARNING, supported};
+use crate::pptx::text::run::{RunContext, Runs, collect};
+use crate::pptx::text::style::Spacing;
+use crate::pptx::text::xml::{attr, attrs, body, child, children, flag};
 pub(crate) use crate::pptx::text_props::parse_body_props;
-use crate::pptx::text_props::{
-    format_autonum, parse_line_spacing, parse_spacing, parse_tab_stops, parse_typeface,
-    resolve_hlink,
-};
-use crate::pptx::theme::{PptxThemeColors, resolve_drawing_color, split_block};
-use crate::pptx::types::{PptxParagraph, PptxRun};
+pub(crate) use crate::pptx::text_props::parse_tab_stops;
+use crate::pptx::theme::PptxThemeColors;
+use crate::pptx::types::PptxParagraph;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::SheetRel;
-use crate::xml_stream::{decode_entities_bounded, find_attr};
+use crate::xml_stream::find_attr;
 
-#[allow(clippy::too_many_arguments)]
-fn push_run(
-    runs: &mut Vec<PptxRun>,
-    full_text: &mut String,
-    r_blk: &str,
-    text_override: Option<String>,
-    eff: &PptxLevelStyle,
-    fallback_fs: f64,
-    fallback_bold: bool,
-    fallback_color: &str,
-    theme: &PptxThemeColors,
-    rels: &HashMap<String, SheetRel>,
-    budget: &mut usize,
-) {
-    let r_body = split_block(r_blk).1;
-    let text = if let Some(t) = text_override {
-        t
-    } else {
-        let t_raw = find_tag_blocks(r_body, "t")
-            .into_iter()
-            .next()
-            .map_or("", |b| split_block(b).1);
-        decode_entities_bounded(t_raw, budget).unwrap_or_else(|_| t_raw.to_string())
-    };
-    if text.is_empty() {
-        return;
-    }
-    let (rpr_attrs, rpr_body) = find_tag_blocks(r_body, "rPr")
-        .into_iter()
-        .next()
-        .map_or(("", ""), split_block);
-    let (hyperlink, dest_slide_path) = resolve_hlink(rpr_body, rels);
-    let is_link = hyperlink.is_some() || dest_slide_path.is_some();
-    let font_size = find_attr(rpr_attrs, "sz")
-        .and_then(|s| s.parse::<f64>().ok())
-        .map_or(eff.font_size.unwrap_or(fallback_fs), |sz| sz / 100.0);
-    let bold = find_attr(rpr_attrs, "b").map_or(eff.bold.unwrap_or(fallback_bold), |b| {
-        b == "1" || b == "true"
-    });
-    let italic = find_attr(rpr_attrs, "i")
-        .map(|v| v == "1" || v == "true")
-        .or(eff.italic)
-        .filter(|b| *b);
-    let underline = find_attr(rpr_attrs, "u").map_or_else(
-        || is_link.then_some(true),
-        |u| (u != "none").then_some(true),
-    );
-    let strike = find_attr(rpr_attrs, "strike")
-        .is_some_and(|v| v != "noStrike")
-        .then_some(true);
-    let baseline = find_attr(rpr_attrs, "baseline")
-        .and_then(|v| v.parse::<f64>().ok())
-        .filter(|v| *v != 0.0);
-    let font_family = parse_typeface(rpr_body, "latin", theme).or_else(|| eff.font_family.clone());
-    let east_asia_font =
-        parse_typeface(rpr_body, "ea", theme).or_else(|| eff.east_asia_font.clone());
-    let cs_font = parse_typeface(rpr_body, "cs", theme).or_else(|| eff.cs_font.clone());
-    let color = resolve_drawing_color(rpr_body, theme).unwrap_or_else(|| {
-        if is_link {
-            "#2563eb".to_string()
-        } else {
-            eff.color
-                .clone()
-                .unwrap_or_else(|| fallback_color.to_string())
-        }
-    });
-    full_text.push_str(&text);
-    runs.push(PptxRun {
-        text,
-        font_size,
-        bold,
-        italic,
-        underline,
-        strike,
-        baseline,
-        font_family,
-        east_asia_font,
-        cs_font,
-        color,
-        hyperlink,
-        dest_slide_path,
-        dest_slide_index: None,
-    });
+mod autonum;
+mod omml;
+pub mod placeholders;
+pub(crate) mod run;
+pub(crate) mod style;
+pub(crate) mod xml;
+
+#[derive(Default)]
+struct Marker {
+    text: Option<String>,
+    image: Option<String>,
+    warning: Option<String>,
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn picture_or_glyph(bullet: &Bullet) -> Marker {
+    if bullet.picture {
+        return Marker {
+            text: Some("•".to_string()),
+            image: bullet.image_path.clone(),
+            warning: bullet
+                .image_path
+                .is_none()
+                .then(|| UNRESOLVED_BLIP_WARNING.to_string()),
+        };
+    }
+    Marker {
+        text: bullet.glyph(),
+        ..Marker::default()
+    }
+}
+
+/// The marker of a paragraph with its `own` bullet over the `inherited` one.
+fn marker(
+    own: &Bullet,
+    inherited: &Bullet,
+    start: Option<i64>,
+    level: usize,
+    counters: &mut Counters,
+) -> Marker {
+    let mut merged = inherited.clone();
+    merged.merge(own);
+    let auto = if own.picture || own.character.is_some() || own.none {
+        None
+    } else {
+        own.auto_num
+            .clone()
+            .or_else(|| inherited.auto_num.clone().filter(|_| !inherited.none))
+    };
+    if let Some(kind) = auto {
+        return Marker {
+            text: Some(counters.next(level, &kind, start)),
+            warning: (!supported(&kind)).then(|| UNSUPPORTED_WARNING.to_string()),
+            ..Marker::default()
+        };
+    }
+    counters.reset_from(level);
+    if own.none {
+        Marker::default()
+    } else if own.picture {
+        picture_or_glyph(own)
+    } else if own.character.is_some() || !inherited.none {
+        picture_or_glyph(&merged)
+    } else {
+        Marker::default()
+    }
+}
+
+struct Body<'a> {
+    theme: &'a PptxThemeColors,
+    rels: &'a HashMap<String, SheetRel>,
+    scale: f64,
+    slide_number: usize,
+}
+
+fn end_size(inner: &str) -> Option<f64> {
+    let end = child(inner, "endParaRPr")?;
+    find_attr(attrs(end), "sz")
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|v| *v > 0)
+        .map(|v| f64::from(v) / 100.0)
+}
+
+/// Spacing, margins and stops of a paragraph, its own over the inherited ones.
+fn lay_out(out: &mut PptxParagraph, ppr: &str, level: u8, inherited: &PptxLevelStyle, size: f64) {
+    let (header, inner) = (attrs(ppr), body(ppr));
+    out.align = find_attr(header, "algn")
+        .and_then(alignment)
+        .or(inherited.align)
+        .unwrap_or("left")
+        .to_string();
+    let margin = emu(header, "marL")
+        .or(inherited.margin_left)
+        .unwrap_or_else(|| f64::from(level) * 18.0);
+    out.margin_left = (margin > 0.0).then_some(margin);
+    out.rtl = flag(find_attr(header, "rtl")).filter(|r| *r);
+    out.margin_right = emu(header, "marR")
+        .or(inherited.margin_right)
+        .filter(|m| *m > 0.0);
+    out.font_align = attr(ppr, "fontAlgn")
+        .or_else(|| inherited.font_align.clone())
+        .filter(|a| !a.is_empty());
+    let spacing = |name, from: Option<Spacing>| Spacing::read(inner, name).or(from);
+    match spacing("lnSpc", inherited.line_spacing) {
+        Some(Spacing::Fraction(fraction)) => out.line_spacing_pct = Some(fraction),
+        Some(Spacing::Points(points)) => out.line_spacing_pts = Some(points),
+        None => {}
+    }
+    out.space_before = spacing("spcBef", inherited.space_before).map(|s| s.points(size));
+    out.space_after = spacing("spcAft", inherited.space_after).map(|s| s.points(size));
+    out.tab_stops = parse_tab_stops(inner).or_else(|| inherited.tab_stops.clone());
+    out.def_tab_sz = emu(header, "defTabSz")
+        .or(inherited.def_tab_sz)
+        .filter(|s| *s > 0.0);
+}
+
+/// One `a:p`, given its content.
+fn paragraph(
+    content: &str,
+    mut inherited: PptxLevelStyle,
+    level: u8,
+    counters: &mut Counters,
+    text_body: &Body<'_>,
+) -> PptxParagraph {
+    let ppr = child(content, "pPr").unwrap_or("<a:pPr/>");
+    let own = Bullet::read(body(ppr), text_body.theme, text_body.rels);
+    // NaN means "not written": the number then continues the list instead of restarting it.
+    let start = child(body(ppr), "buAutoNum")
+        .and_then(|a| attr(a, "startAt"))
+        .and_then(|v| v.parse::<i64>().ok());
+    let found = marker(&own, &inherited.bullet, start, usize::from(level), counters);
+    let ctx = RunContext {
+        theme: text_body.theme,
+        rels: text_body.rels,
+        inherited: &inherited,
+        scale: text_body.scale,
+        slide_number: text_body.slide_number,
+    };
+    let Runs {
+        items: runs,
+        last,
+        warning,
+    } = collect(content, &ctx);
+    let inherited_size = inherited.font_size.unwrap_or(16.0);
+    let size = runs
+        .first()
+        .map_or(inherited_size * text_body.scale, |r| r.font_size);
+    let text: String = runs.iter().map(|r| r.text.as_str()).collect();
+    let mut out = PptxParagraph {
+        warning: warning.or(found.warning),
+        ..PptxParagraph::default()
+    };
+    lay_out(&mut out, ppr, level, &inherited, size);
+    if text.trim().is_empty() {
+        out.font_size = end_size(content).unwrap_or(inherited_size);
+        out.color = last.color;
+        out.runs = Some(Vec::new());
+        out.indent = None;
+        out.font_align = out.font_align.take();
+        return out;
+    }
+    out.indent = emu(attrs(ppr), "indent").or(inherited.indent);
+    if found.text.is_some() || found.image.is_some() {
+        inherited.bullet.merge(&own);
+        let bullet = &inherited.bullet;
+        out.bullet_color = bullet.color.clone().filter(|_| !bullet.color_tx);
+        if !bullet.size_tx {
+            out.bullet_font_size = bullet
+                .size_pts
+                .map(|p| p * text_body.scale)
+                .or_else(|| bullet.size_pct.map(|p| size * p));
+        }
+    }
+    out.list_marker = found.text;
+    out.bullet_image_path = found.image;
+    out.text = text;
+    out.font_size = size;
+    out.bold = runs
+        .first()
+        .map_or(inherited.bold.unwrap_or(false), |r| r.bold);
+    out.color = runs.first().map_or(last.color, |r| r.color.clone());
+    out.runs = Some(runs);
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn parse_rich_paragraphs(
     sp_body: &str,
     theme: &PptxThemeColors,
@@ -117,246 +216,55 @@ pub(crate) fn parse_rich_paragraphs(
     let Some(tx_body) = find_tag_blocks(sp_body, "txBody").into_iter().next() else {
         return Vec::new();
     };
-    let tx_inner = split_block(tx_body).1;
+    let inner = body(tx_body);
+    let shape_levels = child(inner, "lstStyle")
+        .map_or_else(HashMap::new, |ls| parse_lst_style(body(ls), theme, rels));
     let is_title = matches!(ph_type, Some("title" | "ctrtitle"));
     let is_body = matches!(ph_type, Some("body" | "subtitle")) || ph_idx.is_some();
-    let def = if is_title {
-        &tx_styles.title
-    } else if is_body {
-        &tx_styles.body
-    } else {
-        &tx_styles.other
-    };
-    let master_levels = if is_title {
+    let master = if is_title {
         &tx_styles.title_levels
     } else if is_body {
         &tx_styles.body_levels
     } else {
         &tx_styles.other_levels
     };
-    let shape_levels = find_tag_blocks(tx_inner, "lstStyle")
-        .into_iter()
-        .next()
-        .map_or_else(HashMap::new, |ls| {
-            parse_lst_style(split_block(ls).1, theme, rels)
-        });
-    let fallback_color = font_ref_color.unwrap_or(def.color.as_str());
-
+    let layout = tx_styles.placeholders.levels(ph_type, ph_idx);
+    let text_body = Body {
+        theme,
+        rels,
+        scale: parse_body_props(sp_body).font_scale.unwrap_or(1.0),
+        slide_number,
+    };
+    let mut counters = Counters::default();
     let mut out = Vec::new();
-    let mut budget = 0usize;
-    let mut auto_counters: HashMap<(usize, String), usize> = HashMap::new();
-
-    for p_blk in find_tag_blocks(tx_inner, "p") {
-        let p_body = split_block(p_blk).1;
-        let (ppr_attrs, ppr_body) = find_tag_blocks(p_body, "pPr")
-            .into_iter()
-            .next()
-            .map_or(("", ""), split_block);
-        let lvl_raw = find_attr(ppr_attrs, "lvl")
-            .and_then(|v| v.parse::<i8>().ok())
-            .unwrap_or(0)
-            .clamp(0, 8);
-        let lvl = usize::try_from(lvl_raw).unwrap_or(0);
-        let mut eff = PptxLevelStyle::default();
-        apply_level_map(&mut eff, &tx_styles.default_levels, lvl_raw);
-        apply_level_map(&mut eff, master_levels, lvl_raw);
-        apply_level_map(&mut eff, &shape_levels, lvl_raw);
-        eff.merge_from(&parse_ppr_style(ppr_attrs, ppr_body, theme, rels));
-
-        let align = eff.align.clone().unwrap_or_else(|| "left".to_string());
-        let margin_left = eff.margin_left;
-        let indent = eff.indent;
-        let rtl = find_attr(ppr_attrs, "rtl")
-            .is_some_and(|v| v == "1" || v == "true")
-            .then_some(true);
-        let (line_spacing_pct, line_spacing_pts) = parse_line_spacing(ppr_body);
-        let space_before = parse_spacing(ppr_body, "spcBef");
-        let space_after = parse_spacing(ppr_body, "spcAft");
-        let tab_stops = parse_tab_stops(ppr_body);
-
-        let mut runs = Vec::new();
-        let mut full_text = String::new();
-        let mut warning: Option<String> = None;
-
-        for (tag, blk) in crate::docx::paragraphs::direct_inline_children(p_body) {
-            match tag {
-                "r" => push_run(
-                    &mut runs,
-                    &mut full_text,
-                    blk,
-                    None,
-                    &eff,
-                    def.font_size,
-                    def.bold,
-                    fallback_color,
-                    theme,
-                    rels,
-                    &mut budget,
-                ),
-                "br" => {
-                    full_text.push('\n');
-                    let last = runs.last();
-                    runs.push(PptxRun {
-                        text: "\n".to_string(),
-                        font_size: last
-                            .map_or(eff.font_size.unwrap_or(def.font_size), |r| r.font_size),
-                        bold: last.is_some_and(|r| r.bold),
-                        italic: None,
-                        underline: None,
-                        strike: None,
-                        baseline: None,
-                        font_family: None,
-                        east_asia_font: None,
-                        cs_font: None,
-                        color: last.map_or_else(|| fallback_color.to_string(), |r| r.color.clone()),
-                        hyperlink: None,
-                        dest_slide_path: None,
-                        dest_slide_index: None,
-                    });
-                }
-                "tab" => {
-                    full_text.push('\t');
-                    let last = runs.last();
-                    runs.push(PptxRun {
-                        text: "\t".to_string(),
-                        font_size: last
-                            .map_or(eff.font_size.unwrap_or(def.font_size), |r| r.font_size),
-                        bold: last.is_some_and(|r| r.bold),
-                        italic: None,
-                        underline: None,
-                        strike: None,
-                        baseline: None,
-                        font_family: None,
-                        east_asia_font: None,
-                        cs_font: None,
-                        color: last.map_or_else(|| fallback_color.to_string(), |r| r.color.clone()),
-                        hyperlink: None,
-                        dest_slide_path: None,
-                        dest_slide_index: None,
-                    });
-                }
-                "fld" => {
-                    let fld_type = find_attr(split_block(blk).0, "type").unwrap_or("");
-                    let override_t = fld_type
-                        .eq_ignore_ascii_case("slidenum")
-                        .then(|| slide_number.to_string());
-                    push_run(
-                        &mut runs,
-                        &mut full_text,
-                        blk,
-                        override_t,
-                        &eff,
-                        def.font_size,
-                        def.bold,
-                        fallback_color,
-                        theme,
-                        rels,
-                        &mut budget,
-                    );
-                }
-                "AlternateContent" => {
-                    let inner = split_block(blk).1;
-                    let choice_body = find_tag_blocks(inner, "Choice")
-                        .into_iter()
-                        .next()
-                        .map_or("", |c| split_block(c).1);
-                    if let Some(math_txt) = format_omml_plain(choice_body, &mut budget) {
-                        push_run(
-                            &mut runs,
-                            &mut full_text,
-                            blk,
-                            Some(math_txt),
-                            &eff,
-                            def.font_size,
-                            def.bold,
-                            fallback_color,
-                            theme,
-                            rels,
-                            &mut budget,
-                        );
-                    } else if let Some(fb) = find_tag_blocks(inner, "Fallback").into_iter().next() {
-                        if choice_body.contains("a14:m") || choice_body.contains("oMath") {
-                            warning = Some(UNSUPPORTED_MATH_WARNING.to_string());
-                        }
-                        for r_blk in find_tag_blocks(split_block(fb).1, "r") {
-                            push_run(
-                                &mut runs,
-                                &mut full_text,
-                                r_blk,
-                                None,
-                                &eff,
-                                def.font_size,
-                                def.bold,
-                                fallback_color,
-                                theme,
-                                rels,
-                                &mut budget,
-                            );
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        if runs.is_empty() {
+    for (name, block) in children(inner) {
+        if name != "p" {
             continue;
         }
-        let first = &runs[0];
-        let mut bullet_image_path = None;
-        let list_marker = if eff.bu_none == Some(true) {
-            None
-        } else if let Some(img_path) = eff.bu_blip_path.clone() {
-            bullet_image_path = Some(img_path);
-            Some("•".to_string())
-        } else if eff.bu_blip_missing {
-            warning.get_or_insert_with(|| UNRESOLVED_BLIP_WARNING.to_string());
-            Some("•".to_string())
-        } else if let Some(raw_ch) = eff.bu_char.as_deref() {
-            Some(map_symbol_bullet_char(raw_ch, eff.bu_font.as_deref()))
-        } else if let Some((num_type, start_at)) = eff.bu_auto_num.as_ref() {
-            let key = (lvl, num_type.clone());
-            let entry = auto_counters
-                .entry(key)
-                .or_insert(start_at.saturating_sub(1));
-            *entry += 1;
-            Some(format_autonum(num_type, *entry))
-        } else {
-            None
-        };
-        let bullet_color = if eff.bu_none == Some(true) {
-            None
-        } else {
-            eff.bu_clr
-        };
-        let bullet_font_size = if eff.bu_none == Some(true) {
-            None
-        } else if let Some(pts) = eff.bu_sz_pts {
-            Some(pts)
-        } else {
-            eff.bu_sz_pct
-                .map(|pct| (first.font_size * pct * 100.0).round() / 100.0)
-        };
-        out.push(PptxParagraph {
-            text: full_text,
-            font_size: first.font_size,
-            bold: first.bold,
-            color: first.color.clone(),
-            align,
-            runs: Some(runs),
-            list_marker,
-            bullet_color,
-            bullet_font_size,
-            bullet_image_path,
-            margin_left,
-            indent,
-            line_spacing_pct,
-            line_spacing_pts,
-            space_before,
-            space_after,
-            tab_stops,
-            rtl,
-            warning,
-        });
+        let content = body(block);
+        let level = child(content, "pPr")
+            .and_then(|p| find_attr(attrs(p), "lvl"))
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0)
+            .clamp(0, 8);
+        let level = u8::try_from(level).unwrap_or(0);
+        let key = i8::try_from(level).unwrap_or(0);
+        let mut inherited = PptxLevelStyle::default();
+        apply_levels(&mut inherited, &[&tx_styles.default_levels, master], key);
+        if let Some(layout) = layout {
+            apply_levels(&mut inherited, &[layout], key);
+        }
+        apply_levels(&mut inherited, &[&shape_levels], key);
+        if inherited.color.is_none() {
+            inherited.color = font_ref_color.map(str::to_string);
+        }
+        out.push(paragraph(
+            content,
+            inherited,
+            level,
+            &mut counters,
+            &text_body,
+        ));
     }
     out
 }

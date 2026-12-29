@@ -1,65 +1,18 @@
 //! DOCX `ascii` / `hAnsi` / `eastAsia` font slot splitting without breaking combining accents (#3450, #3721).
 
 use crate::docx::run_effects::DocxDirectionOverride;
-use crate::docx::styles::DocxStyleDef;
+use crate::docx::styles::{DocxStyleDef, run_style};
 use crate::docx::types::{DocxRun, DocxRunStyle};
 
 pub(crate) fn build_run_style(
-    r_def: &DocxStyleDef,
-    base: &DocxRunStyle,
-    ascii: &str,
+    def: &DocxStyleDef,
     page_field: Option<String>,
     bdo: Option<DocxDirectionOverride>,
 ) -> DocxRunStyle {
     DocxRunStyle {
-        bold: r_def.bold.unwrap_or(base.bold),
-        italic: r_def.italic.unwrap_or(base.italic),
-        underline: r_def.underline.unwrap_or(base.underline),
-        underline_style: r_def
-            .underline_style
-            .clone()
-            .or_else(|| base.underline_style.clone()),
-        underline_color: r_def
-            .underline_color
-            .clone()
-            .or_else(|| base.underline_color.clone()),
-        strike: r_def.strike.unwrap_or(base.strike),
-        double_strike: r_def.double_strike.or(base.double_strike),
-        emphasis_mark: r_def
-            .emphasis_mark
-            .clone()
-            .or_else(|| base.emphasis_mark.clone()),
-        outline: r_def.outline.or(base.outline),
-        char_spacing_pt: r_def.char_spacing_pt.or(base.char_spacing_pt),
-        char_scale_pct: r_def.char_scale_pct.or(base.char_scale_pct),
-        position_pt: r_def.position_pt.or(base.position_pt),
-        font_size: r_def.font_size.unwrap_or(base.font_size),
-        color: r_def.color.clone().unwrap_or_else(|| base.color.clone()),
-        page_lit: None,
-        highlight: r_def.highlight.clone().or_else(|| base.highlight.clone()),
-        font_family: ascii.to_string(),
-        east_asia_font_family: None,
         page_field,
-        inline: None,
-        ruby: None,
-        math: None,
-        shading: r_def.shading.clone().or_else(|| base.shading.clone()),
-        shading_pattern: r_def
-            .shading_pattern
-            .clone()
-            .or_else(|| base.shading_pattern.clone()),
-        text_border: r_def
-            .text_border
-            .clone()
-            .or_else(|| base.text_border.clone()),
         direction_override: bdo,
-        east_asian_layout: r_def
-            .east_asian_layout
-            .clone()
-            .or_else(|| base.east_asian_layout.clone()),
-        vert_align: r_def.vert_align.clone().or_else(|| base.vert_align.clone()),
-        caps: r_def.caps.or(base.caps),
-        small_caps: r_def.small_caps.or(base.small_caps),
+        ..run_style(def)
     }
 }
 
@@ -159,7 +112,7 @@ pub(crate) fn make_note_ref_run(
     base_style: &DocxRunStyle,
 ) -> DocxRun {
     let mut nst = base_style.clone();
-    nst.font_size = base_style.font_size * 0.78;
+    nst.font_size = (base_style.font_size * 0.78).max(7.0);
     let text = if custom {
         String::new()
     } else {

@@ -2,6 +2,7 @@
 //! Supports `METHOD_STORED` (0) and `METHOD_DEFLATE` (8) via `crate::zlib_inflate::inflate_raw`.
 
 use crate::xlsx::types::XlsxParseError;
+use crate::xlsx::xml_normalize::normalize_office_xml;
 use crate::zlib_inflate::inflate_raw;
 
 const EOCD_SIGNATURE: u32 = 0x0605_4b50;
@@ -223,7 +224,7 @@ pub fn read_zip_entry_text(
     budget: &mut ZipReadBudget,
 ) -> Result<String, XlsxParseError> {
     let raw = read_zip_entry_bytes(bytes, entry, budget)?;
-    Ok(decode_xml_bytes(&raw))
+    Ok(normalize_office_xml(decode_xml_bytes(&raw)))
 }
 
 #[must_use]

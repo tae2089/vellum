@@ -4,10 +4,10 @@ use std::collections::HashMap;
 
 use crate::docx::numbering::DocxNumbering;
 use crate::docx::paragraphs::parse_paragraph_xml_with_rels;
-use crate::docx::shapes::{DocxTextboxContent, DocxTextboxInsets};
+use crate::docx::shapes::{DocxTextboxContent, DocxTextboxInsets, DocxTextboxVertical};
 use crate::docx::styles::{ParsedStyles, twips_pt, w_attr};
 use crate::docx::tables::{TableParseEnv, parse_table_xml_full};
-use crate::docx::types::DocxTabStop;
+use crate::docx::types::{DocxParagraph, DocxTabStop};
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::SheetRel;
@@ -59,9 +59,36 @@ fn default_tab_stops() -> Vec<DocxTabStop> {
         .collect()
 }
 
+fn split_at_breaks(mut p: DocxParagraph, out: &mut Vec<DocxParagraph>) {
+    let runs = std::mem::take(&mut p.runs);
+    let mut current = Vec::new();
+    for run in runs {
+        for (i, text) in run.text.split('\n').enumerate() {
+            if i != 0 {
+                let mut line = p.clone();
+                line.runs = std::mem::take(&mut current);
+                line.space_after = 0.0;
+                out.push(line);
+                p.space_before = 0.0;
+                p.list_marker = None;
+                p.list_marker_image = None;
+                p.list_marker_style = None;
+            }
+            if !text.is_empty() || run.style.inline.is_some() {
+                let mut part = run.clone();
+                part.text = text.to_string();
+                current.push(part);
+            }
+        }
+    }
+    p.runs = current;
+    out.push(p);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn parse_textbox_content(
     wsp_body: &str,
+    color: Option<&str>,
     styles: &ParsedStyles,
     numbering: &mut DocxNumbering,
     rels: &HashMap<String, SheetRel>,
@@ -102,6 +129,15 @@ pub(crate) fn parse_textbox_content(
     for p_blk in find_tag_blocks(&content, "p") {
         let mut p =
             parse_paragraph_xml_with_rels(p_blk, styles, numbering, rels, run_count, max_runs);
+        if let Some(color) = color
+            && find_tag_blocks(p_blk, "color").is_empty()
+        {
+            for run in &mut p.runs {
+                if run.style.color == "#111827" {
+                    color.clone_into(&mut run.style.color);
+                }
+            }
+        }
         if p.runs.iter().any(|r| r.text.contains('\t')) {
             let ppr = find_tag_blocks(split_block(p_blk).1, "pPr")
                 .into_iter()
@@ -112,7 +148,7 @@ pub(crate) fn parse_textbox_content(
         if p.list_marker.is_some() && p.indent_left < 14.0 {
             p.indent_left = 14.0;
         }
-        paragraphs.push(p);
+        split_at_breaks(p, &mut paragraphs);
     }
     if !paragraphs.iter().any(|p| !p.runs.is_empty()) {
         return None;
@@ -132,12 +168,26 @@ pub(crate) fn parse_textbox_content(
         Some("b") => "b",
         _ => "t",
     };
-    let auto_fit = wsp_body.contains("spAutoFit").then_some(true);
+    let vert = find_attr(body_pr, "vert");
+    let vertical = match vert {
+        Some("eaVert" | "vert") => Some(DocxTextboxVertical {
+            direction: "tbRl",
+            sideways: vert == Some("vert"),
+        }),
+        Some("vert270") => Some(DocxTextboxVertical {
+            direction: "btLr",
+            sideways: false,
+        }),
+        _ => None,
+    };
+    let auto_fit = (!find_tag_blocks(wsp_body, "spAutoFit").is_empty()).then_some(true);
     Some(DocxTextboxContent {
         paragraphs,
         insets,
         anchor,
         auto_fit,
+        vertical,
+        stacked: vert == Some("wordArtVert"),
         table_xml,
         tables: (!tables.is_empty()).then_some(tables),
     })

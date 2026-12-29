@@ -2,14 +2,54 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::pptx::theme::split_block;
+use crate::pptx::ancestors::{CachedLayout, CachedMaster, read_text_opt, theme_entry};
+use crate::pptx::theme::{PptxThemeColors, parse_theme_xml, split_block};
+use crate::pptx::theme_extra::with_clr_map_override;
 use crate::pptx::types::PptxParseError;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::SheetRel;
-use crate::xlsx::zip::{ZIP_MAX_TOTAL_BYTES, ZipEntryMeta};
+use crate::xlsx::zip::{ZIP_MAX_TOTAL_BYTES, ZipEntryMeta, ZipReadBudget};
 use crate::xml_stream::find_attr;
 
 const EMU_PER_PT: f64 = 12_700.0;
+
+/// When no usable master theme is linked, Office first looks for theme1, then a numbered theme.
+fn read_fallback_theme(
+    bytes: &[u8],
+    entries: &[ZipEntryMeta],
+    budget: &mut ZipReadBudget,
+) -> PptxThemeColors {
+    theme_entry(entries, None)
+        .and_then(|entry| read_text_opt(bytes, entries, &entry.name, budget))
+        .map_or_else(PptxThemeColors::with_defaults, |xml| parse_theme_xml(&xml))
+}
+
+pub(crate) fn resolve_slide_theme(
+    master: Option<&CachedMaster>,
+    layout: Option<&CachedLayout>,
+    slide_xml: &str,
+    fallback: &mut Option<PptxThemeColors>,
+    bytes: &[u8],
+    entries: &[ZipEntryMeta],
+    budget: &mut ZipReadBudget,
+) -> (PptxThemeColors, PptxThemeColors) {
+    let base = master.map_or_else(
+        || {
+            fallback
+                .get_or_insert_with(|| read_fallback_theme(bytes, entries, budget))
+                .clone()
+        },
+        |m| m.theme.clone(),
+    );
+    let parent = match layout {
+        Some(l) if master.is_none() && l.theme_override.is_some() => {
+            with_clr_map_override(&base, &base, &l.xml)
+        }
+        Some(l) => l.theme_override.clone().unwrap_or_else(|| base.clone()),
+        None => base.clone(),
+    };
+    (with_clr_map_override(&base, &parent, slide_xml), parent)
+}
 
 pub(crate) fn derive_title(file_name: &str) -> String {
     let base = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);

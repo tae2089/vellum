@@ -1,16 +1,23 @@
 //! DOCX legacy symbol decoding (`w:sym`), form fields (`w:ffData`), complex `HYPERLINK` fields,
 //! and `w:altChunk` HTML/text expansion (#1468, #1702, #1704).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
+#[path = "shapes/html_chunk.rs"]
+mod html_chunk;
+#[path = "shapes/html_style.rs"]
+mod html_style;
+#[path = "shapes/html_tokens.rs"]
+mod html_tokens;
+
 use crate::docx::styles::w_attr;
-use crate::docx::types::{DocxBlock, DocxParagraph, DocxRun, DocxRunStyle};
-use crate::pptx::ancestors::read_text_opt;
+use crate::docx::types::DocxParseError;
+use crate::pptx::ancestors::find_entry;
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::SheetRel;
-use crate::xlsx::zip::{ZipEntryMeta, ZipReadBudget};
-use crate::xml_stream::decode_entities_bounded;
+use crate::xlsx::zip::{ZipEntryMeta, ZipReadBudget, read_zip_entry_text};
 
 /// Decodes a `<w:sym w:font="..." w:char="..."/>` element to a Unicode character (#1468).
 #[must_use]
@@ -37,29 +44,6 @@ pub(crate) fn decode_w_sym(attrs: &str) -> Option<char> {
         return Some(mapped);
     }
     char::from_u32(code)
-}
-
-pub(crate) fn parse_hyperlink_candidate(
-    attrs: &str,
-    rels: &HashMap<String, SheetRel>,
-) -> Option<String> {
-    let anchor = w_attr(attrs, "anchor");
-    let rid = crate::xml_stream::find_attr(attrs, "r:id")
-        .or_else(|| crate::xml_stream::find_attr(attrs, "id"));
-    let ext = rid.and_then(|id| rels.get(id)).and_then(|r| {
-        let t = r.target.strip_prefix("word/").unwrap_or(&r.target);
-        let lower = t.to_ascii_lowercase();
-        (lower.starts_with("http://")
-            || lower.starts_with("https://")
-            || lower.starts_with("mailto:"))
-        .then(|| t.to_string())
-    });
-    match (ext, anchor) {
-        (Some(e), Some(a)) => Some(format!("{}#{a}", e.split('#').next().unwrap_or(&e))),
-        (Some(e), None) => Some(e),
-        (None, Some(a)) => Some(format!("#{a}")),
-        (None, None) => None,
-    }
 }
 
 /// Parses a complex field `HYPERLINK` instruction (`HYPERLINK "url"` or `HYPERLINK \l "anchor"`).
@@ -117,135 +101,67 @@ pub(crate) fn extract_ff_data_text(ff_data_body: &str) -> Option<String> {
     None
 }
 
-fn strip_html_tag_block(src: &str, tag: &str) -> String {
-    let lower = src.to_ascii_lowercase();
-    let open = format!("<{tag}");
-    let close = format!("</{tag}>");
-    let mut out = String::with_capacity(src.len());
-    let mut cursor = 0usize;
-    while let Some(rel) = lower[cursor..].find(&open) {
-        let start = cursor + rel;
-        out.push_str(&src[cursor..start]);
-        let Some(end_rel) = lower[start..].find(&close) else {
-            return out;
-        };
-        cursor = start + end_rel + close.len();
-    }
-    out.push_str(&src[cursor..]);
-    out
-}
-
-fn html_to_lines(html: &str) -> Vec<String> {
-    let a = strip_html_tag_block(html, "script");
-    let b = strip_html_tag_block(&a, "style");
-    let mut out = String::with_capacity(b.len());
-    let mut in_tag = false;
-    for ch in b.chars() {
-        match ch {
-            '<' => {
-                in_tag = true;
-                out.push('\n');
-            }
-            '>' => in_tag = false,
-            c if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    let mut budget = 0usize;
-    out.lines()
-        .map(|l| {
-            decode_entities_bounded(l.trim(), &mut budget).unwrap_or_else(|_| l.trim().to_string())
-        })
-        .filter(|l| !l.is_empty())
-        .collect()
-}
-
-fn make_plain_para(text: String) -> DocxBlock {
-    DocxBlock::Paragraph(DocxParagraph {
-        kind: "paragraph",
-        runs: vec![DocxRun {
-            text,
-            style: DocxRunStyle::default(),
-            hyperlink: None,
-            tooltip: None,
-            bookmarks: None,
-            footnote_ref_id: None,
-            endnote_ref_id: None,
-        }],
-        heading_level: None,
-        align: "left".to_string(),
-        style_id: None,
-        indent_left: 0.0,
-        indent_right: None,
-        first_line_indent: None,
-        tabs: None,
-        space_before: 0.0,
-        space_after: 0.0,
-        default_space_after: Some(true),
-        line_spacing: None,
-        keep_next: None,
-        keep_lines: None,
-        contextual_spacing: None,
-        page_break_before: None,
-        drop_cap: None,
-        frame: None,
-        shading: None,
-        shading_pattern: None,
-        borders: None,
-        list_marker: None,
-        list_marker_style: None,
-        list_marker_image: None,
-        hidden_mark: None,
-        deleted_mark: None,
-        default_tab_stop_pt: 36.0,
-        default_font_size: 10.0,
-        default_font_family: "sans-serif".to_string(),
-        kinsoku: true,
-        word_wrap: None,
-        widow_control: None,
-    })
-}
-
-/// Expands `<w:altChunk r:id="..."/>` HTML/text parts into paragraphs, warning on others (#1704).
-pub(crate) fn expand_alt_chunk(
-    blk: &str,
+/// Expand the entire body before normal paragraph, table and section parsing, so an imported
+/// chunk goes through the same formatting, ordering and limits as native document blocks.
+pub(crate) fn expand_alt_chunks_xml<'a>(
+    body: &'a str,
     rels: &HashMap<String, SheetRel>,
     bytes: &[u8],
     entries: &[ZipEntryMeta],
     budget: &mut ZipReadBudget,
     warnings: &mut Vec<String>,
-) -> Vec<DocxBlock> {
-    let attrs = split_block(blk).0;
-    let Some(rid) = w_attr(attrs, "id").or_else(|| crate::xml_stream::find_attr(attrs, "r:id"))
-    else {
-        return Vec::new();
-    };
-    let Some(rel) = rels.get(rid).filter(|r| !r.is_external) else {
-        return Vec::new();
-    };
-    let target = rel.target.trim_start_matches('/');
-    let base = target.rsplit('/').next().unwrap_or(target);
-    let lower = target.to_ascii_lowercase();
-    let ext = std::path::Path::new(&lower)
-        .extension()
-        .and_then(std::ffi::OsStr::to_str);
-    if matches!(ext, Some("html" | "htm")) {
-        return read_text_opt(bytes, entries, target, budget).map_or_else(Vec::new, |s| {
-            html_to_lines(&s).into_iter().map(make_plain_para).collect()
-        });
+) -> Result<Cow<'a, str>, DocxParseError> {
+    let chunks = find_tag_blocks(body, "altChunk");
+    if chunks.is_empty() {
+        return Ok(Cow::Borrowed(body));
     }
-    if ext == Some("txt") {
-        return read_text_opt(bytes, entries, target, budget).map_or_else(Vec::new, |s| {
-            s.lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(|l| make_plain_para(l.to_string()))
-                .collect()
-        });
+    let too_large =
+        || DocxParseError::document_open_failed("DOCX altChunk exceeds its expansion limit.");
+    let mut out = String::new();
+    let mut cursor = 0;
+    let mut generated: usize = 0;
+    for chunk in chunks {
+        let offset = chunk.as_ptr().addr() - body.as_ptr().addr();
+        out.push_str(&body[cursor..offset]);
+        cursor = offset + chunk.len();
+        let id = w_attr(split_block(chunk).0, "id").unwrap_or("");
+        let rel = rels.get(id);
+        let target = rel.map_or("", |rel| rel.target.as_str());
+        let name = target.trim_start_matches('/');
+        let lower = name.to_ascii_lowercase();
+        let extension = std::path::Path::new(&lower)
+            .extension()
+            .and_then(std::ffi::OsStr::to_str);
+        let html = matches!(extension, Some("html" | "htm" | "xhtml"));
+        let text = extension == Some("txt");
+        let entry = rel
+            .filter(|r| !r.is_external && (html || text))
+            .and_then(|_| find_entry(entries, name));
+        let Some(entry) = entry else {
+            let label = if !target.is_empty() {
+                target
+            } else if !id.is_empty() {
+                id
+            } else {
+                "unknown"
+            };
+            warnings.push(format!("Unsupported DOCX altChunk ({label}) omitted."));
+            continue;
+        };
+        let raw = read_zip_entry_text(bytes, entry, budget)
+            .map_err(|e| DocxParseError::document_open_failed(e.message))?;
+        let xml = if html {
+            html_chunk::html_chunk_to_word(&raw)
+        } else {
+            html_chunk::text_chunk_to_word(&raw)
+        };
+        let xml = xml.ok_or_else(too_large)?;
+        generated = generated.saturating_add(xml.len());
+        if generated > html_chunk::MAX_EXPANDED {
+            return Err(too_large());
+        }
+        out.push_str(&xml);
     }
-    let msg = format!("Unsupported DOCX altChunk ({base}) omitted.");
-    if !warnings.contains(&msg) {
-        warnings.push(msg);
-    }
-    Vec::new()
+    out.push_str(&body[cursor..]);
+    Ok(Cow::Owned(out))
 }
