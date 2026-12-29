@@ -5,6 +5,7 @@ import type {
   VellumLocale,
   ViewerState,
 } from "@vellum/core";
+import { stopFollowingWindow } from "../components/viewer-more-menu.js";
 import { bindViewerHostListeners, unbindViewerHostListeners } from "./viewer-lifecycle.js";
 import {
   captureReconnect,
@@ -223,6 +224,7 @@ export function handleViewerConnected(host: ViewerMountHost, rt: ViewerMountRunt
 export function handleViewerDisconnected(host: ViewerMountHost, rt: ViewerMountRuntime): void {
   unbindViewerHostListeners(host, rt.onActivate, rt.onKeyDown);
   rt.detachAll();
+  stopFollowingWindow(host.shadowRoot);
   const src = rt.lastLoaded?.boundSrc ?? host.src;
   rt.detachedSrc = src;
   const epoch = (rt.disconnectEpoch ?? 0) + 1;
