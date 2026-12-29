@@ -71,7 +71,9 @@ export function parsePullRequestPaths(workflowYaml) {
       break;
     }
   }
-  const prBlock = findChildBlock(lines, onIdx + 1, onEnd, 0, "pull_request");
+  const prBlock =
+    findChildBlock(lines, onIdx + 1, onEnd, 0, "pull_request") ??
+    findChildBlock(lines, onIdx + 1, onEnd, 0, "push");
   if (!prBlock) return [];
   const pathsBlock = findChildBlock(lines, prBlock.start, prBlock.end, prBlock.indent, "paths");
   if (!pathsBlock) return [];
