@@ -13,10 +13,11 @@ import { pruneFontSideChannels, resolvePageStreamBytes } from "./pdf-type3-cmap-
 import { type FontMetrics, resolveEffectiveResources } from "./pdf-type3-font-metrics.js";
 import { type Type3BatchVerifyTarget, verifyAndImportType3Batch } from "./pdf-type3-page-verify.js";
 import { redactContentStream, type StreamRewriteContext } from "./pdf-type3-stream-redactor.js";
+import { canRedactType3BatchViaRustWasm, runRustWasmType3Batch } from "./pdf-type3-wasm-bridge.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import { IDENTITY_MATRIX } from "./pdfium-redaction-geometry.js";
 import type { SavedPageRedactionExpectation } from "./pdfium-redaction-verify.js";
-import type { PdfiumModule } from "./pdfium-types.js";
+import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 
 function parseRefNum(raw: string | undefined): number | null {
   const m = /^(\d+)\s+\d+\s+R$/.exec(raw?.trim() ?? "");
@@ -233,7 +234,7 @@ function collectFallbackContentObjNums(
 /**
  * Redacts multiple Type 3 font pages in a single PDF parse, font/resource prune,
  * classic-xref rebuild, PDFium verification, `verifyRedactionIntegrity`, and import pass.
- * Unsupported pages fail closed individually into `fallbackTargets` (#3955).
+ * Unsupported pages fail closed individually into `fallbackTargets` (#3955, #3956).
  */
 export function tryRedactType3PagesBatchViaStream(
   pdfium: PdfiumModule,
@@ -242,8 +243,21 @@ export function tryRedactType3PagesBatchViaStream(
   targets: readonly Type3BatchPageInput[],
   password?: string,
   beforeCommit?: () => void,
+  core?: VellumCoreModule,
 ): Type3BatchStreamRedactResult {
   if (targets.length === 0) return { succeeded: new Map(), fallbackTargets: [] };
+  if (core && canRedactType3BatchViaRustWasm(core)) {
+    const wasmRes = runRustWasmType3Batch(
+      pdfium,
+      docHandle,
+      sourceBytes,
+      targets,
+      core,
+      password,
+      beforeCommit,
+    );
+    if (wasmRes) return wasmRes;
+  }
   try {
     const maps = buildObjectMaps(sourceBytes);
     if (!maps) return { succeeded: new Map(), fallbackTargets: [...targets] };
@@ -310,6 +324,7 @@ export function tryRedactType3PageViaStream(
   redactedTokens: readonly string[],
   password?: string,
   beforeCommit?: () => void,
+  core?: VellumCoreModule,
 ): Type3StreamRedactResult {
   const res = tryRedactType3PagesBatchViaStream(
     pdfium,
@@ -318,6 +333,7 @@ export function tryRedactType3PageViaStream(
     [{ pageIndex, boxes, expectation, pageTokens: redactedTokens }],
     password,
     beforeCommit,
+    core,
   );
   const hit = res.succeeded.get(pageIndex);
   if (!hit) return { ok: false, removedCount: 0 };

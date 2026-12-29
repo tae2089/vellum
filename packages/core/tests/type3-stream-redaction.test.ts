@@ -184,7 +184,7 @@ function makeSimpleType3Font(charProcObj: number, toUnicodeObj: number): string 
 
 describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () => {
   it("preserves text on rotated (90/180/270) pages and non-zero MediaBox origin without rasterizing", async () => {
-    const { pdfium } = await loadWasm();
+    const { pdfium, core } = await loadWasm();
     const cmap = makeSimpleType3CMap([
       [1, 0x004b], // K
       [2, 0x0045], // E
@@ -224,6 +224,8 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
         ],
         undefined,
         pdf,
+        undefined,
+        { core },
       );
       expect(res.rasterizedPages).toBeUndefined();
       expect(res.warnings).toBeUndefined();
@@ -241,7 +243,7 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
   });
 
   it("prunes shared Type 3 font side-channels across sibling pages without losing unredacted text", async () => {
-    const { pdfium } = await loadWasm();
+    const { pdfium, core } = await loadWasm();
     const cmap = makeSimpleType3CMap([
       [1, 0x004b], // K
       [2, 0x0053], // S (secret on page 0 only)
@@ -270,6 +272,8 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
       [{ pageIndex: 0, rect: { x: 0.17, y: 0.4, width: 0.1, height: 0.15 } }],
       undefined,
       pdf,
+      undefined,
+      { core },
     );
     expect(res.rasterizedPages).toBeUndefined();
     expect(res.warnings).toBeUndefined();
@@ -283,7 +287,7 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
   });
 
   it("handles Form XObjects (shared twice), inherited /Resources, and /ActualText scrubbing", async () => {
-    const { pdfium } = await loadWasm();
+    const { pdfium, core } = await loadWasm();
     const cmap = makeSimpleType3CMap([
       [1, 0x0041], // A (kept)
       [2, 0x0053], // S (secret)
@@ -310,6 +314,8 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
       [{ pageIndex: 0, rect: { x: 0.05, y: 0.25, width: 0.25, height: 0.2 } }],
       undefined,
       pdf,
+      undefined,
+      { core },
     );
     expect(res.rasterizedPages).toBeUndefined();
     expect(res.warnings).toBeUndefined();
@@ -333,7 +339,7 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
   });
 
   it("purges stale inherited /Pages /Resources /Font entries after redacting secret glyphs", async () => {
-    const { pdfium } = await loadWasm();
+    const { pdfium, core } = await loadWasm();
     const cmap = makeSimpleType3CMap([
       [1, 0x0041], // A (kept)
       [2, 0x0053], // S (secret)
@@ -355,6 +361,8 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
       [{ pageIndex: 0, rect: { x: 0.17, y: 0.4, width: 0.1, height: 0.15 } }],
       undefined,
       pdf,
+      undefined,
+      { core },
     );
     expect(res.rasterizedPages).toBeUndefined();
     expect(res.warnings).toBeUndefined();
@@ -367,7 +375,7 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
   });
 
   it("handles compressed /Type /ObjStm PDFs and erases overlapping images and shapes", async () => {
-    const { pdfium } = await loadWasm();
+    const { pdfium, core } = await loadWasm();
     const cmap = makeSimpleType3CMap([
       [1, 0x004b], // K
       [2, 0x0058], // X
@@ -409,6 +417,8 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
       [{ pageIndex: 0, rect: { x: 0.38, y: 0.35, width: 0.2, height: 0.22 } }],
       undefined,
       pdf,
+      undefined,
+      { core },
     );
     expect(res.rasterizedPages).toBeUndefined();
     expect(res.warnings).toBeUndefined();
@@ -439,7 +449,7 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
       const origPdf = new Uint8Array(await page.pdf({ format: "A4" }));
       await browser.close();
 
-      const { pdfium } = await loadWasm();
+      const { pdfium, core } = await loadWasm();
       const { docHandle, dataPtr } = loadPdfBytesHandle(pdfium, origPdf);
       const pw = 595.92;
       const ph = 842.88;
@@ -457,6 +467,7 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
         undefined,
         origPdf,
         tokens,
+        { core },
       );
       expect(res.rasterizedPages).toBeUndefined();
       expect(res.warnings).toBeUndefined();

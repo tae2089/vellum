@@ -5,10 +5,17 @@ import { splitObjectStream } from "../pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { filterReachableSanitizedObjects } from "../pdf-sanitize-verify.js";
 import { decodeContentStreamBytes } from "./pdf-type3-stream-tokenizer.js";
-import type { PdfiumModule } from "./pdfium-types.js";
+import {
+  canScrubPagesTreeViaRustWasm,
+  scrubPagesTreeResourcesViaRustWasm,
+} from "./pdf-type3-wasm-bridge.js";
+import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 
 const PDF_HEADER = encodeRawLatin1("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
-const docsNeedingPagesResScrub = new WeakMap<PdfiumModule, Set<number>>();
+const docsNeedingPagesResScrub = new WeakMap<
+  PdfiumModule,
+  Map<number, VellumCoreModule | undefined>
+>();
 
 export interface CMapEntry {
   code: number;
@@ -201,13 +208,17 @@ export function rebuildReachableClassicPdf(
   return concatBytes(chunks);
 }
 
-export function markDocNeedsPagesResourceScrub(pdfium: PdfiumModule, docHandle: number): void {
-  let set = docsNeedingPagesResScrub.get(pdfium);
-  if (!set) {
-    set = new Set();
-    docsNeedingPagesResScrub.set(pdfium, set);
+export function markDocNeedsPagesResourceScrub(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  core?: VellumCoreModule,
+): void {
+  let map = docsNeedingPagesResScrub.get(pdfium);
+  if (!map) {
+    map = new Map();
+    docsNeedingPagesResScrub.set(pdfium, map);
   }
-  set.add(docHandle);
+  map.set(docHandle, core);
 }
 
 function hasAllPagesMaterializedResources(objMap: ReadonlyMap<number, string>): boolean {
@@ -220,40 +231,55 @@ function hasAllPagesMaterializedResources(objMap: ReadonlyMap<number, string>): 
   return hasPagesRes;
 }
 
+function scrubPagesResourcesTs(rawBuffer: ArrayBuffer): ArrayBuffer {
+  const source = readPdfForRewrite(new Uint8Array(rawBuffer));
+  if (source.fields.has("Encrypt")) return rawBuffer;
+  const rootObjNum = Number.parseInt(source.fields.get("Root") ?? "0", 10);
+  const infoObjNum = Number.parseInt(source.fields.get("Info") ?? "0", 10) || 0;
+  if (!rootObjNum) return rawBuffer;
+  const objMap = new Map<number, string>();
+  const rawObjMap = new Map<number, Uint8Array>();
+  for (const o of source.objects) {
+    rawObjMap.set(o.objectNumber, o.bodyBytes);
+    const sp = splitObjectStream(o.bodyBytes);
+    objMap.set(
+      o.objectNumber,
+      decodeRawLatin1(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes),
+    );
+  }
+  if (!hasAllPagesMaterializedResources(objMap)) return rawBuffer;
+  for (const [id, dict] of objMap.entries()) {
+    if (/\/Type\s*\/Pages\b/.test(dict) && getDictValue(dict, "/Resources") !== undefined) {
+      rawObjMap.set(id, encodeRawLatin1(stripBalancedPdfDictEntry(dict, "/Resources").text));
+    }
+  }
+  const cleaned = rebuildReachableClassicPdf(rawObjMap, rootObjNum, infoObjNum);
+  return cleaned.buffer.slice(
+    cleaned.byteOffset,
+    cleaned.byteOffset + cleaned.byteLength,
+  ) as ArrayBuffer;
+}
+
 /** Strips stale `/Type /Pages /Resources` retained by PDFium after importing rewritten pages (#3946). */
 export function maybeScrubSavedPagesResources(
   pdfium: PdfiumModule,
   docHandle: number,
   rawBuffer: ArrayBuffer,
 ): ArrayBuffer {
-  if (!docsNeedingPagesResScrub.get(pdfium)?.has(docHandle)) return rawBuffer;
+  const map = docsNeedingPagesResScrub.get(pdfium);
+  if (!map?.has(docHandle)) return rawBuffer;
+  const core = map.get(docHandle);
+  if (core && canScrubPagesTreeViaRustWasm(core)) {
+    const cleaned = scrubPagesTreeResourcesViaRustWasm(core, new Uint8Array(rawBuffer));
+    return cleaned
+      ? (cleaned.buffer.slice(
+          cleaned.byteOffset,
+          cleaned.byteOffset + cleaned.byteLength,
+        ) as ArrayBuffer)
+      : rawBuffer;
+  }
   try {
-    const source = readPdfForRewrite(new Uint8Array(rawBuffer));
-    if (source.fields.has("Encrypt")) return rawBuffer;
-    const rootObjNum = Number.parseInt(source.fields.get("Root") ?? "0", 10);
-    const infoObjNum = Number.parseInt(source.fields.get("Info") ?? "0", 10) || 0;
-    if (!rootObjNum) return rawBuffer;
-    const objMap = new Map<number, string>();
-    const rawObjMap = new Map<number, Uint8Array>();
-    for (const o of source.objects) {
-      rawObjMap.set(o.objectNumber, o.bodyBytes);
-      const sp = splitObjectStream(o.bodyBytes);
-      objMap.set(
-        o.objectNumber,
-        decodeRawLatin1(sp ? o.bodyBytes.subarray(0, sp.dictEnd) : o.bodyBytes),
-      );
-    }
-    if (!hasAllPagesMaterializedResources(objMap)) return rawBuffer;
-    for (const [id, dict] of objMap.entries()) {
-      if (/\/Type\s*\/Pages\b/.test(dict) && getDictValue(dict, "/Resources") !== undefined) {
-        rawObjMap.set(id, encodeRawLatin1(stripBalancedPdfDictEntry(dict, "/Resources").text));
-      }
-    }
-    const cleaned = rebuildReachableClassicPdf(rawObjMap, rootObjNum, infoObjNum);
-    return cleaned.buffer.slice(
-      cleaned.byteOffset,
-      cleaned.byteOffset + cleaned.byteLength,
-    ) as ArrayBuffer;
+    return scrubPagesResourcesTs(rawBuffer);
   } catch {
     return rawBuffer;
   }

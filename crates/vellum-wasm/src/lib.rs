@@ -20,6 +20,7 @@ mod office_ffi;
 mod pptx_ffi;
 mod search_ffi;
 mod security_ffi;
+mod type3_redact_ffi;
 mod xfdf_ffi;
 mod xlsx_ffi;
 pub use binary_ffi::*;
@@ -38,6 +39,9 @@ pub use search_ffi::{
 pub use security_ffi::{
     vellum_rs_redact_content_stream, vellum_rs_validate_pdf_compliance,
     vellum_rs_verify_pdf_signatures, vellum_rs_verify_pdf_signatures_with_options,
+};
+pub use type3_redact_ffi::{
+    vellum_rs_redact_type3_pages_batch, vellum_rs_scrub_pages_tree_resources,
 };
 pub use xfdf_ffi::{
     vellum_rs_store_export_xfdf_with_page_sizes, vellum_rs_store_import_xfdf_report_json,
