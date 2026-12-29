@@ -255,7 +255,7 @@ pub fn walk_shape_tree(
                 ..PptxConnector::default()
             };
             out.connectors.push(conn.clone());
-            out.elements.push(PptxSlideElement::Connector(conn));
+            out.elements.push(PptxSlideElement::Connector(Box::new(conn)));
             continue;
         }
         let ph_info = find_tag_blocks(body, "ph").into_iter().next().map(|p| {

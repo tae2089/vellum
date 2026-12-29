@@ -234,7 +234,7 @@ use crate::pptx::tables::PptxTable;
 #[serde(tag = "kind", content = "item", rename_all = "camelCase")]
 pub enum PptxSlideElement {
     TextBox(Box<PptxTextBox>),
-    Connector(PptxConnector),
+    Connector(Box<PptxConnector>),
     Image(Box<PptxImage>),
     Table(Box<PptxTable>),
     Chart(PptxChartRef),
