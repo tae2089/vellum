@@ -241,6 +241,7 @@ pub struct PptxConnector {
     pub tail_end: Option<String>,
 }
 
+use crate::pptx::embedded_media::PptxEmbeddedMedia;
 use crate::pptx::media::{PptxChartRef, PptxComment, PptxImage};
 use crate::pptx::tables::PptxTable;
 
@@ -274,6 +275,8 @@ pub struct PptxSlide {
     pub charts: Option<Vec<PptxChartRef>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comments: Option<Vec<PptxComment>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub embedded_media: Option<Vec<PptxEmbeddedMedia>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]

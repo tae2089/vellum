@@ -5,8 +5,10 @@ pub mod notes;
 pub mod numbering;
 pub mod para_runs;
 pub mod paragraphs;
+pub mod run_effects;
 pub mod sections;
 pub mod styles;
+pub mod table_types;
 pub mod tables;
 pub mod types;
 
@@ -29,6 +31,7 @@ use crate::pptx::ancestors::{find_entry, read_text_opt};
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::parse_sheet_rels;
+use crate::xlsx::media::collect_unrenderable_media_warnings;
 use crate::xlsx::zip::{
     ZIP_MAX_TOTAL_BYTES, ZipReadBudget, list_zip_entries, read_zip_entry_bytes,
 };
@@ -253,6 +256,22 @@ pub fn parse_docx_archive(
         .filter(|v| !v.is_empty());
     let comments = read_text_opt(bytes, &entries, "word/comments.xml", &mut budget)
         .map_or_else(Vec::new, |xml| parse_comments_xml(&xml));
+    let settings_xml = read_text_opt(bytes, &entries, "word/settings.xml", &mut budget);
+    let page_background = settings_xml.as_deref().and_then(|s_xml| {
+        let show = find_tag_blocks(s_xml, "displayBackgroundShape")
+            .into_iter()
+            .next()
+            .is_some_and(|b| {
+                !matches!(w_attr(split_block(b).0, "val"), Some("0" | "false" | "off"))
+            });
+        if !show {
+            return None;
+        }
+        let bg = find_tag_blocks(&doc_xml, "background").into_iter().next()?;
+        w_attr(split_block(bg).0, "color")
+            .filter(|c| c.len() == 6 && c.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(|c| format!("#{c}"))
+    });
 
     let mut media = BTreeMap::new();
     for path in &media_paths {
@@ -263,6 +282,10 @@ pub fn parse_docx_archive(
             media.insert(entry.name.clone(), data);
         }
     }
+    let media_paths_lower: Vec<String> =
+        media_paths.iter().map(|p| p.to_ascii_lowercase()).collect();
+    let mut warnings = Vec::new();
+    collect_unrenderable_media_warnings(&media_paths_lower, &media, &mut warnings);
 
     let title = file_name
         .rsplit(['/', '\\'])
@@ -274,6 +297,7 @@ pub fn parse_docx_archive(
         title,
         add_paragraph_spacing: false,
         page_setup,
+        page_background,
         blocks,
         header_text,
         footer_text,
@@ -283,7 +307,7 @@ pub fn parse_docx_archive(
         comments,
         footnotes,
         endnotes,
-        warnings: None,
+        warnings: (!warnings.is_empty()).then_some(warnings),
         parser_path: "wasm",
     })
 }

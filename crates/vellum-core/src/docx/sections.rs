@@ -17,6 +17,57 @@ use crate::xml_stream::find_attr;
 
 pub(crate) const PAGE_FIELD_TOKEN: &str = "\u{E000}PAGE\u{E001}";
 
+fn header_border_mark(p_blk: &str) -> Option<String> {
+    let ppr = find_tag_blocks(split_block(p_blk).1, "pPr")
+        .into_iter()
+        .next()?;
+    let pbdr = find_tag_blocks(split_block(ppr).1, "pBdr")
+        .into_iter()
+        .next()?;
+    let body = split_block(pbdr).1;
+    let mut parts = Vec::new();
+    for side in ["top", "bottom", "left", "right"] {
+        let Some(blk) = find_tag_blocks(body, side).into_iter().next() else {
+            continue;
+        };
+        let attrs = split_block(blk).0;
+        if matches!(w_attr(attrs, "val"), Some("none" | "nil")) {
+            continue;
+        }
+        let color = w_attr(attrs, "color")
+            .filter(|c| c.len() == 6 && c.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map_or_else(|| "000000".to_string(), str::to_ascii_lowercase);
+        let size = w_attr(attrs, "sz")
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| *v > 0.0)
+            .unwrap_or(4.0)
+            / 8.0;
+        parts.push(format!("{side}:{color}:{size}"));
+    }
+    (!parts.is_empty()).then(|| format!("\u{E00A}|{}\u{E00B}", parts.join(",")))
+}
+
+fn hf_run_format_mark(
+    r: &crate::docx::types::DocxRun,
+    base: &crate::docx::types::DocxRunStyle,
+) -> Option<String> {
+    let b = if r.style.bold { "1" } else { "" };
+    let i = if r.style.italic { "1" } else { "" };
+    let u = if r.style.underline { "1" } else { "" };
+    let color = if r.style.color == base.color {
+        String::new()
+    } else {
+        r.style.color.trim_start_matches('#').to_ascii_lowercase()
+    };
+    let size = if (r.style.font_size - base.font_size).abs() > f64::EPSILON {
+        format!("{}", r.style.font_size)
+    } else {
+        String::new()
+    };
+    let spec = format!("{b};{i};{u};{color};{size}");
+    (spec != ";;;;").then(|| format!("\u{E005}{spec}\u{E006}"))
+}
+
 fn parse_hf_part(
     xml: &str,
     styles: &ParsedStyles,
@@ -27,6 +78,7 @@ fn parse_hf_part(
     let mut paras = Vec::new();
     let mut texts = Vec::new();
     let mut default_align = "left".to_string();
+    let base_style = crate::docx::types::DocxRunStyle::default();
 
     for p_blk in find_tag_blocks(xml, "p") {
         let p = parse_paragraph_xml_with_rels(
@@ -42,11 +94,17 @@ fn parse_hf_part(
         }
         let mut line = String::new();
         for r in &p.runs {
-            if let Some(pf) = r.style.page_field.as_deref() {
-                line.push_str(pf);
+            let chunk = r.style.page_field.as_deref().unwrap_or(&r.text);
+            if let Some(mark) = hf_run_format_mark(r, &base_style) {
+                line.push_str(&mark);
+                line.push_str(chunk);
+                line.push_str("\u{E005}\u{E006}");
             } else {
-                line.push_str(&r.text);
+                line.push_str(chunk);
             }
+        }
+        if let Some(bdr) = header_border_mark(p_blk) {
+            line.push_str(&bdr);
         }
         if !line.is_empty() {
             texts.push(line);
@@ -166,6 +224,9 @@ pub(crate) fn parse_sect_pr_full(
         ps.column_count = num;
         if num.is_some() {
             ps.column_gap = twips_pt(a, "space");
+            if matches!(w_attr(a, "sep"), Some("1" | "true")) {
+                ps.column_separator = Some(true);
+            }
         }
     }
     if let Some(pn) = find_tag_blocks(sect_pr_xml, "pgNumType").into_iter().next() {

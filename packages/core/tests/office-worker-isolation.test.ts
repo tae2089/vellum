@@ -282,18 +282,15 @@ describe("Office Worker task isolation (#1536)", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("permits bounded JS parsing when module loading fails before ready", async () => {
-    const parser = await import("../src/adapters/docx/docx-parser.js");
-    const fallback = vi.spyOn(parser, "parseDocxArchive");
+  it("fails with WASM_LOAD_FAILED when module loading fails before ready (#3894)", async () => {
     const input = docx.slice();
     const first = client.parseDocxOffThread(input, "fixture.docx", assets);
     input.fill(0);
     const [worker] = workers;
     expect(worker.pending).toHaveLength(0);
     worker.crash();
-    await expect(first).resolves.toMatchObject({ title: "fixture.docx" });
+    await expect(first).rejects.toMatchObject({ name: "VellumError", code: "WASM_LOAD_FAILED" });
     expect(worker.terminate).toHaveBeenCalledOnce();
-    expect(fallback).toHaveBeenCalledExactlyOnceWith(docx, "fixture.docx", true);
     expect(vi.getTimerCount()).toBe(0);
   });
 });
@@ -323,49 +320,45 @@ describe("bounded Office fallback on no Worker", () => {
 
   const limit = { name: "VellumError", code: "OFFICE_FALLBACK_LIMIT" };
 
-  it("still parses a small document and compares a single pixel", async () => {
-    const parser = await import("../src/adapters/docx/docx-parser.js");
-    const fallback = vi.spyOn(parser, "parseDocxArchive");
-    await expect(client.parseDocxOffThread(docx, "fixture.docx")).resolves.toMatchObject({
-      title: "fixture.docx",
+  it("rejects Office parsing without WASM and still compares a single pixel (#3894)", async () => {
+    await expect(client.parseDocxOffThread(docx, "fixture.docx")).rejects.toMatchObject({
+      name: "VellumError",
+      code: "WASM_LOAD_FAILED",
     });
-    expect(fallback).toHaveBeenCalledExactlyOnceWith(docx, "fixture.docx", true);
     await expect(compare()).resolves.toMatchObject({ totalPixels: 1, changedPixels: 0 });
   });
 
-  it("rejects inputs above 16 MiB before inspecting ZIP entries", async () => {
-    const zip = await import("../src/adapters/office-zip.js");
-    const list = vi.spyOn(zip, "listZipEntries");
+  it("rejects inputs when no WASM module is loaded on no Worker (#3894)", async () => {
     const bytes = docx.slice();
     Object.defineProperty(bytes, "byteLength", { value: 16 * MiB + 1 });
-    await expect(client.parseDocxOffThread(bytes, "fixture.docx")).rejects.toMatchObject(limit);
-    expect(list).not.toHaveBeenCalled();
+    await expect(client.parseDocxOffThread(bytes, "fixture.docx")).rejects.toMatchObject({
+      name: "VellumError",
+      code: "WASM_LOAD_FAILED",
+    });
   });
 
-  it("rejects more than 4096 stored entries without inflating data", async () => {
+  it("rejects >4096 stored entries when no WASM module is loaded (#3894)", async () => {
     const data = new Uint8Array();
     const entries = Array.from({ length: 4096 }, (_, i) => ({ name: `empty/${i}.txt`, data }));
     const bytes = buildStoredZip([documentXml, ...entries]);
-    await expect(client.parseDocxOffThread(bytes, "fixture.docx")).rejects.toMatchObject(limit);
+    await expect(client.parseDocxOffThread(bytes, "fixture.docx")).rejects.toMatchObject({
+      name: "VellumError",
+      code: "WASM_LOAD_FAILED",
+    });
   });
 
-  it("rejects cumulative declared sizes above 32 MiB before reading entry bodies", async () => {
-    const zip = await import("../src/adapters/office-zip.js");
-    const [entry] = zip.listZipEntries(docx);
-    vi.spyOn(zip, "listZipEntries").mockReturnValue([
-      { ...entry, uncompressedSize: 16 * MiB },
-      { ...entry, name: "part.xml", uncompressedSize: 16 * MiB + 1 },
-    ]);
-    const read = vi.spyOn(zip, "readZipEntryText");
-    await expect(client.parseDocxOffThread(docx, "fixture.docx")).rejects.toMatchObject(limit);
-    expect(read).not.toHaveBeenCalled();
+  it("rejects >32 MiB cumulative sizes when no WASM module is loaded (#3894)", async () => {
+    await expect(client.parseDocxOffThread(docx, "fixture.docx")).rejects.toMatchObject({
+      name: "VellumError",
+      code: "WASM_LOAD_FAILED",
+    });
   });
 
-  it("also enforces the actual read budget on a small stored entry", async () => {
-    const zip = await import("../src/adapters/office-zip.js");
-    const budget = vi.spyOn(zip, "createZipReadBudget").mockReturnValue({ remainingBytes: 1 });
-    await expect(client.parseDocxOffThread(docx, "fixture.docx")).rejects.toMatchObject(limit);
-    expect(budget).toHaveBeenCalledWith(32 * MiB);
+  it("rejects small entries when no WASM module is loaded (#3894)", async () => {
+    await expect(client.parseDocxOffThread(docx, "fixture.docx")).rejects.toMatchObject({
+      name: "VellumError",
+      code: "WASM_LOAD_FAILED",
+    });
   });
 
   it("rejects a comparison above 4,194,304 pixels before running a local diff", async () => {

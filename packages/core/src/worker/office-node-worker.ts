@@ -158,6 +158,27 @@ export function createNodeOfficeWorker(): OfficeWorkerHandle {
   };
 }
 
+function hasWasmArtifacts(dir: URL | null): boolean {
+  if (!dir) return false;
+  const fs = getNodeBuiltin<NodeFsModule>("node:fs");
+  return Boolean(
+    fs?.existsSync(new URL("vellum_core.wasm", `${dir.href}/`)) &&
+      fs?.existsSync(new URL("vellum_core.mjs", `${dir.href}/`)),
+  );
+}
+
+function resolveLocalWasmDir(trimmed: string): string {
+  const pathMod = getNodeBuiltin<NodePathModule>("node:path");
+  const urlMod = getNodeBuiltin<NodeUrlModule>("node:url");
+  if (!pathMod || !urlMod) {
+    throw new VellumError("WASM_LOAD_FAILED", "Node path/url builtins unavailable.");
+  }
+  const resolved = urlMod.pathToFileURL(pathMod.resolve(trimmed, "wasm"));
+  if (hasWasmArtifacts(resolved)) return resolved.href;
+  const bundled = resolveFromCurrentDir("..", "..", "assets", "wasm");
+  return bundled && hasWasmArtifacts(bundled) ? bundled.href : resolved.href;
+}
+
 /**
  * Resolves the local `wasm/` directory URL for Node `worker_threads` hosts.
  * Supports explicit `http(s)://` URLs (validated by `resolveSafeWasmBaseUrl`),
@@ -181,22 +202,12 @@ export function resolveNodeWasmBaseUrl(
         throw new VellumError("WASM_LOAD_FAILED", "Invalid file:// assetsPath.", { cause });
       }
     }
-    const pathMod = getNodeBuiltin<NodePathModule>("node:path");
-    const urlMod = getNodeBuiltin<NodeUrlModule>("node:url");
-    if (!pathMod || !urlMod) {
-      throw new VellumError("WASM_LOAD_FAILED", "Node path/url builtins unavailable.");
-    }
-    return urlMod.pathToFileURL(pathMod.resolve(trimmed, "wasm")).href;
+    return resolveLocalWasmDir(trimmed);
   }
 
   const defaultDir = resolveFromCurrentDir("..", "..", "assets", "wasm");
   if (!defaultDir) return undefined;
-  const fs = getNodeBuiltin<NodeFsModule>("node:fs");
-  const hasBundled =
-    fs?.existsSync(new URL("vellum_core.wasm", `${defaultDir.href}/`)) &&
-    fs?.existsSync(new URL("vellum_core.mjs", `${defaultDir.href}/`));
-  if (hasBundled || requireDefault) return defaultDir.href;
-  return undefined;
+  return hasWasmArtifacts(defaultDir) || requireDefault ? defaultDir.href : undefined;
 }
 
 /** Loads `vellum_core.mjs` + `vellum_core.wasm` from a local `file://` base URL inside Node. */

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use crate::docx::media::{parse_drawing_image, parse_omml_run, parse_ruby_run};
 use crate::docx::paragraphs::{direct_inline_children, extract_run_text};
+use crate::docx::run_effects::DocxDirectionOverride;
 use crate::docx::sections::PAGE_FIELD_TOKEN;
 use crate::docx::styles::{DocxStyleDef, parse_rpr_style, w_attr};
 use crate::docx::types::{DocxRun, DocxRunStyle};
@@ -29,6 +30,8 @@ struct RunMeta {
     hyperlink: Option<String>,
     tooltip: Option<String>,
     bookmarks: Option<Vec<String>>,
+    bdo: Option<DocxDirectionOverride>,
+    next_bdo_group: usize,
 }
 
 fn make_run(text: String, style: DocxRunStyle, meta: &mut RunMeta) -> DocxRun {
@@ -147,23 +150,55 @@ fn walk_inline(
             );
             continue;
         }
+        if kind == "bdo" {
+            let (attrs, body) = split_block(blk);
+            let prev = meta.bdo.clone();
+            if let Some(dir) = w_attr(attrs, "val")
+                && matches!(dir, "rtl" | "ltr")
+            {
+                meta.next_bdo_group += 1;
+                meta.bdo = Some(DocxDirectionOverride {
+                    direction: if dir == "rtl" { "rtl" } else { "ltr" },
+                    group: meta.next_bdo_group,
+                });
+            }
+            walk_inline(
+                body,
+                eff,
+                base_style,
+                rels,
+                meta,
+                field,
+                decode_budget,
+                run_count,
+                max_runs,
+                out,
+            );
+            meta.bdo = prev;
+            continue;
+        }
         if kind == "hyperlink" {
             let (attrs, body) = split_block(blk);
             let prev_link = meta.hyperlink.take();
             let prev_tip = meta.tooltip.take();
             let anchor = w_attr(attrs, "anchor");
             let rid = find_attr(attrs, "r:id").or_else(|| find_attr(attrs, "id"));
-            meta.hyperlink = if let Some(a) = anchor {
-                Some(format!("#{a}"))
-            } else {
-                rid.and_then(|id| rels.get(id)).and_then(|r| {
-                    let t = r.target.strip_prefix("word/").unwrap_or(&r.target);
-                    let lower = t.to_ascii_lowercase();
-                    (lower.starts_with("http://")
-                        || lower.starts_with("https://")
-                        || lower.starts_with("mailto:"))
-                    .then(|| t.to_string())
-                })
+            let external_target = rid.and_then(|id| rels.get(id)).and_then(|r| {
+                let t = r.target.strip_prefix("word/").unwrap_or(&r.target);
+                let lower = t.to_ascii_lowercase();
+                (lower.starts_with("http://")
+                    || lower.starts_with("https://")
+                    || lower.starts_with("mailto:"))
+                .then(|| t.to_string())
+            });
+            meta.hyperlink = match (external_target, anchor) {
+                (Some(ext), Some(a)) => {
+                    let base = ext.split('#').next().unwrap_or(&ext);
+                    Some(format!("{base}#{a}"))
+                }
+                (Some(ext), None) => Some(ext),
+                (None, Some(a)) => Some(format!("#{a}")),
+                (None, None) => None,
             };
             meta.tooltip = w_attr(attrs, "tooltip").map(str::to_string);
             walk_inline(
@@ -299,7 +334,10 @@ fn walk_inline(
                 .color
                 .clone()
                 .unwrap_or_else(|| base_style.color.clone()),
-            highlight: None,
+            highlight: r_def
+                .highlight
+                .clone()
+                .or_else(|| base_style.highlight.clone()),
             font_family: r_def
                 .font_family
                 .clone()
@@ -308,6 +346,20 @@ fn walk_inline(
             page_field,
             inline: None,
             ruby: None,
+            shading: r_def.shading.clone().or_else(|| base_style.shading.clone()),
+            shading_pattern: r_def
+                .shading_pattern
+                .clone()
+                .or_else(|| base_style.shading_pattern.clone()),
+            text_border: r_def
+                .text_border
+                .clone()
+                .or_else(|| base_style.text_border.clone()),
+            direction_override: meta.bdo.clone(),
+            east_asian_layout: r_def
+                .east_asian_layout
+                .clone()
+                .or_else(|| base_style.east_asian_layout.clone()),
         };
         push_split_runs(out, &text, &st, r_def.east_asia_font.as_deref(), meta);
     }
