@@ -1,11 +1,13 @@
-import type {
-  PendingRedactionExportKind,
-  SaveDocumentOptions,
-  VellumUiMessages,
+import {
+  type PendingRedactionExportKind,
+  type SaveDocumentOptions,
+  toVellumError,
+  type VellumUiMessages,
 } from "@vellum/core";
 import {
   requestModalEncryptionOptions,
   requestRedactionSecurityChoice,
+  showRedactionSecurityError,
 } from "../components/redaction-security-dialog.js";
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
@@ -19,7 +21,7 @@ export type SecurityExportDecision =
 
 /**
  * Prompts sequentially after `remaining-redaction-dialog` whenever a PDF whose existing
- * security was removed during redaction is about to be saved, flattened, or extracted (#3977).
+ * security was removed during redaction is about to be saved, flattened, or extracted (#3977, #4003).
  */
 export async function resolveRedactionSecurityExport(args: {
   host: VellumViewerElement;
@@ -44,9 +46,22 @@ export async function resolveRedactionSecurityExport(args: {
   if (choice === "remove-security") {
     return { kind: "apply", options: { removeSecurity: true } };
   }
-  const enc = await requestModalEncryptionOptions(root, removed, { messages, trigger, signal });
-  if (!unchanged() || !enc) return { kind: "cancel" };
-  return { kind: "apply", options: { encryption: enc } };
+  try {
+    const enc = await requestModalEncryptionOptions(root, removed, {
+      messages,
+      trigger,
+      signal,
+      trustedTypesPolicy: props.trustedTypesPolicy,
+    });
+    if (!unchanged() || !enc) return { kind: "cancel" };
+    return { kind: "apply", options: { encryption: enc } };
+  } catch (err) {
+    const error = toVellumError(err);
+    if (props.onModuleError) props.onModuleError(error);
+    else dispatchOperationError(host, error);
+    await showRedactionSecurityError(root, { messages, trigger, signal });
+    return { kind: "cancel" };
+  }
 }
 
 async function saveWithSigConfirm(

@@ -24,6 +24,8 @@ export interface EditUiMessages {
   redactionSecurityRemovedMessage?: string;
   redactionSecuritySetNewPassword?: string;
   redactionSecuritySaveUnprotected?: string;
+  redactionSecurityDialogLoadErrorTitle?: string;
+  redactionSecurityDialogLoadError?: string;
 }
 
 export const editsKoUi: EditUiMessages = {
@@ -54,6 +56,9 @@ export const editsKoUi: EditUiMessages = {
     "가리기를 적용하면서 기존 보안 설정이 해제됐습니다. 암호나 인쇄·편집 제한이 필요하면 새로 설정해 주세요.",
   redactionSecuritySetNewPassword: "새 암호 설정",
   redactionSecuritySaveUnprotected: "보안 없이 저장",
+  redactionSecurityDialogLoadErrorTitle: "암호 설정 창을 열 수 없습니다",
+  redactionSecurityDialogLoadError:
+    "암호 설정 창을 불러오지 못했습니다. 다시 시도하거나 '보안 없이 저장'을 선택해 주세요.",
 };
 
 export const editsEnUi: EditUiMessages = {
@@ -84,4 +89,7 @@ export const editsEnUi: EditUiMessages = {
     "Applying redactions removed the document's existing security settings. Set a new password if you need password protection or print and edit restrictions.",
   redactionSecuritySetNewPassword: "Set new password",
   redactionSecuritySaveUnprotected: "Save without security",
+  redactionSecurityDialogLoadErrorTitle: "Could not open password settings",
+  redactionSecurityDialogLoadError:
+    "Could not load the password settings dialog. Please try again or choose Save without security.",
 };
