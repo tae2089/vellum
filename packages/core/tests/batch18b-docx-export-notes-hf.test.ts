@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { resolveHeaderFooterForPage } from "../src/adapters/docx/docx-header-footer.js";
 import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { exportDocxLayoutToPdf } from "../src/adapters/docx/docx-pdf-export.js";
 import { embedImageXObject } from "../src/adapters/docx/docx-pdf-images.js";
 import { applyDocxParagraphEdits, buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
 import { zlibInflateSync } from "../src/pdf-flate-inflate.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 function crc32Bytes(data: Uint8Array): number {
   let c = 0xffffffff;

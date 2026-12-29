@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { layoutDocxDocument } from "../../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 const rels =
   '<Relationships><Relationship Id="rLink" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org/help" TargetMode="External"/></Relationships>';

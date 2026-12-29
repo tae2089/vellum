@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
 import { extractShapeFromRun } from "../src/adapters/docx/docx-notes.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { exportDocxLayoutToPdf } from "../src/adapters/docx/docx-pdf-export.js";
 import { renderDocxPageToCanvas } from "../src/adapters/docx/docx-renderer.js";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
 import { parseDocxTable } from "../src/adapters/docx/docx-table-parser.js";
 import { DEFAULT_RUN_STYLE, type DocxBlock } from "../src/adapters/docx/docx-types.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 const enc = new TextEncoder();
 function makeZip(entries: Array<{ name: string; data: string }>): Uint8Array {

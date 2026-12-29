@@ -5,7 +5,7 @@ import {
   resolveHeaderFooterEntryForPage,
 } from "../src/adapters/docx/docx-header-footer.js";
 import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 function createStoredZip(entries: Array<{ name: string; content: string }>): Uint8Array {
   const enc = new TextEncoder();

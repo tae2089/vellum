@@ -1,109 +1,24 @@
-//! DOCX `word/styles.xml` parser with `docDefaults` and `basedOn` inheritance (#3890).
+//! DOCX `word/styles.xml` parser with `docDefaults`, `basedOn`, tabs, and relative units (#3890).
 
 use std::collections::HashMap;
 
 use crate::docx::run_effects::{
-    DocxEastAsianLayout, DocxShadingPattern, parse_east_asian_layout, parse_highlight,
-    parse_shading_fill_and_pattern, parse_text_border,
+    DocxDropCap, DocxLineSpacing, DocxParagraphFrame, parse_east_asian_layout, parse_emphasis_mark,
+    parse_highlight, parse_num_attr_scaled, parse_shading_fill_and_pattern, parse_text_border,
+    parse_underline_extra,
 };
+pub use crate::docx::style_props::{
+    DocxStyleDef, DocxStyleTab, resolve_style, resolve_style_with_table, resolve_table_style,
+};
+pub(crate) use crate::docx::style_props::{
+    compute_line_height, finalize_tabs, relative_pts, strip_prop_changes, strip_tag_block,
+};
+use crate::docx::style_props::{parse_int_attr, parse_tabs};
+use crate::docx::table_borders::{RawTableBorders, parse_raw_borders};
 use crate::docx::types::{DocxBorderEdge, DocxParagraphBorders};
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xml_stream::find_attr;
-
-#[derive(Debug, Clone, Default)]
-pub struct DocxStyleDef {
-    pub based_on: Option<String>,
-    pub bold: Option<bool>,
-    pub italic: Option<bool>,
-    pub underline: Option<bool>,
-    pub strike: Option<bool>,
-    pub vanish: Option<bool>,
-    pub font_size: Option<f64>,
-    pub color: Option<String>,
-    pub font_family: Option<String>,
-    pub east_asia_font: Option<String>,
-    pub highlight: Option<String>,
-    pub shading: Option<String>,
-    pub shading_pattern: Option<DocxShadingPattern>,
-    pub text_border: Option<DocxBorderEdge>,
-    pub east_asian_layout: Option<DocxEastAsianLayout>,
-    pub align: Option<String>,
-    pub space_before: Option<f64>,
-    pub space_after: Option<f64>,
-    pub indent_left: Option<f64>,
-    pub first_line_indent: Option<f64>,
-    pub outline_lvl: Option<usize>,
-    pub borders: Option<DocxParagraphBorders>,
-}
-
-impl DocxStyleDef {
-    pub fn apply_over(&mut self, other: &Self) {
-        if other.bold.is_some() {
-            self.bold = other.bold;
-        }
-        if other.italic.is_some() {
-            self.italic = other.italic;
-        }
-        if other.underline.is_some() {
-            self.underline = other.underline;
-        }
-        if other.strike.is_some() {
-            self.strike = other.strike;
-        }
-        if other.vanish.is_some() {
-            self.vanish = other.vanish;
-        }
-        if other.font_size.is_some() {
-            self.font_size = other.font_size;
-        }
-        if other.color.is_some() {
-            self.color.clone_from(&other.color);
-        }
-        if other.font_family.is_some() {
-            self.font_family.clone_from(&other.font_family);
-        }
-        if other.east_asia_font.is_some() {
-            self.east_asia_font.clone_from(&other.east_asia_font);
-        }
-        if other.highlight.is_some() {
-            self.highlight.clone_from(&other.highlight);
-        }
-        if other.shading.is_some() {
-            self.shading.clone_from(&other.shading);
-        }
-        if other.shading_pattern.is_some() {
-            self.shading_pattern.clone_from(&other.shading_pattern);
-        }
-        if other.text_border.is_some() {
-            self.text_border.clone_from(&other.text_border);
-        }
-        if other.east_asian_layout.is_some() {
-            self.east_asian_layout.clone_from(&other.east_asian_layout);
-        }
-        if other.align.is_some() {
-            self.align.clone_from(&other.align);
-        }
-        if other.space_before.is_some() {
-            self.space_before = other.space_before;
-        }
-        if other.space_after.is_some() {
-            self.space_after = other.space_after;
-        }
-        if other.indent_left.is_some() {
-            self.indent_left = other.indent_left;
-        }
-        if other.first_line_indent.is_some() {
-            self.first_line_indent = other.first_line_indent;
-        }
-        if other.outline_lvl.is_some() {
-            self.outline_lvl = other.outline_lvl;
-        }
-        if other.borders.is_some() {
-            self.borders.clone_from(&other.borders);
-        }
-    }
-}
 
 pub(crate) fn twips_pt(attrs: &str, key: &str) -> Option<f64> {
     let v = find_attr(attrs, key)
@@ -117,10 +32,15 @@ pub(crate) fn w_attr<'a>(attrs: &'a str, key: &str) -> Option<&'a str> {
     find_attr(attrs, &format!("w:{key}")).or_else(|| find_attr(attrs, key))
 }
 
-fn parse_toggle(body: &str, tag: &str) -> Option<bool> {
+pub(crate) fn parse_toggle(body: &str, tag: &str) -> Option<bool> {
     let blk = find_tag_blocks(body, tag).into_iter().next()?;
     let val = w_attr(split_block(blk).0, "val");
-    Some(!matches!(val, Some("0" | "false" | "none")))
+    Some(!matches!(val, Some("0" | "false" | "off" | "none")))
+}
+
+fn parse_toggle_attr(attrs: &str, key: &str) -> Option<bool> {
+    let val = w_attr(attrs, key)?;
+    Some(!matches!(val, "0" | "false" | "off" | "none"))
 }
 
 pub(crate) fn normalize_hex(raw: &str) -> Option<String> {
@@ -143,10 +63,14 @@ pub(crate) fn parse_border_edge(blk: &str) -> Option<DocxBorderEdge> {
     let color = w_attr(attrs, "color")
         .and_then(normalize_hex)
         .unwrap_or_else(|| "#111827".to_string());
+    let space_pt = w_attr(attrs, "space")
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0);
     Some(DocxBorderEdge {
         style: None,
         color,
         size_pt: sz,
+        space_pt,
     })
 }
 
@@ -162,26 +86,46 @@ pub(crate) fn parse_p_borders(ppr_body: &str) -> Option<DocxParagraphBorders> {
     let pb = DocxParagraphBorders {
         top: edge("top"),
         bottom: edge("bottom"),
-        left: edge("left"),
-        right: edge("right"),
+        left: edge("left").or_else(|| edge("start")),
+        right: edge("right").or_else(|| edge("end")),
     };
     (pb.top.is_some() || pb.bottom.is_some() || pb.left.is_some() || pb.right.is_some())
         .then_some(pb)
 }
 
-pub(crate) fn parse_rpr_style(rpr_body: &str) -> DocxStyleDef {
+pub(crate) fn parse_rpr_style(rpr_body_raw: &str) -> DocxStyleDef {
+    let rpr_cow = strip_prop_changes(rpr_body_raw);
+    let rpr_body = rpr_cow.as_ref();
+    let (underline, underline_style, underline_color) = parse_underline_extra(rpr_body);
     let mut s = DocxStyleDef {
         bold: parse_toggle(rpr_body, "b"),
         italic: parse_toggle(rpr_body, "i"),
+        underline,
+        underline_style,
+        underline_color,
         strike: parse_toggle(rpr_body, "strike"),
+        double_strike: parse_toggle(rpr_body, "dstrike"),
+        emphasis_mark: parse_emphasis_mark(rpr_body),
+        outline: parse_toggle(rpr_body, "outline"),
         vanish: parse_toggle(rpr_body, "vanish"),
+        vert_align: find_tag_blocks(rpr_body, "vertAlign")
+            .into_iter()
+            .next()
+            .and_then(|b| match w_attr(split_block(b).0, "val") {
+                Some("superscript") => Some("superscript".to_string()),
+                Some("subscript") => Some("subscript".to_string()),
+                _ => None,
+            }),
+        caps: parse_toggle(rpr_body, "caps"),
+        small_caps: parse_toggle(rpr_body, "smallCaps"),
+        char_spacing_pt: parse_num_attr_scaled(rpr_body, "spacing", 20.0),
+        char_scale_pct: parse_num_attr_scaled(rpr_body, "w", 1.0),
+        position_pt: parse_num_attr_scaled(rpr_body, "position", 2.0),
         ..Default::default()
     };
-    if let Some(u) = find_tag_blocks(rpr_body, "u").into_iter().next() {
-        s.underline = Some(w_attr(split_block(u).0, "val") != Some("none"));
-    }
     if let Some(sz) = find_tag_blocks(rpr_body, "sz").into_iter().next()
         && let Some(v) = w_attr(split_block(sz).0, "val").and_then(|x| x.parse::<f64>().ok())
+        && v > 0.0
     {
         s.font_size = Some(v / 2.0);
     }
@@ -192,9 +136,8 @@ pub(crate) fn parse_rpr_style(rpr_body: &str) -> DocxStyleDef {
     }
     if let Some(rf) = find_tag_blocks(rpr_body, "rFonts").into_iter().next() {
         let a = split_block(rf).0;
-        s.font_family = w_attr(a, "ascii")
-            .or_else(|| w_attr(a, "hAnsi"))
-            .map(str::to_string);
+        s.font_family = w_attr(a, "ascii").map(str::to_string);
+        s.h_ansi_font = w_attr(a, "hAnsi").map(str::to_string);
         s.east_asia_font = w_attr(a, "eastAsia").map(str::to_string);
     }
     s.highlight = parse_highlight(rpr_body);
@@ -206,7 +149,11 @@ pub(crate) fn parse_rpr_style(rpr_body: &str) -> DocxStyleDef {
     s
 }
 
-pub(crate) fn parse_ppr_style(ppr_body: &str) -> DocxStyleDef {
+#[allow(clippy::too_many_lines)]
+pub(crate) fn parse_ppr_style(ppr_body_raw: &str) -> DocxStyleDef {
+    let no_chg = strip_prop_changes(ppr_body_raw);
+    let clean_cow = strip_tag_block(&no_chg, "rPr");
+    let ppr_body = clean_cow.as_ref();
     let mut s = DocxStyleDef::default();
     if let Some(jc) = find_tag_blocks(ppr_body, "jc").into_iter().next() {
         s.align = Some(
@@ -224,12 +171,36 @@ pub(crate) fn parse_ppr_style(ppr_body: &str) -> DocxStyleDef {
         let a = split_block(sp).0;
         s.space_before = twips_pt(a, "before");
         s.space_after = twips_pt(a, "after");
+        s.before_lines = parse_int_attr(a, "beforeLines");
+        s.after_lines = parse_int_attr(a, "afterLines");
+        s.before_autospacing = parse_toggle_attr(a, "beforeAutospacing");
+        s.after_autospacing = parse_toggle_attr(a, "afterAutospacing");
+        if let Some(line_raw) = w_attr(a, "line").and_then(|v| v.parse::<f64>().ok())
+            && line_raw > 0.0
+        {
+            let rule = match w_attr(a, "lineRule") {
+                Some("exact") => "exact",
+                Some("atLeast") => "atLeast",
+                _ => "auto",
+            };
+            s.line_spacing = Some(DocxLineSpacing {
+                line: line_raw,
+                rule,
+            });
+        }
     }
     if let Some(ind) = find_tag_blocks(ppr_body, "ind").into_iter().next() {
         let a = split_block(ind).0;
         s.indent_left = twips_pt(a, "left").or_else(|| twips_pt(a, "start"));
+        s.indent_right = twips_pt(a, "right").or_else(|| twips_pt(a, "end"));
         s.first_line_indent =
             twips_pt(a, "firstLine").or_else(|| twips_pt(a, "hanging").map(|h| -h));
+        s.indent_left_chars =
+            parse_int_attr(a, "leftChars").or_else(|| parse_int_attr(a, "startChars"));
+        s.indent_right_chars =
+            parse_int_attr(a, "rightChars").or_else(|| parse_int_attr(a, "endChars"));
+        s.first_line_chars = parse_int_attr(a, "firstLineChars");
+        s.hanging_chars = parse_int_attr(a, "hangingChars");
     }
     if let Some(ol) = find_tag_blocks(ppr_body, "outlineLvl").into_iter().next()
         && let Some(v) = w_attr(split_block(ol).0, "val").and_then(|x| x.parse::<usize>().ok())
@@ -237,14 +208,76 @@ pub(crate) fn parse_ppr_style(ppr_body: &str) -> DocxStyleDef {
     {
         s.outline_lvl = Some(v);
     }
+    s.keep_next = parse_toggle(ppr_body, "keepNext");
+    s.keep_lines = parse_toggle(ppr_body, "keepLines");
+    s.contextual_spacing = parse_toggle(ppr_body, "contextualSpacing");
+    s.page_break_before = parse_toggle(ppr_body, "pageBreakBefore");
+    if let Some(fp) = find_tag_blocks(ppr_body, "framePr").into_iter().next() {
+        let a = split_block(fp).0;
+        if matches!(w_attr(a, "dropCap"), Some("drop" | "margin")) {
+            let lines = w_attr(a, "lines")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(3)
+                .max(1);
+            s.drop_cap = Some(DocxDropCap { lines });
+        } else if twips_pt(a, "w").is_some() || twips_pt(a, "h").is_some() {
+            let anchor = |k: &str| match w_attr(a, k) {
+                Some("page") => "page",
+                Some("margin") => "margin",
+                _ => "text",
+            };
+            s.frame = Some(DocxParagraphFrame {
+                width: twips_pt(a, "w").unwrap_or(0.0),
+                height: twips_pt(a, "h").unwrap_or(0.0),
+                x: twips_pt(a, "x").unwrap_or(0.0),
+                y: twips_pt(a, "y").unwrap_or(0.0),
+                horizontal: anchor("hAnchor").to_string(),
+                vertical: anchor("vAnchor").to_string(),
+                horizontal_space: twips_pt(a, "hSpace").unwrap_or(0.0),
+                vertical_space: twips_pt(a, "vSpace").unwrap_or(0.0),
+                wrap: w_attr(a, "wrap") != Some("none"),
+                x_align: w_attr(a, "xAlign").map(str::to_string),
+                y_align: w_attr(a, "yAlign").map(str::to_string),
+            });
+        }
+    }
+    if !find_tag_blocks(ppr_body, "shd").is_empty() {
+        let (shd, pat) = parse_shading_fill_and_pattern(ppr_body);
+        s.has_p_shading = true;
+        s.p_shading = shd;
+        s.p_shading_pattern = pat;
+    }
+    if let Some(np) = find_tag_blocks(ppr_body, "numPr").into_iter().next() {
+        let nb = split_block(np).1;
+        s.num_id = find_tag_blocks(nb, "numId")
+            .into_iter()
+            .next()
+            .and_then(|b| w_attr(split_block(b).0, "val").map(str::to_string));
+        s.ilvl = find_tag_blocks(nb, "ilvl")
+            .into_iter()
+            .next()
+            .and_then(|b| w_attr(split_block(b).0, "val")?.parse::<usize>().ok());
+    }
     s.borders = parse_p_borders(ppr_body);
+    s.tabs = parse_tabs(ppr_body);
+    s.word_wrap = parse_toggle(ppr_body, "wordWrap");
+    s.widow_control = parse_toggle(ppr_body, "widowControl");
     s
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TableStyleExtra {
+    pub(crate) tbl_borders: Option<RawTableBorders>,
+    pub first_row_rpr: Option<DocxStyleDef>,
+    pub first_row_shading: Option<String>,
 }
 
 #[derive(Debug, Default)]
 pub struct ParsedStyles {
     pub defaults: DocxStyleDef,
     pub styles: HashMap<String, DocxStyleDef>,
+    pub table_styles: HashMap<String, DocxStyleDef>,
+    pub table_style_regions: HashMap<String, TableStyleExtra>,
     pub default_para_style: Option<String>,
 }
 
@@ -279,36 +312,39 @@ pub fn parse_styles_xml(xml: &str) -> ParsedStyles {
                 .and_then(|b| w_attr(split_block(b).0, "val").map(str::to_string)),
             ..Default::default()
         };
-        if let Some(ppr) = find_tag_blocks(body, "pPr").into_iter().next() {
+        let base_body = if w_attr(attrs, "type") == Some("table") {
+            strip_tag_block(body, "tblStylePr")
+        } else {
+            std::borrow::Cow::Borrowed(body)
+        };
+        if let Some(ppr) = find_tag_blocks(&base_body, "pPr").into_iter().next() {
             def.apply_over(&parse_ppr_style(split_block(ppr).1));
         }
-        if let Some(rpr) = find_tag_blocks(body, "rPr").into_iter().next() {
+        if let Some(rpr) = find_tag_blocks(&base_body, "rPr").into_iter().next() {
             def.apply_over(&parse_rpr_style(split_block(rpr).1));
         }
-        out.styles.insert(id.to_string(), def);
-    }
-    out
-}
-
-#[must_use]
-pub fn resolve_style(parsed: &ParsedStyles, style_id: Option<&str>) -> DocxStyleDef {
-    let mut chain = Vec::new();
-    let mut cur = style_id.or(parsed.default_para_style.as_deref());
-    let mut depth = 0usize;
-    while let Some(id) = cur {
-        if depth >= 16 {
-            break;
+        if w_attr(attrs, "type") == Some("table") {
+            let mut extra = TableStyleExtra::default();
+            if let Some(tp) = find_tag_blocks(body, "tblPr").into_iter().next() {
+                extra.tbl_borders = parse_raw_borders(split_block(tp).1, "tblBorders");
+            }
+            for reg in find_tag_blocks(body, "tblStylePr") {
+                let (ra, rb) = split_block(reg);
+                if w_attr(ra, "type") == Some("firstRow") {
+                    if let Some(rp) = find_tag_blocks(rb, "rPr").into_iter().next() {
+                        extra.first_row_rpr = Some(parse_rpr_style(split_block(rp).1));
+                    }
+                    if let Some(tc) = find_tag_blocks(rb, "tcPr").into_iter().next() {
+                        extra.first_row_shading =
+                            parse_shading_fill_and_pattern(split_block(tc).1).0;
+                    }
+                }
+            }
+            out.table_style_regions.insert(id.to_string(), extra);
+            out.table_styles.insert(id.to_string(), def);
+        } else {
+            out.styles.insert(id.to_string(), def);
         }
-        let Some(def) = parsed.styles.get(id) else {
-            break;
-        };
-        chain.push(def);
-        cur = def.based_on.as_deref();
-        depth += 1;
-    }
-    let mut out = parsed.defaults.clone();
-    for def in chain.into_iter().rev() {
-        out.apply_over(def);
     }
     out
 }

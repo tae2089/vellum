@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 async function layout(body: string) {
   const xml = `<w:document><w:body>${body}</w:body></w:document>`;

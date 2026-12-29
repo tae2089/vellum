@@ -24,9 +24,7 @@ mod xlsx_ffi;
 pub use binary_ffi::*;
 pub use compute_ffi::*;
 pub use docx_ffi::{vellum_rs_parse_docx_archive, vellum_rs_parse_docx_archive_bin};
-pub use office_ffi::{
-    vellum_rs_parse_docx_stream_xml, vellum_rs_parse_office_xml, vellum_rs_parse_pptx_slide_xml,
-};
+pub use office_ffi::vellum_rs_parse_office_xml;
 pub use pptx_ffi::{vellum_rs_parse_pptx_archive, vellum_rs_parse_pptx_archive_bin};
 pub use search_ffi::{
     vellum_rs_index_clear, vellum_rs_index_create, vellum_rs_index_destroy,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { layoutDocxDocument } from "../../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 const text = (value: string) => `<w:p><w:r><w:t>${value}</w:t></w:r></w:p>`;
 const rows = Array.from({ length: 8 }, (_, i) => `<w:tr><w:tc>${text(`row${i}`)}</w:tc></w:tr>`);

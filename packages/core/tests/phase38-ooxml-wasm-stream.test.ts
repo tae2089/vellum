@@ -3,8 +3,6 @@ import {
   DEFAULT_OOXML_WASM_THRESHOLD_BYTES,
   getOfficeWasmModule,
   type OoxmlWasmExports,
-  parseDocxStreamWithWasm,
-  parsePptxSlideWithWasm,
   parseXlsxWorkbookWithWasm,
   runOoxmlWithWasmFallback,
   setOfficeWasmModule,
@@ -61,49 +59,6 @@ function createMockWasmModule(overrides?: Partial<OoxmlWasmExports>): OoxmlWasmE
       );
       return ptr;
     },
-    // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-    _vellum_rs_parse_docx_stream_xml: (titlePtr: number) => {
-      const title = mod.UTF8ToString(titlePtr);
-      const ptr = cursor;
-      cursor += 16;
-      allocs.set(
-        ptr,
-        JSON.stringify({
-          title,
-          blocks: [
-            {
-              kind: "paragraph",
-              runs: [
-                {
-                  text: "본문",
-                  style: { bold: true, italic: false, underline: false, strike: false },
-                },
-              ],
-              headingLevel: 1,
-              align: "left",
-              imageRefs: [],
-            },
-          ],
-          truncated: false,
-        }),
-      );
-      return ptr;
-    },
-    // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-    _vellum_rs_parse_pptx_slide_xml: (slideIndex: number) => {
-      const ptr = cursor;
-      cursor += 16;
-      allocs.set(
-        ptr,
-        JSON.stringify({
-          slideIndex,
-          textBoxes: [{ x: 10, y: 20, width: 100, height: 40, paragraphs: ["제목"] }],
-          tables: [],
-          images: [],
-        }),
-      );
-      return ptr;
-    },
     ...overrides,
   };
   void encoder;
@@ -138,7 +93,7 @@ describe("Phase 38: Office Worker ↔ vellum_core.wasm OOXML bridge", () => {
     }
   });
 
-  it("roundtrips XLSX workbook, DOCX stream, and PPTX slide through checkedMalloc", () => {
+  it("roundtrips XLSX workbook through checkedMalloc", () => {
     const freeSpy = vi.fn();
     const freeStrSpy = vi.fn();
     const base = createMockWasmModule();
@@ -157,29 +112,21 @@ describe("Phase 38: Office Worker ↔ vellum_core.wasm OOXML bridge", () => {
     const wb = parseXlsxWorkbookWithWasm(new Uint8Array([80, 75]), "book.xlsx", undefined, mod);
     expect(wb?.ok).toBe(true);
 
-    const doc = parseDocxStreamWithWasm("spec.docx", "<w:document/>", mod);
-    expect(doc?.title).toBe("spec.docx");
-    expect(doc?.blocks[0]?.kind).toBe("paragraph");
-
-    const slide = parsePptxSlideWithWasm(2, "<p:sld/>", mod);
-    expect(slide?.slideIndex).toBe(2);
-    expect(slide?.textBoxes[0]?.paragraphs).toEqual(["제목"]);
-
-    expect(freeSpy).toHaveBeenCalledTimes(5);
-    expect(freeStrSpy).toHaveBeenCalledTimes(3);
+    expect(freeSpy).toHaveBeenCalledTimes(2);
+    expect(freeStrSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back safely to TS parser when WASM returns null or throws or malloc fails", () => {
+  it("falls back safely when WASM returns null or malloc fails", () => {
     const large = "a".repeat(DEFAULT_OOXML_WASM_THRESHOLD_BYTES);
 
     const nullMod = createMockWasmModule({
       // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-      _vellum_rs_parse_pptx_slide_xml: () => 0,
+      _vellum_rs_parse_xlsx_workbook: () => 0,
     });
     const nullRes = runOoxmlWithWasmFallback(
       large,
-      (m) => parsePptxSlideWithWasm(0, large, m),
-      () => ({ slideIndex: 0, textBoxes: [], tables: [], images: [] }),
+      (m) => parseXlsxWorkbookWithWasm(new Uint8Array([80, 75]), "a.xlsx", undefined, m),
+      () => ({ ok: true as const, workbook: { title: "fallback", sheets: [] } }),
       { module: nullMod },
     );
     expect(nullRes.source).toBe("ts-fallback");
@@ -188,8 +135,8 @@ describe("Phase 38: Office Worker ↔ vellum_core.wasm OOXML bridge", () => {
     const oomMod = createMockWasmModule({ _malloc: () => 0 });
     const oomRes = runOoxmlWithWasmFallback(
       large,
-      (m) => parsePptxSlideWithWasm(0, large, m),
-      () => ({ slideIndex: 0, textBoxes: [], tables: [], images: [] }),
+      (m) => parseXlsxWorkbookWithWasm(new Uint8Array([80, 75]), "a.xlsx", undefined, m),
+      () => ({ ok: true as const, workbook: { title: "fallback", sheets: [] } }),
       { module: oomMod },
     );
     expect(oomRes.source).toBe("ts-fallback");

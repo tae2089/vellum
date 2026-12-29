@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 async function firstPage(wrap: string) {
   const xml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>

@@ -1,11 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
-import { tryParseDocxStreamWithWasm } from "../src/adapters/office-wasm-helpers.js";
-import {
-  DEFAULT_OOXML_WASM_THRESHOLD_BYTES,
-  type OoxmlWasmExports,
-  setOfficeWasmModule,
-} from "../src/worker/office-wasm-bridge.js";
+import { describe, expect, it } from "vitest";
+import { DEFAULT_OOXML_WASM_THRESHOLD_BYTES } from "../src/worker/office-wasm-bridge.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 function createStoredZip(entries: Array<{ name: string; content: string }>): Uint8Array {
   const enc = new TextEncoder();
@@ -53,76 +48,10 @@ function createStoredZip(entries: Array<{ name: string; content: string }>): Uin
   return out;
 }
 
-function makeDocxMock(docxJson: string): { mod: OoxmlWasmExports; fn: ReturnType<typeof vi.fn> } {
-  const fn = vi.fn(() => 100);
-  const mod: OoxmlWasmExports = {
-    // biome-ignore lint/style/useNamingConvention: Emscripten heap mock
-    HEAPU8: new Uint8Array(1024 * 1024),
-    _malloc: () => 16,
-    _free: () => {},
-    // biome-ignore lint/style/useNamingConvention: Emscripten runtime method
-    UTF8ToString: () => docxJson,
-    // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-    _vellum_rs_free_string: () => {},
-    // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-    _vellum_rs_parse_docx_stream_xml: fn,
-  };
-  return { mod, fn };
-}
-
-afterEach(() => {
-  setOfficeWasmModule(null);
-});
-
-describe("Phase 53-2 — DOCX large WASM parity Part 2 (#1177, #1522, #1551, #1552, #1553, #1556, #1568)", () => {
+describe("Phase 53-2 — DOCX Rust WASM parity Part 2 (#1177, #1522, #1551, #1552, #1553, #1556, #1568)", () => {
   const pad = " ".repeat(DEFAULT_OOXML_WASM_THRESHOLD_BYTES + 256);
 
-  it("#1522 & #1552: preserves image dimensions from WASM imageSizes instead of 360x220 fallback", () => {
-    const json = JSON.stringify({
-      title: "t",
-      truncated: false,
-      blocks: [
-        {
-          kind: "paragraph",
-          runs: [],
-          headingLevel: null,
-          align: "left",
-          imageRefs: ["rId1", "rId2"],
-          imageSizes: [
-            [100, 100],
-            [240, 120],
-          ],
-        },
-      ],
-    });
-    const rels = new Map([
-      ["rId1", { target: "media/sq.png", type: "image" }],
-      ["rId2", { target: "media/wide.png", type: "image" }],
-    ]);
-    const { mod, fn } = makeDocxMock(json);
-    setOfficeWasmModule(mod);
-    const blocks = tryParseDocxStreamWithWasm("t", `<w:body>${pad}</w:body>`, rels);
-    expect(fn).toHaveBeenCalledTimes(1);
-    expect(blocks?.[0]).toMatchObject({ kind: "image", widthPt: 100, heightPt: 100 });
-    expect(blocks?.[1]).toMatchObject({ kind: "image", widthPt: 240, heightPt: 120 });
-  });
-
-  it("#1177, #1551, #1553, #1556, #1568: routes rich tables, table drawings, OMML fractions, and charts to full TS parser", async () => {
-    const { mod, fn } = makeDocxMock(JSON.stringify({ title: "t", truncated: false, blocks: [] }));
-    setOfficeWasmModule(mod);
-
-    for (const feature of [
-      '<w:tbl><w:tblGrid><w:gridCol w:w="1000"/></w:tblGrid></w:tbl>',
-      '<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr></w:tc></w:tr></w:tbl>',
-      "<w:tbl><w:tr><w:tc><w:p><w:r><w:drawing/></w:r></w:p></w:tc></w:tr></w:tbl>",
-      "<w:tbl><w:tr><w:tc><w:p><w:hyperlink/></w:p></w:tc></w:tr></w:tbl>",
-      "<m:oMath><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath>",
-      '<c:chart r:id="rIdChart1"/>',
-    ]) {
-      expect(tryParseDocxStreamWithWasm("t", `<w:body>${feature}${pad}</w:body>`)).toBeNull();
-    }
-    expect(fn).not.toHaveBeenCalled();
-
+  it("#1177, #1551, #1553, #1556, #1568: parses rich tables and OMML fractions via Rust WASM", async () => {
     const docXml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
       <w:body>
         <w:tbl>
@@ -138,7 +67,6 @@ describe("Phase 53-2 — DOCX large WASM parity Part 2 (#1177, #1522, #1551, #15
       createStoredZip([{ name: "word/document.xml", content: docXml }]),
       "rich-large.docx",
     );
-    expect(fn).not.toHaveBeenCalled();
     const tbl = doc.blocks.find((b) => b.kind === "table");
     expect(tbl?.kind === "table" && tbl.colWidths).toEqual([50, 100]);
     expect(tbl?.kind === "table" && tbl.rows[0]?.[0]?.colSpan).toBe(2);

@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { exportDocxLayoutToPdf } from "../src/adapters/docx/docx-pdf-export.js";
 import { embedImageXObject, type ImageDecodeBudget } from "../src/adapters/docx/docx-pdf-images.js";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
 import { zlibDeflateSync } from "../src/pdf-flate.js";
 import { zlibInflateSync } from "../src/pdf-flate-inflate.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 const enc = new TextEncoder();
 

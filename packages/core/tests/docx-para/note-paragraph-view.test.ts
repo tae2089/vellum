@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 test("#3713 DOCX note parts use the final paragraph view and keep separate notes independent", async () => {
   const hidden =

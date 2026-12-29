@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { applyDocxTheme } from "../../src/adapters/docx/docx-table/theme.js";
-import { hasUnsupportedDocxWasmFeatures } from "../../src/adapters/office-wasm-parity.js";
 
 const theme =
   '<a:theme><a:clrScheme><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1>' +
@@ -30,9 +29,5 @@ describe("DOCX theme colours and fonts (#2474, #2754)", () => {
     expect(out).not.toContain('"Arial"');
     expect(out).toContain('w:hAnsi="Times New Roman"');
     expect(out).toContain('w:eastAsia="맑은 고딕"');
-  });
-
-  it("leaves a theme reference without a literal to the TypeScript parser", () => {
-    expect(hasUnsupportedDocxWasmFeatures('<w:color w:themeColor="accent1"/>')).toBe(true);
   });
 });

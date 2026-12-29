@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
 import type { DocxTable } from "../../src/adapters/docx/docx-types.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
 const styles = `<w:styles ${NS}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:styleId="Own"><w:pPr><w:ind w:left="200"/></w:pPr><w:rPr><w:rFonts w:ascii="Georgia"/></w:rPr></w:style><w:style w:type="table" w:styleId="T"><w:pPr><w:ind w:left="1440" w:firstLine="200"/></w:pPr><w:rPr><w:rFonts w:ascii="Courier New"/><w:u w:val="single"/><w:caps/><w:strike/></w:rPr></w:style></w:styles>`;

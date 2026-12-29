@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 const p = (value: string) => `<w:p><w:r><w:t>${value}</w:t></w:r></w:p>`;
 test("DOCX nested table owns its borders, styles and text in document order #2420", async () => {

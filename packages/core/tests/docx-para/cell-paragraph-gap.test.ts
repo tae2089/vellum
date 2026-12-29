@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { layoutDocxDocument } from "../../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 test("#3363 cell paragraph gap stays inside the cell without moving its own border", async () => {
   const row = (text: string, gap: number) =>

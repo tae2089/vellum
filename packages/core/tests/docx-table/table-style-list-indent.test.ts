@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
 import type { DocxTable } from "../../src/adapters/docx/docx-types.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
 const level = (ind: string) =>

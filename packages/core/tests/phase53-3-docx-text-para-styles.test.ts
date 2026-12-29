@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
 import { estimateTextWidth } from "../src/adapters/docx/docx-metrics.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { exportDocxLayoutToPdf } from "../src/adapters/docx/docx-pdf-export.js";
 import { WORD_HIGHLIGHT_MAP } from "../src/adapters/docx/docx-style-props.js";
 import { DEFAULT_RUN_STYLE } from "../src/adapters/docx/docx-types.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 function createStoredZip(entries: Array<{ name: string; content: string }>): Uint8Array {
   const enc = new TextEncoder();

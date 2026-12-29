@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 const theme =
   '<a:theme><a:themeElements><a:clrScheme><a:accent1><a:srgbClr val="C12749"/></a:accent1><a:accent2><a:srgbClr val="BADFFF"/></a:accent2></a:clrScheme><a:fontScheme><a:majorFont><a:latin typeface="Courier New"/></a:majorFont><a:minorFont><a:latin typeface="Times New Roman"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>';

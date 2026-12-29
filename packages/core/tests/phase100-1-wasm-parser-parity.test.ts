@@ -7,13 +7,7 @@ import {
   parseDxfEntitiesWithMetadata,
 } from "../src/adapters/binary-wasm-helpers.js";
 import { DocxDocumentAdapter } from "../src/adapters/docx/docx-adapter.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
-import {
-  hasRichDocxTableContent,
-  hasUnsupportedDocxWasmFeatures,
-  tryParseDocxStreamWithWasm,
-} from "../src/adapters/office-wasm-helpers.js";
 import type { TiffPageDescriptor } from "../src/adapters/tiff-ifd.js";
 import {
   type BinaryWasmExports,
@@ -22,11 +16,10 @@ import {
 } from "../src/worker/binary-wasm-bridge.js";
 import {
   DEFAULT_OOXML_WASM_THRESHOLD_BYTES,
-  lockOfficeParserPath,
   type OoxmlWasmExports,
-  registerOfficeWasmInit,
   setOfficeWasmModule,
 } from "../src/worker/office-wasm-bridge.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 const enc = new TextEncoder();
 const PAD = " ".repeat(DEFAULT_OOXML_WASM_THRESHOLD_BYTES + 256);
@@ -176,11 +169,8 @@ afterEach(() => {
   setBinaryWasmModule(null);
 });
 
-describe("Phase 100-1 (#1181): DOCX TS/WASM differential parity & gating", () => {
-  it("gates hidden text, rich run/para props, anchors, line spacing, right indent, multi-para cells, and nested tables to TS", async () => {
-    const { mod, docxSpy } = makeOfficeMock();
-    setOfficeWasmModule(mod);
-
+describe("Phase 100-1 (#1181): DOCX Rust WASM parity", () => {
+  it("parses hidden text, rich run/para props, anchors, line spacing, right indent, multi-para cells, and nested tables identically via Rust WASM", async () => {
     const cases: Array<{ id: string; body: string }> = [
       {
         id: "w:vanish hidden text",
@@ -213,20 +203,10 @@ describe("Phase 100-1 (#1181): DOCX TS/WASM differential parity & gating", () =>
     ];
 
     for (const c of cases) {
-      expect(hasUnsupportedDocxWasmFeatures(c.body), c.id).toBe(true);
       const small = await parseDocxArchive(buildDocx(c.body), "small.docx");
       const large = await parseDocxArchive(buildDocx(`${c.body}${PAD}`), "large.docx");
-      expect(small.parserPath, c.id).toBe("ts");
-      expect(large.parserPath, c.id).toBe("ts");
       expect(large.blocks, c.id).toEqual(small.blocks);
     }
-
-    expect(
-      hasRichDocxTableContent(
-        "<w:tbl><w:tr><w:tc><w:p/></w:tc><w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl></w:tr></w:tbl>",
-      ),
-    ).toBe(true);
-    expect(docxSpy).not.toHaveBeenCalled();
 
     // Multi-paragraph cell stays two separate paragraphs, never "금액 10050원".
     const cellDoc = await parseDocxArchive(
@@ -304,33 +284,6 @@ describe("Phase 100-1 (#1181): DOCX TS/WASM differential parity & gating", () =>
     expect(smallInfo.parserPath).toBe("wasm");
     smallAdapter.dispose();
     mod.UTF8ToString = origUtf8;
-  });
-
-  it("waits for WASM init so open #1 and open #2 select the exact same deterministic path", async () => {
-    const { mod, docxSpy } = makeOfficeMock();
-    let resolveInit!: (loaded: boolean) => void;
-    const initPromise = new Promise<boolean>((resolve) => {
-      resolveInit = resolve;
-    });
-    registerOfficeWasmInit(initPromise);
-
-    const bytes = buildDocx(`<w:p><w:r><w:t>Race</w:t></w:r></w:p>${PAD}`);
-    const firstPromise = parseDocxArchive(bytes, "race1.docx");
-    // Resolve WASM init while open #1 is already in flight.
-    setOfficeWasmModule(mod);
-    resolveInit(true);
-    const first = await firstPromise;
-    const second = await parseDocxArchive(bytes, "race2.docx");
-
-    expect(first.parserPath).toBe("wasm");
-    expect(second.parserPath).toBe("wasm");
-    expect(first.blocks).toEqual(second.blocks);
-    expect(docxSpy).toHaveBeenCalledTimes(2);
-
-    // When locked to TS (e.g. WebKit/no-WASM), even a later module won't flip the path mid-session.
-    setOfficeWasmModule(null);
-    lockOfficeParserPath("ts");
-    expect(tryParseDocxStreamWithWasm("t", `<w:body>${PAD}</w:body>`)).toBeNull();
   });
 });
 

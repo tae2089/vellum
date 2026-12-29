@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { drawChartCmdsPdf } from "../src/adapters/docx/docx-pdf-draw.js";
 import { exportDocxLayoutToPdf } from "../src/adapters/docx/docx-pdf-export.js";
 import { parseTrueTypeMetrics } from "../src/adapters/docx/docx-pdf-font.js";
@@ -23,6 +22,7 @@ import {
 import { resolveLegendItems, shouldShowLegend } from "../src/adapters/office-chart-legend.js";
 import type { OoxmlChart } from "../src/adapters/office-chart-parser.js";
 import { renderOoxmlChartToCanvas } from "../src/adapters/office-chart-render.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 const enc = new TextEncoder();
 

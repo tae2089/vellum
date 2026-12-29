@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 async function parseBody(body: string, numbering = "", settings = "", styles = "") {
   const xml = `<w:document><w:body>${body}</w:body></w:document>`;

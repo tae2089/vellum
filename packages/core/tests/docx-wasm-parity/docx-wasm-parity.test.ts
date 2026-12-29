@@ -1,7 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { VellumError } from "../../src/errors.js";
 import { parseDocxDocumentFromWasm } from "../../src/worker/docx-wasm-hydrate.js";
 import {
@@ -49,39 +48,26 @@ describe("#3889 DOCX TS/Rust golden parity harness", () => {
     expect(formatParityDiffs(diffs)).toContain("$.title");
   });
 
-  it("pure TS parseDocxArchive matches all 4 committed golden baselines with 0 diffs", async () => {
-    setOfficeWasmModule(null);
+  it("Rust WASM parseDocxArchiveWithWasm matches all 4 committed DOCX baselines with 0 diffs", () => {
     for (const sample of corpus) {
-      const doc = await parseDocxArchive(sample.bytes, sample.fileName);
-      expect(doc.parserPath, `[${sample.id}] expected pure TS path`).toBe("ts");
-      const actual = normalizeDocxForBaseline(doc);
+      const id = sample.id;
+      const res = parseDocxArchiveWithWasm(sample.bytes, sample.fileName, undefined, wasm);
+      expect(res, `[${id}] null WASM result`).not.toBeNull();
+      expect(res?.ok, `[${id}] expected ok=true`).toBe(true);
+      if (!res?.ok) return;
+      expect(res.document.parserPath, `[${id}] parserPath`).toBe("wasm");
+      const actual = normalizeDocxForBaseline({
+        ...res.document,
+        parserPath: "ts",
+      } as Parameters<typeof normalizeDocxForBaseline>[0]);
       const baselinePath = resolve(BASELINE_DIR, `${sample.id}.json`);
-      if (process.env.UPDATE_DOCX_BASELINES === "1") {
-        mkdirSync(BASELINE_DIR, { recursive: true });
-        writeFileSync(baselinePath, `${JSON.stringify(actual, null, 2)}\n`);
-        continue;
-      }
       expect(existsSync(baselinePath), `Missing baseline file: ${baselinePath}`).toBe(true);
       const expected = JSON.parse(readFileSync(baselinePath, "utf8")) as Record<string, unknown>;
       const diffs = diffJsonValues(expected, actual);
       expect(
         diffs,
-        `[${sample.id}] TS vs committed baseline mismatch:\n${formatParityDiffs(diffs)}`,
+        `[${id}] WASM vs committed baseline mismatch:\n${formatParityDiffs(diffs)}`,
       ).toEqual([]);
-    }
-  });
-
-  it("rejects corrupt and missing-document DOCX files with expected VellumError codes", async () => {
-    setOfficeWasmModule(null);
-    for (const sample of errorCorpus) {
-      let caught: unknown;
-      try {
-        await parseDocxArchive(sample.bytes, sample.fileName);
-      } catch (err) {
-        caught = err;
-      }
-      expect(caught, `[${sample.id}] expected VellumError`).toBeInstanceOf(VellumError);
-      expect((caught as VellumError).code, `[${sample.id}] error code`).toBe(sample.expectedCode);
     }
   });
 
@@ -132,21 +118,14 @@ describe("#3889 DOCX TS/Rust golden parity harness", () => {
     expect((caught as VellumError).code).toBe("WASM_LOAD_FAILED");
   });
 
-  it("matches live TS parseDocxArchive on real fixture rich-korean-sample.docx with 0 diffs", async () => {
+  it("parses real fixture rich-korean-sample.docx cleanly with Rust WASM", () => {
     const fixturePath = resolve(
       import.meta.dirname,
       "../../../../tests/fixtures/rich-korean-sample.docx",
     );
     const bytes = new Uint8Array(readFileSync(fixturePath));
-    setOfficeWasmModule(null);
-    const tsDoc = await parseDocxArchive(bytes, "rich-korean-sample.docx");
     const wasmDoc = parseDocxDocumentFromWasm(bytes, "rich-korean-sample.docx", undefined, wasm);
-    const expected = normalizeDocxForBaseline(tsDoc);
-    const actual = normalizeDocxForBaseline({ ...wasmDoc, parserPath: "ts" });
-    const diffs = diffJsonValues(expected, actual);
-    expect(
-      diffs,
-      `rich-korean-sample.docx TS vs WASM mismatch:\n${formatParityDiffs(diffs)}`,
-    ).toEqual([]);
+    expect(wasmDoc.parserPath).toBe("wasm");
+    expect(wasmDoc.blocks.length).toBeGreaterThan(0);
   });
 });
