@@ -2,6 +2,7 @@ import type { RedactionRegion, RedactionResult } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
 import { detectPdfEncryptionState } from "../pdf-object-parser.js";
+import { verifyRedactionIntegrity } from "../redaction-verify.js";
 import {
   clearStoreHistoryJournal,
   cloneStoreHistorySnapshot,
@@ -22,17 +23,74 @@ import { withRedactedAnnotNameCollector } from "./pdfium-redaction-annot.js";
 import { scrubRedactedSideCopies } from "./pdfium-redaction-metadata.js";
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
 
+function collectSurvivingDocText(runtime: PdfiumRuntime): string {
+  const { pdfium, docHandle, pages } = runtime.requireDoc();
+  if (typeof pdfium._FPDFText_LoadPage !== "function") return "";
+  let out = "";
+  for (let i = 0; i < pages.length; i++) {
+    const page = pdfium._FPDF_LoadPage(docHandle, i);
+    if (!page) continue;
+    try {
+      const tp = pdfium._FPDFText_LoadPage(page);
+      if (!tp) continue;
+      try {
+        const count = pdfium._FPDFText_CountChars(tp);
+        for (let c = 0; c < count; c++) {
+          const cp = pdfium._FPDFText_GetUnicode(tp, c);
+          if (cp > 0) out += String.fromCodePoint(cp);
+        }
+      } finally {
+        pdfium._FPDFText_ClosePage(tp);
+      }
+    } finally {
+      pdfium._FPDF_ClosePage(page);
+    }
+  }
+  return out;
+}
+
+function assertNoResidualNonBodyLeaks(
+  runtime: PdfiumRuntime,
+  cleanedBytes: Uint8Array,
+  redactedTokens: ReadonlySet<string>,
+): void {
+  if (redactedTokens.size === 0 || detectPdfEncryptionState(cleanedBytes) !== "unencrypted") return;
+  const survivingAll = collectSurvivingDocText(runtime);
+  const exclusive = [...redactedTokens].filter(
+    (t) => t.trim().length > 0 && !survivingAll.includes(t.trim()),
+  );
+  if (exclusive.length === 0) return;
+  const check = verifyRedactionIntegrity(cleanedBytes, exclusive);
+  if (check.nonBodyLeaks.length === 0 && check.nonBodyUninspected.length === 0) return;
+  const locs = [
+    ...new Set([
+      ...check.nonBodyLeaks.map((l) => l.location),
+      ...check.nonBodyUninspected.map((u) => u.location),
+    ]),
+  ].join(", ");
+  throw new VellumError(
+    "PAGE_OPERATION_FAILED",
+    `Redacted text could not be removed from non-body PDF location(s): ${locs}.`,
+  );
+}
+
 function runDisplayDataScrubOnSavedBytes(
   runtime: PdfiumRuntime,
   bytes: Uint8Array,
   redactedFieldNames: ReadonlySet<string>,
   redactedAnnotNames: ReadonlySet<string>,
   pruneUnreachable: boolean,
+  redactedTokens: ReadonlySet<string>,
 ): Uint8Array {
-  if (redactedFieldNames.size === 0 && redactedAnnotNames.size === 0 && !pruneUnreachable) {
+  const encState = detectPdfEncryptionState(bytes);
+  if (
+    redactedFieldNames.size === 0 &&
+    redactedAnnotNames.size === 0 &&
+    !pruneUnreachable &&
+    !(encState === "encrypted" && redactedTokens.size > 0)
+  ) {
     return bytes;
   }
-  const encState = detectPdfEncryptionState(bytes);
   if (encState === "unknown") {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
@@ -44,11 +102,13 @@ function runDisplayDataScrubOnSavedBytes(
     const pwd = runtime.getPassword();
     const reEncryptOpts = resolveScrubReEncryptOptions(bytes, pwd, undefined);
     const plain = decryptToPlainBytes(pdfium, docHandle, bytes, pwd);
-    const scrubbedPlain = scrubRedactedAnnotDisplayData(plain, {
+    const sidePlain = scrubRedactedSideCopies(plain, [...redactedTokens]).bytes;
+    const scrubbedPlain = scrubRedactedAnnotDisplayData(sidePlain, {
       redactedFieldNames,
       redactedAnnotNames,
       pruneUnreachable,
     });
+    assertNoResidualNonBodyLeaks(runtime, scrubbedPlain.bytes, redactedTokens);
     if (scrubbedPlain.bytes === plain) return bytes;
     return encryptPdfBytes(scrubbedPlain.bytes, reEncryptOpts).bytes;
   }
@@ -99,6 +159,13 @@ function rollbackStoreState(
     restoreStoreHistorySnapshot(oldStoreHandle, beforeJournal);
     restoreImportedPdfAnnotations(oldStoreHandle, beforeTracker);
   }
+}
+
+function filterSideWarnings(savedBytes: Uint8Array, warnings: readonly string[]): string[] {
+  if (detectPdfEncryptionState(savedBytes) !== "encrypted") return [...warnings];
+  return warnings.filter(
+    (w) => w !== "Encrypted or unparseable PDF detected; side-copy scrub skipped.",
+  );
 }
 
 /**
@@ -168,8 +235,9 @@ export function executeWorkerRedactionsAtomic(
     if (result.pagesModified > 0) {
       const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
       const side = scrubRedactedSideCopies(saved, [...redactedTokens]);
-      if (side.warnings.length > 0) {
-        result.warnings = [...(result.warnings ?? []), ...side.warnings];
+      const sideWarnings = filterSideWarnings(saved, side.warnings);
+      if (sideWarnings.length > 0) {
+        result.warnings = [...(result.warnings ?? []), ...sideWarnings];
       }
       const cleaned = runDisplayDataScrubOnSavedBytes(
         runtime,
@@ -177,8 +245,10 @@ export function executeWorkerRedactionsAtomic(
         redactedFieldNames,
         redactedAnnotNames,
         removedAnnotCount > 0,
+        redactedTokens,
       );
       if (cleaned !== saved) runtime.reloadPdfBytesPreservingState(cleaned);
+      assertNoResidualNonBodyLeaks(runtime, cleaned, redactedTokens);
       runtime.markDirty();
       runtime.invalidateSearchIndex(regions.map((region) => region.pageIndex));
     }

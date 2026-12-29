@@ -1,3 +1,4 @@
+import { VellumError } from "../errors.js";
 import { readPdfForRewrite } from "../pdf-classic-xref.js";
 import { concatBytes } from "../pdf-crypto.js";
 import { scanPdfDictEntries, stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
@@ -308,7 +309,10 @@ export function tryRedactType3PagesBatchViaStream(
     if (!verified) return { succeeded: new Map(), fallbackTargets: [...targets] };
     if (pruneRes.hadPagesResources) markDocNeedsPagesResourceScrub(pdfium, docHandle);
     return { succeeded: verified, fallbackTargets };
-  } catch {
+  } catch (err) {
+    if (err instanceof VellumError && err.details?.nonBodyRedactionFailure === "true") {
+      throw err;
+    }
     return { succeeded: new Map(), fallbackTargets: [...targets] };
   }
 }

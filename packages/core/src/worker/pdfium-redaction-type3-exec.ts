@@ -8,7 +8,7 @@ import { tryRedactType3PagesBatchViaStream } from "./pdf-type3-page-redact.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import { redactPageAnnotations } from "./pdfium-redaction-annot.js";
-import { extractTextInBoxes } from "./pdfium-redaction-metadata.js";
+import { extractTextInBoxes, scrubRedactedSideCopies } from "./pdfium-redaction-metadata.js";
 import { redactPageObjects } from "./pdfium-redaction-page.js";
 import { type PageTextWorkBudget, redactType3PageViaRaster } from "./pdfium-redaction-partial.js";
 import {
@@ -224,15 +224,21 @@ function applyAnnotPreScrubIfNeeded(
     redactedAnnotNames: ReadonlySet<string>;
     pruneUnreachable: boolean;
   },
+  redactedTokens?: ReadonlySet<string>,
 ): Uint8Array {
+  let out = sourceBytes;
+  if (detectPdfEncryptionState(out) !== "unencrypted") return out;
+  if (redactedTokens && redactedTokens.size > 0) {
+    out = scrubRedactedSideCopies(out, [...redactedTokens]).bytes;
+  }
   const active =
     annotScrub &&
     (annotScrub.pruneUnreachable ||
       annotScrub.redactedFieldNames.size > 0 ||
       annotScrub.redactedAnnotNames.size > 0);
-  if (!active || detectPdfEncryptionState(sourceBytes) !== "unencrypted") return sourceBytes;
+  if (!active) return out;
   markDocNeedsPostSaveAnnotScrub(pdfium, docHandle, annotScrub);
-  return scrubRedactedAnnotDisplayData(sourceBytes, annotScrub).bytes;
+  return scrubRedactedAnnotDisplayData(out, annotScrub).bytes;
 }
 
 /**
@@ -254,6 +260,7 @@ export function executeType3BatchRedactions(
     redactedAnnotNames: ReadonlySet<string>;
     pruneUnreachable: boolean;
   },
+  redactedTokens?: ReadonlySet<string>,
 ): Type3BatchExecResult {
   const result: Type3BatchExecResult = {
     removedObjects: 0,
@@ -269,7 +276,13 @@ export function executeType3BatchRedactions(
       needsFreshSnapshot || !sourceDocBytes
         ? new Uint8Array(savePdfDocument(pdfium, docHandle))
         : sourceDocBytes;
-    const sourceBytes = applyAnnotPreScrubIfNeeded(pdfium, docHandle, rawSource, annotScrub);
+    const sourceBytes = applyAnnotPreScrubIfNeeded(
+      pdfium,
+      docHandle,
+      rawSource,
+      annotScrub,
+      redactedTokens,
+    );
     const batch = tryRedactType3PagesBatchViaStream(
       pdfium,
       docHandle,

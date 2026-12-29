@@ -1,3 +1,4 @@
+import { VellumError } from "../errors.js";
 import { parseIndirectObjects } from "../pdf-object-parser.js";
 import { verifyRedactionIntegrity } from "../redaction-verify.js";
 import { extractPdfVerificationText } from "../redaction-verify-stream.js";
@@ -194,6 +195,26 @@ function collectExclusiveTerms(
   return exclusiveTerms;
 }
 
+function assertNoNonBodyLeaks(report: ReturnType<typeof verifyRedactionIntegrity>): void {
+  if (report.nonBodyLeaks.length > 0) {
+    const locs = [...new Set(report.nonBodyLeaks.map((l) => l.location))].join(", ");
+    const term = report.nonBodyLeaks[0]?.term ?? "";
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `Redacted text "${term}" could not be removed from non-body PDF location(s): ${locs}.`,
+      { details: { nonBodyRedactionFailure: "true" } },
+    );
+  }
+  if (report.nonBodyUninspected.length > 0) {
+    const locs = [...new Set(report.nonBodyUninspected.map((u) => u.location))].join(", ");
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `Could not verify redaction in non-body PDF location(s): ${locs}.`,
+      { details: { nonBodyRedactionFailure: "true" } },
+    );
+  }
+}
+
 function hasUnverifiedLeak(
   candidateBytes: Uint8Array,
   exclusiveTerms: readonly string[],
@@ -201,8 +222,9 @@ function hasUnverifiedLeak(
 ): boolean {
   if (exclusiveTerms.length === 0) return false;
   const report = verifyRedactionIntegrity(candidateBytes, exclusiveTerms);
-  if (report.leakedTerms.length > 0) return true;
-  if (report.uninspectedStreams === 0) return false;
+  if (report.bodyLeakedTerms.length > 0) return true;
+  assertNoNonBodyLeaks(report);
+  if (report.bodyUninspectedStreams === 0) return false;
   if (ignoredFallbackStreamObjNums.size === 0) return true;
   // Ignore uninspected /Contents streams strictly belonging to pages already queued for
   // full raster fallback; any other uninspected stream still fails closed.
