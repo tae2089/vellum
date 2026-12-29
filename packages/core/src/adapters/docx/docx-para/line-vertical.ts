@@ -3,10 +3,28 @@ import { lineTextOffset } from "../docx-inline.js";
 import type { LayoutLine } from "../docx-layout-types.js";
 import { getEffectiveFontSize } from "../docx-metrics.js";
 import type { DocxParagraph, DocxRunStyle } from "../docx-types.js";
+import { fontLineRatio } from "./font-line-height.js";
+
+/** Baseline distance below line text top, honoring tall-metric fonts like Malgun Gothic (#3903). */
+export function lineTextAscent(line: LayoutLine): number {
+  let ascent = Math.max(1, line.listMarkerStyle?.fontSize ?? 0) * 0.85;
+  for (const run of line.runs) {
+    if (run.style.inline) continue;
+    const ratio = fontLineRatio(run.style.fontFamily, run.text);
+    const ascentRatio = ratio > 1.15 ? Math.max(0.85, ratio - 0.29) : 0.85;
+    ascent = Math.max(ascent, run.style.fontSize * ascentRatio);
+  }
+  return ascent;
+}
+
+/** PDF export baseline distance below `line.y` (keeps default Latin at 1.0em, lifts tall fonts, #3903). */
+export function pdfLineBaseline(line: LayoutLine, fontSize: number): number {
+  return line.baseline ?? lineTextOffset(line) + Math.max(fontSize, lineTextAscent(line));
+}
 
 export function applyMathLineBounds(line: LayoutLine, exact: boolean): void {
   if (exact || !line.runs.some(({ style }) => style.math)) return;
-  const natural = line.baseline ?? lineTextOffset(line) + largestLineFont(line) * 0.85;
+  const natural = line.baseline ?? lineTextOffset(line) + lineTextAscent(line);
   let ascent = natural;
   let descent = 0;
   for (const { style, baselineShift } of line.runs) {
@@ -32,7 +50,7 @@ const TEXT_ALIGNMENT_FACTOR = { top: -0.85, center: -0.325, bottom: 0.2 };
 export function alignLineText(line: LayoutLine, align: DocxParagraph["textAlignment"]): void {
   if (align !== "top" && align !== "center" && align !== "bottom") return;
   const font = largestLineFont(line);
-  line.baseline ??= lineTextOffset(line) + font * 0.85;
+  line.baseline ??= lineTextOffset(line) + lineTextAscent(line);
   line.runs = line.runs.map((run) =>
     run.style.inline
       ? run
@@ -65,7 +83,7 @@ export function applyLineBaseline(line: LayoutLine, exact: boolean): void {
   }
   if (!exact && !above && !below) return;
   const font = largestLineFont(line);
-  const natural = lineTextOffset(line) + font * 0.85;
+  const natural = lineTextOffset(line) + lineTextAscent(line);
   if (exact) line.baseline = Math.min(natural, line.height - font * 0.2 - below);
   else {
     line.baseline = natural + above;
