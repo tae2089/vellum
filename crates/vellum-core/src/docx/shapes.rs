@@ -8,10 +8,10 @@ use crate::docx::media::drawing_is_hidden;
 use crate::docx::numbering::DocxNumbering;
 use crate::docx::paragraphs::{strip_alternate_content, strip_deleted_revisions};
 use crate::docx::shape_groups::{DocxGroupMember, parse_group_from_drawing};
+pub use crate::docx::shape_textbox::DocxTextboxParagraph;
 use crate::docx::shape_textbox::parse_textbox_content;
 use crate::docx::styles::ParsedStyles;
 use crate::docx::table_types::DocxTable;
-use crate::docx::types::DocxParagraph;
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::SheetRel;
@@ -40,7 +40,7 @@ pub struct DocxTextboxInsets {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocxTextboxContent {
-    pub paragraphs: Vec<DocxParagraph>,
+    pub paragraphs: Vec<DocxTextboxParagraph>,
     pub insets: DocxTextboxInsets,
     pub anchor: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]

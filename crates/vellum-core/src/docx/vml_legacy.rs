@@ -136,7 +136,13 @@ pub(crate) fn expand_alt_chunks_xml<'a>(
         let text = extension == Some("txt");
         let entry = rel
             .filter(|r| !r.is_external && (html || text))
-            .and_then(|_| find_entry(entries, name));
+            .and_then(|_| {
+                // Legacy packages sometimes put a chunk at the root instead of next to document.xml.
+                find_entry(entries, name).or_else(|| {
+                    name.strip_prefix("word/")
+                        .and_then(|root| find_entry(entries, root))
+                })
+            });
         let Some(entry) = entry else {
             let label = if !target.is_empty() {
                 target

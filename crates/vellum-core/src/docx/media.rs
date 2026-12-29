@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use crate::docx::inline_types::{DocxPictureBorder, DocxPictureCrop};
 use crate::docx::shapes::parse_anchor;
 use crate::docx::styles::normalize_hex;
+use crate::docx::table_types::DocxCellMediaBlock;
 use crate::docx::types::{DocxBlock, DocxImageBlock, DocxPictureStyle, DocxRun};
+use crate::docx::types::{DocxChartRef, DocxTable};
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::{SheetRel, is_safe_external_url};
@@ -73,9 +75,22 @@ fn parse_picture_style(xml: &str, rels: &HashMap<String, SheetRel>) -> DocxPictu
     let href = first_attrs(xml, "hlinkClick")
         .and_then(|attrs| find_attr(attrs, "r:id"))
         .and_then(|id| rels.get(id))
-        .map(|rel| &rel.target)
-        .filter(|target| is_safe_external_url(target))
-        .cloned();
+        .and_then(|rel| {
+            let target = rel.target.as_str();
+            if is_safe_external_url(target) {
+                Some(target)
+            } else if !rel.is_external {
+                // Relationship paths are canonicalized relative to their part. A fragment refers
+                // to the current document, so it must not retain the prepended part directory.
+                target
+                    .rsplit('/')
+                    .next()
+                    .filter(|part| part.starts_with('#') && part.len() > 1)
+            } else {
+                None
+            }
+        })
+        .map(str::to_string);
     DocxPictureStyle {
         gray: !find_tag_blocks(xml, "grayscl").is_empty(),
         href,
@@ -137,34 +152,27 @@ pub(crate) fn parse_drawing_image(
     Some(picture)
 }
 
+fn css_value<'a>(style: &'a str, prop: &str) -> Option<&'a str> {
+    style
+        .split(';')
+        .filter_map(|item| item.split_once(':'))
+        .find_map(|(key, value)| key.trim().eq_ignore_ascii_case(prop).then(|| value.trim()))
+}
+
 fn parse_css_len_pt(style: &str, prop: &str) -> Option<f64> {
-    let lower = style.to_ascii_lowercase();
-    let needle = format!("{prop}:");
-    let mut rest = &lower[..];
-    while let Some(pos) = rest.find(&needle) {
-        let prev_ok = pos == 0 || matches!(rest.as_bytes()[pos - 1], b';' | b' ' | b'\t' | b'\n');
-        let after = rest[pos + needle.len()..].trim_start();
-        if prev_ok {
-            let end = after
-                .find(|c: char| !c.is_ascii_digit() && c != '.')
-                .unwrap_or(after.len());
-            let num = after[..end].parse::<f64>().ok()?;
-            let unit = after[end..].trim_start();
-            return Some(if unit.starts_with("in") {
-                num * 72.0
-            } else if unit.starts_with("px") {
-                num * 0.75
-            } else if unit.starts_with("cm") {
-                num * 28.346_456_7
-            } else if unit.starts_with("mm") {
-                num * 2.834_645_67
-            } else {
-                num
-            });
-        }
-        rest = after;
-    }
-    None
+    let value = css_value(style, prop)?;
+    let end = value
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(value.len());
+    let num = value[..end].parse::<f64>().ok()?;
+    let points = match value[end..].trim().to_ascii_lowercase().as_str() {
+        "in" => num * 72.0,
+        "px" => num * 0.75,
+        "cm" => num * 72.0 / 2.54,
+        "mm" => num * 72.0 / 25.4,
+        _ => num,
+    };
+    (points.is_finite() && points > 0.0).then_some(points)
 }
 
 pub(crate) fn parse_vml_image(
@@ -177,16 +185,10 @@ pub(crate) fn parse_vml_image(
         .or_else(|| find_attr(ia, "o:relid"))
         .or_else(|| find_attr(ia, "id"))?;
     let rel = rels.get(rid).filter(|r| !r.is_external)?;
-    let (width_pt, height_pt) = find_tag_blocks(xml, "shape")
-        .into_iter()
-        .next()
-        .and_then(|sh| find_attr(split_block(sh).0, "style"))
-        .map_or((100.0, 60.0), |st| {
-            (
-                parse_css_len_pt(st, "width").unwrap_or(100.0),
-                parse_css_len_pt(st, "height").unwrap_or(60.0),
-            )
-        });
+    let shape = first_attrs(xml, "shape");
+    let style = shape.and_then(|a| find_attr(a, "style")).unwrap_or("");
+    let width_pt = parse_css_len_pt(style, "width").unwrap_or(180.0);
+    let height_pt = parse_css_len_pt(style, "height").unwrap_or(120.0);
     Some(DocxImageBlock {
         kind: "image",
         media_path: rel.target.trim_start_matches('/').to_string(),
@@ -197,22 +199,45 @@ pub(crate) fn parse_vml_image(
         anchor: None,
         align: None,
         picture_style: None,
-        keep_inline: true,
+        keep_inline: shape.is_some()
+            && !css_value(style, "position")
+                .is_some_and(|value| value.eq_ignore_ascii_case("absolute")),
     })
 }
 
-/// Reads the parts of the charts; one whose part is missing is left out.
+/// Reads the part of a chart; false when it is missing.
+fn read_chart(chart: &mut DocxChartRef, read: &mut dyn FnMut(&str) -> Option<String>) -> bool {
+    let xml = chart.chart_path.as_deref().and_then(read);
+    chart.chart_xml = xml.unwrap_or_default();
+    !chart.chart_xml.is_empty()
+}
+
+fn read_table_charts(table: &mut DocxTable, read: &mut dyn FnMut(&str) -> Option<String>) {
+    for cell in table.rows.iter_mut().flatten() {
+        if let Some(media) = &mut cell.media {
+            media.retain_mut(|placed| match &mut placed.block {
+                DocxCellMediaBlock::Chart(chart) => read_chart(chart, read),
+                _ => true,
+            });
+        }
+        for nested in cell.nested_tables.iter_mut().flatten() {
+            read_table_charts(&mut nested.table, read);
+        }
+    }
+}
+
+/// Reads the parts of all charts; one whose part is missing is left out.
 pub(crate) fn read_charts(
     blocks: &mut Vec<DocxBlock>,
     read: &mut dyn FnMut(&str) -> Option<String>,
 ) {
-    blocks.retain_mut(|block| {
-        let DocxBlock::Chart(chart) = block else {
-            return true;
-        };
-        let xml = chart.chart_path.as_deref().and_then(&mut *read);
-        chart.chart_xml = xml.unwrap_or_default();
-        !chart.chart_xml.is_empty()
+    blocks.retain_mut(|block| match block {
+        DocxBlock::Chart(chart) => read_chart(chart, read),
+        DocxBlock::Table(table) => {
+            read_table_charts(table, read);
+            true
+        }
+        _ => true,
     });
 }
 

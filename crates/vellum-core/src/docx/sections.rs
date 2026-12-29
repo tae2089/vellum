@@ -1,5 +1,6 @@
 //! DOCX section properties (`w:sectPr`), columns, page/line numbering, and headers/footers (#3892).
 
+pub(crate) mod header_marks;
 pub(crate) mod header_template;
 pub(crate) mod header_text;
 pub(crate) mod math_linear;

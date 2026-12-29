@@ -70,6 +70,8 @@ pub struct ParsedStyles {
     pub default_para_style: Option<String>,
     /// `w:defaultTabStop` of the settings part, in points.
     pub default_tab_stop_pt: Option<f64>,
+    /// The theme of the document, for shapes that name its colours.
+    pub shape_theme: Option<crate::pptx::theme::PptxThemeColors>,
 }
 
 /// `Title` counts as a first heading and `Subtitle` as a second one, by id or name.

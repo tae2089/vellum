@@ -4,7 +4,8 @@ use std::borrow::Cow;
 
 use crate::docx::numbering::DocxNumbering;
 use crate::docx::paragraphs::DOCX_MAX_RUNS;
-use crate::docx::shapes::parse_drawing_shapes;
+use crate::docx::shape_groups::DocxGroupItem;
+use crate::docx::shapes::{DocxShapeBlock, parse_drawing_shapes};
 use crate::docx::styles::ParsedStyles;
 use crate::xlsx::drawing_anchor::{find_tag_blocks, tags};
 
@@ -32,6 +33,19 @@ const VISIBLE: [&str; 14] = [
     "w:ruby",
 ];
 
+/// A shape, or a member of a group, that shows a fill or a line.
+fn paints(shape: &DocxShapeBlock) -> bool {
+    let gradient = shape.style.as_ref().is_some_and(|s| s.gradient.is_some());
+    let mut members = shape.members.iter().flatten();
+    gradient
+        || shape.fill.is_some()
+        || shape.stroke.is_some()
+        || members.any(|member| match &member.shape {
+            DocxGroupItem::Shape(shape) => paints(shape),
+            DocxGroupItem::Image(_) => false,
+        })
+}
+
 /// A floating box has a place of its own for its table, and a painted one is seen as a box.
 fn stays(drawing: &str, styles: &ParsedStyles) -> bool {
     if !drawing.contains("<wps:wsp") {
@@ -49,13 +63,7 @@ fn stays(drawing: &str, styles: &ParsedStyles) -> bool {
         &mut 0,
         DOCX_MAX_RUNS,
     );
-    shapes.iter().any(|s| {
-        let gradient = s
-            .style
-            .as_ref()
-            .is_some_and(|style| style.gradient.is_some());
-        gradient || s.fill.is_some() || s.stroke.is_some()
-    })
+    shapes.iter().any(paints)
 }
 
 /// Moves the content of such boxes behind the paragraph they are in.

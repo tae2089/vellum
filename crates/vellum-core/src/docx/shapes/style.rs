@@ -82,6 +82,7 @@ fn office_theme() -> &'static PptxThemeColors {
 }
 
 pub(super) fn parse_shape_style(props: &str, body: &str) -> DocxShapeStyle {
+    static GRADIENT_THEME: OnceLock<PptxThemeColors> = OnceLock::new();
     let stroke_width = first_tag(props, "ln")
         .and_then(|line| find_attr(split_block(line).0, "w"))
         .and_then(|raw| raw.parse::<f64>().ok())
@@ -98,9 +99,12 @@ pub(super) fn parse_shape_style(props: &str, body: &str) -> DocxShapeStyle {
         find_attr(body_props, "vert"),
         Some("eaVert" | "vert" | "wordArtVert")
     );
-    let gradient_theme = PptxThemeColors::with_defaults();
-    let gradient =
-        first_tag(props, "gradFill").and_then(|tag| parse_gradient_fill(tag, &gradient_theme));
+    let gradient = first_tag(props, "gradFill").and_then(|tag| {
+        parse_gradient_fill(
+            tag,
+            GRADIENT_THEME.get_or_init(PptxThemeColors::with_defaults),
+        )
+    });
     DocxShapeStyle {
         text_align,
         vertical,

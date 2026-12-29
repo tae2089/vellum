@@ -1,7 +1,7 @@
 import { fitGroup } from "../adapters/docx/docx-page/shape-group.js";
 import { fittedHeight } from "../adapters/docx/docx-page/textbox.js";
 import type { DocxRun } from "../adapters/docx/docx-types.js";
-import { parseOoxmlChartXml } from "../adapters/office-charts-omml.js";
+import { type OoxmlChart, parseOoxmlChartXml } from "../adapters/office-charts-omml.js";
 import { hydrateDocxRun } from "./docx-wasm-tokens.js";
 import type { OoxmlWasmExports } from "./office-wasm-bridge.js";
 import { withWasmBuffers } from "./wasm-memory.js";
@@ -64,40 +64,35 @@ function readMediaMap(bytes: Uint8Array, view: DataView, start: number): Map<str
   return media;
 }
 
+interface RawChart {
+  kind?: string;
+  chartXml?: string;
+  chartPath?: string;
+  chart?: OoxmlChart;
+}
+
+/** Reads the chart XML of every chart, also those in table cells. */
+function readCharts(node: unknown, warnings: Set<string>): void {
+  if (!node || typeof node !== "object" || ArrayBuffer.isView(node) || node instanceof Map) return;
+  const raw = node as RawChart;
+  if (raw.kind === "chart" && raw.chartXml !== undefined) {
+    raw.chart = parseOoxmlChartXml(raw.chartXml);
+    for (const reason of raw.chart.warnings ?? []) {
+      warnings.add(`Chart skipped (${raw.chartPath}): ${reason}`);
+    }
+    delete raw.chartXml;
+    delete raw.chartPath;
+    return;
+  }
+  for (const value of Array.isArray(node) ? node : Object.values(node)) readCharts(value, warnings);
+}
+
 function hydrateDocxCharts(document: Record<string, unknown>): void {
-  const blocks = document.blocks as Array<{
-    kind?: string;
-    widthPt?: number;
-    heightPt?: number;
-    align?: string;
-    chartXml?: string;
-    chartPath?: string;
-    anchor?: unknown;
-  }>;
-  if (!Array.isArray(blocks)) return;
   const warnings = new Set<string>(
     Array.isArray(document.warnings) ? (document.warnings as string[]) : [],
   );
-  for (let i = 0; i < blocks.length; i++) {
-    const blk = blocks[i];
-    if (blk?.kind === "chart" && blk.chartXml !== undefined) {
-      const chart = parseOoxmlChartXml(blk.chartXml);
-      for (const reason of chart.warnings ?? []) {
-        warnings.add(`Chart skipped (${blk.chartPath}): ${reason}`);
-      }
-      blocks[i] = {
-        kind: "chart",
-        widthPt: blk.widthPt,
-        heightPt: blk.heightPt,
-        ...(blk.align ? { align: blk.align } : {}),
-        ...(blk.anchor ? { anchor: blk.anchor } : {}),
-        chart,
-      } as unknown as (typeof blocks)[number];
-    }
-  }
-  if (warnings.size > 0) {
-    document.warnings = [...warnings];
-  }
+  readCharts(document.blocks, warnings);
+  if (warnings.size > 0) document.warnings = [...warnings];
 }
 
 /** Finishes the runs of the whole model, and drops those that turned out to show nothing. */

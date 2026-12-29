@@ -105,8 +105,8 @@ impl Walker<'_, '_> {
         };
         (!rel.is_external).then(|| DocxChartRef {
             kind: "chart",
-            width_pt: size("cx", 300.0),
-            height_pt: size("cy", 200.0),
+            width_pt: size("cx", 280.0),
+            height_pt: size("cy", 160.0),
             chart_xml: String::new(),
             chart_path: Some(rel.target.clone()),
             align: None,

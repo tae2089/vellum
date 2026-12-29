@@ -48,7 +48,7 @@ use crate::docx::types::{
 };
 use crate::docx::vml_legacy::expand_alt_chunks_xml;
 use crate::pptx::ancestors::{part_rels_path, read_text_opt};
-use crate::pptx::theme::split_block;
+use crate::pptx::theme::{parse_theme_xml, split_block};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::{SheetRel, parse_sheet_rels};
 use crate::xlsx::zip::{ZIP_MAX_TOTAL_BYTES, ZipReadBudget, list_zip_entries};
@@ -93,8 +93,8 @@ pub fn parse_docx_archive(
             || "word/theme/theme1.xml".to_string(),
             |rel| rel.target.trim_start_matches('/').to_string(),
         );
-    let theme =
-        read_text_opt(bytes, &entries, &theme_path, &mut budget).map(|xml| parse_docx_theme(&xml));
+    let theme_xml = read_text_opt(bytes, &entries, &theme_path, &mut budget);
+    let theme = theme_xml.as_deref().map(parse_docx_theme);
     let apply_theme = |xml: String| match &theme {
         Some(t) => apply_docx_theme(&xml, t),
         None => xml,
@@ -122,6 +122,7 @@ pub fn parse_docx_archive(
         .map(|e| e.name.trim_start_matches('/').to_string())
         .collect();
     let settings_xml = read_text_opt(bytes, &entries, "word/settings.xml", &mut budget);
+    styles.shape_theme = theme_xml.as_deref().map(parse_theme_xml);
     styles.default_tab_stop_pt = Some(default_tab_stop_pt(settings_xml.as_deref()));
     let legacy_auto_space = settings_xml
         .as_deref()

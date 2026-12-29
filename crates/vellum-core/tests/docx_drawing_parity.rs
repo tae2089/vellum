@@ -139,6 +139,11 @@ fn textbox_reads_vertical_mode_without_extension_dimensions() {
             .len(),
         2
     );
+    assert!(
+        shape["textbox"]["paragraphs"][0]
+            .get("defaultFontSize")
+            .is_none()
+    );
     assert_eq!(shape["textbox"]["vertical"]["direction"], "btLr");
     assert_eq!(shape["textbox"]["autoFit"], true);
 }
@@ -159,6 +164,26 @@ fn nested_group_members_inherit_mirrored_position_and_turn() {
 }
 
 #[test]
+fn vml_dimensions_allow_spaced_declarations_and_default_missing_side() {
+    let rels = br#"<Relationships><Relationship Id="data" Type="image" Target="media/legacy.png"/></Relationships>"#;
+    let body = r#"<w:p><w:r><w:pict><v:shape style=" WiDth : 2in "><v:imagedata o:relid="data"/></v:shape></w:pict></w:r></w:p>"#;
+    let doc = model(body, &[("word/_rels/document.xml.rels", rels)]);
+    let image = find_kind(&doc["blocks"], "image").expect("VML image");
+    assert_eq!(image["widthPt"], 144.0);
+    assert_eq!(image["heightPt"], 120.0);
+    assert_eq!(image["mediaPath"], "word/media/legacy.png");
+}
+
+#[test]
+fn picture_bookmark_discards_the_relationship_directory() {
+    let rels = br##"<Relationships><Relationship Id="go" Type="hyperlink" Target="#next"/></Relationships>"##;
+    let body = r#"<w:p><w:r><w:drawing><wp:inline><wp:docPr><a:hlinkClick r:id="go"/></wp:docPr><a:blip r:embed="missing"/></wp:inline></w:drawing></w:r></w:p>"#;
+    let doc = model(body, &[("word/_rels/document.xml.rels", rels)]);
+    let image = find_kind(&doc["blocks"], "image").expect("image");
+    assert_eq!(image["pictureStyle"]["href"], "#next");
+}
+
+#[test]
 fn alt_chunk_uses_normal_body_parsing_and_only_imports_internal_parts() {
     let body = r#"<w:p><w:r><w:t>Before</w:t></w:r></w:p><w:altChunk r:id="html"/><w:altChunk r:id="plain"/><w:altChunk r:id="remote"/><w:p><w:r><w:t>After</w:t></w:r></w:p>"#;
     let rels = br#"<Relationships><Relationship Id="html" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk" Target="fragment.xhtml"/><Relationship Id="plain" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk" Target="plain.txt"/><Relationship Id="remote" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/aFChunk" TargetMode="External" Target="fragment.xhtml"/></Relationships>"#;
@@ -167,7 +192,7 @@ fn alt_chunk_uses_normal_body_parsing_and_only_imports_internal_parts() {
         body,
         &[
             ("word/_rels/document.xml.rels", rels),
-            ("word/fragment.xhtml", html),
+            ("fragment.xhtml", html),
             ("word/plain.txt", b"A < B & C"),
         ],
     );
