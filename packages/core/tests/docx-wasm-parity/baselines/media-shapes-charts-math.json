@@ -1,0 +1,139 @@
+{
+  "addParagraphSpacing": false,
+  "blocks": [
+    {
+      "align": "left",
+      "defaultFontFamily": "sans-serif",
+      "defaultFontSize": 10,
+      "defaultSpaceAfter": true,
+      "defaultTabStopPt": 36,
+      "headingLevel": null,
+      "indentLeft": 0,
+      "kind": "paragraph",
+      "kinsoku": true,
+      "runs": [
+        {
+          "style": {
+            "bold": false,
+            "color": "#111827",
+            "fontFamily": "sans-serif",
+            "fontSize": 10,
+            "highlight": null,
+            "inline": {
+              "alt": "로고",
+              "heightPt": 72,
+              "kind": "image",
+              "mediaPath": "word/media/image1.png",
+              "pictureStyle": {
+                "gray": false
+              },
+              "widthPt": 72
+            },
+            "italic": false,
+            "strike": false,
+            "underline": false
+          },
+          "text": ""
+        },
+        {
+          "style": {
+            "bold": false,
+            "color": "#111827",
+            "fontFamily": "sans-serif",
+            "fontSize": 10,
+            "highlight": null,
+            "italic": true,
+            "strike": false,
+            "underline": false
+          },
+          "text": "E=mc^2"
+        },
+        {
+          "style": {
+            "bold": false,
+            "color": "#111827",
+            "fontFamily": "sans-serif",
+            "fontSize": 10,
+            "highlight": null,
+            "italic": false,
+            "ruby": {
+              "color": "#111827",
+              "fontFamily": "sans-serif",
+              "fontSize": 5,
+              "raise": 11,
+              "text": "かんじ"
+            },
+            "strike": false,
+            "underline": false
+          },
+          "text": "漢字"
+        }
+      ],
+      "spaceAfter": 0,
+      "spaceBefore": 0
+    },
+    {
+      "chart": {
+        "series": [
+          {
+            "categories": ["Q1"],
+            "index": 0,
+            "name": "2026",
+            "values": [42]
+          }
+        ],
+        "showLegend": false,
+        "title": "DOCX 차트",
+        "type": "bar"
+      },
+      "heightPt": 200,
+      "kind": "chart",
+      "widthPt": 300
+    },
+    {
+      "align": "left",
+      "defaultFontFamily": "sans-serif",
+      "defaultFontSize": 10,
+      "defaultSpaceAfter": true,
+      "defaultTabStopPt": 36,
+      "headingLevel": null,
+      "indentLeft": 0,
+      "kind": "paragraph",
+      "kinsoku": true,
+      "runs": [],
+      "spaceAfter": 0,
+      "spaceBefore": 0
+    }
+  ],
+  "comments": [],
+  "footerText": "",
+  "footers": {
+    "defaultText": ""
+  },
+  "headerText": "",
+  "headers": {
+    "defaultText": ""
+  },
+  "media": {
+    "word/media/image1.png": {
+      "__bytes": 69,
+      "sha256": "085349a104a7f3bf"
+    }
+  },
+  "pageSetup": {
+    "footers": {
+      "defaultText": ""
+    },
+    "headers": {
+      "defaultText": ""
+    },
+    "heightPt": 841.9,
+    "marginBottom": 54,
+    "marginLeft": 54,
+    "marginRight": 54,
+    "marginTop": 54,
+    "widthPt": 595.3
+  },
+  "parserPath": "ts",
+  "title": "media-shapes-charts-math.docx"
+}

@@ -1,0 +1,314 @@
+{
+  "addParagraphSpacing": false,
+  "blocks": [
+    {
+      "bidiVisual": false,
+      "borders": {
+        "bottom": {
+          "color": "#334155",
+          "sizePt": 0.5,
+          "style": "single"
+        },
+        "top": {
+          "color": "#334155",
+          "sizePt": 0.5,
+          "style": "single"
+        }
+      },
+      "colWidths": [150, 150, 150],
+      "headerRowCount": 1,
+      "kind": "table",
+      "rowHeights": [
+        {
+          "heightPt": 24,
+          "rule": "atLeast"
+        },
+        null
+      ],
+      "rows": [
+        [
+          {
+            "borderColor": "#334155",
+            "borderSizePt": 0.5,
+            "borders": {
+              "top": {
+                "color": "#334155",
+                "sizePt": 0.5,
+                "style": "single"
+              }
+            },
+            "colSpan": 2,
+            "margins": {
+              "left": 6,
+              "top": 4
+            },
+            "paragraphs": [
+              {
+                "align": "left",
+                "defaultFontFamily": "sans-serif",
+                "defaultFontSize": 10,
+                "defaultSpaceAfter": true,
+                "defaultTabStopPt": 36,
+                "headingLevel": null,
+                "indentLeft": 0,
+                "kind": "paragraph",
+                "kinsoku": true,
+                "runs": [
+                  {
+                    "style": {
+                      "bold": true,
+                      "color": "#111827",
+                      "fontFamily": "sans-serif",
+                      "fontSize": 10,
+                      "highlight": null,
+                      "italic": false,
+                      "strike": false,
+                      "underline": false
+                    },
+                    "text": "병합 헤더"
+                  }
+                ],
+                "spaceAfter": 0,
+                "spaceBefore": 0
+              }
+            ],
+            "shading": "#dbeafe"
+          },
+          {
+            "borderColor": "#334155",
+            "borderSizePt": 0.5,
+            "borders": {
+              "top": {
+                "color": "#334155",
+                "sizePt": 0.5,
+                "style": "single"
+              }
+            },
+            "colSpan": 1,
+            "margins": {
+              "left": 6,
+              "top": 4
+            },
+            "paragraphs": [
+              {
+                "align": "left",
+                "defaultFontFamily": "sans-serif",
+                "defaultFontSize": 10,
+                "defaultSpaceAfter": true,
+                "defaultTabStopPt": 36,
+                "headingLevel": null,
+                "indentLeft": 0,
+                "kind": "paragraph",
+                "kinsoku": true,
+                "runs": [
+                  {
+                    "style": {
+                      "bold": false,
+                      "color": "#111827",
+                      "fontFamily": "sans-serif",
+                      "fontSize": 10,
+                      "highlight": null,
+                      "italic": false,
+                      "strike": false,
+                      "underline": false
+                    },
+                    "text": "세로병합"
+                  }
+                ],
+                "spaceAfter": 0,
+                "spaceBefore": 0
+              }
+            ],
+            "vMerge": "restart"
+          }
+        ],
+        [
+          {
+            "borderColor": "#334155",
+            "borderSizePt": 0.5,
+            "borders": {
+              "bottom": {
+                "color": "#334155",
+                "sizePt": 0.5,
+                "style": "single"
+              }
+            },
+            "colSpan": 1,
+            "margins": {
+              "left": 6,
+              "top": 4
+            },
+            "paragraphs": [
+              {
+                "align": "left",
+                "defaultFontFamily": "sans-serif",
+                "defaultFontSize": 10,
+                "defaultSpaceAfter": true,
+                "defaultTabStopPt": 36,
+                "headingLevel": null,
+                "indentLeft": 0,
+                "kind": "paragraph",
+                "kinsoku": true,
+                "runs": [
+                  {
+                    "style": {
+                      "bold": false,
+                      "color": "#111827",
+                      "fontFamily": "sans-serif",
+                      "fontSize": 10,
+                      "highlight": null,
+                      "italic": false,
+                      "strike": false,
+                      "underline": false
+                    },
+                    "text": "A2"
+                  }
+                ],
+                "spaceAfter": 0,
+                "spaceBefore": 0
+              }
+            ]
+          },
+          {
+            "borderColor": "#334155",
+            "borderSizePt": 0.5,
+            "borders": {
+              "bottom": {
+                "color": "#334155",
+                "sizePt": 0.5,
+                "style": "single"
+              }
+            },
+            "colSpan": 1,
+            "margins": {
+              "left": 6,
+              "top": 4
+            },
+            "nestedTables": [
+              {
+                "before": 0,
+                "table": {
+                  "bidiVisual": false,
+                  "colWidths": [100],
+                  "kind": "table",
+                  "rows": [
+                    [
+                      {
+                        "colSpan": 1,
+                        "paragraphs": [
+                          {
+                            "align": "left",
+                            "defaultFontFamily": "sans-serif",
+                            "defaultFontSize": 10,
+                            "defaultSpaceAfter": true,
+                            "defaultTabStopPt": 36,
+                            "headingLevel": null,
+                            "indentLeft": 0,
+                            "kind": "paragraph",
+                            "kinsoku": true,
+                            "runs": [
+                              {
+                                "style": {
+                                  "bold": false,
+                                  "color": "#111827",
+                                  "fontFamily": "sans-serif",
+                                  "fontSize": 10,
+                                  "highlight": null,
+                                  "italic": false,
+                                  "strike": false,
+                                  "underline": false
+                                },
+                                "text": "중첩 셀"
+                              }
+                            ],
+                            "spaceAfter": 0,
+                            "spaceBefore": 0
+                          }
+                        ]
+                      }
+                    ]
+                  ]
+                }
+              }
+            ],
+            "paragraphs": [
+              {
+                "align": "left",
+                "defaultFontFamily": "sans-serif",
+                "defaultFontSize": 10,
+                "defaultSpaceAfter": true,
+                "defaultTabStopPt": 36,
+                "headingLevel": null,
+                "indentLeft": 0,
+                "kind": "paragraph",
+                "kinsoku": true,
+                "runs": [],
+                "spaceAfter": 0,
+                "spaceBefore": 0
+              }
+            ]
+          },
+          {
+            "borderColor": "#334155",
+            "borderSizePt": 0.5,
+            "borders": {
+              "bottom": {
+                "color": "#334155",
+                "sizePt": 0.5,
+                "style": "single"
+              }
+            },
+            "colSpan": 1,
+            "margins": {
+              "left": 6,
+              "top": 4
+            },
+            "paragraphs": [
+              {
+                "align": "left",
+                "defaultFontFamily": "sans-serif",
+                "defaultFontSize": 10,
+                "defaultSpaceAfter": true,
+                "defaultTabStopPt": 36,
+                "headingLevel": null,
+                "indentLeft": 0,
+                "kind": "paragraph",
+                "kinsoku": true,
+                "runs": [],
+                "spaceAfter": 0,
+                "spaceBefore": 0
+              }
+            ],
+            "vMerge": "continue"
+          }
+        ]
+      ]
+    }
+  ],
+  "comments": [],
+  "footerText": "",
+  "footers": {
+    "defaultText": ""
+  },
+  "headerText": "",
+  "headers": {
+    "defaultText": ""
+  },
+  "media": {},
+  "pageSetup": {
+    "footers": {
+      "defaultText": ""
+    },
+    "headers": {
+      "defaultText": ""
+    },
+    "heightPt": 841.9,
+    "marginBottom": 54,
+    "marginLeft": 54,
+    "marginRight": 54,
+    "marginTop": 54,
+    "widthPt": 595.3
+  },
+  "parserPath": "ts",
+  "title": "tables.docx"
+}
