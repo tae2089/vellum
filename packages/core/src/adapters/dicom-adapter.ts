@@ -1,3 +1,4 @@
+import type { RandomAccessSource } from "../random-access-source.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -19,10 +20,18 @@ import {
 import { renderDicomFrameRgba } from "./dicom-pixel.js";
 import { type DicomTagEntry, extractDicomMetadataTags } from "./dicom-rle.js";
 import {
+  buildStreamDicomImage,
+  type DicomStreamIndex,
+  decodeDicomStreamFrame,
+  getCachedDicomStreamFrame,
+  indexDicomStream,
+} from "./dicom-stream.js";
+import {
   DICOM_DISPLAY_ONLY_WARNING,
   type DicomBaseWindow,
   remapDisplayRgbaWindowLevel,
 } from "./dicom-voi-lut.js";
+import { isStreamingRandomAccessSource } from "./office-media-loader.js";
 
 export { type DicomImageData, isDicomPart10Magic, parseDicomPart10, parseDicomPart10Async };
 
@@ -119,10 +128,53 @@ export function readDicomHounsfieldUnit(
   return raw * slope + intercept;
 }
 
+function resolveInMemoryFrameRgba(image: DicomImageData, pageIndex: number): Uint8ClampedArray {
+  const predecoded = image.decodedRgbaFrames?.[pageIndex];
+  if (predecoded) return predecoded;
+  if (pageIndex === 0) return image.rgba;
+  const tf = image.frameTransforms?.[pageIndex];
+  return compositeDicomOverlays(
+    applyDicomWindowLevel(
+      {
+        ...image,
+        rawPixels: image.frames[pageIndex] ?? image.rawPixels,
+        ...(tf ? { rescaleSlope: tf.rescaleSlope, rescaleIntercept: tf.rescaleIntercept } : {}),
+      },
+      tf?.windowCenter ?? image.windowCenter,
+      tf?.windowWidth ?? image.windowWidth,
+    ),
+    image.columns,
+    image.rows,
+    image.overlays,
+  );
+}
+
+function toDicomDocumentInfo(source: LoadedDocumentSource, image: DicomImageData): DocumentInfo {
+  const pageCount = Math.max(1, image.numberOfFrames);
+  const { width: w, height: h } = computeDicomDisplaySize(image);
+  return {
+    title: source.fileName || "DICOM Study",
+    mimeType: source.mimeType || "application/dicom",
+    pageCount,
+    pages: Array.from({ length: pageCount }, (_, i) => ({
+      pageIndex: i,
+      width: w,
+      height: h,
+      rotation: 0 as const,
+    })),
+    outline: [],
+    ...(image.warnings.length > 0 ? { warnings: [...image.warnings] } : {}),
+  };
+}
+
 export class DicomDocumentAdapter implements DocumentAdapter {
   readonly id = "dicom";
+  readonly supportsRandomAccess = true;
   private readonly loads = new AdapterLoad();
   private image: DicomImageData | null = null;
+  private streamSource: RandomAccessSource | null = null;
+  private streamIndex: DicomStreamIndex | null = null;
+  private readonly streamFrameCache = new Map<number, Uint8ClampedArray>();
   private sourceDecodedRgbaFrames: Uint8ClampedArray[] | null = null;
   private baseCompressedWindows: DicomBaseWindow[] | null = null;
   private metadataTags: DicomTagEntry[] = [];
@@ -237,6 +289,24 @@ export class DicomDocumentAdapter implements DocumentAdapter {
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
     const decode = this.customFrameDecoder ?? decodeCompressedDicomFrame;
+    if (isStreamingRandomAccessSource(source)) {
+      const idx = await indexDicomStream(source.randomAccess);
+      check();
+      const frame0 = await decodeDicomStreamFrame(source.randomAccess, idx, 0, decode);
+      check();
+      const image = buildStreamDicomImage(idx, frame0);
+      check.commit(() => {
+        this.streamFrameCache.clear();
+        this.streamFrameCache.set(0, frame0);
+        this.streamSource = source.randomAccess;
+        this.streamIndex = idx;
+        this.sourceDecodedRgbaFrames = null;
+        this.baseCompressedWindows = null;
+        this.metadataTags = [];
+        this.image = image;
+      });
+      return toDicomDocumentInfo(source, image);
+    }
     const { image, rawDecodedRgbaFrames } = await parseDicomPart10WithSources(
       source.bytes,
       (frame, codec) => {
@@ -247,6 +317,9 @@ export class DicomDocumentAdapter implements DocumentAdapter {
     check();
     const metadataTags = extractDicomMetadataTags(source.bytes);
     check.commit(() => {
+      this.streamFrameCache.clear();
+      this.streamSource = null;
+      this.streamIndex = null;
       this.sourceDecodedRgbaFrames = rawDecodedRgbaFrames;
       this.baseCompressedWindows = rawDecodedRgbaFrames
         ? (image.frameTransforms?.map((tf) => ({
@@ -257,21 +330,7 @@ export class DicomDocumentAdapter implements DocumentAdapter {
       this.metadataTags = metadataTags;
       this.image = image;
     });
-    const pageCount = Math.max(1, image.numberOfFrames);
-    const { width: w, height: h } = computeDicomDisplaySize(image);
-    return {
-      title: source.fileName || "DICOM Study",
-      mimeType: source.mimeType || "application/dicom",
-      pageCount,
-      pages: Array.from({ length: pageCount }, (_, i) => ({
-        pageIndex: i,
-        width: w,
-        height: h,
-        rotation: 0 as const,
-      })),
-      outline: [],
-      ...(image.warnings.length > 0 ? { warnings: [...image.warnings] } : {}),
-    };
+    return toDicomDocumentInfo(source, image);
   }
 
   async renderPage(
@@ -280,28 +339,16 @@ export class DicomDocumentAdapter implements DocumentAdapter {
     options: RenderOptions,
   ): Promise<void> {
     if (!this.image) return;
-    const predecoded = this.image.decodedRgbaFrames?.[pageIndex];
-    const tf = this.image.frameTransforms?.[pageIndex];
     const rgba =
-      predecoded ??
-      (pageIndex === 0
-        ? this.image.rgba
-        : compositeDicomOverlays(
-            applyDicomWindowLevel(
-              {
-                ...this.image,
-                rawPixels: this.image.frames[pageIndex] ?? this.image.rawPixels,
-                ...(tf
-                  ? { rescaleSlope: tf.rescaleSlope, rescaleIntercept: tf.rescaleIntercept }
-                  : {}),
-              },
-              tf?.windowCenter ?? this.image.windowCenter,
-              tf?.windowWidth ?? this.image.windowWidth,
-            ),
-            this.image.columns,
-            this.image.rows,
-            this.image.overlays,
-          ));
+      this.streamSource && this.streamIndex
+        ? await getCachedDicomStreamFrame(
+            this.streamSource,
+            this.streamIndex,
+            this.streamFrameCache,
+            pageIndex,
+            this.customFrameDecoder ?? decodeCompressedDicomFrame,
+          )
+        : resolveInMemoryFrameRgba(this.image, pageIndex);
     const { columns: w, rows: h } = this.image;
     const { width: displayW, height: displayH } = computeDicomDisplaySize(this.image);
     const dpr =
@@ -336,6 +383,9 @@ export class DicomDocumentAdapter implements DocumentAdapter {
   dispose(): void {
     this.loads.invalidate();
     this.image = null;
+    this.streamSource = null;
+    this.streamIndex = null;
+    this.streamFrameCache.clear();
     this.sourceDecodedRgbaFrames = null;
     this.baseCompressedWindows = null;
     this.metadataTags = [];

@@ -30,8 +30,16 @@ function isOle2Magic(bytes: Uint8Array): boolean {
 
 function isTiffHeader(bytes: Uint8Array): boolean {
   if (bytes.length < 4) return false;
-  const le = bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00;
-  const be = bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a;
+  const le =
+    bytes[0] === 0x49 &&
+    bytes[1] === 0x49 &&
+    (bytes[2] === 0x2a || bytes[2] === 0x2b) &&
+    bytes[3] === 0x00;
+  const be =
+    bytes[0] === 0x4d &&
+    bytes[1] === 0x4d &&
+    bytes[2] === 0x00 &&
+    (bytes[3] === 0x2a || bytes[3] === 0x2b);
   return le || be;
 }
 
@@ -170,6 +178,7 @@ export function createDefaultAdapters(): DocumentAdapter[] {
     }),
     new LazyDocumentAdapter({
       id: "tiff",
+      supportsRandomAccess: true,
       match: (m, f, b) => {
         const lowerMime = m.toLowerCase();
         const lowerName = f.toLowerCase();
