@@ -2,13 +2,16 @@
 
 use std::collections::HashMap;
 
+use crate::pptx::slide_types::PptxPictureTile;
+use crate::pptx::text::xml::{body, children};
+use crate::pptx::theme::color::blend;
 use crate::pptx::theme::{
-    PptxThemeColors, parse_gradient_fill, resolve_drawing_color, split_block,
+    PptxThemeColors, parse_gradient_fill, parse_picture_tile, resolve_drawing_color, split_block,
 };
 use crate::pptx::types::{PptxGradientFill, PptxPatternFill};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::SheetRel;
-use crate::xml_stream::find_attr;
+use crate::xml_stream::{attr_value, find_attr};
 
 const CLR_MAP_KEYS: [&str; 12] = [
     "bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
@@ -97,19 +100,6 @@ fn pattern_fg_ratio(preset: &str) -> f64 {
     }
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn blend_colors(fg: &str, bg: &str, ratio: f64) -> String {
-    let (fr, fgr, fb) = crate::pptx::theme::parse_hex_rgb(fg).unwrap_or((128, 128, 128));
-    let (br, bgr, bb) = crate::pptx::theme::parse_hex_rgb(bg).unwrap_or((255, 255, 255));
-    let mix = |a: u8, b: u8| (f64::from(a) * ratio + f64::from(b) * (1.0 - ratio)).round() as u8;
-    format!(
-        "#{:02x}{:02x}{:02x}",
-        mix(fr, br),
-        mix(fgr, bgr),
-        mix(fb, bb)
-    )
-}
-
 #[must_use]
 pub fn parse_pattern_fill(
     patt_xml: &str,
@@ -121,13 +111,13 @@ pub fn parse_pattern_fill(
         .into_iter()
         .next()
         .and_then(|b| resolve_drawing_color(split_block(b).1, theme))
-        .unwrap_or_else(|| "#000000".to_string());
+        .unwrap_or_else(|| theme.get("dk1").unwrap_or("#0f172a").to_string());
     let bg_color = find_tag_blocks(body, "bgClr")
         .into_iter()
         .next()
         .and_then(|b| resolve_drawing_color(split_block(b).1, theme))
-        .unwrap_or_else(|| "#ffffff".to_string());
-    let blended = blend_colors(&fg_color, &bg_color, pattern_fg_ratio(&preset));
+        .unwrap_or_else(|| theme.get("lt1").unwrap_or("#ffffff").to_string());
+    let blended = blend(&fg_color, &bg_color, pattern_fg_ratio(&preset));
     Some((
         blended,
         PptxPatternFill {
@@ -138,49 +128,87 @@ pub fn parse_pattern_fill(
     ))
 }
 
-/// Parses `<a:bgPr>` (gradient, solid, or blipFill image) and `<a:bgRef>` backgrounds.
+type Background = (Option<String>, Option<PptxGradientFill>, Option<String>);
+
+fn first<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+    find_tag_blocks(xml, name).into_iter().next()
+}
+
+/// The fill of a `p:bgPr` or of a theme style entry.
+fn background_fill(
+    xml: &str,
+    theme: &PptxThemeColors,
+    rels: &HashMap<String, SheetRel>,
+) -> Option<Background> {
+    if first(xml, "noFill").is_some() {
+        return None;
+    }
+    let embedded = first(xml, "blipFill")
+        .and_then(|fill| first(fill, "blip"))
+        .and_then(|blip| attr_value(split_block(blip).0, "r:embed"))
+        .and_then(|id| rels.get(&id))
+        .filter(|rel| !rel.is_external);
+    if let Some(rel) = embedded {
+        return Some((None, None, Some(rel.target.clone())));
+    }
+    if let Some(solid) = first(xml, "solidFill") {
+        let color = resolve_drawing_color(split_block(solid).1, theme)?;
+        return Some((Some(color), None, None));
+    }
+    if let Some(gradient) = first(xml, "gradFill").and_then(|g| parse_gradient_fill(g, theme)) {
+        let color = gradient.stops.first().map(|s| s.color.clone());
+        return Some((color, Some(gradient), None));
+    }
+    let pattern = first(xml, "pattFill").and_then(|p| parse_pattern_fill(p, theme))?;
+    Some((Some(pattern.0), None, None))
+}
+
+/// Entry `index` of the theme's fill styles; from 1001 on, of its background fill styles.
+fn theme_fill(scheme: &str, index: usize) -> Option<&str> {
+    let (list, start) = if index >= 1001 {
+        ("bgFillStyleLst", 1001)
+    } else {
+        ("fillStyleLst", 1)
+    };
+    let entries = children(body(first(scheme, list)?));
+    entries.get(index.checked_sub(start)?).map(|entry| entry.1)
+}
+
+/// The background a `p:bg` states, directly or through the theme entry its `p:bgRef` names.
 #[must_use]
 pub(crate) fn parse_slide_background_rich(
     part_xml: &str,
     theme: &PptxThemeColors,
     rels: &HashMap<String, SheetRel>,
 ) -> (Option<String>, Option<PptxGradientFill>, Option<String>) {
-    let Some(bg_blk) = find_tag_blocks(part_xml, "bg").into_iter().next() else {
+    let Some(bg) = first(part_xml, "bg") else {
         return (None, None, None);
     };
-    let (_, bg_body) = split_block(bg_blk);
-    if let Some(bg_pr) = find_tag_blocks(bg_body, "bgPr").into_iter().next() {
-        let (_, pr_body) = split_block(bg_pr);
-        if let Some(grad_blk) = find_tag_blocks(pr_body, "gradFill").into_iter().next()
-            && let Some(grad) = parse_gradient_fill(grad_blk, theme)
-        {
-            let first = grad.stops.first().map(|s| s.color.clone());
-            return (first, Some(grad), None);
-        }
-        if let Some(solid_blk) = find_tag_blocks(pr_body, "solidFill").into_iter().next() {
-            return (
-                resolve_drawing_color(split_block(solid_blk).1, theme),
-                None,
-                None,
-            );
-        }
-        if let Some(bf) = find_tag_blocks(pr_body, "blipFill").into_iter().next()
-            && let Some(blip) = find_tag_blocks(split_block(bf).1, "blip")
-                .into_iter()
-                .next()
-            && let Some(rid) = {
-                let a = split_block(blip).0;
-                find_attr(a, "r:embed").or_else(|| find_attr(a, "embed"))
-            }
-            && let Some(rel) = rels.get(rid)
-            && !rel.is_external
-        {
-            return (None, None, Some(rel.target.clone()));
-        }
+    if let Some(properties) = first(bg, "bgPr") {
+        return background_fill(split_block(properties).1, theme, rels).unwrap_or_default();
     }
-    if let Some(bg_ref) = find_tag_blocks(bg_body, "bgRef").into_iter().next() {
-        let color = resolve_drawing_color(split_block(bg_ref).1, theme);
-        return (color, None, None);
-    }
-    (None, None, None)
+    let Some(reference) = first(bg, "bgRef") else {
+        return (None, None, None);
+    };
+    let (attrs, inner) = split_block(reference);
+    let color = resolve_drawing_color(inner, theme);
+    let entry = find_attr(attrs, "idx")
+        .and_then(|v| v.parse::<usize>().ok())
+        .and_then(|index| theme_fill(&theme.format_scheme, index));
+    let styled = entry.and_then(|entry| {
+        let mut themed = theme.clone();
+        if let Some(color) = &color {
+            themed.colors.insert("phclr".to_string(), color.clone());
+        }
+        // The pictures of theme entries are related to the theme part, not to this one.
+        background_fill(entry, &themed, &theme.format_rels)
+    });
+    styled.unwrap_or((color, None, None))
+}
+
+/// The `a:tile` of a picture background, stated by the part itself.
+#[must_use]
+pub fn parse_background_tile(part_xml: &str) -> Option<PptxPictureTile> {
+    let properties = first(first(part_xml, "bg")?, "bgPr")?;
+    parse_picture_tile(first(properties, "blipFill")?)
 }

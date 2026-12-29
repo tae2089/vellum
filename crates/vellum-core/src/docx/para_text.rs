@@ -5,32 +5,36 @@ use std::borrow::Cow;
 use crate::docx::styles::{strip_tag_block, w_attr};
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
-use crate::xml_stream::decode_entities_bounded;
+use crate::xml_stream::{decode_entities_bounded, find_attr};
 
-/// Replaces `<mc:AlternateContent>...</mc:AlternateContent>` with its `<mc:Choice>` body
-/// (or `<mc:Fallback>` when no Choice exists).
+/// Prefixes of the drawings this parser reads; a choice that needs another one is skipped.
+const UNDERSTOOD: [&str; 6] = ["a", "m", "pic", "w", "wp", "wps"];
+
+/// Replaces each `mc:AlternateContent` with its first choice this parser understands, else with
+/// its fallback, also inside nested alternatives.
 #[must_use]
 pub fn strip_alternate_content(xml: &str) -> Cow<'_, str> {
-    if !xml.contains("AlternateContent") {
+    if !xml.contains("<mc:AlternateContent") {
         return Cow::Borrowed(xml);
     }
     let mut out = String::with_capacity(xml.len());
     let mut rest = xml;
-    while let Some(pos) = rest.find("<mc:AlternateContent") {
-        out.push_str(&rest[..pos]);
-        let after = &rest[pos..];
-        let Some(end_rel) = after.find("</mc:AlternateContent>") else {
-            out.push_str(after);
-            return Cow::Owned(out);
-        };
-        let block = &after[..end_rel + "</mc:AlternateContent>".len()];
-        let picked = find_tag_blocks(block, "Choice")
-            .into_iter()
-            .next()
-            .or_else(|| find_tag_blocks(block, "Fallback").into_iter().next())
-            .map_or("", |b| split_block(b).1);
-        out.push_str(picked);
-        rest = &after[end_rel + "</mc:AlternateContent>".len()..];
+    for block in find_tag_blocks(xml, "AlternateContent") {
+        let at = block.as_ptr() as usize - rest.as_ptr() as usize;
+        out.push_str(&rest[..at]);
+        rest = &rest[at + block.len()..];
+        let body = split_block(block).1;
+        let choices = find_tag_blocks(body, "Choice").into_iter().map(split_block);
+        let known = choices.into_iter().find(|(attrs, _)| {
+            let needs = find_attr(attrs, "Requires").unwrap_or("");
+            needs.split_whitespace().all(|p| UNDERSTOOD.contains(&p))
+        });
+        let picked = known.or_else(|| {
+            // The last one is this element's own; earlier ones may sit inside a skipped choice.
+            let fallbacks = find_tag_blocks(body, "Fallback");
+            fallbacks.into_iter().next_back().map(split_block)
+        });
+        out.push_str(&strip_alternate_content(picked.map_or("", |b| b.1)));
     }
     out.push_str(rest);
     Cow::Owned(out)
@@ -45,98 +49,6 @@ pub fn strip_deleted_revisions(xml: &str) -> Cow<'_, str> {
         Cow::Borrowed(_) => a,
         Cow::Owned(s) => Cow::Owned(s),
     }
-}
-
-pub(crate) fn direct_inline_children(xml: &str) -> Vec<(&'static str, &str)> {
-    let mut out = Vec::new();
-    let mut cursor = 0usize;
-    while cursor < xml.len() {
-        let Some(rel) = xml[cursor..].find('<') else {
-            break;
-        };
-        let start = cursor + rel;
-        if xml[start..].starts_with("</") || xml[start..].starts_with("<?") {
-            cursor = xml[start..].find('>').map_or(xml.len(), |g| start + g + 1);
-            continue;
-        }
-        if xml[start..].starts_with("<!--") {
-            cursor = xml[start..]
-                .find("-->")
-                .map_or(xml.len(), |g| start + g + 3);
-            continue;
-        }
-        let Some(gt) = xml[start..].find('>') else {
-            break;
-        };
-        let head = &xml[start + 1..start + gt];
-        let full = head
-            .split(|c: char| c.is_ascii_whitespace() || c == '/')
-            .next()
-            .unwrap_or("");
-        let local = full.rsplit(':').next().unwrap_or(full);
-        let kind = match local {
-            "r" => Some("r"),
-            "br" => Some("br"),
-            "tab" => Some("tab"),
-            "fld" => Some("fld"),
-            "fldSimple" => Some("fldSimple"),
-            "subDoc" => Some("subDoc"),
-            "f" => Some("f"),
-            "AlternateContent" => Some("AlternateContent"),
-            "bdo" => Some("bdo"),
-            "hyperlink" => Some("hyperlink"),
-            "bookmarkStart" => Some("bookmarkStart"),
-            "ins" => Some("ins"),
-            "moveTo" => Some("moveTo"),
-            "oMath" => Some("oMath"),
-            "ruby" => Some("ruby"),
-            _ => None,
-        };
-        if head.ends_with('/') {
-            if let Some(k) = kind {
-                out.push((k, &xml[start..=start + gt]));
-            }
-            cursor = start + gt + 1;
-            continue;
-        }
-        let open_pat = format!("<{full}");
-        let close_pat = format!("</{full}>");
-        let mut depth = 1usize;
-        let mut scan = start + gt + 1;
-        let mut end = xml.len();
-        while depth > 0 && scan < xml.len() {
-            let next_o = xml[scan..].find(&open_pat).map(|i| scan + i);
-            let next_c = xml[scan..].find(&close_pat).map(|i| scan + i);
-            match (next_o, next_c) {
-                (Some(o), Some(c)) if o < c => {
-                    let after = xml.as_bytes().get(o + open_pat.len()).copied();
-                    if matches!(after, Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')) {
-                        let o_gt = xml[o..].find('>').map_or(xml.len(), |g| o + g);
-                        if !xml[o..o_gt].ends_with('/') {
-                            depth += 1;
-                        }
-                        scan = o_gt + 1;
-                    } else {
-                        scan = o + open_pat.len();
-                    }
-                }
-                (_, Some(c)) => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = c + close_pat.len();
-                        break;
-                    }
-                    scan = c + close_pat.len();
-                }
-                _ => break,
-            }
-        }
-        if let Some(k) = kind {
-            out.push((k, &xml[start..end]));
-        }
-        cursor = end;
-    }
-    out
 }
 
 fn decode_text_with_cdata(raw: &str, budget: &mut usize) -> String {
@@ -165,8 +77,6 @@ fn decode_text_with_cdata(raw: &str, budget: &mut usize) -> String {
 pub(crate) enum RunSeg {
     Text(String),
     PageBreak,
-    FootnoteRef { id: String, custom: bool },
-    EndnoteRef { id: String, custom: bool },
 }
 
 /// Extracts `<w:r>` child text and inline page breaks in document order.
@@ -228,24 +138,6 @@ pub(crate) fn extract_run_segments(r_body: &str, budget: &mut usize) -> Vec<RunS
                     }
                     Some("column") => {}
                     _ => text.push('\n'),
-                }
-                cursor = start + gt + 1;
-            }
-            "footnoteReference" | "endnoteReference" => {
-                if let Some(id) = w_attr(head, "id") {
-                    flush(&mut text, &mut segs);
-                    let custom = matches!(w_attr(head, "customMarkFollows"), Some("1" | "true"));
-                    segs.push(if local == "footnoteReference" {
-                        RunSeg::FootnoteRef {
-                            id: id.to_string(),
-                            custom,
-                        }
-                    } else {
-                        RunSeg::EndnoteRef {
-                            id: id.to_string(),
-                            custom,
-                        }
-                    });
                 }
                 cursor = start + gt + 1;
             }

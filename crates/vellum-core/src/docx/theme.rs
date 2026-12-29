@@ -197,12 +197,46 @@ fn apply_themed_fonts(attrs: &str, theme: &DocxTheme) -> String {
 
 /// Rewrites `w:themeColor`/`w:themeFill`/`w:*Theme` attributes into literal values in-place.
 #[must_use]
+/// `w14` text effects name scheme colours the `DrawingML` way (#3452).
+fn literal_effect_colors(xml: &str, theme: &DocxTheme) -> String {
+    const OPEN: &str = "<w14:schemeClr";
+    const CLOSE: &str = "</w14:schemeClr>";
+    let mut out = String::with_capacity(xml.len());
+    let mut rest = xml;
+    while let Some(at) = rest.find(OPEN) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let Some(gt) = rest.find('>') else { break };
+        let tag = &rest[OPEN.len()..gt];
+        let name = find_attr(tag, "w14:val").unwrap_or("");
+        let close = if tag.ends_with('/') {
+            Some((gt + 1, gt + 1))
+        } else {
+            rest.find(CLOSE).map(|end| (end, end + CLOSE.len()))
+        };
+        let (Some(hex), Some((end, next))) = (theme.colors.get(color_alias(name)), close) else {
+            out.push_str(&rest[..=gt]);
+            rest = &rest[gt + 1..];
+            continue;
+        };
+        let children = &rest[gt + 1..end];
+        let _ = write!(
+            out,
+            "<w14:srgbClr w14:val=\"{hex}\">{children}</w14:srgbClr>"
+        );
+        rest = &rest[next..];
+    }
+    out.push_str(rest);
+    out
+}
+
 pub(crate) fn apply_docx_theme(xml: &str, theme: &DocxTheme) -> String {
-    if (theme.colors.is_empty() && theme.fonts.is_empty())
-        || (!xml.contains("theme") && !xml.contains("Theme"))
-    {
+    let named = xml.contains("theme") || xml.contains("Theme") || xml.contains("schemeClr");
+    if !named || (theme.colors.is_empty() && theme.fonts.is_empty()) {
         return xml.to_string();
     }
+    let literal = literal_effect_colors(xml, theme);
+    let xml = literal.as_str();
     let mut out = String::with_capacity(xml.len() + 64);
     let mut cursor = 0usize;
     while let Some(rel) = xml[cursor..].find("<w:") {

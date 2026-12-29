@@ -40,6 +40,7 @@ import {
   runOoxmlWithWasmFallback,
   setOfficeWasmModule,
 } from "../src/worker/office-wasm-bridge.js";
+import { officeFrame, xlsxFrame } from "./helpers/wasm-frames.js";
 
 const encoder = new TextEncoder();
 
@@ -690,13 +691,19 @@ describe("Phase 98-5 #1160: WASM bridge active path verification", () => {
         }),
       ),
     );
+    const writeFrame = (frame: Uint8Array, lengthPtr: number) => {
+      const ptr = heap._malloc(frame.length);
+      heap.HEAPU8.set(frame, ptr);
+      new DataView(heap.HEAPU8.buffer).setUint32(lengthPtr, frame.length, true);
+      return ptr;
+    };
     const mod: OoxmlWasmExports = {
       ...heap,
       // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-      _vellum_rs_parse_docx_archive: () => {
+      _vellum_rs_parse_docx_archive_bin: (_bp, _bl, _name, _opts, lengthPtr) => {
         docxSpy();
-        return heap.writeStr(
-          JSON.stringify({
+        return writeFrame(
+          officeFrame("VDW1", {
             ok: true,
             document: {
               title: "a.docx",
@@ -720,13 +727,14 @@ describe("Phase 98-5 #1160: WASM bridge active path verification", () => {
               parserPath: "wasm",
             },
           }),
+          lengthPtr,
         );
       },
       // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-      _vellum_rs_parse_pptx_archive: () => {
+      _vellum_rs_parse_pptx_archive_bin: (_bp, _bl, _name, _opts, lengthPtr) => {
         pptxSpy(0);
-        return heap.writeStr(
-          JSON.stringify({
+        return writeFrame(
+          officeFrame("VPW1", {
             ok: true,
             presentation: {
               title: "a",
@@ -736,32 +744,36 @@ describe("Phase 98-5 #1160: WASM bridge active path verification", () => {
               parserPath: "wasm",
             },
           }),
+          lengthPtr,
         );
       },
       // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-      _vellum_rs_parse_xlsx_workbook: () => {
+      _vellum_rs_parse_xlsx_workbook_bin: (_bp, _bl, _name, _opts, lengthPtr) => {
         xlsxSpy();
-        return heap.writeStr(
-          JSON.stringify({
-            ok: true,
-            workbook: {
+        return writeFrame(
+          xlsxFrame(
+            {
+              ok: true,
               title: "a",
+              hiddenSummary: { hiddenSheets: [], hiddenRowCount: 0, hiddenColCount: 0 },
+              styles: [],
+              runsTable: [],
               sheets: [
                 {
                   name: "S1",
                   rows: 1,
                   cols: 1,
-                  cells: {
-                    "0:0": { row: 0, col: 0, ref: "A1", value: "wasm-ok", rawType: "s" },
-                  },
                   merges: [],
                   colWidths: {},
                   printSettings: {},
+                  visibleCellCount: 1,
+                  hiddenCellCount: 0,
                 },
               ],
-              hiddenSummary: { hiddenSheets: [], hiddenRowCount: 0, hiddenColCount: 0 },
             },
-          }),
+            ["wasm-ok"],
+          ),
+          lengthPtr,
         );
       },
     };

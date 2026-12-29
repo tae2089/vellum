@@ -53,6 +53,7 @@ pub mod tables;
 pub mod types;
 pub mod types_extra;
 pub mod workbook_xml;
+pub mod xml_normalize;
 pub mod zip;
 
 use std::collections::HashMap;

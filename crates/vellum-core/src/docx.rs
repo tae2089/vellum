@@ -11,7 +11,7 @@ pub mod note_labels;
 pub mod notes;
 pub mod numbering;
 pub mod numbering_fmt;
-pub mod para_runs;
+pub mod page_types;
 pub mod para_text;
 pub mod paragraphs;
 pub mod run_effects;
@@ -30,26 +30,30 @@ pub mod vml_legacy;
 
 pub use crate::docx::encode::{parse_docx_archive_binary, parse_docx_archive_json};
 pub(crate) use crate::docx::finalize::direct_body_blocks;
-use crate::docx::finalize::{finalize_docx_blocks, split_para_page_breaks};
-use crate::docx::media::{collect_media_paths_from_runs, extract_para_chart};
+use crate::docx::finalize::finalize_docx_blocks;
+use crate::docx::media::read_charts;
 use crate::docx::note_labels::resolve_note_labels;
 use crate::docx::notes::{parse_comments_xml, parse_notes_xml_with_rels};
 use crate::docx::numbering::parse_numbering_xml;
-use crate::docx::paragraphs::{DOCX_MAX_RUNS, DocxParaEnv, parse_paragraph_xml_full};
+use crate::docx::paragraphs::{
+    DOCX_MAX_RUNS, DocxParaEnv, open_table_boxes, parse_paragraph_blocks, strip_alternate_content,
+};
+use crate::docx::sections::settings::{apply_even_and_odd, default_tab_stop_pt};
 use crate::docx::sections::{parse_page_background, parse_sect_pr_full};
-use crate::docx::shapes::parse_drawing_shapes_with_media;
-use crate::docx::styles::{parse_styles_xml, w_attr};
+use crate::docx::styles::parse_styles_xml;
 use crate::docx::tables::{TableParseEnv, parse_table_xml_full};
 use crate::docx::theme::{apply_docx_theme, parse_docx_theme};
 use crate::docx::types::{
-    DocxBlock, DocxDocumentModel, DocxInlineMedia, DocxPageSetup, DocxParseError, DocxParseOptions,
+    DocxBlock, DocxDocumentModel, DocxPageSetup, DocxParseError, DocxParseOptions,
 };
-use crate::docx::vml_legacy::expand_alt_chunk;
+use crate::docx::vml_legacy::expand_alt_chunks_xml;
 use crate::pptx::ancestors::{part_rels_path, read_text_opt};
-use crate::pptx::theme::split_block;
+use crate::pptx::theme::{parse_theme_xml, split_block};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
-use crate::xlsx::links::parse_sheet_rels;
+use crate::xlsx::links::{SheetRel, parse_sheet_rels};
 use crate::xlsx::zip::{ZIP_MAX_TOTAL_BYTES, ZipReadBudget, list_zip_entries};
+use crate::xml_stream::attr_value;
+use std::collections::HashMap;
 
 const MAX_RUN_FALLBACK: usize = DOCX_MAX_RUNS;
 
@@ -89,8 +93,8 @@ pub fn parse_docx_archive(
             || "word/theme/theme1.xml".to_string(),
             |rel| rel.target.trim_start_matches('/').to_string(),
         );
-    let theme =
-        read_text_opt(bytes, &entries, &theme_path, &mut budget).map(|xml| parse_docx_theme(&xml));
+    let theme_xml = read_text_opt(bytes, &entries, &theme_path, &mut budget);
+    let theme = theme_xml.as_deref().map(parse_docx_theme);
     let apply_theme = |xml: String| match &theme {
         Some(t) => apply_docx_theme(&xml, t),
         None => xml,
@@ -98,7 +102,7 @@ pub fn parse_docx_archive(
     let doc_xml = apply_theme(doc_xml_raw);
     let styles_xml =
         read_text_opt(bytes, &entries, "word/styles.xml", &mut budget).map(apply_theme);
-    let styles = styles_xml
+    let mut styles = styles_xml
         .as_deref()
         .map_or_else(Default::default, parse_styles_xml);
     let numbering_xml =
@@ -118,9 +122,8 @@ pub fn parse_docx_archive(
         .map(|e| e.name.trim_start_matches('/').to_string())
         .collect();
     let settings_xml = read_text_opt(bytes, &entries, "word/settings.xml", &mut budget);
-    let has_even_odd = settings_xml
-        .as_deref()
-        .is_some_and(|s| s.contains("evenAndOddHeaders"));
+    styles.shape_theme = theme_xml.as_deref().map(parse_theme_xml);
+    styles.default_tab_stop_pt = Some(default_tab_stop_pt(settings_xml.as_deref()));
     let legacy_auto_space = settings_xml
         .as_deref()
         .is_some_and(|s| s.contains("doNotUseHTMLParagraphAutoSpacing"));
@@ -140,40 +143,22 @@ pub fn parse_docx_archive(
     let mut first_page_setup: Option<DocxPageSetup> = None;
     let mut last_page_setup: Option<DocxPageSetup> = None;
 
-    for (kind, blk) in direct_body_blocks(body_xml) {
+    let body_xml = expand_alt_chunks_xml(
+        body_xml,
+        &doc_rels,
+        bytes,
+        &entries,
+        &mut budget,
+        &mut warnings,
+    )?;
+    let body_xml = strip_alternate_content(&body_xml);
+    let body_xml = open_table_boxes(&body_xml, &styles);
+    for (kind, blk) in direct_body_blocks(&body_xml) {
         if kind == "bookmarkStart" {
-            if let Some(name) = w_attr(split_block(blk).0, "name")
-                && !name.starts_with('_')
-            {
-                pending_bookmarks.push(name.to_string());
-            }
-            continue;
-        }
-        if kind == "altChunk" {
-            blocks.extend(expand_alt_chunk(
-                blk,
-                &doc_rels,
-                bytes,
-                &entries,
-                &mut budget,
-                &mut warnings,
-            ));
+            pending_bookmarks.extend(attr_value(split_block(blk).0, "w:name"));
             continue;
         }
         if kind == "p" {
-            if let Some(chart) = extract_para_chart(blk, &doc_rels, bytes, &entries, &mut budget) {
-                blocks.push(DocxBlock::Chart(chart));
-                continue;
-            }
-            let shapes = parse_drawing_shapes_with_media(
-                blk,
-                &styles,
-                &mut numbering,
-                &doc_rels,
-                &mut run_count,
-                max_runs,
-                &mut media_paths,
-            );
             let mut env = DocxParaEnv {
                 styles: &styles,
                 table_style: None,
@@ -186,72 +171,11 @@ pub fn parse_docx_archive(
                 max_runs,
                 warnings: &mut warnings,
             };
-            let mut p = parse_paragraph_xml_full(blk, &mut env);
-            if !pending_bookmarks.is_empty() && !p.runs.is_empty() {
-                let mut bm = std::mem::take(&mut pending_bookmarks);
-                if let Some(existing) = p.runs[0].bookmarks.take() {
-                    bm.extend(existing);
-                }
-                p.runs[0].bookmarks = Some(bm);
-            }
-            // Hoist standalone/floating shapes and flatten unpainted inline textboxes with tables.
-            let has_inline_shape = p
-                .runs
-                .iter()
-                .any(|r| matches!(r.style.inline, Some(DocxInlineMedia::Shape(_))));
-            let has_flat_tb = !has_inline_shape
-                && blk.contains("txbxContent")
-                && blk.contains("<w:tbl")
-                && shapes
-                    .iter()
-                    .all(|s| s.fill.is_none() && s.stroke.is_none() && s.anchor.is_none());
-            let mut hoisted = false;
-            if has_flat_tb {
-                encode::flatten_textbox_blocks(
-                    blk,
-                    p.clone(),
-                    &styles,
-                    &mut numbering,
-                    &doc_rels,
-                    num_rels.as_ref(),
-                    &existing_media,
-                    auto_space_pt,
-                    &mut run_count,
-                    max_runs,
-                    &mut warnings,
-                    &mut media_paths,
-                    &mut blocks,
-                )?;
-                hoisted = true;
-            } else if !has_inline_shape {
-                for sh in shapes {
-                    blocks.push(DocxBlock::Shape(Box::new(sh)));
-                    hoisted = true;
-                }
-            }
-            if let Some(img) = &p.list_marker_image {
-                media_paths.push(img.media_path.clone());
-            }
-            collect_media_paths_from_runs(&p.runs, &mut media_paths);
-            if !has_flat_tb {
-                if p.runs
-                    .iter()
-                    .any(|r| r.text == para_runs::PAGE_BREAK_SENTINEL)
-                {
-                    split_para_page_breaks(p, &mut blocks);
-                } else if p.runs.len() == 1
-                    && p.runs[0].text.is_empty()
-                    && let Some(DocxInlineMedia::Image(mut img)) = p.runs[0].style.inline.clone()
-                    && !img.keep_inline
-                {
-                    if p.align != "left" && img.align.is_none() {
-                        img.align = Some(p.align);
-                    }
-                    blocks.push(DocxBlock::Image(img));
-                } else if !p.runs.is_empty() || p.list_marker.is_some() || !hoisted {
-                    blocks.push(DocxBlock::Paragraph(p));
-                }
-            }
+            blocks.extend(parse_paragraph_blocks(
+                blk,
+                &mut env,
+                &mut pending_bookmarks,
+            ));
             if let Some(ppr) = find_tag_blocks(split_block(blk).1, "pPr")
                 .into_iter()
                 .next()
@@ -267,6 +191,7 @@ pub fn parse_docx_archive(
                     &styles,
                     &mut budget,
                     last_page_setup.as_ref(),
+                    settings_xml.as_deref(),
                 );
                 encode::apply_sect_pr(
                     sect_pr,
@@ -302,6 +227,7 @@ pub fn parse_docx_archive(
                 &styles,
                 &mut budget,
                 last_page_setup.as_ref(),
+                settings_xml.as_deref(),
             );
             encode::apply_sect_pr(
                 blk,
@@ -315,10 +241,7 @@ pub fn parse_docx_archive(
     }
 
     let mut page_setup = first_page_setup.unwrap_or_default();
-    if has_even_odd {
-        page_setup.headers.different_odd_even = Some(true);
-        page_setup.footers.different_odd_even = Some(true);
-    }
+    apply_even_and_odd(settings_xml.as_deref(), &mut page_setup, &mut blocks);
     let header_text = page_setup.headers.default_text.clone();
     let footer_text = page_setup.footers.default_text.clone();
     let headers = page_setup.headers.clone();
@@ -333,6 +256,15 @@ pub fn parse_docx_archive(
     .map_or_default(|r| parse_sheet_rels(&r, "word"));
     let en_rels = read_text_opt(bytes, &entries, "word/_rels/endnotes.xml.rels", &mut budget)
         .map_or_default(|r| parse_sheet_rels(&r, "word"));
+    let targets = |rels: &HashMap<String, SheetRel>| {
+        (!rels.is_empty()).then(|| {
+            rels.iter()
+                .map(|(id, rel)| (id.clone(), rel.target.clone()))
+                .collect()
+        })
+    };
+    page_setup.footnote_links = targets(&fn_rels);
+    page_setup.endnote_links = targets(&en_rels);
     let mut footnotes = read_text_opt(bytes, &entries, "word/footnotes.xml", &mut budget)
         .map(|xml| parse_notes_xml_with_rels(&xml, "footnote", &styles, &fn_rels))
         .filter(|v| !v.is_empty());
@@ -343,23 +275,25 @@ pub fn parse_docx_archive(
         .map_or_else(Vec::new, |xml| parse_comments_xml(&xml));
     let page_background = parse_page_background(&doc_xml, settings_xml.as_deref());
     let mut blocks = finalize_docx_blocks(blocks, page_background.as_deref());
+    read_charts(&mut blocks, &mut |path| {
+        read_text_opt(bytes, &entries, path, &mut budget)
+    });
     resolve_note_labels(
         &mut blocks,
         footnotes.as_mut(),
         endnotes.as_mut(),
-        page_setup.footnote_format.as_deref(),
-        page_setup.endnote_format.as_deref(),
+        &page_setup,
     );
 
     let media = encode::collect_media_and_warnings(
         bytes,
         &entries,
         &media_paths,
-        numbering.warnings,
-        numbering.missing_pic_bullet,
+        &blocks,
+        numbering,
         &mut budget,
         &mut warnings,
-    );
+    )?;
 
     let title = file_name
         .rsplit(['/', '\\'])

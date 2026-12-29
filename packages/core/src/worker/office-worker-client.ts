@@ -60,17 +60,11 @@ function runInWorker<T>(
   fallback: (input: Uint8Array) => Promise<T>,
 ): Promise<T> {
   const assetIntegrity = officeIntegrity(options.assetIntegrity);
-  const requireWasm = kind === "xlsx";
+  // Every Office parser is in the WASM, so without `assetsPath` it loads from the default one.
   const useNodeWorker = canUseNodeOfficeWorker();
   const wasmBaseUrl = useNodeWorker
-    ? resolveNodeWasmBaseUrl(
-        options.assetsPath,
-        options.allowedAssetOrigins,
-        assetIntegrity !== undefined || requireWasm,
-      )
-    : options.assetsPath !== undefined || assetIntegrity || requireWasm
-      ? resolveSafeWasmBaseUrl(options.assetsPath ?? "/vellum-assets", options.allowedAssetOrigins)
-      : undefined;
+    ? resolveNodeWasmBaseUrl(options.assetsPath, options.allowedAssetOrigins, true)
+    : resolveSafeWasmBaseUrl(options.assetsPath ?? "/vellum-assets", options.allowedAssetOrigins);
   if (!canUseSeparateModuleWorker()) {
     if (!assetIntegrity || !wasmBaseUrl) return fallback(bytes);
     const input = new Uint8Array(bytes);

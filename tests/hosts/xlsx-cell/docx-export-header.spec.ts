@@ -1,10 +1,9 @@
-import { resolve } from "node:path";
 import { deflateSync } from "node:zlib";
 import { expect, type Page, test } from "@playwright/test";
-import { build } from "vite";
 import { buildStoredZip } from "../../../packages/core/src/adapters/docx/docx-serializer.js";
 import { button } from "../edit-fixture";
 import { captureSheet } from "../xlsx-style-fixture";
+import { loadExporter } from "./docx-export-load";
 
 const ns = "http://schemas.openxmlformats.org";
 const W = `${ns}/wordprocessingml/2006/main`;
@@ -66,23 +65,6 @@ function docx(full = false) {
   return Array.from(buildStoredZip(Object.entries(files).map(([name, data]) => ({ name, data }))));
 }
 
-async function exporter() {
-  const output = await build({
-    configFile: false,
-    logLevel: "silent",
-    build: {
-      write: false,
-      lib: {
-        entry: resolve("tests/hosts/xlsx-cell/docx-export-entry.ts"),
-        formats: ["iife"],
-        name: "vellumExport",
-      },
-    },
-  });
-  const [{ output: chunks }] = [output].flat() as { output: { code?: string }[] }[];
-  return chunks[0]?.code ?? "";
-}
-
 async function open(p: Page, name: string, mimeType: string, bytes: number[]) {
   await p.goto("/");
   await p.locator("#file-picker").setInputFiles({ name, mimeType, buffer: Buffer.from(bytes) });
@@ -122,7 +104,7 @@ test("#2511 an exported PDF keeps the header readable beside its picture", async
     bytes,
   );
   const screen = await look(p);
-  await p.addScriptTag({ content: await exporter() });
+  await loadExporter(p);
   const pdf = await p.evaluate(
     (b) =>
       (
@@ -141,7 +123,7 @@ test("#2511 an exported PDF keeps the header readable beside its picture", async
 
 test("#2511 a full page header picture stays under the exported text", async ({ page: p }) => {
   await p.goto("/");
-  await p.addScriptTag({ content: await exporter() });
+  await loadExporter(p);
   const pdf = await p.evaluate(
     (b) =>
       (

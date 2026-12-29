@@ -261,6 +261,7 @@ describe("Office Worker task isolation (#1536)", () => {
     const [worker] = workers;
     worker.ready();
     await vi.advanceTimersByTimeAsync(0);
+    worker.reply("init-wasm");
     expect(worker.pending).toMatchObject([{ kind: "docx", fileName: "first.docx" }]);
     const failure = expect(first).rejects.toMatchObject({
       code: "DOCUMENT_OPEN_FAILED",
@@ -301,6 +302,7 @@ it("uses the Office Worker under Safari/WebKit User-Agent (#3868)", async () => 
   expect(workers).toHaveLength(1);
   const [worker] = workers;
   worker.ready();
+  worker.reply("init-wasm");
   expect(worker.pending).toHaveLength(1);
   worker.reply("docx");
   await expect(parse).resolves.toMatchObject({ title: "safari.docx" });

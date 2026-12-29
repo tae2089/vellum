@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::docx::styles::{normalize_hex, parse_border_edge, w_attr};
+use crate::docx::styles::{is_on_value, normalize_hex, parse_border_edge, parse_measure, w_attr};
 use crate::docx::types::DocxBorderEdge;
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
@@ -134,13 +134,15 @@ pub(crate) fn parse_shading_fill_and_pattern(
     (shading, pattern)
 }
 
-pub(crate) fn parse_text_border(rpr_body: &str) -> Option<DocxBorderEdge> {
+/// The inner `None` removes the border a style gave.
+#[allow(clippy::option_option)]
+pub(crate) fn parse_text_border(rpr_body: &str) -> Option<Option<DocxBorderEdge>> {
     let blk = find_tag_blocks(rpr_body, "bdr").into_iter().next()?;
-    parse_border_edge(blk)
+    Some(parse_border_edge(blk))
 }
 
 fn is_on_attr(attrs: &str, name: &str) -> bool {
-    w_attr(attrs, name).is_some_and(|v| !matches!(v, "0" | "false" | "off" | "none"))
+    w_attr(attrs, name).is_some_and(is_on_value)
 }
 
 pub(crate) fn parse_east_asian_layout(rpr_body: &str) -> Option<DocxEastAsianLayout> {
@@ -169,23 +171,24 @@ pub(crate) fn parse_underline_extra(
         return (None, None, None);
     };
     let a = split_block(u).0;
-    let val = w_attr(a, "val");
-    let on = val != Some("none");
-    let style = val
-        .filter(|v| !v.is_empty() && *v != "none" && *v != "single")
-        .map(str::to_string);
+    let val = w_attr(a, "val").map(str::to_ascii_lowercase);
+    if val.as_deref().is_some_and(|v| !is_on_value(v)) {
+        return (Some(false), None, None);
+    }
+    let style = val.filter(|v| !v.is_empty() && v != "single");
     let color = w_attr(a, "color").and_then(normalize_hex);
-    (Some(on), style, color)
+    (Some(true), style, color)
 }
 
-pub(crate) fn parse_num_attr_scaled(rpr_body: &str, tag: &str, div: f64) -> Option<f64> {
+/// A measure element such as `w:position`, `per_point` of whose units make a point.
+pub(crate) fn parse_num_attr_scaled(rpr_body: &str, tag: &str, per_point: f64) -> Option<f64> {
     let blk = find_tag_blocks(rpr_body, tag).into_iter().next()?;
-    let v = w_attr(split_block(blk).0, "val")?.parse::<f64>().ok()?;
-    v.is_finite().then_some(v / div)
+    parse_measure(w_attr(split_block(blk).0, "val")?, per_point).map(|v| v / per_point)
 }
 
+/// `Some("")` says there is no mark, which replaces the one a style gave.
 pub(crate) fn parse_emphasis_mark(rpr_body: &str) -> Option<String> {
     let blk = find_tag_blocks(rpr_body, "em").into_iter().next()?;
-    let v = w_attr(split_block(blk).0, "val")?;
-    (!v.is_empty() && v != "none").then(|| v.to_string())
+    let v = w_attr(split_block(blk).0, "val")?.to_ascii_lowercase();
+    Some(if v == "none" { String::new() } else { v })
 }

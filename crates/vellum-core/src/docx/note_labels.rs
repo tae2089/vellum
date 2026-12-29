@@ -1,133 +1,166 @@
 //! DOCX footnote/endnote sequential label resolution (#1218, #2434) and header VML watermark (#1703).
 
-use std::collections::HashMap;
-
 use crate::docx::numbering_fmt::format_num_value;
+use crate::docx::page_types::DocxPageSetup;
 use crate::docx::run_effects::DocxWatermark;
-use crate::docx::types::{DocxBlock, DocxFootnote, DocxParagraph, DocxRun, DocxTable};
+use crate::docx::types::{DocxBlock, DocxFootnote, DocxRun, DocxTable};
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xml_stream::find_attr;
 
-struct NoteCounter<'a> {
-    notes: &'a mut [DocxFootnote],
-    assigned: HashMap<String, String>,
-    next_num: usize,
+/// Numbers the notes of one part in the order they are referenced.
+struct Labeler<'a> {
+    notes: &'a mut Vec<DocxFootnote>,
+    used: Vec<String>,
+    sequence: usize,
 }
 
-impl NoteCounter<'_> {
-    fn apply(&mut self, id: &str, run: &mut DocxRun, next_text: Option<&str>, fmt: Option<&str>) {
-        if let Some(existing) = self.assigned.get(id) {
-            run.text.clone_from(existing);
-            return;
+impl<'a> Labeler<'a> {
+    fn new(notes: &'a mut Vec<DocxFootnote>) -> Self {
+        Self {
+            notes,
+            used: Vec::new(),
+            sequence: 0,
         }
-        if run.text.is_empty() {
-            // `customMarkFollows`: take leading non-whitespace token from following run as mark.
-            let mark = next_text
-                .and_then(|t| t.trim_start().chars().next())
-                .map_or_else(String::new, |c| c.to_string());
-            if let Some(note) = self.notes.iter_mut().find(|n| n.id == id)
-                && !mark.is_empty()
+    }
+
+    /// A section starts its own count; `start` moves the first number (#2611).
+    fn section(&mut self, start: Option<usize>, restart: bool, first: bool) {
+        if first || restart {
+            self.sequence = start.unwrap_or(1).saturating_sub(1);
+        }
+    }
+
+    fn apply(&mut self, id: &str, run: &mut DocxRun, next: Option<&mut DocxRun>, format: &str) {
+        let Some(note) = self.notes.iter_mut().find(|n| n.id == id) else {
+            return;
+        };
+        // A custom mark is literal text after the reference; it stays on the visible glyph.
+        let mut mark = None;
+        if run.text.is_empty()
+            && let Some(next) = next
+            && let Some(first) = next.text.chars().next()
+        {
+            next.text.drain(..first.len_utf8());
+            mark = Some(first.to_string());
+        }
+        if !self.used.iter().any(|used| used == id) {
+            let label = mark.unwrap_or_else(|| {
+                self.sequence = self.sequence.saturating_add(1);
+                format!(
+                    "[{}]",
+                    format_num_value(self.sequence, format, &mut Vec::new())
+                )
+            });
+            if label != format!("[{id}]") {
+                note.label = Some(label);
+            }
+            self.used.push(id.to_string());
+        }
+        run.text = note.label.clone().unwrap_or_else(|| format!("[{id}]"));
+    }
+
+    /// The notes in reference order, with or without those nothing points at (#2631).
+    fn ordered(self, keep_unused: bool) {
+        let mut rest = std::mem::take(self.notes);
+        for id in &self.used {
+            if let Some(at) = rest.iter().position(|n| &n.id == id) {
+                self.notes.push(rest.remove(at));
+            }
+        }
+        if keep_unused {
+            self.notes.append(&mut rest);
+        }
+    }
+}
+
+struct Labelers<'a> {
+    foot: Option<Labeler<'a>>,
+    end: Option<Labeler<'a>>,
+    footnote_format: String,
+    endnote_format: String,
+}
+
+impl Labelers<'_> {
+    fn enter(&mut self, setup: &DocxPageSetup, first: bool) {
+        let format = |f: &Option<String>| f.clone().unwrap_or_else(|| "decimal".to_string());
+        self.footnote_format = format(&setup.footnote_format);
+        self.endnote_format = format(&setup.endnote_format);
+        if let Some(foot) = &mut self.foot {
+            foot.section(
+                setup.footnote_start,
+                setup.footnote_restart == Some(true),
+                first,
+            );
+        }
+        if let Some(end) = &mut self.end {
+            end.section(setup.endnote_start, false, first);
+        }
+    }
+
+    fn runs(&mut self, runs: &mut [DocxRun]) {
+        for i in 0..runs.len() {
+            let (head, tail) = runs.split_at_mut(i + 1);
+            let run = &mut head[i];
+            if let Some(id) = run.footnote_ref_id.clone()
+                && let Some(foot) = &mut self.foot
             {
-                note.label = Some(mark.clone());
+                foot.apply(&id, run, tail.first_mut(), &self.footnote_format);
             }
-            self.assigned.insert(id.to_string(), String::new());
-            return;
-        }
-        let n = self.next_num;
-        self.next_num += 1;
-        let mut warnings = Vec::new();
-        let raw = format_num_value(n, fmt.unwrap_or("decimal"), &mut warnings);
-        let label = format!("[{raw}]");
-        if let Some(note) = self.notes.iter_mut().find(|n| n.id == id)
-            && label != format!("[{id}]")
-        {
-            note.label = Some(label.clone());
-        }
-        run.text.clone_from(&label);
-        self.assigned.insert(id.to_string(), label);
-    }
-}
-
-fn label_para(
-    p: &mut DocxParagraph,
-    foot: Option<&mut NoteCounter<'_>>,
-    end: Option<&mut NoteCounter<'_>>,
-    fn_fmt: Option<&str>,
-    en_fmt: Option<&str>,
-) {
-    let mut foot = foot;
-    let mut end = end;
-    let len = p.runs.len();
-    for i in 0..len {
-        let next_txt = (i + 1 < len).then(|| p.runs[i + 1].text.clone());
-        if let Some(fid) = p.runs[i].footnote_ref_id.clone()
-            && let Some(fc) = foot.as_deref_mut()
-        {
-            fc.apply(&fid, &mut p.runs[i], next_txt.as_deref(), fn_fmt);
-        }
-        if let Some(eid) = p.runs[i].endnote_ref_id.clone()
-            && let Some(ec) = end.as_deref_mut()
-        {
-            ec.apply(&eid, &mut p.runs[i], next_txt.as_deref(), en_fmt);
+            if let Some(id) = run.endnote_ref_id.clone()
+                && let Some(end) = &mut self.end
+            {
+                end.apply(&id, run, tail.first_mut(), &self.endnote_format);
+            }
         }
     }
-}
 
-fn label_table(
-    t: &mut DocxTable,
-    mut foot: Option<&mut NoteCounter<'_>>,
-    mut end: Option<&mut NoteCounter<'_>>,
-    fn_fmt: Option<&str>,
-    en_fmt: Option<&str>,
-) {
-    for row in &mut t.rows {
-        for cell in row {
-            for p in &mut cell.paragraphs {
-                label_para(p, foot.as_deref_mut(), end.as_deref_mut(), fn_fmt, en_fmt);
-            }
-            if let Some(nested) = &mut cell.nested_tables {
-                for nt in nested {
-                    label_table(
-                        &mut nt.table,
-                        foot.as_deref_mut(),
-                        end.as_deref_mut(),
-                        fn_fmt,
-                        en_fmt,
-                    );
+    /// A nested table sits before the cell paragraph at its `before` index.
+    fn table(&mut self, table: &mut DocxTable) {
+        for cell in table.rows.iter_mut().flatten() {
+            let mut nested = cell.nested_tables.take();
+            for i in 0..=cell.paragraphs.len() {
+                for entry in nested.iter_mut().flatten() {
+                    if entry.before == i {
+                        self.table(&mut entry.table);
+                    }
+                }
+                if let Some(p) = cell.paragraphs.get_mut(i) {
+                    self.runs(&mut p.runs);
                 }
             }
+            cell.nested_tables = nested;
         }
     }
 }
 
+/// Writes the note numbers into the references and orders the notes as they are read.
 pub(crate) fn resolve_note_labels(
     blocks: &mut [DocxBlock],
     footnotes: Option<&mut Vec<DocxFootnote>>,
     endnotes: Option<&mut Vec<DocxFootnote>>,
-    fn_fmt: Option<&str>,
-    en_fmt: Option<&str>,
+    setup: &DocxPageSetup,
 ) {
-    let mut f_ctr = footnotes.map(|v| NoteCounter {
-        notes: v.as_mut_slice(),
-        assigned: HashMap::new(),
-        next_num: 1,
-    });
-    let mut e_ctr = endnotes.map(|v| NoteCounter {
-        notes: v.as_mut_slice(),
-        assigned: HashMap::new(),
-        next_num: 1,
-    });
-    for blk in blocks {
-        match blk {
-            DocxBlock::Paragraph(p) => {
-                label_para(p, f_ctr.as_mut(), e_ctr.as_mut(), fn_fmt, en_fmt);
-            }
-            DocxBlock::Table(t) => {
-                label_table(t, f_ctr.as_mut(), e_ctr.as_mut(), fn_fmt, en_fmt);
-            }
+    let mut labelers = Labelers {
+        foot: footnotes.map(Labeler::new),
+        end: endnotes.map(Labeler::new),
+        footnote_format: String::new(),
+        endnote_format: String::new(),
+    };
+    labelers.enter(setup, true);
+    for block in blocks {
+        match block {
+            DocxBlock::SectionBreak(brk) => labelers.enter(&brk.page_setup, false),
+            DocxBlock::Paragraph(p) => labelers.runs(&mut p.runs),
+            DocxBlock::Table(table) => labelers.table(table),
             _ => {}
         }
+    }
+    if let Some(foot) = labelers.foot {
+        foot.ordered(true);
+    }
+    if let Some(end) = labelers.end {
+        end.ordered(false);
     }
 }
 

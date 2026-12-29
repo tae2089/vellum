@@ -94,163 +94,111 @@ pub(crate) fn direct_body_blocks(xml: &str) -> Vec<(&'static str, &str)> {
     out
 }
 
-pub(crate) fn split_para_page_breaks(mut p: DocxParagraph, blocks: &mut Vec<DocxBlock>) {
-    let all_runs = std::mem::take(&mut p.runs);
-    let mut cur_runs = Vec::new();
-    let mut emitted_any = false;
-    for r in all_runs {
-        if r.text == crate::docx::para_runs::PAGE_BREAK_SENTINEL {
-            if !cur_runs.is_empty() {
-                let mut part = p.clone();
-                part.runs = std::mem::take(&mut cur_runs);
-                if emitted_any {
-                    part.list_marker = None;
-                    part.list_marker_style = None;
-                    part.list_marker_image = None;
-                }
-                blocks.push(DocxBlock::Paragraph(part));
-                emitted_any = true;
-            }
-            blocks.push(DocxBlock::PageBreak(crate::docx::types::DocxPageBreak {
-                kind: "pageBreak",
-            }));
-        } else {
-            cur_runs.push(r);
-        }
-    }
-    if !cur_runs.is_empty() || (!emitted_any && p.list_marker.is_some()) {
-        let mut part = p;
-        part.runs = cur_runs;
-        if emitted_any {
-            part.list_marker = None;
-            part.list_marker_style = None;
-            part.list_marker_image = None;
-        }
-        blocks.push(DocxBlock::Paragraph(part));
-    }
-}
-
 fn is_dark_hex(hex: &str) -> bool {
     let s = hex.trim().trim_start_matches('#');
     if s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return false;
     }
-    let r = u8::from_str_radix(&s[0..2], 16).unwrap_or(255);
-    let g = u8::from_str_radix(&s[2..4], 16).unwrap_or(255);
-    let b = u8::from_str_radix(&s[4..6], 16).unwrap_or(255);
-    let lum = 0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(b);
-    lum < 96.0
+    let channel = |i: usize| f64::from(u8::from_str_radix(&s[i..i + 2], 16).unwrap_or(255));
+    (channel(0) * 0.299 + channel(2) * 0.587 + channel(4) * 0.114) / 255.0 < 0.4
 }
 
 fn is_default_auto_color(color: &str) -> bool {
     color.is_empty() || color.eq_ignore_ascii_case("#111827")
 }
 
-fn maybe_lighten_style(st: &mut DocxRunStyle, bg_dark: bool) {
-    let effective_dark = if let Some(hl) = &st.highlight
-        && !hl.is_empty()
-    {
-        is_dark_hex(hl)
-    } else if let Some(sh) = &st.shading
-        && !sh.is_empty()
-    {
-        is_dark_hex(sh)
-    } else {
-        bg_dark
-    };
-    if effective_dark && is_default_auto_color(&st.color) {
-        st.color = "#ffffff".to_string();
-        st.page_lit = Some(true);
+/// What a paragraph lies on: its own or its cell's fill, else the page.
+#[derive(Clone, Copy)]
+struct Behind {
+    dark: bool,
+    /// Only the page makes it dark: a drawing over the page may undo it (#3442).
+    page: bool,
+}
+
+fn behind(shading: Option<&str>, outer: Behind) -> Behind {
+    match shading {
+        Some(fill) if !fill.is_empty() => Behind {
+            dark: is_dark_hex(fill),
+            page: false,
+        },
+        _ => outer,
     }
 }
 
-fn apply_para_contrast(p: &mut DocxParagraph, inherited_dark: bool) {
-    let para_dark = match p.shading.as_deref() {
-        Some(s) if !s.is_empty() => is_dark_hex(s),
-        _ => inherited_dark,
-    };
-    for r in &mut p.runs {
-        maybe_lighten_style(&mut r.style, para_dark);
-    }
-    if p.list_marker.is_some() && para_dark {
-        let mut st = p.list_marker_style.clone().unwrap_or_default();
-        if is_default_auto_color(&st.color) {
-            st.color = "#ffffff".to_string();
+fn maybe_lighten_style(st: &mut DocxRunStyle, under: Behind) {
+    let own = [&st.highlight, &st.shading]
+        .into_iter()
+        .find_map(|fill| fill.as_deref().filter(|f| !f.is_empty()));
+    let dark = own.map_or(under.dark, is_dark_hex);
+    if dark && is_default_auto_color(&st.color) {
+        st.color = "#ffffff".to_string();
+        if own.is_none() && under.page {
             st.page_lit = Some(true);
         }
-        p.list_marker_style = Some(st);
-    } else if let Some(st) = &mut p.list_marker_style {
-        maybe_lighten_style(st, para_dark);
     }
 }
 
-fn apply_table_contrast(t: &mut DocxTable, inherited_dark: bool) {
+fn apply_para_contrast(p: &mut DocxParagraph, outer: Behind) {
+    let under = behind(p.shading.as_deref(), outer);
+    for r in &mut p.runs {
+        maybe_lighten_style(&mut r.style, under);
+    }
+    if let Some(st) = &mut p.list_marker_style {
+        maybe_lighten_style(st, under);
+    } else if p.list_marker.is_some() && under.dark {
+        // A number without run properties is drawn plain, at the size of its text.
+        let size = p.runs.first().map(|run| run.style.font_size);
+        let plain = DocxRunStyle::default();
+        let mut st = DocxRunStyle {
+            font_family: "sans-serif".to_string(),
+            font_size: size.unwrap_or(plain.font_size),
+            ..plain
+        };
+        maybe_lighten_style(&mut st, under);
+        p.list_marker_style = Some(st);
+    }
+}
+
+fn apply_table_contrast(t: &mut DocxTable, outer: Behind) {
     for row in &mut t.rows {
         for cell in row {
-            let cell_dark = match cell.shading.as_deref() {
-                Some(s) if !s.is_empty() => is_dark_hex(s),
-                _ => inherited_dark,
-            };
+            let under = behind(cell.shading.as_deref(), outer);
             for p in &mut cell.paragraphs {
-                apply_para_contrast(p, cell_dark);
+                apply_para_contrast(p, under);
             }
             if let Some(nested) = &mut cell.nested_tables {
                 for nt in nested {
-                    apply_table_contrast(&mut nt.table, cell_dark);
+                    apply_table_contrast(&mut nt.table, under);
                 }
             }
         }
     }
 }
 
-/// Joins consecutive paragraphs whose mark carries `vanish` or `del` (#2659, #2828, #3373).
-/// Stops joining at non-paragraph boundaries (e.g. tables).
-pub(crate) fn join_paragraph_marks(mut paras: Vec<DocxParagraph>) -> Vec<DocxParagraph> {
+/// Joins paragraphs whose mark is hidden or deleted to the next one, which gives the result its
+/// properties (#2659, #2828, #3373). Stops at blocks that are not paragraphs, like tables.
+pub(crate) fn join_paragraph_marks(paras: Vec<DocxParagraph>) -> Vec<DocxParagraph> {
     let mut out: Vec<DocxParagraph> = Vec::with_capacity(paras.len());
-    let mut carry: Option<DocxParagraph> = None;
-    for mut p in paras.drain(..) {
-        let is_deleted_empty = p.deleted_mark == Some(true)
-            && p.runs
-                .iter()
-                .all(|r| r.text.is_empty() && r.style.inline.is_none());
-        let is_hidden_empty = p.hidden_mark == Some(true)
-            && p.runs
-                .iter()
-                .all(|r| r.text.is_empty() && r.style.inline.is_none());
-        if is_deleted_empty || is_hidden_empty {
-            if let Some(ref mut prev) = carry {
-                if prev.list_marker.is_none() {
-                    prev.list_marker = p.list_marker.take();
-                    prev.list_marker_style = p.list_marker_style.take();
-                    prev.list_marker_image = p.list_marker_image.take();
-                }
-            } else if p.list_marker.is_some() {
-                carry = Some(p);
-            }
-            continue;
-        }
-        if let Some(mut prev) = carry.take() {
-            prev.runs.append(&mut p.runs);
-            if prev.list_marker.is_none() {
-                prev.list_marker = p.list_marker.take();
-                prev.list_marker_style = p.list_marker_style.take();
-                prev.list_marker_image = p.list_marker_image.take();
-            }
-            prev.hidden_mark = p.hidden_mark;
-            prev.deleted_mark = p.deleted_mark;
-            p = prev;
+    let mut carry: Vec<crate::docx::types::DocxRun> = Vec::new();
+    let mut last = None;
+    for mut p in paras {
+        if !carry.is_empty() {
+            carry.append(&mut p.runs);
+            p.runs = std::mem::take(&mut carry);
         }
         if p.hidden_mark == Some(true) || p.deleted_mark == Some(true) {
-            carry = Some(p);
+            carry = std::mem::take(&mut p.runs);
+            last = Some(p);
         } else {
+            last = None;
             out.push(p);
         }
     }
-    if let Some(last) = carry
-        && (!last.runs.is_empty() || last.list_marker.is_some())
-    {
-        out.push(last);
-    }
+    // Nothing follows to take what is left.
+    out.extend(
+        last.filter(|_| !carry.is_empty())
+            .map(|p| DocxParagraph { runs: carry, ..p }),
+    );
     out
 }
 
@@ -280,11 +228,14 @@ pub(crate) fn finalize_docx_blocks(
     }
     flush(&mut pending, &mut out);
 
-    let page_dark = page_background.is_some_and(is_dark_hex);
+    let page = Behind {
+        dark: page_background.is_some_and(is_dark_hex),
+        page: true,
+    };
     for blk in &mut out {
         match blk {
-            DocxBlock::Paragraph(p) => apply_para_contrast(p, page_dark),
-            DocxBlock::Table(t) => apply_table_contrast(t, page_dark),
+            DocxBlock::Paragraph(p) => apply_para_contrast(p, page),
+            DocxBlock::Table(t) => apply_table_contrast(t, page),
             _ => {}
         }
     }

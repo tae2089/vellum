@@ -1,9 +1,8 @@
-import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
-import { build } from "vite";
 import { buildStoredZip } from "../../../packages/core/src/adapters/docx/docx-serializer.js";
 import { button } from "../edit-fixture";
 import { captureSheet } from "../xlsx-style-fixture";
+import { loadExporter } from "./docx-export-load";
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
@@ -22,28 +21,11 @@ function docx() {
   );
 }
 
-async function exporter() {
-  const output = await build({
-    configFile: false,
-    logLevel: "silent",
-    build: {
-      write: false,
-      lib: {
-        entry: resolve("tests/hosts/xlsx-cell/docx-export-entry.ts"),
-        formats: ["iife"],
-        name: "vellumExport",
-      },
-    },
-  });
-  const [{ output: chunks }] = [output].flat() as { output: { code?: string }[] }[];
-  return chunks[0]?.code ?? "";
-}
-
 test("#3470 an exported PDF keeps an override's order and two lines in one", async ({
   page: p,
 }, info) => {
   await p.goto("/");
-  await p.addScriptTag({ content: await exporter() });
+  await loadExporter(p);
   const pdf = await p.evaluate(
     (bytes) =>
       (

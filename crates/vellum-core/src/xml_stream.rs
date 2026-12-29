@@ -2,7 +2,9 @@
 
 use thiserror::Error;
 
-pub use crate::xml_entities::{MAX_XML_ENTITY_EXPANSIONS, decode_entities_bounded};
+pub use crate::xml_entities::{
+    InvalidXmlCharPolicy, MAX_XML_ENTITY_EXPANSIONS, decode_entities_bounded, decode_xml_entities,
+};
 
 pub const MAX_XML_DEPTH: usize = 128;
 pub const MAX_XML_INPUT_BYTES: usize = 128 * 1024 * 1024;
@@ -212,51 +214,59 @@ pub fn local_name(tag: &str) -> &str {
     tag.rsplit_once(':').map_or(tag, |(_, local)| local)
 }
 
-/// Finds a raw XML attribute value by exact name or local name without allocating.
-#[must_use]
-pub fn find_attr<'a>(attrs_raw: &'a str, target: &str) -> Option<&'a str> {
+/// The attributes of a start tag as `(name, raw value)`, both slices of `attrs_raw`.
+pub fn attributes(attrs_raw: &str) -> impl Iterator<Item = (&str, &str)> {
     let bytes = attrs_raw.as_bytes();
     let mut i = 0;
-    while i < bytes.len() {
+    let skip_space = move |mut i: usize| {
         while i < bytes.len() && bytes[i].is_ascii_whitespace() {
             i += 1;
         }
-        let name_start = i;
-        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+        i
+    };
+    std::iter::from_fn(move || {
+        while i < bytes.len() {
+            i = skip_space(i);
+            let name_start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+                i += 1;
+            }
+            let name = attrs_raw.get(name_start..i)?;
+            i = skip_space(i);
+            if i >= bytes.len() || bytes[i] != b'=' {
+                continue;
+            }
+            i = skip_space(i + 1);
+            let quote = *bytes.get(i)?;
+            if quote != b'"' && quote != b'\'' {
+                continue;
+            }
             i += 1;
+            let val_start = i;
+            while i < bytes.len() && bytes[i] != quote {
+                i += 1;
+            }
+            let value = attrs_raw.get(val_start..i)?;
+            i = (i + 1).min(bytes.len());
+            return Some((name, value));
         }
-        let name = attrs_raw.get(name_start..i)?;
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if i >= bytes.len() || bytes[i] != b'=' {
-            continue;
-        }
-        i += 1;
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if i >= bytes.len() {
-            return None;
-        }
-        let quote = bytes[i];
-        if quote != b'"' && quote != b'\'' {
-            continue;
-        }
-        i += 1;
-        let val_start = i;
-        while i < bytes.len() && bytes[i] != quote {
-            i += 1;
-        }
-        let val = attrs_raw.get(val_start..i)?;
-        if i < bytes.len() {
-            i += 1;
-        }
-        if name == target || (!target.contains(':') && local_name(name) == target) {
-            return Some(val);
-        }
-    }
-    None
+        None
+    })
+}
+
+/// Finds a raw XML attribute value by exact name or local name without allocating.
+/// Entities stay as written: use [`attr_value`] for text that a reader sees.
+#[must_use]
+pub fn find_attr<'a>(attrs_raw: &'a str, target: &str) -> Option<&'a str> {
+    attributes(attrs_raw)
+        .find(|&(name, _)| name == target || (!target.contains(':') && local_name(name) == target))
+        .map(|(_, value)| value)
+}
+
+/// [`find_attr`] with the value's entities resolved (`A &amp; B` → `A & B`).
+#[must_use]
+pub fn attr_value(attrs_raw: &str, target: &str) -> Option<String> {
+    find_attr(attrs_raw, target).map(|raw| decode_xml_entities(raw, InvalidXmlCharPolicy::Strip))
 }
 
 #[cfg(test)]

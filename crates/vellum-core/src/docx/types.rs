@@ -1,11 +1,12 @@
 //! Serde-serializable DOCX document model matching `DocxParsedDocument` (#3890).
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
 pub use crate::docx::inline_types::{
     DocxHeaderFooterBlocks, DocxHeaderFooterSet, DocxLineNumbering,
+};
+pub use crate::docx::page_types::{
+    DocxComment, DocxDocumentModel, DocxFootnote, DocxPageBreak, DocxPageSetup, DocxSectionBreak,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -41,6 +42,7 @@ use crate::docx::run_effects::{
     DocxShadingPattern,
 };
 use crate::docx::shapes::DocxShapeBlock;
+pub use crate::docx::styles::text_paint::{DocxGlow, DocxTextGradient};
 pub use crate::docx::table_types::{
     DocxCellMargins, DocxNestedTable, DocxRowHeight, DocxTable, DocxTableBorderSide,
     DocxTableBorders, DocxTableCell,
@@ -64,6 +66,22 @@ pub struct DocxRunStyle {
     pub emphasis_mark: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outline: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emboss: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imprint: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kern_from_pt: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit_width_pt: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_fill_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_gradient: Option<DocxTextGradient>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glow: Option<DocxGlow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub char_spacing_pt: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -116,6 +134,14 @@ impl Default for DocxRunStyle {
             underline_color: None,
             emphasis_mark: None,
             outline: None,
+            emboss: None,
+            imprint: None,
+            shadow: None,
+            kern_from_pt: None,
+            fit_width_pt: None,
+            text_fill_color: None,
+            text_gradient: None,
+            glow: None,
             char_spacing_pt: None,
             char_scale_pct: None,
             position_pt: None,
@@ -141,7 +167,7 @@ impl Default for DocxRunStyle {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocxRun {
     pub text: String,
@@ -169,7 +195,7 @@ pub struct DocxTabStop {
     pub leader: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocxParagraph {
     pub kind: &'static str,
@@ -224,90 +250,23 @@ pub struct DocxParagraph {
     pub default_font_family: String,
     pub kinsoku: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub bidi: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "autoSpaceDE")]
+    pub auto_space_de: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "autoSpaceDN")]
+    pub auto_space_dn: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_alignment: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suppress_line_numbers: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list_suffix: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list_marker_align: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub word_wrap: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub widow_control: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DocxPageSetup {
-    pub width_pt: f64,
-    pub height_pt: f64,
-    pub margin_top: f64,
-    pub margin_right: f64,
-    pub margin_bottom: f64,
-    pub margin_left: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub header_distance: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub footer_distance: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub column_count: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub column_gap: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub column_separator: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub page_number_start: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub page_number_format: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub page_borders: Option<DocxParagraphBorders>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub v_align: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub footnote_format: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub endnote_format: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub line_numbering: Option<DocxLineNumbering>,
-    pub headers: DocxHeaderFooterSet,
-    pub footers: DocxHeaderFooterSet,
-}
-
-impl Default for DocxPageSetup {
-    fn default() -> Self {
-        Self {
-            width_pt: 595.0,
-            height_pt: 842.0,
-            margin_top: 54.0,
-            margin_right: 54.0,
-            margin_bottom: 54.0,
-            margin_left: 54.0,
-            header_distance: None,
-            footer_distance: None,
-            column_count: None,
-            column_gap: None,
-            column_separator: None,
-            page_number_start: None,
-            page_number_format: None,
-            page_borders: None,
-            v_align: None,
-            footnote_format: None,
-            endnote_format: None,
-            line_numbering: None,
-            headers: DocxHeaderFooterSet::default(),
-            footers: DocxHeaderFooterSet::default(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DocxSectionBreak {
-    pub kind: &'static str,
-    pub page_setup: DocxPageSetup,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub continuous: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub section_type: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DocxPageBreak {
-    pub kind: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -321,48 +280,4 @@ pub enum DocxBlock {
     Chart(DocxChartRef),
     PageBreak(DocxPageBreak),
     SectionBreak(DocxSectionBreak),
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DocxFootnote {
-    pub id: String,
-    pub text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub runs: Option<Vec<DocxRun>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DocxComment {
-    pub id: String,
-    pub author: String,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DocxDocumentModel {
-    pub title: String,
-    pub add_paragraph_spacing: bool,
-    pub page_setup: DocxPageSetup,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub page_background: Option<String>,
-    pub blocks: Vec<DocxBlock>,
-    pub header_text: String,
-    pub footer_text: String,
-    pub headers: DocxHeaderFooterSet,
-    pub footers: DocxHeaderFooterSet,
-    #[serde(skip)]
-    pub media: BTreeMap<String, Vec<u8>>,
-    pub comments: Vec<DocxComment>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub footnotes: Option<Vec<DocxFootnote>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub endnotes: Option<Vec<DocxFootnote>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub warnings: Option<Vec<String>>,
-    pub parser_path: &'static str,
 }

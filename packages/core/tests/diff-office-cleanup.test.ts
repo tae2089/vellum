@@ -10,6 +10,7 @@ import {
   type OoxmlWasmExports,
   parseXlsxWorkbookWithWasm,
 } from "../src/worker/office-wasm-bridge.js";
+import { xlsxFrame } from "./helpers/wasm-frames.js";
 
 type Bridge = BinaryWasmExtraExports & OoxmlWasmExports;
 const before = new Uint8Array([9, 0, 0, 0, 255]).subarray(1);
@@ -26,14 +27,15 @@ const textDiff = {
   unchangedCount: 0,
   changeRatio: 1,
 };
-const sheet = {
-  rows: 0,
-  cols: 0,
-  cells: [],
-  merges: [],
-  truncatedCells: false,
-  omittedCellCount: 0,
-};
+const workbook = { title: "book.xlsx", themeSlots: undefined, sheets: [], hiddenSummary: {} };
+const workbookFrame = xlsxFrame({
+  ok: true,
+  title: "book.xlsx",
+  hiddenSummary: {},
+  styles: [],
+  runsTable: [],
+  sheets: [],
+});
 const outputPtr = 512;
 
 function fixture(failAt = 0) {
@@ -96,12 +98,12 @@ function fixture(failAt = 0) {
       expect([read(a), read(b)]).toEqual(["가", "나"]);
       return writeJson(textDiff);
     },
-    _vellum_rs_parse_xlsx_workbook(bytesPtr, bytesLen, namePtr) {
+    _vellum_rs_parse_xlsx_workbook_bin(bytesPtr, bytesLen, namePtr, _options, lengthPtr) {
       expect([heap.subarray(bytesPtr, bytesPtr + bytesLen), read(namePtr)]).toEqual([
         archive,
         "book.xlsx",
       ]);
-      return writeJson({ ok: true, workbook: sheet });
+      return writeBytes(lengthPtr, workbookFrame);
     },
     _vellum_rs_inflate_raw(ptr, len, cap, lengthPtr) {
       expect([heap.subarray(ptr, ptr + len), cap]).toEqual([archive, 64]);
@@ -156,9 +158,9 @@ const operations = [
   {
     name: "XLSX workbook",
     run: (mod: Bridge) => parseXlsxWorkbookWithWasm(archive, "book.xlsx", undefined, mod),
-    expected: { ok: true, workbook: sheet },
-    output: [outputPtr],
-    count: 2,
+    expected: { ok: true, workbook },
+    output: [outputPtr, workbookFrame.length],
+    count: 3,
   },
   {
     name: "raw DEFLATE",
@@ -204,9 +206,9 @@ describe("diff and Office temporary WASM buffers (#1406)", () => {
     verify(2);
     expect(parseXlsxWorkbookWithWasm(archive, "book.xlsx", undefined, mod)).toEqual({
       ok: true,
-      workbook: sheet,
+      workbook,
     });
-    verify(2, [outputPtr]);
+    verify(3, [outputPtr, workbookFrame.length]);
   });
 
   it("releases Rust heatmap bytes and all scratch buffers if copying fails", () => {

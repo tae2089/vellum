@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::docx::inline_types::DocxImageBlock;
+use crate::docx::inline_types::{DocxChartRef, DocxImageBlock};
 use crate::docx::run_effects::DocxShadingPattern;
 use crate::docx::shapes::DocxShapeBlock;
 use crate::docx::types::DocxParagraph;
@@ -13,9 +13,23 @@ pub struct DocxTableFloatProps {
     pub x_pt: f64,
     pub y_pt: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_overlap: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x_spec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y_spec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub horz_anchor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vert_anchor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_from_text_pt: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right_from_text_pt: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_from_text_pt: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bottom_from_text_pt: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -24,6 +38,7 @@ pub struct DocxTableFloatProps {
 pub enum DocxCellMediaBlock {
     Image(DocxImageBlock),
     Shape(Box<DocxShapeBlock>),
+    Chart(DocxChartRef),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -59,6 +74,10 @@ pub struct DocxTableBorders {
     pub left: Option<DocxTableBorderSide>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub right: Option<DocxTableBorderSide>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagonal_down: Option<DocxTableBorderSide>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagonal_up: Option<DocxTableBorderSide>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -125,6 +144,14 @@ pub struct DocxTableCell {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_direction: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub v_align: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width_pt: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width_share: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit_text: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub no_wrap: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hide_mark: Option<bool>,
@@ -134,6 +161,18 @@ pub struct DocxTableCell {
 #[serde(rename_all = "camelCase")]
 pub struct DocxTable {
     pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width_ratio: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub style_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_row: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub band_row: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_aligns: Option<Vec<Option<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cell_spacing: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fixed_layout: Option<bool>,
     pub col_widths: Vec<f64>,

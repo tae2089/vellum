@@ -1,15 +1,14 @@
 //! DOCX `VDW1` binary / JSON frame encoder and unpainted textbox-table flattener (#3890).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::docx::finalize::direct_body_blocks;
+use crate::docx::inline_types::DocxInlineMedia;
 use crate::docx::numbering::DocxNumbering;
-use crate::docx::paragraphs::{DocxParaEnv, parse_paragraph_xml_full};
 use crate::docx::parse_docx_archive;
-use crate::docx::styles::{ParsedStyles, w_attr};
-use crate::docx::tables::{TableParseEnv, parse_table_xml_full};
+use crate::docx::styles::w_attr;
+use crate::docx::table_types::DocxCellMediaBlock;
 use crate::docx::types::{
     DocxBlock, DocxDocumentModel, DocxPageSetup, DocxParagraph, DocxParseError, DocxParseOptions,
     DocxSectionBreak,
@@ -17,7 +16,6 @@ use crate::docx::types::{
 use crate::pptx::ancestors::find_entry;
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
-use crate::xlsx::links::SheetRel;
 use crate::xlsx::media::collect_unrenderable_media_warnings;
 use crate::xlsx::zip::{ZipEntryMeta, ZipReadBudget, read_zip_entry_bytes};
 
@@ -68,75 +66,25 @@ pub(crate) fn apply_sect_pr(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn flatten_textbox_blocks(
-    blk: &str,
-    p: DocxParagraph,
-    styles: &ParsedStyles,
-    numbering: &mut DocxNumbering,
-    doc_rels: &HashMap<String, SheetRel>,
-    num_rels: Option<&HashMap<String, SheetRel>>,
-    existing_media: &[String],
-    auto_space_pt: f64,
-    run_count: &mut usize,
-    max_runs: usize,
-    warnings: &mut Vec<String>,
-    media_paths: &mut Vec<String>,
-    blocks: &mut Vec<DocxBlock>,
-) -> Result<(), DocxParseError> {
-    if !p.runs.is_empty() {
-        blocks.push(DocxBlock::Paragraph(p));
-    }
-    if let Some(txbx) = find_tag_blocks(blk, "txbxContent").into_iter().next() {
-        for (tk, tb) in direct_body_blocks(split_block(txbx).1) {
-            if tk == "p" {
-                let mut p_env = DocxParaEnv {
-                    styles,
-                    table_style: None,
-                    numbering,
-                    rels: doc_rels,
-                    num_rels,
-                    existing_media: Some(existing_media),
-                    auto_space_pt,
-                    run_count,
-                    max_runs,
-                    warnings,
-                };
-                blocks.push(DocxBlock::Paragraph(parse_paragraph_xml_full(
-                    tb, &mut p_env,
-                )));
-            } else if tk == "tbl" {
-                let mut t_env = TableParseEnv {
-                    styles,
-                    numbering,
-                    rels: doc_rels,
-                    num_rels,
-                    existing_media: Some(existing_media),
-                    auto_space_pt,
-                    run_count,
-                    max_runs,
-                    warnings,
-                    media_paths,
-                };
-                blocks.push(DocxBlock::Table(Box::new(parse_table_xml_full(
-                    tb, &mut t_env, 0,
-                )?)));
-            }
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn collect_media_and_warnings(
     bytes: &[u8],
     entries: &[ZipEntryMeta],
     media_paths: &[String],
-    numbering_warnings: Vec<String>,
-    missing_pic_bullet: bool,
+    blocks: &[DocxBlock],
+    numbering: DocxNumbering,
     budget: &mut ZipReadBudget,
     warnings: &mut Vec<String>,
-) -> BTreeMap<String, Vec<u8>> {
+) -> Result<BTreeMap<String, Vec<u8>>, DocxParseError> {
     let mut media = BTreeMap::new();
+    // Every picture part is kept, pointed at by the body or not (headers, text boxes, notes).
+    // Going over the read limits fails the document, as for any other part.
+    for entry in entries {
+        if entry.name.to_ascii_lowercase().starts_with("word/media/") {
+            let data = read_zip_entry_bytes(bytes, entry, budget)
+                .map_err(|e| DocxParseError::document_open_failed(e.message))?;
+            media.insert(entry.name.clone(), data);
+        }
+    }
     for path in media_paths {
         if let Some(entry) = find_entry(entries, path)
             && !media.contains_key(&entry.name)
@@ -145,22 +93,54 @@ pub(crate) fn collect_media_and_warnings(
             media.insert(entry.name.clone(), data);
         }
     }
-    let media_paths_lower: Vec<String> =
-        media_paths.iter().map(|p| p.to_ascii_lowercase()).collect();
-    for w in numbering_warnings {
+    for w in numbering.warnings {
         if !warnings.contains(&w) {
             warnings.push(w);
         }
     }
-    if missing_pic_bullet {
+    if numbering.missing_pic_bullet {
         let msg =
             "DOCX picture bullets are not supported and are shown as ordinary bullets.".to_string();
         if !warnings.contains(&msg) {
             warnings.push(msg);
         }
     }
-    collect_unrenderable_media_warnings(&media_paths_lower, &media, warnings);
-    media
+    let mut shown = Vec::new();
+    block_image_paths(blocks, &mut shown);
+    collect_unrenderable_media_warnings(&shown, &media, warnings);
+    Ok(media)
+}
+
+/// The pictures the body shows, in order and lower-cased; text boxes and nested tables are
+/// not looked into, as before.
+fn block_image_paths(blocks: &[DocxBlock], out: &mut Vec<String>) {
+    for block in blocks {
+        match block {
+            DocxBlock::Image(image) => out.push(image.media_path.to_ascii_lowercase()),
+            DocxBlock::Paragraph(paragraph) => paragraph_image_paths(paragraph, out),
+            DocxBlock::Table(table) => {
+                for cell in table.rows.iter().flatten() {
+                    for media in cell.media.iter().flatten() {
+                        if let DocxCellMediaBlock::Image(image) = &media.block {
+                            out.push(image.media_path.to_ascii_lowercase());
+                        }
+                    }
+                    for paragraph in &cell.paragraphs {
+                        paragraph_image_paths(paragraph, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn paragraph_image_paths(paragraph: &DocxParagraph, out: &mut Vec<String>) {
+    for run in &paragraph.runs {
+        if let Some(DocxInlineMedia::Image(image)) = &run.style.inline {
+            out.push(image.media_path.to_ascii_lowercase());
+        }
+    }
 }
 
 #[derive(Serialize)]

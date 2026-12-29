@@ -1,9 +1,8 @@
-import { resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { build } from "vite";
 import { buildStoredZip } from "../../../packages/core/src/adapters/docx/docx-serializer.js";
 import { button } from "../edit-fixture";
 import { captureSheet } from "../xlsx-style-fixture";
+import { loadExporter } from "./docx-export-load";
 
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
@@ -21,23 +20,6 @@ function docx(text = "세로 쓰기 AB", height = 'w:val="2400"', width = 1200) 
       Object.entries(files).map(([name, xml]) => ({ name, data: new TextEncoder().encode(xml) })),
     ),
   );
-}
-
-async function exporter() {
-  const output = await build({
-    configFile: false,
-    logLevel: "silent",
-    build: {
-      write: false,
-      lib: {
-        entry: resolve("tests/hosts/xlsx-cell/docx-export-entry.ts"),
-        formats: ["iife"],
-        name: "vellumExport",
-      },
-    },
-  });
-  const [{ output: chunks }] = [output].flat() as { output: { code?: string }[] }[];
-  return chunks[0]?.code ?? "";
 }
 
 /** Dark pixels inside the cell, away from its border lines. */
@@ -58,7 +40,7 @@ test("#2195 an exported PDF shows and finds the text of a vertical cell", async 
   page: p,
 }, info) => {
   await p.goto("/");
-  await p.addScriptTag({ content: await exporter() });
+  await loadExporter(p);
   const pdf = await p.evaluate(
     (bytes) =>
       (
@@ -78,7 +60,7 @@ test("#2195 an exported PDF shows and finds the text of a vertical cell", async 
 
 test("#3490 text of an exactly tall vertical cell does not run below it", async ({ page: p }) => {
   await p.goto("/");
-  await p.addScriptTag({ content: await exporter() });
+  await loadExporter(p);
   const pdf = await p.evaluate(
     (bytes) =>
       (

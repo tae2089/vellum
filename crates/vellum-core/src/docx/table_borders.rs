@@ -1,9 +1,7 @@
-//! DOCX table border resolution (`insideH`/`insideV`, explicit `none`/`nil`) and `tblpPr` (#1463, #1584, #1706).
+//! DOCX table border resolution (`insideH`/`insideV`, explicit `none`/`nil`) (#1463, #1584).
 
-use crate::docx::styles::{normalize_hex, twips_pt, w_attr};
-use crate::docx::table_types::{
-    DocxCellMargins, DocxTableBorderSide, DocxTableBorders, DocxTableFloatProps,
-};
+use crate::docx::styles::{normalize_hex, w_attr};
+use crate::docx::table_types::{DocxTableBorderSide, DocxTableBorders};
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 
@@ -13,51 +11,126 @@ pub(crate) struct RawTableBorders {
     pub bottom: Option<DocxTableBorderSide>,
     pub left: Option<DocxTableBorderSide>,
     pub right: Option<DocxTableBorderSide>,
+    pub diagonal_down: Option<DocxTableBorderSide>,
+    pub diagonal_up: Option<DocxTableBorderSide>,
     pub inside_h: Option<DocxTableBorderSide>,
     pub inside_v: Option<DocxTableBorderSide>,
 }
 
-fn parse_side(blk: &str) -> Option<DocxTableBorderSide> {
+impl RawTableBorders {
+    /// These sides, and `base` for the ones not given.
+    pub(crate) fn over(mut self, base: Option<&Self>) -> Self {
+        let Some(base) = base else {
+            return self;
+        };
+        macro_rules! fill {
+            ($($f:ident),*) => {$(if self.$f.is_none() {
+                self.$f.clone_from(&base.$f);
+            })*};
+        }
+        fill!(
+            top,
+            bottom,
+            left,
+            right,
+            diagonal_down,
+            diagonal_up,
+            inside_h,
+            inside_v
+        );
+        self
+    }
+}
+
+const STYLES: [(&str, &str); 9] = [
+    ("triple", "triple"),
+    ("wave", "wave"),
+    ("doublewave", "doubleWave"),
+    ("threedemboss", "emboss"),
+    ("threedengrave", "engrave"),
+    ("outset", "outset"),
+    ("inset", "inset"),
+    ("dotdash", "dashDot"),
+    ("dotdotdash", "dashDotDot"),
+];
+
+/// The line styles the renderer draws, from a `w:val` of `ST_Border`.
+fn border_style(raw: Option<&str>) -> &'static str {
+    let val = raw.map_or_else(|| "single".to_string(), str::to_ascii_lowercase);
+    if let Some((_, style)) = STYLES.iter().find(|(name, _)| *name == val) {
+        return style;
+    }
+    match val.as_str() {
+        "none" => "none",
+        "nil" => "nil",
+        // "thinThickThin..." also starts with "thinThick", so the longer name goes first.
+        v if v.starts_with("thinthickthin") => "thinThickThin",
+        v if v.starts_with("thinthick") => "thinThick",
+        v if v.starts_with("thickthin") => "thickThin",
+        v if v.contains("double") => "double",
+        "dashdotstroked" => "dashed",
+        v if v.contains("dot") => "dotted",
+        v if v.contains("dash") => "dashed",
+        _ => "single",
+    }
+}
+
+fn parse_side(blk: &str) -> DocxTableBorderSide {
     let attrs = split_block(blk).0;
-    let val = w_attr(attrs, "val")?;
-    if matches!(val, "none" | "nil") {
-        return Some(DocxTableBorderSide {
-            style: val.to_string(),
-            color: "#111827".to_string(),
+    let style = border_style(w_attr(attrs, "val"));
+    if matches!(style, "none" | "nil") {
+        return DocxTableBorderSide {
+            style: style.to_string(),
+            color: "transparent".to_string(),
             size_pt: 0.0,
-        });
+        };
     }
     let size_pt = w_attr(attrs, "sz")
         .and_then(|s| s.parse::<f64>().ok())
-        .map_or(0.5, |v| (v / 8.0).max(0.25));
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map_or(0.75, |v| (v / 8.0).max(0.5));
     let color = w_attr(attrs, "color")
         .and_then(normalize_hex)
         .unwrap_or_else(|| "#111827".to_string());
-    Some(DocxTableBorderSide {
-        style: val.to_string(),
+    DocxTableBorderSide {
+        style: style.to_string(),
         color,
         size_pt,
-    })
+    }
 }
 
+pub(crate) fn is_visible(side: &DocxTableBorderSide) -> bool {
+    !matches!(side.style.as_str(), "none" | "nil") && side.size_pt > 0.0
+}
+
+/// The sides of the first `tag`; `None` when it gives none.
 pub(crate) fn parse_raw_borders(parent_body: &str, tag: &str) -> Option<RawTableBorders> {
     let bdr = find_tag_blocks(parent_body, tag).into_iter().next()?;
     let body = split_block(bdr).1;
-    let side = |t: &str| {
-        find_tag_blocks(body, t)
-            .into_iter()
-            .next()
-            .and_then(parse_side)
-    };
+    let side = |t: &str| find_tag_blocks(body, t).into_iter().next().map(parse_side);
     let raw = RawTableBorders {
         top: side("top"),
         bottom: side("bottom"),
         left: side("left").or_else(|| side("start")),
         right: side("right").or_else(|| side("end")),
+        diagonal_down: side("tl2br"),
+        diagonal_up: side("tr2bl"),
         inside_h: side("insideH"),
         inside_v: side("insideV"),
     };
-    Some(raw)
+    let any = [
+        &raw.top,
+        &raw.bottom,
+        &raw.left,
+        &raw.right,
+        &raw.diagonal_down,
+        &raw.diagonal_up,
+        &raw.inside_h,
+        &raw.inside_v,
+    ]
+    .into_iter()
+    .any(Option::is_some);
+    any.then_some(raw)
 }
 
 pub(crate) fn raw_to_table_borders(raw: Option<&RawTableBorders>) -> Option<DocxTableBorders> {
@@ -67,69 +140,57 @@ pub(crate) fn raw_to_table_borders(raw: Option<&RawTableBorders>) -> Option<Docx
         bottom: r.bottom.clone(),
         left: r.left.clone(),
         right: r.right.clone(),
+        ..DocxTableBorders::default()
     };
     (b.top.is_some() || b.bottom.is_some() || b.left.is_some() || b.right.is_some()).then_some(b)
 }
 
-#[allow(clippy::fn_params_excessive_bools)]
+/// Whether a cell lies on each outer edge of the table.
+#[derive(Clone, Copy)]
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct OuterEdges {
+    pub top: bool,
+    pub bottom: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+/// A cell's own sides over the row exception's edges over the table's.
 pub(crate) fn resolve_cell_borders(
-    cell_raw: Option<&RawTableBorders>,
-    tbl_raw: Option<&RawTableBorders>,
-    is_top: bool,
-    is_bottom: bool,
-    is_left: bool,
-    is_right: bool,
-) -> Option<DocxTableBorders> {
+    cell: Option<&RawTableBorders>,
+    table: Option<&RawTableBorders>,
+    row_edges: &RawTableBorders,
+    at: OuterEdges,
+) -> DocxTableBorders {
+    let none = RawTableBorders::default();
+    let cell = cell.unwrap_or(&none);
+    let table = table.unwrap_or(&none);
     let pick =
-        |direct: Option<&DocxTableBorderSide>,
-         outer: Option<&DocxTableBorderSide>,
-         inside: Option<&DocxTableBorderSide>,
-         is_edge: bool| { direct.or(if is_edge { outer } else { inside }).cloned() };
-    let b = DocxTableBorders {
-        top: pick(
-            cell_raw.and_then(|c| c.top.as_ref()),
-            tbl_raw.and_then(|t| t.top.as_ref()),
-            tbl_raw.and_then(|t| t.inside_h.as_ref()),
-            is_top,
-        ),
-        bottom: pick(
-            cell_raw.and_then(|c| c.bottom.as_ref()),
-            tbl_raw.and_then(|t| t.bottom.as_ref()),
-            tbl_raw.and_then(|t| t.inside_h.as_ref()),
-            is_bottom,
-        ),
-        left: pick(
-            cell_raw.and_then(|c| c.left.as_ref()),
-            tbl_raw.and_then(|t| t.left.as_ref()),
-            tbl_raw.and_then(|t| t.inside_v.as_ref()),
-            is_left,
-        ),
-        right: pick(
-            cell_raw.and_then(|c| c.right.as_ref()),
-            tbl_raw.and_then(|t| t.right.as_ref()),
-            tbl_raw.and_then(|t| t.inside_v.as_ref()),
-            is_right,
-        ),
-    };
-    (b.top.is_some() || b.bottom.is_some() || b.left.is_some() || b.right.is_some()).then_some(b)
-}
-
-pub(crate) fn parse_margins(parent_body: &str, tag: &str) -> Option<DocxCellMargins> {
-    let blk = find_tag_blocks(parent_body, tag).into_iter().next()?;
-    let body = split_block(blk).1;
-    let side = |t: &str| {
-        find_tag_blocks(body, t)
-            .into_iter()
-            .next()
-            .and_then(|b| twips_pt(split_block(b).0, "w"))
-    };
-    let m = DocxCellMargins {
-        top: side("top"),
-        bottom: side("bottom"),
-        left: side("left").or_else(|| side("start")),
-        right: side("right").or_else(|| side("end")),
-    };
-    (m.top.is_some() || m.bottom.is_some() || m.left.is_some() || m.right.is_some()).then_some(m)
+        |outer: bool, edge: &Option<DocxTableBorderSide>, inside: &Option<DocxTableBorderSide>| {
+            if outer { edge.clone() } else { inside.clone() }
+        };
+    DocxTableBorders {
+        top: cell
+            .top
+            .clone()
+            .or_else(|| row_edges.top.clone())
+            .or_else(|| pick(at.top, &table.top, &table.inside_h)),
+        bottom: cell
+            .bottom
+            .clone()
+            .or_else(|| row_edges.bottom.clone())
+            .or_else(|| pick(at.bottom, &table.bottom, &table.inside_h)),
+        left: cell
+            .left
+            .clone()
+            .or_else(|| pick(at.left, &table.left, &table.inside_v)),
+        right: cell
+            .right
+            .clone()
+            .or_else(|| pick(at.right, &table.right, &table.inside_v)),
+        diagonal_down: cell.diagonal_down.clone(),
+        diagonal_up: cell.diagonal_up.clone(),
+    }
 }
 
 /// Returns direct child XML elements matching `local_name` without descending into nested tables.
@@ -205,15 +266,4 @@ pub(crate) fn direct_children<'a>(xml: &'a str, local_name: &str) -> Vec<&'a str
         cursor = end;
     }
     out
-}
-
-pub(crate) fn parse_table_float_props(tbl_pr: &str) -> Option<DocxTableFloatProps> {
-    let blk = find_tag_blocks(tbl_pr, "tblpPr").into_iter().next()?;
-    let a = split_block(blk).0;
-    Some(DocxTableFloatProps {
-        x_pt: twips_pt(a, "tblpX").unwrap_or(0.0),
-        y_pt: twips_pt(a, "tblpY").unwrap_or(0.0),
-        horz_anchor: w_attr(a, "horzAnchor").map(str::to_string),
-        vert_anchor: w_attr(a, "vertAnchor").map(str::to_string),
-    })
 }

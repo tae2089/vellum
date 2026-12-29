@@ -1,9 +1,8 @@
-//! PPTX master `txStyles`, placeholder boxes/anchors, and `<p:style>` reference helpers.
+//! PPTX master `txStyles` and placeholder anchors.
 
 use std::collections::HashMap;
 
 use crate::pptx::bullets::{PptxLevelStyle, parse_lst_style};
-use crate::pptx::shapes_geom::{BoxPt, read_box_from_xfrm};
 use crate::pptx::text::parse_body_props;
 use crate::pptx::theme::{PptxThemeColors, resolve_drawing_color, split_block};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
@@ -26,6 +25,7 @@ pub struct MasterTxStyles {
     pub(crate) title_levels: HashMap<i8, PptxLevelStyle>,
     pub(crate) body_levels: HashMap<i8, PptxLevelStyle>,
     pub(crate) other_levels: HashMap<i8, PptxLevelStyle>,
+    pub(crate) placeholders: crate::pptx::text::placeholders::PlaceholderStyles,
 }
 
 impl Default for MasterTxStyles {
@@ -47,6 +47,7 @@ impl Default for MasterTxStyles {
             title_levels: HashMap::new(),
             body_levels: HashMap::new(),
             other_levels: HashMap::new(),
+            placeholders: crate::pptx::text::placeholders::PlaceholderStyles::default(),
         }
     }
 }
@@ -113,46 +114,8 @@ pub fn parse_master_tx_styles(
         title_levels: parse_lvls("titleStyle"),
         body_levels: parse_lvls("bodyStyle"),
         other_levels: parse_lvls("otherStyle"),
+        placeholders: crate::pptx::text::placeholders::PlaceholderStyles::default(),
     }
-}
-
-pub(crate) fn ph_lookup_key(ph_type: &str, ph_idx: Option<&str>) -> String {
-    match ph_idx {
-        Some(idx) if !idx.is_empty() => format!("{ph_type}:{idx}"),
-        _ => ph_type.to_string(),
-    }
-}
-
-#[must_use]
-pub fn collect_placeholder_boxes(layout_xml: &str) -> HashMap<String, BoxPt> {
-    let mut map = HashMap::new();
-    let Some(tree) = find_tag_blocks(layout_xml, "spTree").into_iter().next() else {
-        return map;
-    };
-    for sp in find_tag_blocks(split_block(tree).1, "sp") {
-        let body = split_block(sp).1;
-        let Some(ph) = find_tag_blocks(body, "ph").into_iter().next() else {
-            continue;
-        };
-        let ph_attrs = split_block(ph).0;
-        let ph_type = find_attr(ph_attrs, "type")
-            .unwrap_or("body")
-            .to_ascii_lowercase();
-        let ph_idx = find_attr(ph_attrs, "idx");
-        if let Some(sp_pr) = find_tag_blocks(body, "spPr").into_iter().next()
-            && let Some(xfrm) = find_tag_blocks(split_block(sp_pr).1, "xfrm")
-                .into_iter()
-                .next()
-            && let Some(b) = read_box_from_xfrm(split_block(xfrm).1)
-        {
-            if let Some(idx) = ph_idx {
-                map.insert(format!("{ph_type}:{idx}"), b);
-                map.entry(format!("idx:{idx}")).or_insert(b);
-            }
-            map.entry(ph_type).or_insert(b);
-        }
-    }
-    map
 }
 
 #[must_use]
@@ -181,24 +144,4 @@ pub fn collect_placeholder_anchors(layout_xml: &str) -> HashMap<String, String> 
         }
     }
     map
-}
-
-pub(crate) fn parse_p_style_refs(
-    sp_body: &str,
-    theme: &PptxThemeColors,
-) -> (Option<String>, Option<String>, Option<String>) {
-    let Some(st) = find_tag_blocks(sp_body, "style").into_iter().next() else {
-        return (None, None, None);
-    };
-    let sb = split_block(st).1;
-    let pick = |tag: &str| {
-        find_tag_blocks(sb, tag).into_iter().next().and_then(|b| {
-            let (a, inner) = split_block(b);
-            if find_attr(a, "idx") == Some("0") {
-                return None;
-            }
-            resolve_drawing_color(inner, theme)
-        })
-    };
-    (pick("fillRef"), pick("lnRef"), pick("fontRef"))
 }

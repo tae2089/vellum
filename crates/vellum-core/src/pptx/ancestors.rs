@@ -2,12 +2,14 @@
 
 use std::collections::HashMap;
 
+use crate::pptx::archive_meta::read_presentation_theme;
 use crate::pptx::bullets::parse_lst_style;
+use crate::pptx::shapes::placeholder;
 use crate::pptx::shapes::{
-    BoxPt, GroupTransform, MasterTxStyles, SlideWalkOut, collect_placeholder_boxes,
-    parse_master_tx_styles, walk_shape_tree,
+    GroupTransform, MasterTxStyles, Placeholders, SlideWalkOut, parse_master_tx_styles,
+    walk_shape_tree,
 };
-use crate::pptx::theme::{PptxThemeColors, parse_theme_xml, split_block};
+use crate::pptx::theme::{PptxThemeColors, split_block};
 use crate::pptx::theme_extra::{
     apply_master_clr_map, parse_slide_background_rich, with_clr_map_override,
 };
@@ -68,6 +70,25 @@ pub(crate) fn find_rel_target(
         .map(|r| r.target.clone())
 }
 
+/// The theme a master links, or else `theme1.xml`, or else any numbered theme of the package.
+pub(crate) fn theme_entry<'a>(
+    entries: &'a [ZipEntryMeta],
+    linked: Option<&str>,
+) -> Option<&'a ZipEntryMeta> {
+    let numbered = |entry: &&ZipEntryMeta| {
+        entry
+            .name
+            .to_ascii_lowercase()
+            .strip_prefix("ppt/theme/theme")
+            .and_then(|rest| rest.strip_suffix(".xml"))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    linked
+        .and_then(|path| find_entry(entries, path))
+        .or_else(|| find_entry(entries, "ppt/theme/theme1.xml"))
+        .or_else(|| entries.iter().find(numbered))
+}
+
 pub(crate) fn show_master_sp(xml: &str, tag: &str) -> bool {
     let Some(root) = find_tag_blocks(xml, tag).into_iter().next() else {
         return true;
@@ -96,7 +117,7 @@ pub(crate) fn pick_slide_title(own: &[PptxTextBox], all: &[PptxTextBox], num: us
 pub(crate) struct CachedMaster {
     pub theme: PptxThemeColors,
     pub tx_styles: MasterTxStyles,
-    pub placeholders: HashMap<String, BoxPt>,
+    pub placeholders: Placeholders,
     pub placeholder_anchors: HashMap<String, String>,
     pub bg_color: Option<String>,
     pub bg_grad: Option<PptxGradientFill>,
@@ -115,7 +136,7 @@ pub(crate) struct CachedLayout {
     pub master_path: Option<String>,
     pub show_master: bool,
     pub theme_override: Option<PptxThemeColors>,
-    pub placeholders: HashMap<String, BoxPt>,
+    pub placeholders: Placeholders,
     pub placeholder_anchors: HashMap<String, String>,
     pub bg_color: Option<String>,
     pub bg_grad: Option<PptxGradientFill>,
@@ -149,17 +170,14 @@ pub(crate) fn load_master(
     let (dir, rels_path) = part_rels_path(path);
     let rels = read_text_checked(bytes, entries, &rels_path, budget)?
         .map_or_default(|r| parse_sheet_rels(&r, &dir));
-    let theme_path = find_rel_target(&rels, "/theme", "theme/");
-    let mut theme = theme_path
-        .as_deref()
-        .and_then(|tp| read_text_opt(bytes, entries, tp, budget))
-        .map_or_else(PptxThemeColors::with_defaults, |tx| parse_theme_xml(&tx));
+    let linked = find_rel_target(&rels, "/theme", "theme/");
+    let mut theme = read_presentation_theme(bytes, entries, linked.as_deref(), budget);
     apply_master_clr_map(&mut theme, &xml);
     let mut tx_styles = parse_master_tx_styles(&xml, &theme, &rels);
     if !default_text_style_xml.is_empty() {
         tx_styles.default_levels = parse_lst_style(default_text_style_xml, &theme, &rels);
     }
-    let placeholders = collect_placeholder_boxes(&xml);
+    let placeholders = placeholder::collect_master(&xml, &rels);
     let placeholder_anchors = crate::pptx::shapes::collect_placeholder_anchors(&xml);
     let (bg_color, bg_grad, bg_image) = parse_slide_background_rich(&xml, &theme, &rels);
     if let Some(ref p) = bg_image {
@@ -262,8 +280,8 @@ pub(crate) fn load_layout(
     let theme = with_clr_map_override(&base_theme, &base_theme, &xml);
     let theme_override = has_ovr.then(|| theme.clone());
     let tx_styles = master.map_or_else(MasterTxStyles::default, |m| m.tx_styles.clone());
-    let mut placeholders = master.map_or_else(HashMap::new, |m| m.placeholders.clone());
-    placeholders.extend(collect_placeholder_boxes(&xml));
+    let inherited = master.map_or_else(Placeholders::new, |m| m.placeholders.clone());
+    let placeholders = placeholder::collect_layout(&xml, &rels, inherited);
     let mut placeholder_anchors =
         master.map_or_else(HashMap::new, |m| m.placeholder_anchors.clone());
     placeholder_anchors.extend(crate::pptx::shapes::collect_placeholder_anchors(&xml));

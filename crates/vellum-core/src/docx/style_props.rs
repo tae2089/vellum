@@ -1,14 +1,13 @@
 //! DOCX style property definitions, revision stripping, tabs, and relative units (#2545, #2761, #3365).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use crate::docx::run_effects::{
     DocxDropCap, DocxEastAsianLayout, DocxLineSpacing, DocxParagraphFrame, DocxShadingPattern,
 };
-use crate::docx::styles::{ParsedStyles, w_attr};
-use crate::docx::types::{DocxBorderEdge, DocxParagraphBorders, DocxTabStop};
-use crate::pptx::theme::split_block;
-use crate::xlsx::drawing_anchor::find_tag_blocks;
+use crate::docx::styles::text_paint::{DocxGlow, DocxTextGradient};
+use crate::docx::styles::{BorderPatch, ParsedStyles, merge_style_tabs, w_attr};
+use crate::docx::types::{DocxBorderEdge, DocxTabStop};
 
 #[derive(Debug, Clone)]
 pub struct DocxStyleTab {
@@ -28,6 +27,19 @@ pub struct DocxStyleDef {
     pub double_strike: Option<bool>,
     pub emphasis_mark: Option<String>,
     pub outline: Option<bool>,
+    pub emboss: Option<bool>,
+    pub imprint: Option<bool>,
+    pub shadow: Option<bool>,
+    pub kern_from_pt: Option<f64>,
+    pub text_fill_color: Option<String>,
+    pub text_gradient: Option<DocxTextGradient>,
+    pub glow: Option<DocxGlow>,
+    /// Complex-script values, used instead of the Latin ones by right-to-left runs (#2600).
+    pub complex_script: Option<bool>,
+    pub font_size_cs: Option<f64>,
+    pub font_family_cs: Option<String>,
+    pub bold_cs: Option<bool>,
+    pub italic_cs: Option<bool>,
     pub vanish: Option<bool>,
     pub vert_align: Option<String>,
     pub caps: Option<bool>,
@@ -46,7 +58,9 @@ pub struct DocxStyleDef {
     pub has_p_shading: bool,
     pub p_shading: Option<String>,
     pub p_shading_pattern: Option<DocxShadingPattern>,
-    pub text_border: Option<DocxBorderEdge>,
+    /// The inner `None` removes an inherited border.
+    #[allow(clippy::option_option)]
+    pub text_border: Option<Option<DocxBorderEdge>>,
     pub east_asian_layout: Option<DocxEastAsianLayout>,
     pub align: Option<String>,
     pub space_before: Option<f64>,
@@ -71,8 +85,13 @@ pub struct DocxStyleDef {
     pub page_break_before: Option<bool>,
     pub drop_cap: Option<DocxDropCap>,
     pub frame: Option<DocxParagraphFrame>,
-    pub outline_lvl: Option<usize>,
-    pub borders: Option<DocxParagraphBorders>,
+    pub heading_level: Option<usize>,
+    pub bidi: Option<bool>,
+    pub auto_space_de: Option<bool>,
+    pub auto_space_dn: Option<bool>,
+    pub text_alignment: Option<&'static str>,
+    pub suppress_line_numbers: Option<bool>,
+    pub borders: BorderPatch,
     pub tabs: Vec<DocxStyleTab>,
     pub num_id: Option<String>,
     pub ilvl: Option<usize>,
@@ -96,6 +115,18 @@ impl DocxStyleDef {
         ov!(double_strike);
         ov!(emphasis_mark);
         ov!(outline);
+        ov!(emboss);
+        ov!(imprint);
+        ov!(shadow);
+        ov!(kern_from_pt);
+        ov!(text_fill_color);
+        ov!(text_gradient);
+        ov!(glow);
+        ov!(complex_script);
+        ov!(font_size_cs);
+        ov!(font_family_cs);
+        ov!(bold_cs);
+        ov!(italic_cs);
         ov!(vanish);
         ov!(vert_align);
         ov!(caps);
@@ -126,7 +157,9 @@ impl DocxStyleDef {
         }
         if other.has_p_shading {
             self.has_p_shading = true;
-            self.p_shading.clone_from(&other.p_shading);
+            if other.p_shading.is_some() {
+                self.p_shading.clone_from(&other.p_shading);
+            }
             self.p_shading_pattern.clone_from(&other.p_shading_pattern);
         }
         ov!(align);
@@ -152,8 +185,13 @@ impl DocxStyleDef {
         ov!(page_break_before);
         ov!(drop_cap);
         ov!(frame);
-        ov!(outline_lvl);
-        ov!(borders);
+        ov!(heading_level);
+        ov!(bidi);
+        ov!(auto_space_de);
+        ov!(auto_space_dn);
+        ov!(text_alignment);
+        ov!(suppress_line_numbers);
+        self.borders.apply_over(&other.borders);
         ov!(num_id);
         ov!(ilvl);
         if !other.tabs.is_empty() {
@@ -216,88 +254,17 @@ pub(crate) fn relative_pts(units: Option<i64>, basis: f64) -> Option<f64> {
     }
 }
 
-pub(crate) fn compute_line_height(font_size: f64, ls: Option<&DocxLineSpacing>) -> f64 {
-    match ls {
-        Some(l) if l.rule == "exact" && l.line > 0.0 => l.line / 20.0,
-        Some(l) if l.rule == "atLeast" && l.line > 0.0 => (l.line / 20.0).max(font_size * 1.15),
-        Some(l) if l.rule == "auto" && l.line > 0.0 => font_size * (l.line / 240.0),
-        _ => font_size * 1.15,
-    }
-}
+/// Height of a line of a font no document names, which spacing in lines counts by (#3722).
+const LINE_RATIO: f64 = 1.15;
 
-pub(crate) fn parse_tabs(ppr_body: &str) -> Vec<DocxStyleTab> {
-    let Some(tabs_blk) = find_tag_blocks(ppr_body, "tabs").into_iter().next() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for tb in find_tag_blocks(split_block(tabs_blk).1, "tab") {
-        let a = split_block(tb).0;
-        let val = w_attr(a, "val").unwrap_or("left");
-        let Some(pos_pt) = w_attr(a, "pos")
-            .and_then(|s| s.parse::<f64>().ok())
-            .filter(|v| v.is_finite())
-            .map(|v| v / 20.0)
-        else {
-            continue;
-        };
-        let clear = val == "clear";
-        let bar = (val == "bar").then_some(true);
-        let align = match val {
-            "center" => "center",
-            "right" | "end" => "right",
-            "decimal" => "decimal",
-            _ => "left",
-        }
-        .to_string();
-        let leader = w_attr(a, "leader")
-            .filter(|l| !l.is_empty() && *l != "none")
-            .map(str::to_string);
-        out.push(DocxStyleTab {
-            clear,
-            stop: DocxTabStop {
-                bar,
-                pos_pt,
-                align,
-                leader,
-            },
-        });
+pub(crate) fn compute_line_height(font_size: f64, spacing: Option<&DocxLineSpacing>) -> f64 {
+    let natural = font_size * LINE_RATIO;
+    match spacing {
+        Some(l) if l.rule == "exact" => (l.line / 20.0).max(6.0),
+        Some(l) if l.rule == "atLeast" => natural.max(l.line / 20.0),
+        Some(l) => natural * (l.line / 240.0),
+        None => natural,
     }
-    out
-}
-
-pub(crate) fn merge_style_tabs(base: &[DocxStyleTab], over: &[DocxStyleTab]) -> Vec<DocxStyleTab> {
-    #[allow(clippy::cast_possible_truncation)]
-    let key = |p: f64| (p * 100.0).round() as i64;
-    let mut map: BTreeMap<i64, DocxStyleTab> = BTreeMap::new();
-    for t in base {
-        map.insert(key(t.stop.pos_pt), t.clone());
-    }
-    for t in over {
-        let k = key(t.stop.pos_pt);
-        if t.clear {
-            map.remove(&k);
-        } else {
-            map.insert(k, t.clone());
-        }
-    }
-    map.into_values().collect()
-}
-
-pub(crate) fn finalize_tabs(tabs: &[DocxStyleTab]) -> Option<Vec<DocxTabStop>> {
-    let mut out: Vec<DocxTabStop> = tabs
-        .iter()
-        .filter(|t| !t.clear)
-        .map(|t| t.stop.clone())
-        .collect();
-    if out.is_empty() {
-        return None;
-    }
-    out.sort_by(|a, b| {
-        a.pos_pt
-            .partial_cmp(&b.pos_pt)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    Some(out)
 }
 
 fn resolve_chain(map: &HashMap<String, DocxStyleDef>, start: Option<&str>) -> DocxStyleDef {
@@ -305,7 +272,7 @@ fn resolve_chain(map: &HashMap<String, DocxStyleDef>, start: Option<&str>) -> Do
     let mut cur = start;
     let mut depth = 0usize;
     while let Some(id) = cur {
-        if depth >= 16 {
+        if depth > 32 {
             break;
         }
         let Some(def) = map.get(id) else {

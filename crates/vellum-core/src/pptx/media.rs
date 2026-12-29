@@ -5,12 +5,21 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::pptx::ancestors::read_text_opt;
-use crate::pptx::shapes_geom::{BoxPt, DEFAULT_BOX, read_box_from_xfrm};
-use crate::pptx::theme::{PptxThemeColors, resolve_drawing_color, split_block};
+use crate::pptx::shapes_geom::{BoxPt, read_box_from_xfrm};
+use crate::pptx::theme::split_block;
+use crate::pptx::types::{
+    PptxAdjustments, PptxDashStyle, PptxEdgeEffects, PptxGradientFill, PptxPatternFill,
+    PptxPictureBrush, PptxShapeLink, PptxSides, PptxStrokeGeometry,
+};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::SheetRel;
 use crate::xlsx::zip::{ZipEntryMeta, ZipReadBudget};
-use crate::xml_stream::{decode_entities_bounded, find_attr};
+use crate::xml_stream::{attr_value, decode_entities_bounded, find_attr};
+
+mod picture;
+
+pub(crate) use picture::parse_pic;
+pub use picture::{PptxPaintColor, PptxPictureEffect};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PptxSrcRect {
@@ -20,14 +29,7 @@ pub struct PptxSrcRect {
     pub b: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum PptxPictureEffect {
-    Gray,
-    Lum { bright: f64, contrast: f64 },
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PptxImage {
     pub x: f64,
@@ -47,6 +49,36 @@ pub struct PptxImage {
     pub stroke_width: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rot: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_gradient: Option<PptxGradientFill>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_pattern: Option<PptxPatternFill>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_image: Option<PptxPictureBrush>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_rect: Option<PptxSides>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dash_style: Option<PptxDashStyle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_gradient: Option<PptxGradientFill>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub double_stroke: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_geometry: Option<PptxStrokeGeometry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip_h: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip_v: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adjustments: Option<PptxAdjustments>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge_effects: Option<PptxEdgeEffects>,
+    #[serde(flatten)]
+    pub link: PptxShapeLink,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -101,100 +133,6 @@ pub struct PptxComment {
     pub rect: PptxCommentRect,
     pub color: PptxCommentColor,
     pub kind: PptxCommentKind,
-}
-
-fn parse_pct_clamped(attrs: &str, key: &str, min: f64, max: f64) -> f64 {
-    find_attr(attrs, key)
-        .and_then(|raw| {
-            let s = raw.trim();
-            if let Some(p) = s.strip_suffix('%') {
-                p.parse::<f64>().ok().map(|v| v / 100.0)
-            } else {
-                s.parse::<f64>().ok().map(|v| v / 100_000.0)
-            }
-        })
-        .map_or(0.0, |v| v.clamp(min, max))
-}
-
-fn parse_src_rect(blip_fill_body: &str) -> Option<PptxSrcRect> {
-    let sr = find_tag_blocks(blip_fill_body, "srcRect")
-        .into_iter()
-        .next()?;
-    let attrs = split_block(sr).0;
-    let l = parse_pct_clamped(attrs, "l", -10.0, 10.0);
-    let t = parse_pct_clamped(attrs, "t", -10.0, 10.0);
-    let r = parse_pct_clamped(attrs, "r", -10.0, 10.0);
-    let b = parse_pct_clamped(attrs, "b", -10.0, 10.0);
-    (l != 0.0 || t != 0.0 || r != 0.0 || b != 0.0).then_some(PptxSrcRect { l, t, r, b })
-}
-
-fn parse_pic_effects(blip_body: &str) -> (Option<f64>, Option<Vec<PptxPictureEffect>>) {
-    let opacity = find_tag_blocks(blip_body, "alphaModFix")
-        .into_iter()
-        .next()
-        .map(|a| parse_pct_clamped(split_block(a).0, "amt", 0.0, 1.0));
-    let mut effects = Vec::new();
-    if !find_tag_blocks(blip_body, "grayscl").is_empty() {
-        effects.push(PptxPictureEffect::Gray);
-    }
-    for lum in find_tag_blocks(blip_body, "lum") {
-        let a = split_block(lum).0;
-        effects.push(PptxPictureEffect::Lum {
-            bright: parse_pct_clamped(a, "bright", -1.0, 1.0),
-            contrast: parse_pct_clamped(a, "contrast", -1.0, 1.0),
-        });
-    }
-    (opacity, (!effects.is_empty()).then_some(effects))
-}
-
-pub(crate) fn parse_pic(
-    pic_body: &str,
-    theme: &PptxThemeColors,
-    rels: &HashMap<String, SheetRel>,
-) -> Option<(BoxPt, PptxImage)> {
-    let sp_pr_body = find_tag_blocks(pic_body, "spPr")
-        .into_iter()
-        .next()
-        .map_or("", |sp_pr| split_block(sp_pr).1);
-    let xfrm_blk = find_tag_blocks(sp_pr_body, "xfrm").into_iter().next();
-    let rot = xfrm_blk.and_then(|x| crate::pptx::shapes_geom::parse_xfrm_rot_deg(split_block(x).0));
-    let raw_box = xfrm_blk
-        .and_then(|xfrm| read_box_from_xfrm(split_block(xfrm).1))
-        .unwrap_or(DEFAULT_BOX);
-    let blip_fill = find_tag_blocks(pic_body, "blipFill").into_iter().next()?;
-    let bf_body = split_block(blip_fill).1;
-    let blip = find_tag_blocks(bf_body, "blip").into_iter().next()?;
-    let (blip_attrs, blip_body) = split_block(blip);
-    let rid = find_attr(blip_attrs, "r:embed").or_else(|| find_attr(blip_attrs, "embed"))?;
-    let rel = rels.get(rid).filter(|r| !r.is_external)?;
-    let src_rect = parse_src_rect(bf_body);
-    let (opacity, corrections) = parse_pic_effects(blip_body);
-    let stroke_color = find_tag_blocks(sp_pr_body, "ln")
-        .into_iter()
-        .next()
-        .and_then(|ln| resolve_drawing_color(split_block(ln).1, theme));
-    let stroke_width = find_tag_blocks(sp_pr_body, "ln")
-        .into_iter()
-        .next()
-        .and_then(|ln| find_attr(split_block(ln).0, "w"))
-        .and_then(|w| w.parse::<f64>().ok())
-        .map(|w| w / 12_700.0);
-    Some((
-        raw_box,
-        PptxImage {
-            x: raw_box.x,
-            y: raw_box.y,
-            width: raw_box.w,
-            height: raw_box.h,
-            media_path: rel.target.clone(),
-            src_rect,
-            opacity,
-            corrections,
-            stroke_color,
-            stroke_width,
-            rot,
-        },
-    ))
 }
 
 pub(crate) fn parse_graphic_frame_chart(
@@ -269,8 +207,8 @@ pub(crate) fn parse_comment_authors(
         let Some(id) = find_attr(attrs, "id") else {
             continue;
         };
-        if let Some(name) = find_attr(attrs, "name").or_else(|| find_attr(attrs, "initials")) {
-            map.insert(id.to_string(), name.to_string());
+        if let Some(name) = attr_value(attrs, "name").or_else(|| attr_value(attrs, "initials")) {
+            map.insert(id.to_string(), name);
         }
     }
     map

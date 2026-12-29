@@ -4,17 +4,21 @@ pub mod ancestors;
 pub mod archive_meta;
 pub mod bullets;
 pub mod chart_extras;
+pub(crate) mod effects;
 pub mod embedded_media;
 pub mod finalize;
 pub mod media;
+pub mod paint_types;
 pub mod shape_styles;
 pub mod shapes;
 pub mod shapes_geom;
+pub mod slide_types;
 pub mod symbol_bullets;
 pub mod table_types;
 pub mod tables;
 pub mod text;
 pub mod text_props;
+pub mod text_types;
 pub mod theme;
 pub mod theme_extra;
 pub mod types;
@@ -23,20 +27,22 @@ use std::collections::HashMap;
 
 use crate::pptx::ancestors::{
     CachedLayout, CachedMaster, find_rel_target, load_layout, part_rels_path, pick_slide_title,
-    read_text_checked, read_text_opt, show_master_sp,
+    read_text_checked, show_master_sp,
 };
 use crate::pptx::archive_meta::{
     assert_pptx_archive_budget, collect_slide_paths, derive_title, is_slide_hidden,
-    parse_first_slide_num, parse_slide_size,
+    parse_first_slide_num, parse_slide_size, resolve_slide_background, resolve_slide_theme,
 };
-use crate::pptx::embedded_media::{parse_embedded_media, slide_has_media_declaration};
-use crate::pptx::finalize::{collect_media_and_warnings, resolve_slide_jumps};
+use crate::pptx::effects::{fill_with_background, has_unsupported_effects};
+use crate::pptx::embedded_media::parse_embedded_media;
+use crate::pptx::finalize::{collect_media_and_warnings, collect_slide_media, resolve_slide_jumps};
 pub use crate::pptx::finalize::{parse_pptx_archive_binary, parse_pptx_archive_json};
 use crate::pptx::media::{parse_comment_authors, parse_slide_comments};
 use crate::pptx::shapes::{GroupTransform, MasterTxStyles, SlideWalkOut, walk_shape_tree};
-use crate::pptx::tables::{PptxTablePalette, parse_table_styles_xml};
-use crate::pptx::theme::{PptxThemeColors, split_block};
-use crate::pptx::theme_extra::{parse_slide_background_rich, with_clr_map_override};
+use crate::pptx::slide_types::chart_theme_slots;
+use crate::pptx::tables::read_table_styles;
+use crate::pptx::text::placeholders::PlaceholderStyles;
+use crate::pptx::theme::split_block;
 use crate::pptx::types::{PptxParseError, PptxParseOptions, PptxPresentationModel, PptxSlide};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::parse_sheet_rels;
@@ -79,12 +85,12 @@ pub fn parse_pptx_archive(
             slide_paths.len()
         )));
     }
-    let table_styles_xml = read_text_opt(bytes, &entries, "ppt/tableStyles.xml", &mut budget);
+    let table_styles = read_table_styles(bytes, &entries, &mut budget);
     let comment_authors = parse_comment_authors(bytes, &entries, &pres_rels, &mut budget);
-    let mut table_styles_cache: HashMap<String, HashMap<String, PptxTablePalette>> = HashMap::new();
     let max_shapes = options.max_shapes.unwrap_or(PPTX_MAX_SHAPES);
     let mut shape_count = 0usize;
     let mut masters: HashMap<String, CachedMaster> = HashMap::new();
+    let mut fallback_theme = None;
     let mut layouts: HashMap<String, CachedLayout> = HashMap::new();
     let mut slides = Vec::new();
     let mut visible_slide_paths: Vec<String> = Vec::new();
@@ -130,16 +136,24 @@ pub fn parse_pptx_archive(
         let master = layout
             .and_then(|l| l.master_path.as_deref())
             .and_then(|mp| masters.get(mp));
-        let master_theme = master
-            .map(|m| &m.theme)
-            .cloned()
-            .unwrap_or_else(PptxThemeColors::with_defaults);
-        let parent_theme = layout
-            .and_then(|l| l.theme_override.as_ref())
-            .cloned()
-            .unwrap_or_else(|| master_theme.clone());
-        let theme = with_clr_map_override(&master_theme, &parent_theme, &slide_xml);
-        let tx_styles = master.map_or_else(MasterTxStyles::default, |m| m.tx_styles.clone());
+        let (theme, parent_theme) = resolve_slide_theme(
+            master,
+            layout,
+            &slide_xml,
+            &mut fallback_theme,
+            bytes,
+            &entries,
+            &mut budget,
+        );
+        let mut tx_styles = master.map_or_else(MasterTxStyles::default, |m| m.tx_styles.clone());
+        let no_rels = HashMap::new();
+        tx_styles.placeholders = PlaceholderStyles::build(
+            master.map_or("", |m| m.xml.as_str()),
+            layout.map_or("", |l| l.xml.as_str()),
+            &parent_theme,
+            master.map_or(&no_rels, |m| &m.rels),
+            layout.map_or(&no_rels, |l| &l.rels),
+        );
         let empty_ph = HashMap::new();
         let placeholders = layout.map_or_else(
             || master.map_or(&empty_ph, |m| &m.placeholders),
@@ -246,18 +260,6 @@ pub fn parse_pptx_archive(
             }
         }
         let mut own_boxes = Vec::new();
-        let empty_ts = HashMap::new();
-        let ts_key = layout
-            .and_then(|l| l.master_path.as_deref())
-            .unwrap_or("")
-            .to_string();
-        let table_styles = if let Some(xml) = table_styles_xml.as_deref() {
-            table_styles_cache
-                .entry(ts_key)
-                .or_insert_with(|| parse_table_styles_xml(xml, &theme))
-        } else {
-            &empty_ts
-        };
         if let Some(tree) = find_tag_blocks(&slide_xml, "spTree").into_iter().next() {
             let mut out = SlideWalkOut {
                 boxes: &mut own_boxes,
@@ -278,16 +280,13 @@ pub fn parse_pptx_archive(
                 placeholders,
                 &tx_styles,
                 &slide_rels,
-                table_styles,
+                &table_styles,
                 false,
                 slide_number,
                 &mut shape_count,
                 max_shapes,
                 &mut out,
             )?;
-        }
-        for img in &images {
-            referenced_media.push(img.media_path.to_ascii_lowercase());
         }
         let comments = parse_slide_comments(
             bytes,
@@ -309,67 +308,49 @@ pub fn parse_pptx_archive(
         }
         let title = pick_slide_title(&own_boxes, &text_boxes, raw_idx + 1);
         text_boxes.extend(own_boxes);
-
-        let (s_bg, s_grad, s_bg_img) = parse_slide_background_rich(&slide_xml, &theme, &slide_rels);
-        if let Some(ref p) = s_bg_img {
-            referenced_media.push(p.to_ascii_lowercase());
-        }
-        let background_color = s_bg
-            .or_else(|| {
-                // Re-resolve master/layout bgRef if slide overrides clrMap (#2481).
-                if !find_tag_blocks(&slide_xml, "clrMapOvr").is_empty() {
-                    if let Some(l) = layout
-                        && let (Some(c), _, _) =
-                            parse_slide_background_rich(&l.xml, &theme, &l.rels)
-                    {
-                        return Some(c);
-                    }
-                    if let Some(m) = master
-                        && let (Some(c), _, _) =
-                            parse_slide_background_rich(&m.xml, &theme, &m.rels)
-                    {
-                        return Some(c);
-                    }
-                }
-                layout
-                    .and_then(|l| l.bg_color.clone())
-                    .or_else(|| master.and_then(|m| m.bg_color.clone()))
-            })
-            .or_else(|| Some("#ffffff".to_string()));
-        let background_gradient = s_grad
-            .or_else(|| layout.and_then(|l| l.bg_grad.clone()))
-            .or_else(|| master.and_then(|m| m.bg_grad.clone()));
-        let background_image_path = s_bg_img
-            .or_else(|| layout.and_then(|l| l.bg_image.clone()))
-            .or_else(|| master.and_then(|m| m.bg_image.clone()));
-
-        let embedded_media = slide_rels_xml.as_deref().map_or_else(Vec::new, |rx| {
-            parse_embedded_media(&slide_xml, rx, &slide_rels, &entries, &images)
-        });
-        let has_unsupported_media =
-            slide_has_media_declaration(&slide_xml) && embedded_media.is_empty();
+        let background = resolve_slide_background(&slide_xml, &theme, &slide_rels, layout, master);
+        let (embedded_media, has_unsupported_media) = parse_embedded_media(
+            &slide_xml,
+            slide_rels_xml.as_deref().unwrap_or_default(),
+            &slide_rels,
+            &entries,
+            &images,
+        );
         if has_unsupported_media {
             has_any_unsupported_media = true;
         }
         visible_slide_paths.push(slide_path.clone());
+        let ancestors = [
+            layout.map(|l| l.xml.as_str()),
+            master.map(|m| m.xml.as_str()),
+        ];
+        let unsupported_effects = has_unsupported_effects(&slide_xml)
+            || (show_master && ancestors.into_iter().flatten().any(has_unsupported_effects));
+        let chart_theme = chart_theme_slots(&theme, &charts, &elements);
         slides.push(PptxSlide {
             slide_index: slides.len(),
             title,
-            background_color,
-            background_gradient,
-            background_image_path,
+            background_color: background.color.or_else(|| Some("#ffffff".to_string())),
+            background_gradient: background.gradient,
+            background_image_path: background.image_path,
+            background_image_tile: background.tile,
             text_boxes,
             images,
             tables,
             connectors: (!connectors.is_empty()).then_some(connectors),
             elements: (!elements.is_empty()).then_some(elements),
             charts: (!charts.is_empty()).then_some(charts),
+            chart_theme,
             comments: (!comments.is_empty()).then_some(comments),
             embedded_media: (!embedded_media.is_empty()).then_some(embedded_media),
             has_unsupported_media: has_unsupported_media.then_some(true),
+            has_unsupported_effects: unsupported_effects.then_some(true),
         });
+        if let Some(slide) = slides.last_mut() {
+            fill_with_background(slide, slide_width_pt, slide_height_pt);
+            collect_slide_media(slide, &mut referenced_media);
+        }
     }
-
     resolve_slide_jumps(&mut slides, visible_slide_paths);
     let (media, warnings) = collect_media_and_warnings(
         bytes,
@@ -379,6 +360,9 @@ pub fn parse_pptx_archive(
         hidden_count,
         dup_refs,
         has_any_unsupported_media,
+        slides
+            .iter()
+            .any(|s| s.has_unsupported_effects == Some(true)),
     );
 
     Ok(PptxPresentationModel {

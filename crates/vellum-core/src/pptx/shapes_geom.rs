@@ -1,6 +1,7 @@
 //! PPTX custom geometry, paragraphs, and XML child-block helpers (#3883).
 
-use crate::pptx::theme::{PptxThemeColors, resolve_drawing_color, split_block};
+use crate::pptx::text::xml::children;
+use crate::pptx::theme::split_block;
 use crate::pptx::types::{PptxCustomGeom, PptxCustomPath, PptxPathCommand};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xml_stream::find_attr;
@@ -29,6 +30,15 @@ pub struct BoxPt {
     pub h: f64,
 }
 
+/// Turn (degrees) and mirroring of a shape.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Turn {
+    pub rot: f64,
+    pub flip_h: bool,
+    pub flip_v: bool,
+}
+
+/// Where the children of the groups around a shape end up (#1518, #1676).
 #[derive(Debug, Clone, Copy)]
 pub struct GroupTransform {
     pub x: f64,
@@ -37,6 +47,11 @@ pub struct GroupTransform {
     pub ch_y: f64,
     pub sx: f64,
     pub sy: f64,
+    pub w: f64,
+    pub h: f64,
+    pub rot: f64,
+    pub flip_h: bool,
+    pub flip_v: bool,
 }
 
 impl Default for GroupTransform {
@@ -48,40 +63,91 @@ impl Default for GroupTransform {
             ch_y: 0.0,
             sx: 1.0,
             sy: 1.0,
+            w: 0.0,
+            h: 0.0,
+            rot: 0.0,
+            flip_h: false,
+            flip_v: false,
         }
     }
 }
 
 impl GroupTransform {
+    #[must_use]
     pub fn map(&self, b: BoxPt) -> BoxPt {
-        BoxPt {
+        let moved = BoxPt {
             x: self.x + (b.x - self.ch_x) * self.sx,
             y: self.y + (b.y - self.ch_y) * self.sy,
             w: b.w * self.sx,
             h: b.h * self.sy,
+        };
+        if self.rot == 0.0 && !self.flip_h && !self.flip_v {
+            return moved;
+        }
+        let BoxPt { x, y, w, h } = moved;
+        let (cx, cy) = (self.x + self.w / 2.0, self.y + self.h / 2.0);
+        let dx = (x + w / 2.0 - cx) * if self.flip_h { -1.0 } else { 1.0 };
+        let dy = (y + h / 2.0 - cy) * if self.flip_v { -1.0 } else { 1.0 };
+        let (sin, cos) = self.rot.to_radians().sin_cos();
+        BoxPt {
+            x: cx + dx * cos - dy * sin - w / 2.0,
+            y: cy + dx * sin + dy * cos - h / 2.0,
+            w,
+            h,
         }
     }
 
+    /// The turn of a child as seen on the slide.
     #[must_use]
-    pub fn compose(&self, outer: BoxPt, ch_off: (f64, f64), ch_ext: (f64, f64)) -> Self {
-        let mapped = self.map(outer);
-        let sx = if ch_ext.0 > 0.0 {
-            mapped.w / ch_ext.0
-        } else {
-            1.0
+    pub(crate) fn turn(&self, own: Turn) -> Turn {
+        if self.rot == 0.0 && !self.flip_h && !self.flip_v {
+            return own;
+        }
+        // A mirroring on one axis mirrors the child's angle.
+        let mirrored = self.flip_h != self.flip_v;
+        Turn {
+            rot: if mirrored { -own.rot } else { own.rot } + self.rot,
+            flip_h: own.flip_h != self.flip_h,
+            flip_v: own.flip_v != self.flip_v,
+        }
+    }
+
+    /// This transform followed inwards by a group's own `a:xfrm`.
+    #[must_use]
+    pub(crate) fn compose(&self, xfrm: &str, own: Turn) -> Self {
+        let attrs_of = |name| {
+            find_tag_blocks(xfrm, name)
+                .into_iter()
+                .next()
+                .map_or("", |b| split_block(b).0)
         };
-        let sy = if ch_ext.1 > 0.0 {
-            mapped.h / ch_ext.1
-        } else {
-            1.0
+        let pt = |element: &str, name, other: f64| parse_emu_pt(element, name).unwrap_or(other);
+        let (off, ext) = (attrs_of("off"), attrs_of("ext"));
+        let (ch_off, ch_ext) = (attrs_of("chOff"), attrs_of("chExt"));
+        let (off_x, off_y) = (pt(off, "x", 0.0), pt(off, "y", 0.0));
+        let (ext_w, ext_h) = (pt(ext, "cx", 0.0), pt(ext, "cy", 0.0));
+        let (ch_w, ch_h) = (pt(ch_ext, "cx", ext_w), pt(ch_ext, "cy", ext_h));
+        let scale = |ch: f64, own: f64| if ch > 0.0 && own > 0.0 { own / ch } else { 1.0 };
+        let local = BoxPt {
+            x: off_x,
+            y: off_y,
+            w: if ext_w > 0.0 { ext_w } else { ch_w },
+            h: if ext_h > 0.0 { ext_h } else { ch_h },
         };
+        let mapped = self.map(local);
+        let mirrored = self.flip_h != self.flip_v;
         Self {
             x: mapped.x,
             y: mapped.y,
-            ch_x: ch_off.0,
-            ch_y: ch_off.1,
-            sx,
-            sy,
+            ch_x: pt(ch_off, "x", off_x),
+            ch_y: pt(ch_off, "y", off_y),
+            sx: self.sx * scale(ch_w, ext_w),
+            sy: self.sy * scale(ch_h, ext_h),
+            w: mapped.w,
+            h: mapped.h,
+            rot: self.rot + if mirrored { -own.rot } else { own.rot },
+            flip_h: self.flip_h != own.flip_h,
+            flip_v: self.flip_v != own.flip_v,
         }
     }
 }
@@ -119,34 +185,15 @@ pub(crate) fn parse_xfrm_rot_deg(xfrm_attrs: &str) -> Option<f64> {
         .map(|v| v / 60_000.0)
 }
 
-pub(crate) fn parse_dash_style(sp_pr_body: &str) -> Option<String> {
-    let ln_blk = find_tag_blocks(sp_pr_body, "ln").into_iter().next()?;
-    let dash = find_tag_blocks(split_block(ln_blk).1, "prstDash")
-        .into_iter()
-        .next()?;
-    let val = find_attr(split_block(dash).0, "val")?;
-    (!val.is_empty() && val != "solid").then(|| val.to_string())
-}
-
-pub(crate) fn parse_stroke(
-    sp_pr_body: &str,
-    theme: &PptxThemeColors,
-) -> (Option<String>, Option<f64>, Option<String>, Option<String>) {
-    let Some(ln_blk) = find_tag_blocks(sp_pr_body, "ln").into_iter().next() else {
-        return (None, None, None, None);
-    };
-    let (ln_attrs, ln_body) = split_block(ln_blk);
-    let width = parse_emu_pt(ln_attrs, "w");
-    let color = resolve_drawing_color(ln_body, theme);
-    let end_type = |tag: &str| {
-        find_tag_blocks(ln_body, tag)
-            .into_iter()
-            .next()
-            .and_then(|b| find_attr(split_block(b).0, "type"))
-            .filter(|t| *t != "none")
-            .map(str::to_string)
-    };
-    (color, width, end_type("headEnd"), end_type("tailEnd"))
+/// `rot`, `flipH` and `flipV` of an `a:xfrm` element.
+pub(crate) fn parse_turn(xfrm: &str) -> Turn {
+    let attrs = split_block(xfrm).0;
+    let on = |name| matches!(find_attr(attrs, name), Some("1" | "true"));
+    Turn {
+        rot: parse_xfrm_rot_deg(attrs).unwrap_or(0.0),
+        flip_h: on("flipH"),
+        flip_v: on("flipV"),
+    }
 }
 
 fn pt_xy(s: &str) -> (f64, f64) {
@@ -255,89 +302,27 @@ pub(crate) fn parse_custom_geom(sp_pr_body: &str) -> Option<PptxCustomGeom> {
             push_path_cmd(&mut commands, name, tag, inner);
             cursor = next_start;
         }
-        paths.push(PptxCustomPath { w, h, commands });
+        paths.push(PptxCustomPath {
+            w,
+            h,
+            commands,
+            fill: find_attr(attrs, "fill").map(str::to_string),
+            stroke: matches!(find_attr(attrs, "stroke"), Some("0" | "false")).then_some(false),
+        });
     }
     (!paths.is_empty()).then_some(PptxCustomGeom { paths })
 }
 
-pub(crate) fn direct_child_blocks(xml: &str) -> Vec<(&'static str, &str)> {
-    let mut out = Vec::new();
-    let mut cursor = 0usize;
-    while cursor < xml.len() {
-        let Some(rel) = xml[cursor..].find('<') else {
-            break;
-        };
-        let start = cursor + rel;
-        if xml[start..].starts_with("</") || xml[start..].starts_with("<?") {
-            cursor = xml[start..].find('>').map_or(xml.len(), |g| start + g + 1);
-            continue;
-        }
-        if xml[start..].starts_with("<!--") {
-            cursor = xml[start..]
-                .find("-->")
-                .map_or(xml.len(), |g| start + g + 3);
-            continue;
-        }
-        let Some(gt) = xml[start..].find('>') else {
-            break;
-        };
-        let head = &xml[start + 1..start + gt];
-        let full_name = head
-            .split(|c: char| c.is_ascii_whitespace() || c == '/')
-            .next()
-            .unwrap_or("");
-        let local = full_name.rsplit(':').next().unwrap_or(full_name);
-        if head.ends_with('/') {
-            cursor = start + gt + 1;
-            continue;
-        }
-        let open_pat = format!("<{full_name}");
-        let close_pat = format!("</{full_name}>");
-        let mut depth = 1usize;
-        let mut scan = start + gt + 1;
-        let mut end = xml.len();
-        while depth > 0 && scan < xml.len() {
-            let next_open = xml[scan..].find(&open_pat).map(|i| scan + i);
-            let next_close = xml[scan..].find(&close_pat).map(|i| scan + i);
-            match (next_open, next_close) {
-                (Some(o), Some(c)) if o < c => {
-                    let after = xml.as_bytes().get(o + open_pat.len()).copied();
-                    if matches!(after, Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')) {
-                        let o_gt = xml[o..].find('>').map_or(xml.len(), |g| o + g);
-                        if !xml[o..o_gt].ends_with('/') {
-                            depth += 1;
-                        }
-                        scan = o_gt + 1;
-                    } else {
-                        scan = o + open_pat.len();
-                    }
-                }
-                (_, Some(c)) => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = c + close_pat.len();
-                        break;
-                    }
-                    scan = c + close_pat.len();
-                }
-                _ => break,
-            }
-        }
-        let kind = match local {
-            "sp" => Some("sp"),
-            "grpSp" => Some("grpSp"),
-            "cxnSp" => Some("cxnSp"),
-            "graphicFrame" => Some("graphicFrame"),
-            "pic" => Some("pic"),
-            "AlternateContent" => Some("AlternateContent"),
-            _ => None,
-        };
-        if let Some(k) = kind {
-            out.push((k, &xml[start..end]));
-        }
-        cursor = end;
-    }
-    out
+/// The members of a shape tree, in document order.
+pub(crate) fn direct_child_blocks(xml: &str) -> Vec<(&str, &str)> {
+    let mut members = children(xml);
+    members.retain(|(name, _)| {
+        matches!(
+            *name,
+            "sp" | "grpSp" | "cxnSp" | "graphicFrame" | "pic" | "AlternateContent"
+        )
+    });
+    members
 }
 
 /// Unwraps `<mc:AlternateContent>` to `<mc:Choice>` (if non-empty) or `<mc:Fallback>`, avoiding duplicates (#510).
