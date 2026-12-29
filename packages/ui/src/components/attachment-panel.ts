@@ -120,30 +120,38 @@ function downloadEvent(attachment: PdfAttachment) {
   });
 }
 
-/** Attachments of an EML or MSG message; one without bytes, such as a forwarded mail, is only listed. */
+/** Attachments of an EML or MSG message; one without bytes is only listed. */
 export interface MailAttachments {
   count: number;
-  files: { fileName: string; mimeType: string; size: number; data?: Uint8Array }[];
+  files: {
+    fileName: string;
+    mimeType: string;
+    size: number;
+    data?: Uint8Array;
+    read?: () => Promise<Uint8Array | undefined>;
+  }[];
 }
-
 const mailRowCache = new WeakMap<MailAttachments, PdfAttachmentRow[]>();
-
-/** A file without bytes is listed with a reason, its button disabled. */
 function mailRow(file: MailAttachments["files"][number], i: number): PdfAttachmentRow {
-  const { data, ...named } = file;
+  const { data, read, ...named } = file;
   const row = { id: `mail-${i}`, ...named, description: "", compressed: false };
-  return data
-    ? { ...row, data }
-    : { ...row, data: new Uint8Array(), skippedReason: "ATTACHMENT_NOT_KEPT" };
+  if (data) return { ...row, data };
+  if (read)
+    return {
+      ...row,
+      read: async () => {
+        const b = await read();
+        if (!b) throw new VellumError("DOCUMENT_OPEN_FAILED", "Attachment unavailable.");
+        return { ...row, data: b };
+      },
+    };
+  return { ...row, data: new Uint8Array(), skippedReason: "ATTACHMENT_NOT_KEPT" };
 }
-
-/** A message's files as rows of the list, the same ones each time so a download can follow them. */
 function mailRows(mail: MailAttachments): PdfAttachmentRow[] {
   const made = mailRowCache.get(mail) ?? mail.files.map(mailRow);
   mailRowCache.set(mail, made);
   return made;
 }
-
 /** The message's list from the viewer that shows this Tools Hub. */
 export function mailAttachmentsOf(hub: Element): MailAttachments | undefined {
   const viewer = (hub.getRootNode() as Partial<ShadowRoot>).host as

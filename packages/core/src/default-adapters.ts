@@ -159,6 +159,7 @@ export function createDefaultAdapters(): DocumentAdapter[] {
     }),
     new LazyDocumentAdapter({
       id: "email",
+      supportsRandomAccess: true,
       match: (m, f, b) => {
         const lowerMime = m.toLowerCase();
         const lowerName = f.toLowerCase();
