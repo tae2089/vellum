@@ -4,7 +4,7 @@ import { parseCustomGeom } from "./pptx-custom-geom.js";
 import { emuToPt } from "./pptx-helpers.js";
 import { parseDashStyle } from "./pptx-shape/line-dash.js";
 import { type PictureTile, parseBlipFillTile } from "./pptx-shape/picture-tile.js";
-import type { PptxShadow } from "./pptx-shape/shape-shadow.js";
+import { type PptxShadow, parseOuterShadow } from "./pptx-shape/shape-shadow.js";
 import { parseStrokeGeometry, type StrokeGeometry } from "./pptx-shape/stroke-geometry.js";
 import { type PptxStyleRefs, parsePStyleRefs } from "./pptx-shape/style-matrix-ref.js";
 import {
@@ -302,10 +302,13 @@ export function parseShapeFillStroke(
   const spPrBody = ln ? `${spPr.slice(0, ln.start)}${spPr.slice(ln.end)}` : spPr;
   const hasExplicitNoFill = matchTagBlocks(spPrBody, "a:noFill").length > 0;
   const styleRefs = parsePStyleRefs(spXml, theme);
+  const ownEffects =
+    matchTagBlocks(spPr, "a:effectLst")[0] ?? matchTagBlocks(spPr, "a:effectDag")[0];
+  const shadow = ownEffects ? parseOuterShadow(ownEffects.body, theme) : styleRefs.shadow;
   return {
     ...resolveShapeFillProps(spPrBody, hasExplicitNoFill, theme, rels, styleRefs, groupFill),
     ...resolveShapeStroke(ln, theme, styleRefs),
-    ...(styleRefs.shadow ? { shadow: styleRefs.shadow } : {}),
+    ...(shadow ? { shadow } : {}),
     ...(shapeType ? { shapeType } : {}),
     ...presetAdjustments(prstBlock?.body),
     ...(customGeom ? { customGeom } : {}),

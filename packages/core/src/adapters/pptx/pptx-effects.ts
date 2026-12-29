@@ -5,8 +5,9 @@ import { collectPptxEmbeddedMedia } from "./pptx-shape/embedded-media.js";
 import { isLineShape } from "./pptx-style-refs.js";
 import type { PptxSlide } from "./pptx-types.js";
 
-const otherEffects = ["a:outerShdw", "a:innerShdw", "a:reflection"];
-const allEffects = [...otherEffects, "a:glow", "a:softEdge"];
+const neverEffects = ["a:innerShdw", "a:reflection"];
+const shadowEffects = ["a:outerShdw"];
+const edgeEffects = ["a:glow", "a:softEdge"];
 
 function directEffectListStart(xml: string): number | undefined {
   let depth = 0;
@@ -23,26 +24,46 @@ function directEffectListStart(xml: string): number | undefined {
   return start;
 }
 
-function supportedEdgeLists(xml: string): Set<number> {
-  const starts = new Set<number>();
+function supportedEffectLists(xml: string): { shadows: Set<number>; edges: Set<number> } {
+  const shadows = new Set<number>();
+  const edges = new Set<number>();
   for (const shape of matchBalancedTags(xml, ["p:sp", "p:pic"])) {
-    if (!shape.body.includes("a:glow") && !shape.body.includes("a:softEdge")) continue;
+    if (
+      !shape.body.includes("a:outerShdw") &&
+      !shape.body.includes("a:glow") &&
+      !shape.body.includes("a:softEdge")
+    ) {
+      continue;
+    }
     const properties = matchBalancedTags(shape.body, ["p:spPr"])[0];
     if (!properties || (shape.tag === "p:sp" && isLineShape(shape.body))) continue;
     const start = directEffectListStart(properties.body);
-    if (start !== undefined) starts.add(shape.openEnd + properties.openEnd + start);
+    if (start === undefined) continue;
+    const pos = shape.openEnd + properties.openEnd + start;
+    edges.add(pos);
+    if (shape.tag === "p:sp") shadows.add(pos);
   }
-  return starts;
+  return { shadows, edges };
 }
 
 export function hasUnsupportedEffects(xml: string) {
   if (!xml.includes("a:effectLst")) return false;
-  const edgeLists =
-    xml.includes("a:glow") || xml.includes("a:softEdge") ? supportedEdgeLists(xml) : undefined;
-  return matchBalancedTags(xml, ["a:effectLst"]).some(
+  const lists = matchBalancedTags(xml, ["a:effectLst"]);
+  if (lists.some((list) => matchBalancedTags(list.body, neverEffects).length > 0)) {
+    return true;
+  }
+  const checkShadow = xml.includes("a:outerShdw");
+  const checkEdges = xml.includes("a:glow") || xml.includes("a:softEdge");
+  if (!checkShadow && !checkEdges) return false;
+  const supported = supportedEffectLists(xml);
+  return lists.some(
     (list) =>
-      matchBalancedTags(list.body, edgeLists?.has(list.start) ? otherEffects : allEffects).length >
-      0,
+      (checkShadow &&
+        !supported.shadows.has(list.start) &&
+        matchBalancedTags(list.body, shadowEffects).length > 0) ||
+      (checkEdges &&
+        !supported.edges.has(list.start) &&
+        matchBalancedTags(list.body, edgeEffects).length > 0),
   );
 }
 

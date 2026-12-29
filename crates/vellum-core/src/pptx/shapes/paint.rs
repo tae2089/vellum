@@ -290,13 +290,19 @@ pub(crate) fn shape_paint(
         preset.and_then(|p| attr(p, "prst"))
     };
     let styles = style_refs(shape, theme);
+    let shadow = child(props, "effectLst")
+        .or_else(|| child(props, "effectDag"))
+        .map_or_else(
+            || styles.shadow.clone(),
+            |effects| crate::pptx::shapes::effects::outer_shadow(body(effects), theme),
+        );
     Paint {
         fill: shape_fill(props, theme, rels, &styles, group),
         stroke: shape_stroke(child(props, "ln"), theme, &styles),
         shape_type,
         adjustments: preset.and_then(adjustments),
         custom_geom,
-        shadow: styles.shadow,
+        shadow,
         font_color: styles.font_color,
     }
 }
