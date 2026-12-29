@@ -1,12 +1,21 @@
 import { VellumError } from "../errors.js";
-import type { DocumentInfo, EngineOptions, PageInfo, RenderOptions } from "../types.js";
+import { LOCAL_CHUNK_STREAM_THRESHOLD_BYTES } from "../local-file-chunk-reader.js";
+import type {
+  DocumentInfo,
+  EngineOptions,
+  LoadedDocumentSource,
+  PageInfo,
+  RenderOptions,
+} from "../types.js";
 import type { PdfWorkerClient } from "../worker/worker-client.js";
 import { initPdfWorker } from "./worker-document-load.js";
 
 export type ProgressiveAdapterLoadOptions = EngineOptions & {
+  blob?: Blob;
   fileName?: string;
   chunkSize?: number;
   maxDocumentBytes?: number;
+  maxInMemoryBytes?: number;
   headers?: Record<string, string>;
   credentials?: RequestCredentials;
 };
@@ -33,14 +42,51 @@ export async function runPdfWasmProgressiveLoad(
   check?.();
   const { document: docInfo } = await workerClient.openProgressive({
     url,
+    blob: options.blob,
     fileName: options.fileName,
     password: options.password,
     chunkSize: options.chunkSize,
     maxDocumentBytes: options.maxDocumentBytes,
+    maxInMemoryBytes: options.maxInMemoryBytes,
     headers: options.headers,
     credentials: options.credentials,
   });
   return docInfo;
+}
+
+/** Routes large `RandomAccessSource` PDFs (`Blob` or HTTP `206 Range`) through `openProgressive`. */
+export async function loadPdfWasmFromSource(
+  worker: PdfWorkerClient,
+  source: LoadedDocumentSource,
+  options: EngineOptions,
+  resolveWasmBaseUrl: (assetsPath: string) => string,
+  check: () => void,
+): Promise<DocumentInfo> {
+  const ra = source.randomAccess;
+  if (
+    ra &&
+    ra.size > LOCAL_CHUNK_STREAM_THRESHOLD_BYTES &&
+    ((ra.kind === "blob" && ra.blob) || (ra.kind === "range" && ra.url))
+  ) {
+    return runPdfWasmProgressiveLoad(
+      worker,
+      ra.url ?? `blob-local://${source.fileName}`,
+      {
+        ...options,
+        blob: ra.blob,
+        fileName: source.fileName,
+        maxInMemoryBytes: options.maxDocumentBytes,
+        headers: ra.headers,
+        credentials: ra.credentials,
+      },
+      resolveWasmBaseUrl,
+      check,
+    );
+  }
+  const wasmBaseUrl = resolveWasmBaseUrl(options.assetsPath ?? "/vellum-assets");
+  await initPdfWorker(worker, wasmBaseUrl, options);
+  check();
+  return worker.open(source.bytes, source.fileName, options.password, source.transferable === true);
 }
 
 import {

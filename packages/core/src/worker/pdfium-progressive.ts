@@ -1,12 +1,19 @@
 import { VellumError } from "../errors.js";
 import { type ByteRangeSegment, ProgressivePdfLoader } from "../progressive-pdf-loader.js";
 import { DEFAULT_MAX_CACHED_CHUNKS } from "../range-chunk-reader.js";
+import {
+  BlobChunkLoader,
+  DEFAULT_BLOB_AVAIL_CHUNK_SIZE,
+  MAX_EXPANDED_BLOB_CACHE_BYTES,
+  type ProgressiveChunkSource,
+} from "./pdf-blob-avail.js";
 import { createPdfiumAvailSession, type PdfiumAvailSession } from "./pdfium-avail.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { mayHaveUserUnit } from "./pdfium-user-unit.js";
 import { withWasmBuffers } from "./wasm-memory.js";
 
 const MAX_AVAIL_ROUNDS = 48;
+const MAX_STREAMING_AVAIL_ROUNDS = 256;
 
 export interface ProgressivePdfStats {
   active: boolean;
@@ -21,10 +28,12 @@ export interface ProgressivePdfStats {
 
 export interface ProgressiveOpenParams {
   url: string;
+  blob?: Blob;
   fileName?: string;
   password?: string;
   chunkSize?: number;
   maxDocumentBytes?: number;
+  maxInMemoryBytes?: number;
   headers?: Record<string, string>;
   credentials?: RequestCredentials;
   fetchImpl?: typeof fetch;
@@ -59,38 +68,55 @@ export function coalesceRequestedSegments(
   return merged;
 }
 
+function createChunkSource(
+  params: ProgressiveOpenParams,
+  chunkSize: number,
+): ProgressiveChunkSource {
+  if (params.blob) return new BlobChunkLoader(params.blob, chunkSize);
+  return new ProgressivePdfLoader({
+    url: params.url,
+    chunkSize,
+    maxDocumentBytes: params.maxDocumentBytes,
+    headers: params.headers,
+    credentials: params.credentials,
+    fetchImpl: params.fetchImpl,
+  });
+}
+
+function segmentChunkCount(segments: readonly ByteRangeSegment[], chunkSize: number): number {
+  return segments.reduce((count, seg) => count + Math.ceil((seg.end - seg.start) / chunkSize), 0);
+}
+
 function exceedsCache(segments: ByteRangeSegment[], chunkSize: number) {
-  const chunks = segments.reduce(
-    (count, seg) => count + Math.ceil((seg.end - seg.start) / chunkSize),
-    0,
-  );
-  return chunks > DEFAULT_MAX_CACHED_CHUNKS;
+  return segmentChunkCount(segments, chunkSize) > DEFAULT_MAX_CACHED_CHUNKS;
 }
 
 export class ProgressivePdfSession {
-  private readonly loader: ProgressivePdfLoader;
+  private readonly loader: ProgressiveChunkSource;
   private readonly avail: PdfiumAvailSession;
   private readonly chunkSize: number;
   private readonly totalBytes: number;
+  private readonly maxInMemoryBytes: number;
   private destroyed = false;
   private requestsAtClose = 0;
 
   private constructor(
-    loader: ProgressivePdfLoader,
+    loader: ProgressiveChunkSource,
     avail: PdfiumAvailSession,
     totalBytes: number,
     chunkSize: number,
+    maxInMemoryBytes: number,
   ) {
     this.loader = loader;
     this.avail = avail;
     this.totalBytes = totalBytes;
     this.chunkSize = chunkSize;
+    this.maxInMemoryBytes = maxInMemoryBytes;
   }
 
   /**
-   * Attempts to open a remote URL PDF using HTTP 206 Range requests + PDFium `FPDFAvail_*`.
-   * Returns `{ session, docHandle }` on success, or `{ fallbackBytes }` when Range/linearization
-   * is unsupported so callers can fall back to standard in-memory open.
+   * Attempts to open a remote URL PDF (HTTP 206 Range) or local `Blob`/`File` PDF using
+   * PDFium `FPDFAvail_*`. Never materializes files exceeding `maxInMemoryBytes`.
    */
   static async open(
     pdfium: PdfiumModule,
@@ -99,21 +125,32 @@ export class ProgressivePdfSession {
     | { ok: true; session: ProgressivePdfSession; docHandle: number; contentDisposition?: string }
     | { ok: false; fallbackBytes: Uint8Array; contentDisposition?: string }
   > {
-    const chunkSize = Math.max(4096, Math.floor(params.chunkSize ?? 256 * 1024));
-    const loader = new ProgressivePdfLoader({
-      url: params.url,
-      chunkSize,
-      maxDocumentBytes: params.maxDocumentBytes,
-      headers: params.headers,
-      credentials: params.credentials,
-      fetchImpl: params.fetchImpl,
-    });
+    const chunkSize = Math.max(
+      4096,
+      Math.floor(params.chunkSize ?? (params.blob ? DEFAULT_BLOB_AVAIL_CHUNK_SIZE : 256 * 1024)),
+    );
+    const maxInMemoryBytes = params.maxInMemoryBytes ?? 100 * 1024 * 1024;
+    const loader = createChunkSource(params, chunkSize);
     const disposition = () => loader.getResponseMeta().contentDisposition ?? undefined;
-    const fallback = async () => ({
-      ok: false as const,
-      fallbackBytes: await loader.materializeAll(),
-      contentDisposition: disposition(),
-    });
+    const fallback = async () => {
+      if (loader.getState().totalBytes > maxInMemoryBytes) {
+        throw new VellumError(
+          "STREAMING_MEMORY_LIMIT_EXCEEDED",
+          "PDF exceeds the in-memory budget and cannot fall back to full buffering.",
+          {
+            details: {
+              sizeBytes: loader.getState().totalBytes,
+              maxDocumentBytes: maxInMemoryBytes,
+            },
+          },
+        );
+      }
+      return {
+        ok: false as const,
+        fallbackBytes: await loader.materializeAll(),
+        contentDisposition: disposition(),
+      };
+    };
     let session: ProgressivePdfSession | undefined;
     let opened = false;
     try {
@@ -129,13 +166,19 @@ export class ProgressivePdfSession {
       if (!avail) {
         return await fallback();
       }
-      session = new ProgressivePdfSession(loader, avail, initState.totalBytes, chunkSize);
+      session = new ProgressivePdfSession(
+        loader,
+        avail,
+        initState.totalBytes,
+        chunkSize,
+        maxInMemoryBytes,
+      );
       const ready = await session.fetchUntilReady(
         () => !loader.getState().fallbackToFullGet && avail.checkDocAvail(),
       );
       if (ready === true && !loader.getState().fallbackToFullGet) {
         const docHandle = session.getDocument(pdfium, params.password);
-        if (docHandle && session.namesUserUnit()) {
+        if (docHandle && session.namesUserUnit() && initState.totalBytes <= maxInMemoryBytes) {
           // PDFium ignores /UserUnit and only the whole file says the page sizes (#3476).
           pdfium._FPDF_CloseDocument(docHandle);
           return await fallback();
@@ -182,13 +225,27 @@ export class ProgressivePdfSession {
     }
   }
 
+  private tryExpandStreamingCache(merged: readonly ByteRangeSegment[]): boolean {
+    if (!this.loader.setMaxCachedChunks) return false;
+    const needed = segmentChunkCount(merged, this.chunkSize);
+    const capChunks = Math.floor(
+      Math.min(this.maxInMemoryBytes, MAX_EXPANDED_BLOB_CACHE_BYTES) / this.chunkSize,
+    );
+    if (needed > capChunks) return false;
+    this.loader.setMaxCachedChunks(needed);
+    return true;
+  }
+
   private planRead(seen: Set<string>, merged: ByteRangeSegment[]) {
+    const streaming = this.totalBytes > this.maxInMemoryBytes;
     const large = this.totalBytes > DEFAULT_MAX_CACHED_CHUNKS * this.chunkSize;
-    // A single oversized request evicts its own first chunks before PDFium can read it.
-    if (large && exceedsCache(merged, this.chunkSize)) return "reload";
+    if (large && exceedsCache(merged, this.chunkSize)) {
+      if (streaming && this.tryExpandStreamingCache(merged)) return "ranges";
+      return streaming ? "budget" : "reload";
+    }
     for (const seg of merged) {
       const key = `${seg.start}:${seg.end}`;
-      if (seen.has(key)) return large ? "reload" : "fill";
+      if (seen.has(key)) return streaming ? "budget" : large ? "reload" : "fill";
       seen.add(key);
     }
     return "ranges";
@@ -204,29 +261,47 @@ export class ProgressivePdfSession {
     return fetched.some(Boolean);
   }
 
+  private async runAvailRound(
+    seen: Set<string>,
+    checkReady: () => boolean,
+  ): Promise<boolean | "reload" | "continue"> {
+    if (checkReady()) return true;
+    const merged = coalesceRequestedSegments(
+      this.avail.drainRequestedSegments(),
+      this.totalBytes,
+      this.chunkSize,
+    );
+    if (merged.length === 0) return false;
+    const plan = this.planRead(seen, merged);
+    if (plan === "reload") return "reload";
+    if (plan === "budget") return false;
+    if (plan === "fill") {
+      await this.loader.materializeAll();
+      return !this.destroyed && checkReady();
+    }
+    const fetchedAny = await this.fetchRanges(merged);
+    if (this.destroyed) return false;
+    if (this.loader.getState().fallbackToFullGet) return checkReady();
+    return fetchedAny ? "continue" : false;
+  }
+
   private async fetchUntilReady(checkReady: () => boolean): Promise<boolean | "reload"> {
     const seen = new Set<string>();
-    for (let round = 0; round < MAX_AVAIL_ROUNDS && !this.destroyed; round++) {
-      if (checkReady()) return true;
-      const raw = this.avail.drainRequestedSegments();
-      const merged = coalesceRequestedSegments(raw, this.totalBytes, this.chunkSize);
-      if (merged.length === 0) return false;
-      switch (this.planRead(seen, merged)) {
-        case "reload":
-          return "reload";
-        case "fill":
-          await this.loader.materializeAll();
-          return !this.destroyed && checkReady();
+    const streaming = this.totalBytes > this.maxInMemoryBytes;
+    const maxRounds = streaming ? MAX_STREAMING_AVAIL_ROUNDS : MAX_AVAIL_ROUNDS;
+    try {
+      for (let round = 0; round < maxRounds && !this.destroyed; round++) {
+        const step = await this.runAvailRound(seen, checkReady);
+        if (step !== "continue") return step;
       }
-      const fetchedAny = await this.fetchRanges(merged);
       if (this.destroyed) return false;
-      if (this.loader.getState().fallbackToFullGet) return checkReady();
-      if (!fetchedAny) return false;
+      return (
+        checkReady() ||
+        (!streaming && this.totalBytes > DEFAULT_MAX_CACHED_CHUNKS * this.chunkSize && "reload")
+      );
+    } finally {
+      this.loader.setMaxCachedChunks?.(DEFAULT_MAX_CACHED_CHUNKS);
     }
-    if (this.destroyed) return false;
-    return (
-      checkReady() || (this.totalBytes > DEFAULT_MAX_CACHED_CHUNKS * this.chunkSize && "reload")
-    );
   }
 
   async ensurePageAvail(pageIndex: number): Promise<boolean> {
