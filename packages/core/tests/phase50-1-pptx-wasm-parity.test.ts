@@ -1,49 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
-import { tryParsePptxSlideWithWasm } from "../src/adapters/office-wasm-helpers.js";
-import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
-import { type OoxmlWasmExports, setOfficeWasmModule } from "../src/worker/office-wasm-bridge.js";
+import { parsePptxArchive } from "./pptx-test-parse.js";
 
 const PAD = `<!-- ${"x".repeat(66_000)} -->`;
 const enc = new TextEncoder();
-
-function installSentinelWasm() {
-  let called = 0;
-  const strings = new Map<number, string>();
-  let nextPtr = 16;
-  const writeString = (s: string) => {
-    const ptr = nextPtr++;
-    strings.set(ptr, s);
-    return ptr;
-  };
-  const mod = {
-    // biome-ignore lint/style/useNamingConvention: Emscripten WASM C ABI export
-    HEAPU8: new Uint8Array(256 * 1024),
-    _malloc: () => nextPtr++,
-    _free: () => {},
-    // biome-ignore lint/style/useNamingConvention: Emscripten WASM C ABI export
-    _vellum_rs_free_string: () => {},
-    stringToUTF8: () => {},
-    lengthBytesUTF8: (s: string) => s.length,
-    // biome-ignore lint/style/useNamingConvention: Emscripten WASM C ABI export
-    UTF8ToString: (ptr: number) => strings.get(ptr) ?? "",
-    // biome-ignore lint/style/useNamingConvention: Emscripten WASM C ABI export
-    _vellum_rs_parse_pptx_slide_xml: () => {
-      called += 1;
-      return writeString(
-        JSON.stringify({
-          slideIndex: 0,
-          textBoxes: [{ x: 0, y: 0, width: 10, height: 10, paragraphs: ["WRONG_WASM"] }],
-          tables: [],
-          images: [],
-          connectors: [],
-        }),
-      );
-    },
-  } as unknown as OoxmlWasmExports;
-  setOfficeWasmModule(mod);
-  return () => called;
-}
 
 function buildMinimalPptx(slideXml: string): Uint8Array {
   const layoutXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -89,13 +49,8 @@ function buildMinimalPptx(slideXml: string): Uint8Array {
   );
 }
 
-afterEach(() => {
-  setOfficeWasmModule(null);
-});
-
 describe("Phase 50-1 PPTX <64KB vs >=64KB parity (showMasterSp=0)", () => {
-  it("falls back to TS parser for placeholders, hidden shapes, line breaks/bullets/align, tables, connectors, and extLst", async () => {
-    const getCalls = installSentinelWasm();
+  it("parses placeholders, hidden shapes, line breaks/bullets/align, tables, connectors, and extLst identically via Rust WASM", async () => {
     const cases: { id: string; body: string }[] = [
       {
         id: "#1562 placeholder",
@@ -126,10 +81,5 @@ describe("Phase 50-1 PPTX <64KB vs >=64KB parity (showMasterSp=0)", () => {
       const large = await parsePptxArchive(buildMinimalPptx(largeXml), "large.pptx");
       expect(large.slides[0], c.id).toEqual(small.slides[0]);
     }
-    expect(getCalls()).toBe(0);
-    // Plain large slide with no unsupported features still routes to WASM.
-    const plain = tryParsePptxSlideWithWasm(0, `<p:sld>${PAD}</p:sld>`, "#ffffff");
-    expect(plain?.title).toBe("WRONG_WASM");
-    expect(getCalls()).toBe(1);
   });
 });

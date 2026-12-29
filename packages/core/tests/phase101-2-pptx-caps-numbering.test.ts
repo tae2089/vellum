@@ -24,13 +24,13 @@ import {
   PPTX_MAX_TABLE_CELLS,
   parseGraphicTable,
 } from "../src/adapters/pptx/pptx-helpers.js";
-import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
 import { summarizePptxSpeakerNotes } from "../src/adapters/pptx/pptx-share-summary.js";
 import { drawPptxTable, pushPptxTableSpans } from "../src/adapters/pptx/pptx-table-render.js";
 import { parsePptxParagraph } from "../src/adapters/pptx/pptx-text-parse.js";
 import type { PptxThemeColors } from "../src/adapters/pptx/pptx-theme.js";
 import type { PptxTable } from "../src/adapters/pptx/pptx-types.js";
 import { VellumError } from "../src/errors.js";
+import { parsePptxArchive } from "./pptx-test-parse.js";
 
 const enc = new TextEncoder();
 

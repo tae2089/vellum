@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
 import { PptxDocumentAdapter } from "../src/adapters/pptx/pptx-adapter.js";
-import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
 import { buildPptxSlideSpans } from "../src/adapters/pptx/pptx-renderer.js";
 import { VellumEngine } from "../src/engine.js";
 import type { WebFontLoader } from "../src/fonts/font-loader.js";
+import { parsePptxArchive } from "./pptx-test-parse.js";
 
 const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const enc = new TextEncoder();
@@ -139,12 +139,17 @@ describe("Batch 19: PPTX wrap, groups, fill/stroke, tables, per-run styles, them
       "ppt/_rels/presentation.xml.rels": `<Relationships><Relationship Id="r1" Target="slides/slide1.xml"/></Relationships>`,
       "ppt/slides/slide1.xml": `<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>BETA</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
     });
+    let alphaStarted!: () => void;
+    const onAlphaStart = new Promise<void>((resolve) => {
+      alphaStarted = resolve;
+    });
     let releaseAlpha!: () => void;
     let calls = 0;
     const fakeLoader = {
       loadFontsForDocument: async () => {
         calls += 1;
         if (calls === 1) {
+          alphaStarted();
           await new Promise<void>((resolve) => {
             releaseAlpha = resolve;
           });
@@ -156,10 +161,11 @@ describe("Batch 19: PPTX wrap, groups, fill/stroke, tables, per-run styles, them
     const engine = new VellumEngine({ customFontUrl: "https://fonts.example" });
     engine.registerAdapter(adapter);
     const pAlpha = engine.load(new File([alpha], "ALPHA.pptx", { type: PPTX_MIME }));
-    await new Promise((r) => setTimeout(r, 15));
+    const alphaReject = expect(pAlpha).rejects.toMatchObject({ code: "DOCUMENT_OPEN_FAILED" });
+    await onAlphaStart;
     await engine.load(new File([beta], "BETA.pptx", { type: PPTX_MIME }));
     releaseAlpha();
-    await expect(pAlpha).rejects.toMatchObject({ code: "DOCUMENT_OPEN_FAILED" });
+    await alphaReject;
     expect(engine.getState().document?.title).toBe("BETA");
     expect((await engine.getPageText(0)).fullText).toContain("BETA");
     expect((await engine.search("ALPHA")).matches).toHaveLength(0);

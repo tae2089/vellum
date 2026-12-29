@@ -2,15 +2,21 @@
 
 use std::collections::HashMap;
 
-use crate::pptx::types::{PptxGradientFill, PptxGradientStop, PptxPatternFill};
+pub use crate::pptx::theme_extra::parse_pattern_fill;
+use crate::pptx::types::{PptxGradientFill, PptxGradientStop};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xml_stream::find_attr;
 
 #[derive(Debug, Clone, Default)]
 pub struct PptxThemeColors {
     pub colors: HashMap<String, String>,
+    pub color_map: HashMap<String, String>,
     pub major_font: Option<String>,
+    pub major_ea: Option<String>,
+    pub major_cs: Option<String>,
     pub minor_font: Option<String>,
+    pub minor_ea: Option<String>,
+    pub minor_cs: Option<String>,
 }
 
 impl PptxThemeColors {
@@ -18,36 +24,50 @@ impl PptxThemeColors {
     pub fn with_defaults() -> Self {
         let mut colors = HashMap::new();
         for (k, v) in [
-            ("dk1", "#000000"),
-            ("tx1", "#000000"),
+            ("dk1", "#0f172a"),
+            ("tx1", "#0f172a"),
             ("lt1", "#ffffff"),
             ("bg1", "#ffffff"),
-            ("dk2", "#1f2937"),
-            ("tx2", "#1f2937"),
-            ("lt2", "#f3f4f6"),
-            ("bg2", "#f3f4f6"),
+            ("dk2", "#1e293b"),
+            ("tx2", "#1e293b"),
+            ("lt2", "#f1f5f9"),
+            ("bg2", "#f1f5f9"),
             ("accent1", "#2563eb"),
-            ("accent2", "#dc2626"),
-            ("accent3", "#059669"),
-            ("accent4", "#d97706"),
-            ("accent5", "#7c3aed"),
-            ("accent6", "#0891b2"),
-            ("hlink", "#1d4ed8"),
-            ("folhlink", "#6d28d9"),
+            ("accent2", "#f97316"),
+            ("accent3", "#10b981"),
+            ("accent4", "#8b5cf6"),
+            ("accent5", "#06b6d4"),
+            ("accent6", "#ec4899"),
+            ("hlink", "#2563eb"),
+            ("folhlink", "#7c3aed"),
         ] {
             colors.insert(k.to_string(), v.to_string());
         }
         Self {
             colors,
+            color_map: HashMap::new(),
             major_font: None,
+            major_ea: None,
+            major_cs: None,
             minor_font: None,
+            minor_ea: None,
+            minor_cs: None,
         }
+    }
+
+    #[must_use]
+    pub fn resolve_font_token(&self, raw: &str) -> Option<String> {
+        crate::pptx::theme_extra::resolve_font_token(self, raw)
     }
 
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&str> {
         let lower = name.trim().to_ascii_lowercase();
-        let key = match lower.as_str() {
+        let mapped = self
+            .color_map
+            .get(&lower)
+            .map_or(lower.as_str(), String::as_str);
+        let key = match mapped {
             "bg1" => "lt1",
             "bg2" => "lt2",
             "tx1" => "dk1",
@@ -56,6 +76,7 @@ impl PptxThemeColors {
         };
         self.colors
             .get(key)
+            .or_else(|| self.colors.get(mapped))
             .or_else(|| self.colors.get(&lower))
             .map(String::as_str)
     }
@@ -79,7 +100,7 @@ pub(crate) fn split_block(block: &str) -> (&str, &str) {
     (attrs, body)
 }
 
-fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+pub(crate) fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
     let h = hex.trim().trim_start_matches('#');
     if h.len() != 6 {
         return None;
@@ -266,19 +287,26 @@ pub fn parse_theme_xml(xml: &str) -> PptxThemeColors {
             }
         }
     }
-    if let Some(maj) = find_tag_blocks(xml, "majorFont").into_iter().next()
-        && let Some(latin) = find_tag_blocks(split_block(maj).1, "latin")
+    let pick_tf = |g: &str, t: &str| {
+        find_tag_blocks(g, t)
             .into_iter()
             .next()
-    {
-        theme.major_font = find_attr(split_block(latin).0, "typeface").map(str::to_string);
+            .and_then(|b| find_attr(split_block(b).0, "typeface"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    if let Some(maj) = find_tag_blocks(xml, "majorFont").into_iter().next() {
+        let mb = split_block(maj).1;
+        theme.major_font = pick_tf(mb, "latin");
+        theme.major_ea = pick_tf(mb, "ea");
+        theme.major_cs = pick_tf(mb, "cs");
     }
-    if let Some(min) = find_tag_blocks(xml, "minorFont").into_iter().next()
-        && let Some(latin) = find_tag_blocks(split_block(min).1, "latin")
-            .into_iter()
-            .next()
-    {
-        theme.minor_font = find_attr(split_block(latin).0, "typeface").map(str::to_string);
+    if let Some(min) = find_tag_blocks(xml, "minorFont").into_iter().next() {
+        let mb = split_block(min).1;
+        theme.minor_font = pick_tf(mb, "latin");
+        theme.minor_ea = pick_tf(mb, "ea");
+        theme.minor_cs = pick_tf(mb, "cs");
     }
     theme
 }
@@ -309,86 +337,12 @@ pub fn parse_gradient_fill(grad_xml: &str, theme: &PptxThemeColors) -> Option<Pp
     Some(PptxGradientFill { angle_deg, stops })
 }
 
-fn pattern_fg_ratio(preset: &str) -> f64 {
-    let p = preset.to_ascii_lowercase();
-    if let Some(rest) = p.strip_prefix("pct")
-        && let Ok(n) = rest.parse::<f64>()
-    {
-        return (n / 100.0).clamp(0.0, 1.0);
-    }
-    if p.starts_with("dk") {
-        0.55
-    } else if p.starts_with("lt") || p.starts_with("nar") || p.starts_with("dash") {
-        0.25
-    } else if p.starts_with("wd") || p.contains("grid") || p.contains("cross") {
-        0.35
-    } else {
-        0.5
-    }
-}
-
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn blend_colors(fg: &str, bg: &str, ratio: f64) -> String {
-    let (fr, fgr, fb) = parse_hex_rgb(fg).unwrap_or((128, 128, 128));
-    let (br, bgr, bb) = parse_hex_rgb(bg).unwrap_or((255, 255, 255));
-    let mix = |a: u8, b: u8| (f64::from(a) * ratio + f64::from(b) * (1.0 - ratio)).round() as u8;
-    format!(
-        "#{:02x}{:02x}{:02x}",
-        mix(fr, br),
-        mix(fgr, bgr),
-        mix(fb, bb)
-    )
-}
-
-#[must_use]
-pub fn parse_pattern_fill(
-    patt_xml: &str,
-    theme: &PptxThemeColors,
-) -> Option<(String, PptxPatternFill)> {
-    let (attrs, body) = split_block(patt_xml);
-    let preset = find_attr(attrs, "prst").unwrap_or("pct50").to_string();
-    let fg_color = find_tag_blocks(body, "fgClr")
-        .into_iter()
-        .next()
-        .and_then(|b| resolve_drawing_color(split_block(b).1, theme))
-        .unwrap_or_else(|| "#000000".to_string());
-    let bg_color = find_tag_blocks(body, "bgClr")
-        .into_iter()
-        .next()
-        .and_then(|b| resolve_drawing_color(split_block(b).1, theme))
-        .unwrap_or_else(|| "#ffffff".to_string());
-    let blended = blend_colors(&fg_color, &bg_color, pattern_fg_ratio(&preset));
-    Some((
-        blended,
-        PptxPatternFill {
-            preset,
-            fg_color,
-            bg_color,
-        },
-    ))
-}
-
 #[must_use]
 pub fn parse_slide_background(
     part_xml: &str,
     theme: &PptxThemeColors,
 ) -> (Option<String>, Option<PptxGradientFill>) {
-    let Some(bg_blk) = find_tag_blocks(part_xml, "bg").into_iter().next() else {
-        return (None, None);
-    };
-    let (_, bg_body) = split_block(bg_blk);
-    let Some(bg_pr) = find_tag_blocks(bg_body, "bgPr").into_iter().next() else {
-        return (None, None);
-    };
-    let (_, pr_body) = split_block(bg_pr);
-    if let Some(grad_blk) = find_tag_blocks(pr_body, "gradFill").into_iter().next()
-        && let Some(grad) = parse_gradient_fill(grad_blk, theme)
-    {
-        let first = grad.stops.first().map(|s| s.color.clone());
-        return (first, Some(grad));
-    }
-    if let Some(solid_blk) = find_tag_blocks(pr_body, "solidFill").into_iter().next() {
-        return (resolve_drawing_color(split_block(solid_blk).1, theme), None);
-    }
-    (None, None)
+    let (bg, grad, _) =
+        crate::pptx::theme_extra::parse_slide_background_rich(part_xml, theme, &HashMap::new());
+    (bg, grad)
 }

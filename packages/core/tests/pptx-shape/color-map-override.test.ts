@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
-import { parsePptxArchive } from "../../src/adapters/pptx/pptx-parser.js";
+import { parsePptxArchive } from "../pptx-test-parse.js";
 
 it("#2481 isolates slide and layout color-map variants without mutating the master", async () => {
   const rel = (id: string, target: string) => `<Relationship Id="${id}" Target="${target}"/>`;

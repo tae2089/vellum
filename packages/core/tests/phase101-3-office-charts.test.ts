@@ -7,7 +7,7 @@ import {
   parseOoxmlChartXml,
   renderOoxmlChartToCanvas,
 } from "../src/adapters/office-charts-omml.js";
-import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
+import { parsePptxArchive } from "./pptx-test-parse.js";
 import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const enc = new TextEncoder();

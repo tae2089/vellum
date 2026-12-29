@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
-import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
 import { buildPptxSlideSpans } from "../src/adapters/pptx/pptx-renderer.js";
 import { parsePptxParagraph } from "../src/adapters/pptx/pptx-text-parse.js";
 import { parseBodyPr } from "../src/adapters/pptx/pptx-text-styles.js";
 import { parseThemeColors } from "../src/adapters/pptx/pptx-theme.js";
 import type { PptxTextBox } from "../src/adapters/pptx/pptx-types.js";
 import { layoutPptxTextBoxLines } from "../src/adapters/pptx/pptx-wrap.js";
+import { parsePptxArchive } from "./pptx-test-parse.js";
 
 const enc = new TextEncoder();
 

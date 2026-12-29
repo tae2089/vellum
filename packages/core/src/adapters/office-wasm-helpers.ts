@@ -3,7 +3,6 @@ import {
   DEFAULT_OOXML_WASM_THRESHOLD_BYTES,
   isOfficeWasmPathAllowed,
   parseDocxStreamWithWasm,
-  parsePptxSlideWithWasm,
   runOoxmlWithWasmFallback,
   type WasmDocxStreamBlock,
 } from "../worker/office-wasm-bridge.js";
@@ -17,16 +16,11 @@ import type {
   DocxTableCell,
 } from "./docx/docx-types.js";
 import { DEFAULT_RUN_STYLE } from "./docx/docx-types.js";
-import {
-  hasUnsupportedDocxWasmFeatures,
-  hasUnsupportedPptxWasmFeatures,
-} from "./office-wasm-parity.js";
-import type { PptxSlide, PptxTextBox } from "./pptx/pptx-types.js";
+import { hasUnsupportedDocxWasmFeatures } from "./office-wasm-parity.js";
 
 export {
   hasRichDocxTableContent,
   hasUnsupportedDocxWasmFeatures,
-  hasUnsupportedPptxWasmFeatures,
 } from "./office-wasm-parity.js";
 
 function mapDocxAlign(raw: string): DocxAlign {
@@ -149,79 +143,4 @@ export function tryParseDocxStreamWithWasm(
     throw new VellumError("DOCUMENT_OPEN_FAILED", "DOCX blocks exceed 50000.");
   }
   return routed.data.blocks.flatMap((b) => mapWasmDocxBlock(b, rels));
-}
-
-/**
- * Routes PPTX slide XML (including groups, cropped images, and connectors) through
- * `vellum_core.wasm` when loaded. Uses deck-level routing when `forceWasm` is true.
- */
-export function tryParsePptxSlideWithWasm(
-  slideIndex: number,
-  slideXml: string,
-  backgroundColor: string,
-  rels?: ReadonlyMap<string, string>,
-  forceWasm = false,
-): PptxSlide | null {
-  if (!isOfficeWasmPathAllowed()) return null;
-  if (!forceWasm && slideXml.length < DEFAULT_OOXML_WASM_THRESHOLD_BYTES) return null;
-  if (hasUnsupportedPptxWasmFeatures(slideXml)) return null;
-  const routed = runOoxmlWithWasmFallback(
-    slideXml,
-    (mod) => parsePptxSlideWithWasm(slideIndex, slideXml, mod),
-    () => null,
-    forceWasm ? { thresholdBytes: 0 } : undefined,
-  );
-  if (routed.source !== "wasm" || !routed.data) return null;
-  const textBoxes: PptxTextBox[] = routed.data.textBoxes.map((tb) => ({
-    x: tb.x,
-    y: tb.y,
-    width: tb.width,
-    height: tb.height,
-    paragraphs: tb.paragraphs.map((text) => ({
-      text,
-      fontSize: 18,
-      bold: false,
-      color: "#111827",
-      align: "left",
-    })),
-  }));
-  const tables = routed.data.tables.map((tbl) => ({
-    x: tbl.x,
-    y: tbl.y,
-    width: tbl.width,
-    height: tbl.height,
-    rows: tbl.rows,
-  }));
-  const images = routed.data.images.flatMap((img) => {
-    const mediaPath = rels?.get(img.embedId);
-    if (!mediaPath) return [];
-    return [
-      {
-        x: img.x,
-        y: img.y,
-        width: img.width,
-        height: img.height,
-        mediaPath,
-        ...(img.srcRect ? { srcRect: img.srcRect } : {}),
-      },
-    ];
-  });
-  const connectors = (routed.data.connectors ?? []).map((c) => ({
-    x: c.x,
-    y: c.y,
-    width: c.width,
-    height: c.height,
-    strokeColor: c.strokeColor,
-    strokeWidth: c.strokeWidth,
-  }));
-  const title = textBoxes[0]?.paragraphs[0]?.text ?? `Slide ${slideIndex + 1}`;
-  return {
-    slideIndex,
-    title,
-    backgroundColor,
-    textBoxes,
-    images,
-    tables,
-    ...(connectors.length > 0 ? { connectors } : {}),
-  };
 }

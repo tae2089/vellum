@@ -16,6 +16,17 @@ use crate::xml_stream::find_attr;
 const MAX_CLIPS_PER_SLIDE: usize = 64;
 const MEDIA_TAGS: [&str; 5] = ["audioFile", "wavAudioFile", "videoFile", "audioCd", "media"];
 
+pub(crate) const UNSUPPORTED_MEDIA_WARNING: &str =
+    "This presentation contains video or audio that cannot be played in the viewer.";
+
+#[must_use]
+pub(crate) fn slide_has_media_declaration(slide_xml: &str) -> bool {
+    ["audioFile", "wavAudioFile", "videoFile", "audioCd"]
+        .iter()
+        .any(|t| !find_tag_blocks(slide_xml, t).is_empty())
+        || slide_xml.contains("<p14:media")
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PptxMediaRect {
     pub x: f64,

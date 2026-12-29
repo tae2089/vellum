@@ -98,7 +98,11 @@ pub(crate) fn direct_inline_children(xml: &str) -> Vec<(&'static str, &str)> {
         let local = full.rsplit(':').next().unwrap_or(full);
         let kind = match local {
             "r" => Some("r"),
+            "br" => Some("br"),
+            "tab" => Some("tab"),
             "fld" => Some("fld"),
+            "f" => Some("f"),
+            "AlternateContent" => Some("AlternateContent"),
             "bdo" => Some("bdo"),
             "hyperlink" => Some("hyperlink"),
             "bookmarkStart" => Some("bookmarkStart"),

@@ -7,11 +7,11 @@ import {
   listZipEntries,
   readZipEntryBytes,
 } from "../src/adapters/office-zip.js";
-import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../src/pdf-raw-latin1.js";
 import { handlePdfWorkerOffloadOp } from "../src/worker/pdf-worker-ops.js";
 import type { PdfiumRuntime } from "../src/worker/pdfium-runtime.js";
 import type { WorkerResponse } from "../src/worker/protocol.js";
+import { parsePptxArchive } from "./pptx-test-parse.js";
 
 function dicomTag(g: number, e: number, vr: string, payload: Uint8Array): Uint8Array {
   const longVr = ["OB", "OD", "OF", "OL", "OW", "SQ", "UC", "UN", "UR", "UT"].includes(vr);

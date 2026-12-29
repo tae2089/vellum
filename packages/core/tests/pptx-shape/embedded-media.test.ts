@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
-import { parsePptxArchive } from "../../src/adapters/pptx/pptx-parser.js";
 import { readPptxEmbeddedMedia } from "../../src/adapters/pptx/pptx-shape/embedded-media.js";
+import { parsePptxArchive } from "../pptx-test-parse.js";
 
 const encode = (s: string) => new TextEncoder().encode(s);
 function silentWav() {

@@ -1,5 +1,5 @@
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
-import type { ParsePptxOptions } from "../../src/adapters/pptx/pptx-parser.js";
+import type { ParsePptxOptions } from "../../src/adapters/pptx/pptx-style-cache.js";
 
 const enc = new TextEncoder();
 

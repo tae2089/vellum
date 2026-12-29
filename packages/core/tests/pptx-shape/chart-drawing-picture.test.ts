@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
-import { parsePptxArchive } from "../../src/adapters/pptx/pptx-parser.js";
+import { parsePptxArchive } from "../pptx-test-parse.js";
 
 const picture =
   '<cdr:relSizeAnchor><cdr:from><cdr:x>0.2</cdr:x><cdr:y>0.1</cdr:y></cdr:from><cdr:to><cdr:x>0.4</cdr:x><cdr:y>0.3</cdr:y></cdr:to><cdr:pic><cdr:blipFill><a:blip r:embed="image"/></cdr:blipFill><cdr:spPr/></cdr:pic></cdr:relSizeAnchor>';

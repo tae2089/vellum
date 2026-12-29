@@ -2,10 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyDicomWindowLevel } from "../src/adapters/dicom-adapter.js";
 import { parseDxfEntities } from "../src/adapters/dxf-parser.js";
-import {
-  tryParseDocxStreamWithWasm,
-  tryParsePptxSlideWithWasm,
-} from "../src/adapters/office-wasm-helpers.js";
+import { tryParseDocxStreamWithWasm } from "../src/adapters/office-wasm-helpers.js";
 import { decodeTiffPageDescriptor } from "../src/adapters/tiff-adapter.js";
 import { diffPageTexts } from "../src/document-diff.js";
 import { VellumEngine } from "../src/engine.js";
@@ -179,25 +176,6 @@ describe("Office WASM adapter helpers", () => {
     ).not.toBeNull();
     expect(
       tryParseDocxStreamWithWasm("Doc", `<w:body><w:footnoteReference/>${pad}</w:body>`, rels),
-    ).toBeNull();
-
-    const pptxRels = new Map([["rIdImg", "ppt/media/pic1.png"]]);
-    const pptxSlide = tryParsePptxSlideWithWasm(0, `<p:sld>${pad}</p:sld>`, "#ffffff", pptxRels);
-    expect(pptxSlide?.title).toBe("Slide WASM");
-    expect(pptxSlide?.images[0]).toMatchObject({
-      mediaPath: "ppt/media/pic1.png",
-      srcRect: { l: 0.1, t: 0, r: 0.1, b: 0 },
-    });
-    expect(pptxSlide?.connectors?.[0]).toMatchObject({
-      strokeColor: "#FF0000",
-      strokeWidth: 2,
-    });
-    expect(pptxFn).toHaveBeenCalledTimes(1);
-    const forcedSmall = tryParsePptxSlideWithWasm(0, "<p:sld/>", "#fff", pptxRels, true);
-    expect(forcedSmall?.title).toBe("Slide WASM");
-    expect(pptxFn).toHaveBeenCalledTimes(2);
-    expect(
-      tryParsePptxSlideWithWasm(0, `<p:sld><c:chart/>${pad}</p:sld>`, "#fff", pptxRels),
     ).toBeNull();
   });
 });
