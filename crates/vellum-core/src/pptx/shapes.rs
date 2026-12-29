@@ -3,14 +3,15 @@
 use std::collections::HashMap;
 
 use crate::pptx::shapes_geom::{
-    direct_child_blocks, parse_custom_geom, parse_emu_pt, parse_paragraphs, parse_stroke,
-    read_box_from_xfrm,
+    direct_child_blocks, parse_custom_geom, parse_emu_pt, parse_stroke, read_box_from_xfrm,
 };
+use crate::pptx::text::{parse_body_props, parse_rich_paragraphs};
 use crate::pptx::theme::{
     PptxThemeColors, parse_gradient_fill, parse_pattern_fill, resolve_drawing_color, split_block,
 };
 use crate::pptx::types::{PptxConnector, PptxParseError, PptxSlideElement, PptxTextBox};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
+use crate::xlsx::links::SheetRel;
 use crate::xml_stream::find_attr;
 
 #[derive(Debug, Clone, Copy)]
@@ -202,6 +203,7 @@ pub fn walk_shape_tree(
     theme: &PptxThemeColors,
     placeholders: &HashMap<String, BoxPt>,
     tx_styles: &MasterTxStyles,
+    rels: &HashMap<String, SheetRel>,
     skip_placeholders: bool,
     shape_count: &mut usize,
     max_shapes: usize,
@@ -255,6 +257,7 @@ pub fn walk_shape_tree(
                 theme,
                 placeholders,
                 tx_styles,
+                rels,
                 skip_placeholders,
                 shape_count,
                 max_shapes,
@@ -361,7 +364,8 @@ pub fn walk_shape_tree(
             fill_color = resolve_drawing_color(split_block(solid).1, theme);
         }
         let (stroke_color, stroke_width, _, _) = parse_stroke(sp_pr_body, theme);
-        let paragraphs = parse_paragraphs(body, theme, ph_type.as_deref(), tx_styles);
+        let paragraphs = parse_rich_paragraphs(body, theme, ph_type.as_deref(), tx_styles, rels);
+        let bp = parse_body_props(body);
         let tb = PptxTextBox {
             x: b.x,
             y: b.y,
@@ -375,10 +379,17 @@ pub fn walk_shape_tree(
             stroke_width,
             shape_type,
             custom_geom,
+            insets: bp.insets,
+            anchor: bp.anchor,
+            vert: bp.vert,
+            num_col: bp.num_col,
+            no_wrap: bp.no_wrap,
+            font_scale: bp.font_scale,
+            body_text: bp.body_text,
             is_title: is_title.then_some(true),
         };
         out_boxes.push(tb.clone());
-        out_elements.push(PptxSlideElement::TextBox(tb));
+        out_elements.push(PptxSlideElement::TextBox(Box::new(tb)));
     }
     Ok(())
 }

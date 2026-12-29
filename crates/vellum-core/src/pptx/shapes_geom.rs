@@ -1,10 +1,10 @@
 //! PPTX custom geometry, paragraphs, and XML child-block helpers (#3883).
 
-use crate::pptx::shapes::{BoxPt, MasterTxStyles};
+use crate::pptx::shapes::BoxPt;
 use crate::pptx::theme::{PptxThemeColors, resolve_drawing_color, split_block};
-use crate::pptx::types::{PptxCustomGeom, PptxCustomPath, PptxParagraph, PptxPathCommand, PptxRun};
+use crate::pptx::types::{PptxCustomGeom, PptxCustomPath, PptxPathCommand};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
-use crate::xml_stream::{decode_entities_bounded, find_attr};
+use crate::xml_stream::find_attr;
 
 pub(crate) const EMU_PER_PT: f64 = 12_700.0;
 
@@ -162,78 +162,6 @@ pub(crate) fn parse_custom_geom(sp_pr_body: &str) -> Option<PptxCustomGeom> {
         paths.push(PptxCustomPath { w, h, commands });
     }
     (!paths.is_empty()).then_some(PptxCustomGeom { paths })
-}
-
-pub(crate) fn parse_paragraphs(
-    sp_body: &str,
-    theme: &PptxThemeColors,
-    ph_type: Option<&str>,
-    tx_styles: &MasterTxStyles,
-) -> Vec<PptxParagraph> {
-    let Some(tx_body) = find_tag_blocks(sp_body, "txBody").into_iter().next() else {
-        return Vec::new();
-    };
-    let def = match ph_type {
-        Some("title" | "ctrtitle") => &tx_styles.title,
-        Some(_) => &tx_styles.body,
-        None => &tx_styles.other,
-    };
-    let mut out = Vec::new();
-    let mut budget = 0usize;
-    for p_blk in find_tag_blocks(split_block(tx_body).1, "p") {
-        let p_body = split_block(p_blk).1;
-        let mut runs = Vec::new();
-        let mut full_text = String::new();
-        for r_blk in find_tag_blocks(p_body, "r") {
-            let r_body = split_block(r_blk).1;
-            let t_raw = find_tag_blocks(r_body, "t")
-                .into_iter()
-                .next()
-                .map_or("", |b| split_block(b).1);
-            let text =
-                decode_entities_bounded(t_raw, &mut budget).unwrap_or_else(|_| t_raw.to_string());
-            if text.is_empty() {
-                continue;
-            }
-            let (rpr_attrs, rpr_body) = find_tag_blocks(r_body, "rPr")
-                .into_iter()
-                .next()
-                .map_or(("", ""), split_block);
-            let font_size = find_attr(rpr_attrs, "sz")
-                .and_then(|s| s.parse::<f64>().ok())
-                .map_or(def.font_size, |sz| sz / 100.0);
-            let bold = find_attr(rpr_attrs, "b").map_or(def.bold, |b| b == "1" || b == "true");
-            let color = resolve_drawing_color(rpr_body, theme).unwrap_or_else(|| def.color.clone());
-            full_text.push_str(&text);
-            runs.push(PptxRun {
-                text,
-                font_size,
-                bold,
-                italic: None,
-                underline: None,
-                strike: None,
-                font_family: None,
-                east_asia_font: None,
-                color,
-                hyperlink: None,
-                dest_slide_path: None,
-                dest_slide_index: None,
-            });
-        }
-        if runs.is_empty() {
-            continue;
-        }
-        let first = &runs[0];
-        out.push(PptxParagraph {
-            text: full_text,
-            font_size: first.font_size,
-            bold: first.bold,
-            color: first.color.clone(),
-            align: "left".to_string(),
-            runs: Some(runs),
-        });
-    }
-    out
 }
 
 pub(crate) fn direct_child_blocks(xml: &str) -> Vec<(&'static str, &str)> {
