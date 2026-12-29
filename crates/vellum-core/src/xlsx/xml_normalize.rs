@@ -1,4 +1,4 @@
-//! What every Office part gets before it is parsed (#3930): CDATA sections become ordinary
+//! What every Office part gets before it is parsed (#3939): CDATA sections become ordinary
 //! character data, and names whose namespace has a usual prefix are written with it.
 
 use crate::xml_stream::{

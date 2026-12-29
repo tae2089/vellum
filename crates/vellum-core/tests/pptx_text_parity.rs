@@ -1,4 +1,4 @@
-//! Slide text read the way the TypeScript parser read it (#3930).
+//! Slide text read the way the TypeScript parser read it (#3939).
 
 fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut out = Vec::new();

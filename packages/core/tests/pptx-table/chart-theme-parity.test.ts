@@ -13,7 +13,7 @@ function presentationBytes(slides: unknown[]): Uint8Array {
   return bytes;
 }
 
-test("#3930 PPTX chart hydration shares the parsed model only inside a slide with the same resolved theme", () => {
+test("#3939 PPTX chart hydration shares the parsed model only inside a slide with the same resolved theme", () => {
   const ref = { x: 0, y: 0, width: 100, height: 80, chartPath: "ppt/charts/chart1.xml", chartXml };
   const slide = (accent1: string) => ({
     chartTheme: { accent1, dk1: "#191940", lt1: "#eeddcc" },
@@ -36,7 +36,7 @@ test("#3930 PPTX chart hydration shares the parsed model only inside a slide wit
   expect(second?.charts[0]?.chart).toMatchObject({ series: [{ color: "#449900" }] });
 });
 
-test("#3930 reports only unsupported renderer presets after PPTX decoding", () => {
+test("#3939 reports only unsupported renderer presets after PPTX decoding", () => {
   const supported = decodePptxArchiveBinary(
     presentationBytes([{ images: [{ shapeType: "ellipse" }] }]),
   );

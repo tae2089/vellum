@@ -1,4 +1,4 @@
-//! DrawingML and imported HTML model parity regressions (#3930).
+//! DrawingML and imported HTML model parity regressions (#3939).
 
 use vellum_core::docx::parse_docx_archive;
 use vellum_core::docx::types::{DocxBlock, DocxDocumentModel, DocxParseError, DocxParseOptions};

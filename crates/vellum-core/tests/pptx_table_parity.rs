@@ -1,4 +1,4 @@
-//! PPTX table parity regressions (#3930).
+//! PPTX table parity regressions (#3939).
 
 use vellum_core::pptx::parse_pptx_archive;
 use vellum_core::pptx::types::PptxParseOptions;

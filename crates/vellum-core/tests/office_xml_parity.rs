@@ -1,4 +1,4 @@
-//! What every Office part gets before it is parsed (#3930).
+//! What every Office part gets before it is parsed (#3939).
 
 use vellum_core::xlsx::xml_normalize::normalize_office_xml;
 use vellum_core::xml_stream::attr_value;

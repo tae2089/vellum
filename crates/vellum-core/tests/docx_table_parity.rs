@@ -1,4 +1,4 @@
-//! Parity of DOCX tables with the TypeScript parser (#3930).
+//! Parity of DOCX tables with the TypeScript parser (#3939).
 
 use vellum_core::docx::parse_docx_archive;
 use vellum_core::docx::types::{DocxBlock, DocxDocumentModel, DocxParseOptions};
