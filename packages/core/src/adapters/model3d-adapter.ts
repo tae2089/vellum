@@ -6,6 +6,8 @@ import type {
   LoadedDocumentSource,
   RenderOptions,
 } from "../types.js";
+import type { PackedModel3dBuffers } from "../worker/model3d-wasm-bridge.js";
+import { materializeMesh3dFromPacked } from "../worker/model3d-wasm-parse.js";
 import {
   type ClipPlane3d,
   clipMeshByPlane,
@@ -69,6 +71,8 @@ const KEY_ORBIT_DELTAS = new Map<string, readonly [number, number, number]>([
 export class Model3dDocumentAdapter implements DocumentAdapter {
   readonly id = "model3d";
   private mesh: Mesh3d | null = null;
+  private packedMesh: PackedModel3dBuffers | null = null;
+  private meshWarnings: string[] | undefined;
   private clipPlane: ClipPlane3d | null = null;
   private yaw = 0.55;
   private pitch = 0.42;
@@ -104,6 +108,9 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   }
 
   getMesh(): Mesh3d | null {
+    if (!this.mesh && this.packedMesh) {
+      this.mesh = materializeMesh3dFromPacked(this.packedMesh, this.meshWarnings);
+    }
     return this.mesh;
   }
 
@@ -136,7 +143,7 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   }
 
   private scheduleRerender(): void {
-    if (!this.mesh) return;
+    if (!this.mesh && !this.packedMesh) return;
     if (typeof requestAnimationFrame !== "function") {
       this.rerenderLiveTargets();
       return;
@@ -152,9 +159,10 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   }
 
   private currentFrameState(): Model3dFrameState | null {
-    if (!this.mesh) return null;
+    if (!this.mesh && !this.packedMesh) return null;
     return {
       mesh: this.mesh,
+      packed: this.packedMesh,
       clipPlane: this.clipPlane,
       yaw: this.yaw,
       pitch: this.pitch,
@@ -167,7 +175,7 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   }
 
   private rerenderLiveTargets(): void {
-    if (!this.mesh) return;
+    if (!this.mesh && !this.packedMesh) return;
     for (const [canvas, opts] of this.liveTargets.entries()) {
       if (typeof canvas.isConnected === "boolean" && !canvas.isConnected) {
         this.liveTargets.delete(canvas);
@@ -228,8 +236,9 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   }
 
   private drawToCanvas(canvas: HTMLCanvasElement, options: RenderOptions): void {
-    if (!this.mesh) return;
-    const activeMesh = this.clipPlane ? clipMeshByPlane(this.mesh, this.clipPlane) : this.mesh;
+    const mesh = this.getMesh();
+    if (!mesh) return;
+    const activeMesh = this.clipPlane ? clipMeshByPlane(mesh, this.clipPlane) : mesh;
     const dpr =
       options.devicePixelRatio ?? (typeof window !== "undefined" ? window.devicePixelRatio : 1);
     const rotation = (((options.rotation ?? 0) % 360) + 360) % 360;
@@ -266,24 +275,58 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     ctx.restore();
   }
 
-  async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
-    assert3dLimits(source.bytes.byteLength, 0, 0);
+  private parseMeshLocally(source: LoadedDocumentSource): Mesh3d {
     const lowerName = source.fileName.toLowerCase();
     const lowerMime = source.mimeType.toLowerCase();
-    let parsed: Mesh3d;
     if (
       lowerName.endsWith(".glb") ||
       lowerMime === "model/gltf-binary" ||
       isGlbMagic(source.bytes)
     ) {
-      parsed = parseGlbMesh(source.bytes);
-    } else if (lowerName.endsWith(".gltf") || lowerMime === "model/gltf+json") {
-      parsed = parseGltfJsonMesh(new TextDecoder("utf-8").decode(source.bytes));
-    } else if (lowerName.endsWith(".stl") || lowerMime === "model/stl") {
-      parsed = parseStlMesh(source.bytes);
-    } else {
-      parsed = parseObjMesh(new TextDecoder("utf-8").decode(source.bytes));
+      return parseGlbMesh(source.bytes);
     }
+    if (lowerName.endsWith(".gltf") || lowerMime === "model/gltf+json") {
+      return parseGltfJsonMesh(new TextDecoder("utf-8").decode(source.bytes));
+    }
+    if (lowerName.endsWith(".stl") || lowerMime === "model/stl") {
+      return parseStlMesh(source.bytes);
+    }
+    return parseObjMesh(new TextDecoder("utf-8").decode(source.bytes));
+  }
+
+  private buildDocInfo(source: LoadedDocumentSource, warnings?: readonly string[]): DocumentInfo {
+    return {
+      title: source.fileName || "3D Model",
+      mimeType: source.mimeType || "model/gltf-binary",
+      pageCount: 1,
+      pages: [{ pageIndex: 0, width: VIEW_W, height: VIEW_H, rotation: 0 }],
+      outline: [],
+      ...(warnings?.length ? { warnings: [...warnings] } : {}),
+    };
+  }
+
+  async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
+    assert3dLimits(source.bytes.byteLength, 0, 0);
+    if (this.workerRenderer.shouldLoadInWorker(source.bytes.byteLength, this.preferWorker)) {
+      const payload = await this.workerRenderer.loadOffThread(source, options);
+      if (payload) {
+        this.cancelPendingRerender();
+        this.workerRenderer.dispose();
+        this.mesh = null;
+        this.packedMesh = payload.packed;
+        this.meshWarnings = payload.warnings;
+        this.lastRenderStats = null;
+        this.liveTargets.clear();
+        this.workerRenderer.adoptLoadedHandle(
+          payload.handle,
+          payload.packed.faceCount,
+          options,
+          this.preferWorker,
+        );
+        return this.buildDocInfo(source, payload.warnings);
+      }
+    }
+    const parsed = this.parseMeshLocally(source);
     if (parsed.faces.length === 0) {
       throw new VellumError(
         "DOCUMENT_OPEN_FAILED",
@@ -293,19 +336,14 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     this.cancelPendingRerender();
     this.workerRenderer.dispose();
     this.mesh = parsed;
+    this.packedMesh = null;
+    this.meshWarnings = parsed.warnings;
     this.lastRenderStats = null;
     this.liveTargets.clear();
     if (this.workerRenderer.shouldUseWorker(parsed, this.preferWorker)) {
-      await this.workerRenderer.upload(parsed, _options);
+      await this.workerRenderer.upload(parsed, options);
     }
-    return {
-      title: source.fileName || "3D Model",
-      mimeType: source.mimeType || "model/gltf-binary",
-      pageCount: 1,
-      pages: [{ pageIndex: 0, width: VIEW_W, height: VIEW_H, rotation: 0 }],
-      outline: [],
-      ...(parsed.warnings?.length ? { warnings: [...parsed.warnings] } : {}),
-    };
+    return this.buildDocInfo(source, parsed.warnings);
   }
 
   async renderPage(
@@ -313,7 +351,7 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     canvas: HTMLCanvasElement,
     options: RenderOptions,
   ): Promise<void> {
-    if (!this.mesh) return;
+    if (!this.mesh && !this.packedMesh) return;
     this.liveTargets.set(canvas, options);
     this.bindOrbitControls(canvas);
     const state = this.currentFrameState();
@@ -337,6 +375,8 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     this.workerRenderer.dispose();
     this.liveTargets.clear();
     this.mesh = null;
+    this.packedMesh = null;
+    this.meshWarnings = undefined;
     this.clipPlane = null;
     this.lastRenderStats = null;
   }

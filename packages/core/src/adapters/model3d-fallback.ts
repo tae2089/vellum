@@ -1,3 +1,4 @@
+import type { PackedModel3dBuffers } from "../worker/model3d-wasm-bridge.js";
 import type { Mesh3d, Vec3 } from "./model3d-adapter.js";
 
 const MAX_SIMPLIFIED_EDGES = 512;
@@ -137,6 +138,80 @@ export function renderSimplifiedFallback(
       const p0 = rotatePoint3d(v0, mesh.center, yaw, pitch);
       const p1 = rotatePoint3d(v1, mesh.center, yaw, pitch);
       const p2 = rotatePoint3d(v2, mesh.center, yaw, pitch);
+      ctx.moveTo(cx + p0[0] * scale, cy - p0[1] * scale);
+      ctx.lineTo(cx + p1[0] * scale, cy - p1[1] * scale);
+      ctx.lineTo(cx + p2[0] * scale, cy - p2[1] * scale);
+      ctx.lineTo(cx + p0[0] * scale, cy - p0[1] * scale);
+      sampledFaces += 1;
+    }
+    ctx.stroke();
+  }
+  drawSimplifiedNotice(ctx, w, h, reason);
+  return sampledFaces;
+}
+
+/**
+ * Draws the bounded wireframe fallback directly from flat packed typed arrays without
+ * materializing boxed `Vec3[]`/`TriFace[]` graphs (#3938).
+ */
+export function renderSimplifiedFallbackPacked(
+  ctx: CanvasRenderingContext2D,
+  packed: PackedModel3dBuffers,
+  w: number,
+  h: number,
+  yaw: number,
+  pitch: number,
+  zoom: number,
+  reason: RenderFallbackReason,
+): number {
+  if (typeof ctx.fillRect === "function") {
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(0, 0, w, h);
+  }
+  const scale = (Math.min(w, h) * 0.36 * zoom) / packed.radius;
+  const cx = w / 2;
+  const cy = h / 2;
+  let sampledFaces = 0;
+  if (typeof ctx.beginPath === "function" && typeof ctx.stroke === "function") {
+    drawBoundingWireframe(
+      ctx,
+      { vertices: [], faces: [], center: packed.center, radius: packed.radius },
+      scale,
+      cx,
+      cy,
+      yaw,
+      pitch,
+    );
+    const totalFaces = packed.faceCount;
+    const stride = Math.max(1, Math.ceil(totalFaces / MAX_SIMPLIFIED_EDGES));
+    const pos = packed.positions;
+    const idx = packed.indices;
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i < totalFaces; i += stride) {
+      const f = i * 3;
+      const i0 = (idx[f] ?? 0) * 3;
+      const i1 = (idx[f + 1] ?? 0) * 3;
+      const i2 = (idx[f + 2] ?? 0) * 3;
+      const p0 = rotatePoint3d(
+        [pos[i0] ?? 0, pos[i0 + 1] ?? 0, pos[i0 + 2] ?? 0],
+        packed.center,
+        yaw,
+        pitch,
+      );
+      const p1 = rotatePoint3d(
+        [pos[i1] ?? 0, pos[i1 + 1] ?? 0, pos[i1 + 2] ?? 0],
+        packed.center,
+        yaw,
+        pitch,
+      );
+      const p2 = rotatePoint3d(
+        [pos[i2] ?? 0, pos[i2 + 1] ?? 0, pos[i2 + 2] ?? 0],
+        packed.center,
+        yaw,
+        pitch,
+      );
       ctx.moveTo(cx + p0[0] * scale, cy - p0[1] * scale);
       ctx.lineTo(cx + p1[0] * scale, cy - p1[1] * scale);
       ctx.lineTo(cx + p2[0] * scale, cy - p2[1] * scale);
