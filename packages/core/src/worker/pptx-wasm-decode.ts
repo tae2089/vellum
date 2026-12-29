@@ -1,12 +1,73 @@
+import { parseOoxmlChartXml } from "../adapters/office-charts-omml.js";
+
 const textDecoder = new TextDecoder();
 
 export type DecodedPptxEnvelope =
   | { ok: true; presentation: Record<string, unknown> }
   | { ok: false; code: string; message: string };
 
+interface RawChartRef {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  chartXml?: string;
+  chart?: unknown;
+}
+
+function hydrateChartRef(raw: RawChartRef): Record<string, unknown> {
+  if (raw.chartXml === undefined) return raw as unknown as Record<string, unknown>;
+  return {
+    x: raw.x,
+    y: raw.y,
+    width: raw.width,
+    height: raw.height,
+    chart: parseOoxmlChartXml(raw.chartXml),
+  };
+}
+
+function readMediaMap(bytes: Uint8Array, view: DataView, start: number): Map<string, Uint8Array> {
+  const media = new Map<string, Uint8Array>();
+  if (start + 4 > bytes.byteLength) return media;
+  const count = view.getUint32(start, true);
+  let cursor = start + 4;
+  for (let i = 0; i < count && cursor + 4 <= bytes.byteLength; i++) {
+    const pathLen = view.getUint32(cursor, true);
+    cursor += 4;
+    if (cursor + pathLen + 4 > bytes.byteLength) break;
+    const path = textDecoder.decode(bytes.subarray(cursor, cursor + pathLen));
+    cursor += pathLen;
+    const dataLen = view.getUint32(cursor, true);
+    cursor += 4;
+    if (cursor + dataLen > bytes.byteLength) break;
+    media.set(path, bytes.slice(cursor, cursor + dataLen));
+    cursor += dataLen;
+  }
+  return media;
+}
+
+function hydrateSlideCharts(presentation: Record<string, unknown>): void {
+  const slides = presentation.slides as Array<{
+    charts?: RawChartRef[];
+    elements?: Array<{ kind: string; item: RawChartRef }>;
+  }>;
+  if (!Array.isArray(slides)) return;
+  for (const slide of slides) {
+    if (Array.isArray(slide.charts)) {
+      slide.charts = slide.charts.map(hydrateChartRef) as unknown as RawChartRef[];
+    }
+    if (!Array.isArray(slide.elements)) continue;
+    for (const el of slide.elements) {
+      if (el.kind === "chart" && el.item?.chartXml !== undefined) {
+        el.item = hydrateChartRef(el.item) as unknown as RawChartRef;
+      }
+    }
+  }
+}
+
 /**
  * Decodes a `VPW1` binary frame produced by `_vellum_rs_parse_pptx_archive_bin`:
- * `b"VPW1" + u32 metaLen + UTF-8 JSON envelope (+ optional trailing media bytes)`.
+ * `b"VPW1" + u32 metaLen + UTF-8 JSON envelope + u32 mediaCount + [u32 pathLen, path, u32 dataLen, data]...`
  */
 export function decodePptxArchiveBinary(bytes: Uint8Array): DecodedPptxEnvelope | null {
   if (bytes.byteLength < 8) return null;
@@ -20,8 +81,7 @@ export function decodePptxArchiveBinary(bytes: Uint8Array): DecodedPptxEnvelope 
 
   const env = JSON.parse(textDecoder.decode(bytes.subarray(8, metaEnd))) as DecodedPptxEnvelope;
   if (!env.ok) return env;
-
-  const media = new Map<string, Uint8Array>();
-  env.presentation.media = media;
+  env.presentation.media = readMediaMap(bytes, view, metaEnd);
+  hydrateSlideCharts(env.presentation);
   return env;
 }

@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use crate::pptx::media::{PptxChartRef, PptxImage, parse_graphic_frame_chart, parse_pic};
 pub use crate::pptx::shapes_geom::{BoxPt, GroupTransform};
 use crate::pptx::shapes_geom::{
     direct_child_blocks, parse_custom_geom, parse_emu_pt, parse_stroke, read_box_from_xfrm,
@@ -14,6 +15,7 @@ use crate::pptx::theme::{
 use crate::pptx::types::{PptxConnector, PptxParseError, PptxSlideElement, PptxTextBox};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::SheetRel;
+use crate::xlsx::zip::{ZipEntryMeta, ZipReadBudget};
 use crate::xml_stream::find_attr;
 
 #[derive(Debug, Clone)]
@@ -134,8 +136,13 @@ pub fn collect_placeholder_boxes(layout_xml: &str) -> HashMap<String, BoxPt> {
 pub struct SlideWalkOut<'a> {
     pub boxes: &'a mut Vec<PptxTextBox>,
     pub connectors: &'a mut Vec<PptxConnector>,
+    pub images: &'a mut Vec<PptxImage>,
     pub tables: &'a mut Vec<PptxTable>,
+    pub charts: &'a mut Vec<PptxChartRef>,
     pub elements: &'a mut Vec<PptxSlideElement>,
+    pub zip_bytes: &'a [u8],
+    pub zip_entries: &'a [ZipEntryMeta],
+    pub budget: &'a mut ZipReadBudget,
 }
 
 #[allow(
@@ -158,6 +165,18 @@ pub fn walk_shape_tree(
 ) -> Result<(), PptxParseError> {
     for (kind, blk) in direct_child_blocks(sp_tree_body) {
         let body = split_block(blk).1;
+        if kind == "pic" {
+            if let Some((raw_box, mut img)) = parse_pic(body, theme, rels) {
+                let b = transform.map(raw_box);
+                img.x = b.x;
+                img.y = b.y;
+                img.width = b.w;
+                img.height = b.h;
+                out.images.push(img.clone());
+                out.elements.push(PptxSlideElement::Image(img));
+            }
+            continue;
+        }
         if kind == "graphicFrame" {
             if let Some((raw_box, mut tbl)) = parse_graphic_frame_table(body, theme, table_styles) {
                 let b = transform.map(raw_box);
@@ -167,6 +186,16 @@ pub fn walk_shape_tree(
                 tbl.height = b.h;
                 out.tables.push(tbl.clone());
                 out.elements.push(PptxSlideElement::Table(Box::new(tbl)));
+            } else if let Some((raw_box, mut ch)) =
+                parse_graphic_frame_chart(body, rels, out.zip_bytes, out.zip_entries, out.budget)
+            {
+                let b = transform.map(raw_box);
+                ch.x = b.x;
+                ch.y = b.y;
+                ch.width = b.w;
+                ch.height = b.h;
+                out.charts.push(ch.clone());
+                out.elements.push(PptxSlideElement::Chart(ch));
             }
             continue;
         }

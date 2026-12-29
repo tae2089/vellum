@@ -114,12 +114,19 @@ pub(crate) fn load_master(
     let mut connectors = Vec::new();
     let mut elements = Vec::new();
     if let Some(tree) = find_tag_blocks(&xml, "spTree").into_iter().next() {
+        let mut images = Vec::new();
         let mut tables = Vec::new();
+        let mut charts = Vec::new();
         let mut out = SlideWalkOut {
             boxes: &mut boxes,
             connectors: &mut connectors,
+            images: &mut images,
             tables: &mut tables,
+            charts: &mut charts,
             elements: &mut elements,
+            zip_bytes: bytes,
+            zip_entries: entries,
+            budget,
         };
         walk_shape_tree(
             split_block(tree).1,
@@ -189,12 +196,19 @@ pub(crate) fn load_layout(
     let mut connectors = Vec::new();
     let mut elements = Vec::new();
     if let Some(tree) = find_tag_blocks(&xml, "spTree").into_iter().next() {
+        let mut images = Vec::new();
         let mut tables = Vec::new();
+        let mut charts = Vec::new();
         let mut out = SlideWalkOut {
             boxes: &mut boxes,
             connectors: &mut connectors,
+            images: &mut images,
             tables: &mut tables,
+            charts: &mut charts,
             elements: &mut elements,
+            zip_bytes: bytes,
+            zip_entries: entries,
+            budget,
         };
         walk_shape_tree(
             split_block(tree).1,

@@ -296,6 +296,7 @@ pub(crate) fn direct_child_blocks(xml: &str) -> Vec<(&'static str, &str)> {
             "grpSp" => Some("grpSp"),
             "cxnSp" => Some("cxnSp"),
             "graphicFrame" => Some("graphicFrame"),
+            "pic" => Some("pic"),
             _ => None,
         };
         if let Some(k) = kind {
