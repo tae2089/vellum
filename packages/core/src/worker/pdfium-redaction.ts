@@ -1,6 +1,8 @@
 import type { AnnotationRect, RedactionRegion, RedactionResult } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type { PageInfo, Rotation } from "../types.js";
+import { markDocNeedsPostSaveAnnotScrub } from "./pdf-redact-save-hook.js";
+import { withRedactedAnnotNameCollector } from "./pdfium-redaction-annot.js";
 import { createWorkBudget, type PageTextWorkBudget } from "./pdfium-redaction-partial.js";
 import { executeType3BatchRedactions, runPhaseABatch } from "./pdfium-redaction-type3-exec.js";
 import {
@@ -205,23 +207,38 @@ export function applyPdfRedactions(
     }
   }
   const extPdfium = pdfium as ExtendedPdfiumModule;
-  const phaseA = runPhaseABatch(
-    extPdfium,
-    docHandle,
-    pages,
-    grouped,
-    budget,
-    redactedFieldNames,
-    docBytes,
-    redactedTokens,
-    (page, pageInfo, rects, cropBox, boundsPtr) =>
-      rects.map(
-        (r) =>
-          rectToPdfBoxViaDevice(extPdfium, page, r, boundsPtr) ??
-          denormalizeToPdfRect(r, pageInfo.width, pageInfo.height, pageInfo.rotation, cropBox),
+  const effectiveFieldNames = redactedFieldNames ?? new Set<string>();
+  const removedAnnotNames = new Set<string>();
+  const { result: phaseA, removedAnnotCount } = withRedactedAnnotNameCollector(
+    removedAnnotNames,
+    () =>
+      runPhaseABatch(
+        extPdfium,
+        docHandle,
+        pages,
+        grouped,
+        budget,
+        effectiveFieldNames,
+        docBytes,
+        redactedTokens,
+        (page, pageInfo, rects, cropBox, boundsPtr) =>
+          rects.map(
+            (r) =>
+              rectToPdfBoxViaDevice(extPdfium, page, r, boundsPtr) ??
+              denormalizeToPdfRect(r, pageInfo.width, pageInfo.height, pageInfo.rotation, cropBox),
+          ),
+        (p, idx, b) => commitMasksAndVerify(extPdfium, p, idx, b),
       ),
-    (p, idx, b) => commitMasksAndVerify(extPdfium, p, idx, b),
   );
+  const annotScrub =
+    removedAnnotCount > 0 || effectiveFieldNames.size > 0 || removedAnnotNames.size > 0
+      ? {
+          redactedFieldNames: effectiveFieldNames,
+          redactedAnnotNames: removedAnnotNames,
+          pruneUnreachable: removedAnnotCount > 0,
+        }
+      : undefined;
+  if (annotScrub) markDocNeedsPostSaveAnnotScrub(pdfium, docHandle, annotScrub);
   let removedObjects = phaseA.removedObjects;
   const rasterizedPages: number[] = [];
   const warnings = [...phaseA.warnings];
@@ -233,9 +250,10 @@ export function applyPdfRedactions(
       phaseA.type3Targets,
       (p, idx, b) => commitMasksAndVerify(extPdfium, p, idx, b),
       docBytes,
-      phaseA.needsFreshSnapshot,
+      phaseA.needsFreshSnapshot || removedAnnotCount > 0,
       options?.password,
       options?.core,
+      annotScrub,
     );
     removedObjects += batchRes.removedObjects;
     rasterizedPages.push(...batchRes.rasterizedPages);

@@ -141,12 +141,36 @@ function hasDanglingRedactedLink(
   );
 }
 
+function assertNoDanglingRefs(
+  objNum: number,
+  dict: string,
+  removedObjNums: ReadonlySet<number>,
+): void {
+  if (removedObjNums.size === 0) return;
+  for (const { objectNumber } of scanPdfReferences(dict)) {
+    if (removedObjNums.has(objectNumber)) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Redaction verification failed: object ${objNum} kept a reference to removed object ${objectNumber}.`,
+      );
+    }
+  }
+}
+
 export function verifyCleanedAnnotPdf(
   bytes: Uint8Array,
   target: AnnotRedactScrubTarget,
   removedObjNums: ReadonlySet<number>,
 ): void {
   const afterMap = parseAnnotNodeMap(bytes);
+  for (const removedId of removedObjNums) {
+    if (afterMap.has(removedId)) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        `Redaction verification failed: removed annotation object ${removedId} remained in saved PDF.`,
+      );
+    }
+  }
   for (const [objNum, node] of afterMap) {
     if (node.nm && target.redactedAnnotNames.has(node.nm)) {
       throw new VellumError(
@@ -164,5 +188,6 @@ export function verifyCleanedAnnotPdf(
         `Redaction verification failed: object ${objNum} kept a link to a redacted annotation.`,
       );
     }
+    assertNoDanglingRefs(objNum, node.dict, removedObjNums);
   }
 }

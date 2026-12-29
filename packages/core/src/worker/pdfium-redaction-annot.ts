@@ -48,8 +48,10 @@ export function withRedactedAnnotNameCollector<T>(
     const result = fn();
     return { result, removedAnnotCount: activeRemovedAnnotCount };
   } finally {
+    const collectedCount = activeRemovedAnnotCount;
+    if (prevNames) for (const nm of names) prevNames.add(nm);
     activeAnnotNameCollector = prevNames;
-    activeRemovedAnnotCount = prevCount;
+    activeRemovedAnnotCount = prevCount + collectedCount;
   }
 }
 
