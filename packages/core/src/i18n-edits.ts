@@ -14,6 +14,7 @@ export interface EditUiMessages {
   remainingRedactionKindBookmark?: string;
   remainingRedactionKindLink?: string;
   remainingRedactionKindAttachment?: string;
+  remainingRedactionKindPattern?: string;
   remainingRedactionOnPage?: string;
   remainingRedactionGoTo?: string;
   remainingRedactionGoAndRedact?: string;
@@ -38,6 +39,7 @@ export const editsKoUi: EditUiMessages = {
   remainingRedactionKindBookmark: "책갈피",
   remainingRedactionKindLink: "링크",
   remainingRedactionKindAttachment: "첨부 파일",
+  remainingRedactionKindPattern: "무늬",
   remainingRedactionOnPage: "{page}쪽",
   remainingRedactionGoTo: "이동",
   remainingRedactionGoAndRedact: "이동 후 가리기",
@@ -62,6 +64,7 @@ export const editsEnUi: EditUiMessages = {
   remainingRedactionKindBookmark: "Bookmark",
   remainingRedactionKindLink: "Link",
   remainingRedactionKindAttachment: "Attachment",
+  remainingRedactionKindPattern: "Pattern",
   remainingRedactionOnPage: "Page {page}",
   remainingRedactionGoTo: "Go to location",
   remainingRedactionGoAndRedact: "Go & select Redact",

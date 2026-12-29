@@ -9,6 +9,7 @@ use crate::zlib_inflate::zlib_inflate;
 use super::dict_scan::{
     dict_value_slice, get_dict_entry_value, scan_dict_spans, scan_pdf_references,
 };
+use super::pattern_scan::scan_remaining_patterns;
 use super::remaining_terms::{
     collect_ordered_pages, decode_dict_value_text, extract_remaining_query_terms,
     extract_widget_text, resolve_dest_page, text_matches_query_terms,
@@ -351,5 +352,6 @@ pub(crate) fn scan_remaining_locations(
     scan_unattached_fields(catalog, entries, &terms, &seen_widgets, &mut out);
     scan_bookmarks(catalog, entries, &page_idx, &terms, &mut out);
     scan_catalog_and_fallback_attachments(catalog, entries, &terms, &mut seen_att, &mut out);
+    scan_remaining_patterns(&pages, entries, &terms, &mut out);
     out.into_iter().collect()
 }

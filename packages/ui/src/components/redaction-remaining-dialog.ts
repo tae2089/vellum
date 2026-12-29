@@ -31,6 +31,8 @@ function kindLabel(kind: RedactionRemainingKind, ui: VellumUiMessages): string {
       return ui.remainingRedactionKindLink ?? "Link";
     case "attachment":
       return ui.remainingRedactionKindAttachment ?? "Attachment";
+    case "pattern":
+      return ui.remainingRedactionKindPattern ?? "Pattern";
   }
 }
 

@@ -3,6 +3,7 @@ import { scanPdfDictEntries } from "../pdf-dict-strip.js";
 import { zlibInflateSync } from "../pdf-flate-inflate.js";
 import { type ParsedIndirectObject, splitObjectStream } from "../pdf-object-parser.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { scanRemainingPatterns } from "./pdf-redact-pattern-scan.js";
 import {
   addLoc,
   decodeDictKeys,
@@ -336,5 +337,6 @@ export function scanRemainingPdfLocations(
   scanUnattachedFields(catalog, map, terms, seenWidgets, out);
   scanBookmarks(catalog, map, pageIdx, terms, out);
   scanAttachments(catalog, map, terms, seenAtt, out);
+  scanRemainingPatterns(pages, map, terms, out);
   return sortAndDedupeRemainingLocations([...out.values()]);
 }
