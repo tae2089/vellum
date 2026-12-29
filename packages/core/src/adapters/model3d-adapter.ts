@@ -22,6 +22,7 @@ import {
   renderMeshZBuffer,
 } from "./model3d-raster.js";
 import { assert3dLimits } from "./model3d-transform.js";
+import { type Model3dFrameState, Model3dWorkerRenderer } from "./model3d-worker-render.js";
 
 export { MAX_OBJ_FACE_VERTICES, parseObjMesh, parseStlMesh };
 
@@ -43,6 +44,8 @@ export interface Mesh3d {
 export interface Model3dAdapterOptions {
   maxRasterPixels?: number;
   renderBudget?: RenderBudget;
+  /** Force (`true`) or disable (`false`) off-thread Worker WASM rendering. */
+  preferWorker?: boolean;
 }
 
 const VIEW_W = 640;
@@ -73,6 +76,8 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   private readonly liveTargets = new Map<HTMLCanvasElement, RenderOptions>();
   private readonly maxRasterPixels: number;
   private readonly renderBudget: RenderBudget | undefined;
+  private readonly preferWorker: boolean | undefined;
+  private readonly workerRenderer = new Model3dWorkerRenderer();
   private lastRenderStats: RenderMeshStats | null = null;
   private pendingRafId: number | null = null;
   private pendingRerender = false;
@@ -80,6 +85,7 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   constructor(options?: Model3dAdapterOptions) {
     this.maxRasterPixels = options?.maxRasterPixels ?? MAX_RASTER_PIXELS;
     this.renderBudget = options?.renderBudget;
+    this.preferWorker = options?.preferWorker;
   }
 
   canHandle(mimeType: string, fileName: string): boolean {
@@ -145,6 +151,21 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     });
   }
 
+  private currentFrameState(): Model3dFrameState | null {
+    if (!this.mesh) return null;
+    return {
+      mesh: this.mesh,
+      clipPlane: this.clipPlane,
+      yaw: this.yaw,
+      pitch: this.pitch,
+      zoom: this.zoom,
+      viewW: VIEW_W,
+      viewH: VIEW_H,
+      maxRasterPixels: this.maxRasterPixels,
+      renderBudget: this.renderBudget,
+    };
+  }
+
   private rerenderLiveTargets(): void {
     if (!this.mesh) return;
     for (const [canvas, opts] of this.liveTargets.entries()) {
@@ -152,7 +173,19 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
         this.liveTargets.delete(canvas);
         continue;
       }
-      this.drawToCanvas(canvas, opts);
+      if (this.workerRenderer.hasHandle()) {
+        this.workerRenderer.scheduleCoalesced(
+          canvas,
+          opts,
+          () => this.currentFrameState(),
+          (stats) => {
+            this.lastRenderStats = stats;
+          },
+          (c, o) => this.drawToCanvas(c, o),
+        );
+      } else {
+        this.drawToCanvas(canvas, opts);
+      }
     }
   }
 
@@ -258,9 +291,13 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
       );
     }
     this.cancelPendingRerender();
+    this.workerRenderer.dispose();
     this.mesh = parsed;
     this.lastRenderStats = null;
     this.liveTargets.clear();
+    if (this.workerRenderer.shouldUseWorker(parsed, this.preferWorker)) {
+      await this.workerRenderer.upload(parsed, _options);
+    }
     return {
       title: source.fileName || "3D Model",
       mimeType: source.mimeType || "model/gltf-binary",
@@ -279,11 +316,25 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     if (!this.mesh) return;
     this.liveTargets.set(canvas, options);
     this.bindOrbitControls(canvas);
+    const state = this.currentFrameState();
+    if (this.workerRenderer.hasHandle() && state) {
+      await this.workerRenderer.renderCanvas(
+        canvas,
+        options,
+        state,
+        (stats) => {
+          this.lastRenderStats = stats;
+        },
+        (c, o) => this.drawToCanvas(c, o),
+      );
+      return;
+    }
     this.drawToCanvas(canvas, options);
   }
 
   dispose(): void {
     this.cancelPendingRerender();
+    this.workerRenderer.dispose();
     this.liveTargets.clear();
     this.mesh = null;
     this.clipPlane = null;

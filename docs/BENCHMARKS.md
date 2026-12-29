@@ -2,6 +2,19 @@
 
 Baseline measurements collected via `pnpm bench:pdf` ([`scripts/run-perf-benchmark.mjs`](../scripts/run-perf-benchmark.mjs)) on `2026-12-24` (macOS, local Vite dev server with COOP/COEP headers, Playwright `chromium` and `webkit`).
 
+## 3D Z-Buffer Rasterizer & Plane Clipping Rust WASM (`2026-12-29`, `#3931`, `#3933`, `#3935`, `#3937`)
+
+Measured on `2026-12-29` (macOS, Node.js, real `vellum_core.wasm` **`2,723,171` bytes / `2.60 MiB`**, built with `opt-level = 2` + `emcc -O2`, `overflow-checks = true`, `panic = "abort"`, `lto = "fat"`). Head-to-head TS vs Rust WASM (including `ArrayBuffer.slice` copy for Transferable RPC):
+
+| Case                            | TS Median (ms) | Rust WASM (+copy) Median (ms) |   Speedup |
+| ------------------------------- | -------------: | ----------------------------: | --------: |
+| **50k faces `640×480`**         |           6.72 |                      **3.74** | **1.80×** |
+| **50k faces `1280×960`**        |          14.15 |                      **6.88** | **2.06×** |
+| **50k faces `2560×1920`**       |          52.99 |                     **16.58** | **3.20×** |
+| **50k faces `Clip+2560×1920`**  |          30.58 |                      **8.54** | **3.58×** |
+| **500k faces `2560×1920`**      |          75.62 |                     **39.04** | **1.94×** |
+| **500k faces `Clip+2560×1920`** |         108.81 |                     **27.62** | **3.94×** |
+
 ## XLSX Rust WASM-Only Cutover (`2026-12-29`, `#3872`–`#3875`)
 
 Measured on `2026-12-29` (macOS, Node.js, 5 warmups + 15 rounds, realistic 20,000-cell DEFLATE-compressed XLSX `137 KB` with styles, custom number formats, dates, formulas, and shared strings) using `vellum_core.wasm` (**`1,480,627` bytes / `1.41 MiB`**, within the `<= 1.5 MiB` budget):

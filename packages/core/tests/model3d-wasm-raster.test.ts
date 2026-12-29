@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Mesh3d } from "../src/adapters/model3d-adapter.js";
+import { type Mesh3d, Model3dDocumentAdapter } from "../src/adapters/model3d-adapter.js";
 import { clipMeshByPlane } from "../src/adapters/model3d-gltf.js";
 import { renderMeshZBuffer } from "../src/adapters/model3d-raster.js";
 import {
@@ -226,5 +226,93 @@ describe("3D WASM rasterizer FFI & Worker bridge (#3935)", () => {
     } finally {
       expect(await disposeModel3dOffThread(handle)).toBe(true);
     }
+  });
+
+  it("renders end-to-end via Model3dDocumentAdapter({ preferWorker: true }) with rotation, clip, fallback, and dispose", async () => {
+    const adapter = new Model3dDocumentAdapter({
+      preferWorker: true,
+      renderBudget: { maxFaces: 50_000, maxPixelSteps: 12_000_000 },
+    });
+    const objBytes = new TextEncoder().encode(
+      [
+        "v -1 -1 -1",
+        "v 1 -1 -1",
+        "v 1 1 -1",
+        "v -1 1 -1",
+        "v -1 -1 1",
+        "v 1 -1 1",
+        "v 1 1 1",
+        "v -1 1 1",
+        "f 1 2 3 4",
+        "f 5 6 7 8",
+      ].join("\n"),
+    );
+    const info = await adapter.load(
+      { bytes: objBytes, fileName: "worker-box.obj", mimeType: "model/obj" },
+      {},
+    );
+    expect(info.pageCount).toBe(1);
+
+    const ops: string[] = [];
+    const putImageData = vi.fn();
+    const fillText = vi.fn();
+    const canvas = {
+      isConnected: true,
+      style: { width: "", height: "" },
+      width: 0,
+      height: 0,
+      addEventListener: vi.fn(),
+      getContext: () => ({
+        save: () => ops.push("save"),
+        restore: () => ops.push("restore"),
+        translate: () => {},
+        rotate: (r: number) => ops.push(`rot:${r.toFixed(3)}`),
+        scale: () => {},
+        fillRect: () => {},
+        strokeRect: () => {},
+        beginPath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        stroke: () => {},
+        fillText,
+        createImageData: (w: number, h: number) => ({
+          data: new Uint8ClampedArray(w * h * 4),
+          width: w,
+          height: h,
+        }),
+        putImageData,
+      }),
+    } as unknown as HTMLCanvasElement;
+
+    await adapter.renderPage(0, canvas, { scale: 1, devicePixelRatio: 2, rotation: 90 });
+    expect(canvas.width).toBe(960);
+    expect(canvas.height).toBe(1280);
+    expect(ops).toContain(`rot:${(Math.PI / 2).toFixed(3)}`);
+    expect(putImageData).toHaveBeenCalledTimes(1);
+    const stats = adapter.getLastRenderStats();
+    expect(stats?.rasterWidth).toBe(1280);
+    expect(stats?.rasterHeight).toBe(960);
+    expect(stats?.simplified).toBe(false);
+    expect(stats?.facesProcessed).toBe(4);
+
+    // Budget fallback via Worker returns simplified wireframe notice
+    const limited = new Model3dDocumentAdapter({
+      preferWorker: true,
+      renderBudget: { maxFaces: 1, maxPixelSteps: 12_000_000 },
+    });
+    await limited.load({ bytes: objBytes, fileName: "limited.obj", mimeType: "model/obj" }, {});
+    await limited.renderPage(0, canvas, { scale: 1, devicePixelRatio: 1 });
+    expect(limited.getLastRenderStats()?.simplified).toBe(true);
+    expect(limited.getLastRenderStats()?.fallbackReason).toBe("faces");
+    expect(fillText).toHaveBeenCalled();
+
+    // Rapid orbit + clip changes coalesce without throwing
+    for (let i = 0; i < 6; i++) {
+      adapter.setOrbit(0.2 + i * 0.1, 0.3, 1.0);
+    }
+    adapter.setClipPlane({ axis: "y", position: 0, keepSide: "positive" });
+    adapter.dispose();
+    limited.dispose();
+    expect(adapter.getClipPlane()).toBeNull();
   });
 });
