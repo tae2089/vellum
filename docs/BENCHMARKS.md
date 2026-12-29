@@ -34,6 +34,14 @@ Measured in Node.js (`--expose-gc`, 3 warmups + 9 rounds) on a 50-slide / 600-sh
 | ----------------------------------------------------------------------------------- | --------------: | -----------------: | --------------------------------------: | --------------------------: | ---------------------------: |
 | **PPTX 50-slide styled deck** (`roundRect`, fill, stroke, bullet, rich Korean runs) |        50 / 600 |       41.2 / 404.9 | 69.39 / 62.94 _(baseline #3882: 60.07)_ |           **41.97 / 41.73** | **1.65×** _(1.43× vs #3882)_ |
 
+### DOCX Pre-Migration TS Baseline (`2026-12-29`, `#3889`)
+
+Measured in Node.js (`--expose-gc`, 3 warmups + 9 rounds, pure TS `parseDocxArchive` with WASM disabled) ahead of the Rust DOCX migration (`#3890`–`#3894`):
+
+| Case                                                  | Blocks | Zip / Raw XML (KB) | TS Median / Min (ms) |
+| ----------------------------------------------------- | -----: | -----------------: | -------------------: |
+| **DOCX 1,000 paras + 20 tables** (Korean/English mix) |  1,020 |        3.9 / 186.2 |    **45.28 / 44.07** |
+
 ## Latest Summary (`2026-12-26`, WASM Hot Paths, 100 MB+ Streaming & Bundle Slimming)
 
 1. **Bundle Slimming** (`@vellum/ui/viewer` subpath export, lazy modals/Tools Hub sub-panels, lazy `pdf-signing.js`, lazy `@vellum/core/layers` & `@vellum/core/attachments`):

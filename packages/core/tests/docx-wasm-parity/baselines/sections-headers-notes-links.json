@@ -1,0 +1,458 @@
+{
+  "addParagraphSpacing": false,
+  "blocks": [
+    {
+      "align": "left",
+      "defaultFontFamily": "sans-serif",
+      "defaultFontSize": 10,
+      "defaultSpaceAfter": true,
+      "defaultTabStopPt": 36,
+      "headingLevel": null,
+      "indentLeft": 0,
+      "kind": "paragraph",
+      "kinsoku": true,
+      "runs": [
+        {
+          "bookmarks": ["sec1"],
+          "style": {
+            "bold": false,
+            "color": "#111827",
+            "fontFamily": "sans-serif",
+            "fontSize": 10,
+            "highlight": null,
+            "italic": false,
+            "strike": false,
+            "underline": false
+          },
+          "text": "섹션 1 본문 "
+        },
+        {
+          "hyperlink": "https://example.com/docx",
+          "style": {
+            "bold": false,
+            "color": "#111827",
+            "fontFamily": "sans-serif",
+            "fontSize": 10,
+            "highlight": null,
+            "italic": false,
+            "strike": false,
+            "underline": false
+          },
+          "text": "외부 링크",
+          "tooltip": "Docs"
+        },
+        {
+          "footnoteRefId": "1",
+          "style": {
+            "bold": false,
+            "color": "#111827",
+            "fontFamily": "sans-serif",
+            "fontSize": 7.800000000000001,
+            "highlight": null,
+            "italic": false,
+            "strike": false,
+            "underline": false
+          },
+          "text": "[1]"
+        }
+      ],
+      "spaceAfter": 0,
+      "spaceBefore": 0
+    },
+    {
+      "align": "left",
+      "defaultFontFamily": "sans-serif",
+      "defaultFontSize": 10,
+      "defaultSpaceAfter": true,
+      "defaultTabStopPt": 36,
+      "headingLevel": null,
+      "indentLeft": 0,
+      "kind": "paragraph",
+      "kinsoku": true,
+      "runs": [
+        {
+          "hyperlink": "#sec1",
+          "style": {
+            "bold": false,
+            "color": "#111827",
+            "fontFamily": "sans-serif",
+            "fontSize": 10,
+            "highlight": null,
+            "italic": false,
+            "strike": false,
+            "underline": false
+          },
+          "text": "내부 이동"
+        },
+        {
+          "endnoteRefId": "1",
+          "style": {
+            "bold": false,
+            "color": "#111827",
+            "fontFamily": "sans-serif",
+            "fontSize": 7.800000000000001,
+            "highlight": null,
+            "italic": false,
+            "strike": false,
+            "underline": false
+          },
+          "text": "[1]"
+        }
+      ],
+      "spaceAfter": 0,
+      "spaceBefore": 0
+    },
+    {
+      "align": "left",
+      "defaultFontFamily": "sans-serif",
+      "defaultFontSize": 10,
+      "defaultSpaceAfter": true,
+      "defaultTabStopPt": 36,
+      "headingLevel": null,
+      "indentLeft": 0,
+      "kind": "paragraph",
+      "kinsoku": true,
+      "runs": [],
+      "spaceAfter": 0,
+      "spaceBefore": 0
+    },
+    {
+      "kind": "sectionBreak",
+      "pageSetup": {
+        "footers": {
+          "blocks": {
+            "default": [
+              {
+                "align": "left",
+                "defaultFontFamily": "sans-serif",
+                "defaultFontSize": 10,
+                "defaultSpaceAfter": true,
+                "defaultTabStopPt": 36,
+                "headingLevel": null,
+                "indentLeft": 0,
+                "kind": "paragraph",
+                "kinsoku": true,
+                "runs": [
+                  {
+                    "style": {
+                      "bold": false,
+                      "color": "#111827",
+                      "fontFamily": "sans-serif",
+                      "fontSize": 10,
+                      "highlight": null,
+                      "italic": false,
+                      "strike": false,
+                      "underline": false
+                    },
+                    "text": "바닥글 "
+                  },
+                  {
+                    "style": {
+                      "bold": false,
+                      "color": "#111827",
+                      "fontFamily": "sans-serif",
+                      "fontSize": 10,
+                      "highlight": null,
+                      "italic": false,
+                      "pageField": "PAGE",
+                      "strike": false,
+                      "underline": false
+                    },
+                    "text": "1"
+                  }
+                ],
+                "spaceAfter": 0,
+                "spaceBefore": 0
+              }
+            ]
+          },
+          "defaultAlign": "left",
+          "defaultText": "바닥글 PAGE"
+        },
+        "headers": {
+          "blocks": {
+            "default": [
+              {
+                "align": "left",
+                "defaultFontFamily": "sans-serif",
+                "defaultFontSize": 10,
+                "defaultSpaceAfter": true,
+                "defaultTabStopPt": 36,
+                "headingLevel": null,
+                "indentLeft": 0,
+                "kind": "paragraph",
+                "kinsoku": true,
+                "runs": [
+                  {
+                    "style": {
+                      "bold": false,
+                      "color": "#111827",
+                      "fontFamily": "sans-serif",
+                      "fontSize": 10,
+                      "highlight": null,
+                      "italic": false,
+                      "strike": false,
+                      "underline": false
+                    },
+                    "text": "머리글 텍스트"
+                  }
+                ],
+                "spaceAfter": 0,
+                "spaceBefore": 0
+              }
+            ]
+          },
+          "defaultAlign": "left",
+          "defaultText": "머리글 텍스트"
+        },
+        "heightPt": 595.3,
+        "marginBottom": 36,
+        "marginLeft": 36,
+        "marginRight": 36,
+        "marginTop": 36,
+        "pageNumberStart": 5,
+        "widthPt": 841.9
+      }
+    },
+    {
+      "align": "left",
+      "defaultFontFamily": "sans-serif",
+      "defaultFontSize": 10,
+      "defaultSpaceAfter": true,
+      "defaultTabStopPt": 36,
+      "headingLevel": null,
+      "indentLeft": 0,
+      "kind": "paragraph",
+      "kinsoku": true,
+      "runs": [
+        {
+          "style": {
+            "bold": false,
+            "color": "#111827",
+            "fontFamily": "sans-serif",
+            "fontSize": 10,
+            "highlight": null,
+            "italic": false,
+            "strike": false,
+            "underline": false
+          },
+          "text": "섹션 2 본문"
+        }
+      ],
+      "spaceAfter": 0,
+      "spaceBefore": 0
+    }
+  ],
+  "comments": [
+    {
+      "author": "Reviewer",
+      "id": "0",
+      "text": "메모 본문"
+    }
+  ],
+  "endnotes": [
+    {
+      "id": "1",
+      "text": "미주 내용"
+    }
+  ],
+  "footerText": "바닥글 PAGE",
+  "footers": {
+    "blocks": {
+      "default": [
+        {
+          "align": "left",
+          "defaultFontFamily": "sans-serif",
+          "defaultFontSize": 10,
+          "defaultSpaceAfter": true,
+          "defaultTabStopPt": 36,
+          "headingLevel": null,
+          "indentLeft": 0,
+          "kind": "paragraph",
+          "kinsoku": true,
+          "runs": [
+            {
+              "style": {
+                "bold": false,
+                "color": "#111827",
+                "fontFamily": "sans-serif",
+                "fontSize": 10,
+                "highlight": null,
+                "italic": false,
+                "strike": false,
+                "underline": false
+              },
+              "text": "바닥글 "
+            },
+            {
+              "style": {
+                "bold": false,
+                "color": "#111827",
+                "fontFamily": "sans-serif",
+                "fontSize": 10,
+                "highlight": null,
+                "italic": false,
+                "pageField": "PAGE",
+                "strike": false,
+                "underline": false
+              },
+              "text": "1"
+            }
+          ],
+          "spaceAfter": 0,
+          "spaceBefore": 0
+        }
+      ]
+    },
+    "defaultAlign": "left",
+    "defaultText": "바닥글 PAGE"
+  },
+  "footnotes": [
+    {
+      "id": "1",
+      "text": "각주 내용"
+    }
+  ],
+  "headerText": "머리글 텍스트",
+  "headers": {
+    "blocks": {
+      "default": [
+        {
+          "align": "left",
+          "defaultFontFamily": "sans-serif",
+          "defaultFontSize": 10,
+          "defaultSpaceAfter": true,
+          "defaultTabStopPt": 36,
+          "headingLevel": null,
+          "indentLeft": 0,
+          "kind": "paragraph",
+          "kinsoku": true,
+          "runs": [
+            {
+              "style": {
+                "bold": false,
+                "color": "#111827",
+                "fontFamily": "sans-serif",
+                "fontSize": 10,
+                "highlight": null,
+                "italic": false,
+                "strike": false,
+                "underline": false
+              },
+              "text": "머리글 텍스트"
+            }
+          ],
+          "spaceAfter": 0,
+          "spaceBefore": 0
+        }
+      ]
+    },
+    "defaultAlign": "left",
+    "defaultText": "머리글 텍스트"
+  },
+  "media": {},
+  "pageSetup": {
+    "columnCount": 2,
+    "columnGap": 36,
+    "footers": {
+      "blocks": {
+        "default": [
+          {
+            "align": "left",
+            "defaultFontFamily": "sans-serif",
+            "defaultFontSize": 10,
+            "defaultSpaceAfter": true,
+            "defaultTabStopPt": 36,
+            "headingLevel": null,
+            "indentLeft": 0,
+            "kind": "paragraph",
+            "kinsoku": true,
+            "runs": [
+              {
+                "style": {
+                  "bold": false,
+                  "color": "#111827",
+                  "fontFamily": "sans-serif",
+                  "fontSize": 10,
+                  "highlight": null,
+                  "italic": false,
+                  "strike": false,
+                  "underline": false
+                },
+                "text": "바닥글 "
+              },
+              {
+                "style": {
+                  "bold": false,
+                  "color": "#111827",
+                  "fontFamily": "sans-serif",
+                  "fontSize": 10,
+                  "highlight": null,
+                  "italic": false,
+                  "pageField": "PAGE",
+                  "strike": false,
+                  "underline": false
+                },
+                "text": "1"
+              }
+            ],
+            "spaceAfter": 0,
+            "spaceBefore": 0
+          }
+        ]
+      },
+      "defaultAlign": "left",
+      "defaultText": "바닥글 PAGE"
+    },
+    "headers": {
+      "blocks": {
+        "default": [
+          {
+            "align": "left",
+            "defaultFontFamily": "sans-serif",
+            "defaultFontSize": 10,
+            "defaultSpaceAfter": true,
+            "defaultTabStopPt": 36,
+            "headingLevel": null,
+            "indentLeft": 0,
+            "kind": "paragraph",
+            "kinsoku": true,
+            "runs": [
+              {
+                "style": {
+                  "bold": false,
+                  "color": "#111827",
+                  "fontFamily": "sans-serif",
+                  "fontSize": 10,
+                  "highlight": null,
+                  "italic": false,
+                  "strike": false,
+                  "underline": false
+                },
+                "text": "머리글 텍스트"
+              }
+            ],
+            "spaceAfter": 0,
+            "spaceBefore": 0
+          }
+        ]
+      },
+      "defaultAlign": "left",
+      "defaultText": "머리글 텍스트"
+    },
+    "heightPt": 841.9,
+    "lineNumbering": {
+      "countBy": 1,
+      "distance": 9,
+      "restart": "newPage",
+      "start": 1
+    },
+    "marginBottom": 54,
+    "marginLeft": 54,
+    "marginRight": 54,
+    "marginTop": 54,
+    "widthPt": 595.3
+  },
+  "parserPath": "ts",
+  "title": "sections-headers-notes-links.docx"
+}

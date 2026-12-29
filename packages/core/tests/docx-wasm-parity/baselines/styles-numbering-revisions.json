@@ -1,0 +1,219 @@
+{
+  "addParagraphSpacing": false,
+  "blocks": [
+    {
+      "align": "left",
+      "defaultFontFamily": "Calibri",
+      "defaultFontSize": 18,
+      "defaultTabStopPt": 36,
+      "headingLevel": 1,
+      "indentLeft": 0,
+      "kind": "paragraph",
+      "kinsoku": true,
+      "runs": [
+        {
+          "style": {
+            "bold": true,
+            "color": "#1e3a8a",
+            "fontFamily": "Malgun Gothic",
+            "fontSize": 18,
+            "highlight": null,
+            "italic": false,
+            "strike": false,
+            "underline": false
+          },
+          "text": "문서 제목 "
+        },
+        {
+          "style": {
+            "bold": true,
+            "color": "#1e3a8a",
+            "fontFamily": "Calibri",
+            "fontSize": 18,
+            "highlight": null,
+            "italic": false,
+            "strike": false,
+            "underline": false
+          },
+          "text": "Heading"
+        }
+      ],
+      "spaceAfter": 8,
+      "spaceBefore": 12,
+      "styleId": "Heading1"
+    },
+    {
+      "align": "center",
+      "borders": {
+        "bottom": {
+          "color": "#2563eb",
+          "sizePt": 1
+        }
+      },
+      "defaultFontFamily": "Calibri",
+      "defaultFontSize": 11,
+      "defaultTabStopPt": 36,
+      "firstLineIndent": 9,
+      "headingLevel": null,
+      "indentLeft": 18,
+      "kind": "paragraph",
+      "kinsoku": true,
+      "runs": [
+        {
+          "style": {
+            "bold": true,
+            "color": "#1f2937",
+            "fontFamily": "Malgun Gothic",
+            "fontSize": 11,
+            "highlight": null,
+            "italic": true,
+            "strike": true,
+            "underline": true
+          },
+          "text": "한글 "
+        },
+        {
+          "style": {
+            "bold": true,
+            "color": "#1f2937",
+            "fontFamily": "Calibri",
+            "fontSize": 11,
+            "highlight": null,
+            "italic": true,
+            "strike": true,
+            "underline": true
+          },
+          "text": "Rich"
+        },
+        {
+          "style": {
+            "bold": false,
+            "color": "#1f2937",
+            "fontFamily": "Calibri",
+            "fontSize": 11,
+            "highlight": null,
+            "italic": false,
+            "strike": false,
+            "underline": false
+          },
+          "text": " ADDED"
+        }
+      ],
+      "spaceAfter": 8,
+      "spaceBefore": 0,
+      "styleId": "Normal"
+    },
+    {
+      "align": "left",
+      "defaultFontFamily": "Calibri",
+      "defaultFontSize": 11,
+      "defaultTabStopPt": 36,
+      "headingLevel": null,
+      "indentLeft": 0,
+      "kind": "paragraph",
+      "kinsoku": true,
+      "listMarker": "1.",
+      "runs": [
+        {
+          "style": {
+            "bold": false,
+            "color": "#1f2937",
+            "fontFamily": "Malgun Gothic",
+            "fontSize": 11,
+            "highlight": null,
+            "italic": false,
+            "strike": false,
+            "underline": false
+          },
+          "text": "첫째 번호"
+        }
+      ],
+      "spaceAfter": 8,
+      "spaceBefore": 0,
+      "styleId": "Normal"
+    },
+    {
+      "align": "left",
+      "defaultFontFamily": "Calibri",
+      "defaultFontSize": 11,
+      "defaultTabStopPt": 36,
+      "headingLevel": null,
+      "indentLeft": 18,
+      "kind": "paragraph",
+      "kinsoku": true,
+      "listMarker": "•",
+      "runs": [
+        {
+          "style": {
+            "bold": false,
+            "color": "#1f2937",
+            "fontFamily": "Malgun Gothic",
+            "fontSize": 11,
+            "highlight": null,
+            "italic": false,
+            "strike": false,
+            "underline": false
+          },
+          "text": "하위 불릿"
+        }
+      ],
+      "spaceAfter": 8,
+      "spaceBefore": 0,
+      "styleId": "Normal"
+    },
+    {
+      "align": "left",
+      "defaultFontFamily": "Calibri",
+      "defaultFontSize": 11,
+      "defaultTabStopPt": 36,
+      "headingLevel": null,
+      "indentLeft": 0,
+      "kind": "paragraph",
+      "kinsoku": true,
+      "runs": [
+        {
+          "style": {
+            "bold": false,
+            "color": "#1f2937",
+            "fontFamily": "Calibri",
+            "fontSize": 11,
+            "highlight": null,
+            "italic": false,
+            "strike": false,
+            "underline": false
+          },
+          "text": "Choice Text"
+        }
+      ],
+      "spaceAfter": 8,
+      "spaceBefore": 0,
+      "styleId": "Normal"
+    }
+  ],
+  "comments": [],
+  "footerText": "",
+  "footers": {
+    "defaultText": ""
+  },
+  "headerText": "",
+  "headers": {
+    "defaultText": ""
+  },
+  "media": {},
+  "pageSetup": {
+    "footers": {
+      "defaultText": ""
+    },
+    "headers": {
+      "defaultText": ""
+    },
+    "heightPt": 841.9,
+    "marginBottom": 54,
+    "marginLeft": 54,
+    "marginRight": 54,
+    "marginTop": 54,
+    "widthPt": 595.3
+  },
+  "parserPath": "ts",
+  "title": "styles-numbering-revisions.docx"
+}
