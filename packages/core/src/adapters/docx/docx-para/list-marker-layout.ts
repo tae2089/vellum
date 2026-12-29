@@ -2,7 +2,7 @@ import { lineTextOffset } from "../docx-inline.js";
 import type { DocxLayoutPage, LayoutLine } from "../docx-layout-types.js";
 import { computeDocxLineHeight } from "../docx-style-props.js";
 import type { DocxParagraph } from "../docx-types.js";
-import { largestLineFont } from "./line-vertical.js";
+import { lineTextAscent } from "./line-vertical.js";
 
 export function listMarkerFields(para: DocxParagraph, index: number, offset: number) {
   if (index !== 0 || !para.listMarker) return undefined;
@@ -33,7 +33,7 @@ export function sizeFirstListLine(first: { height: number } | undefined, para: D
 
 export function alignPictureBullet(line: LayoutLine): void {
   if (!line.listMarkerImage || line.baseline !== undefined) return;
-  const natural = lineTextOffset(line) + largestLineFont(line) * 0.85;
+  const natural = lineTextOffset(line) + lineTextAscent(line);
   line.baseline = Math.max(natural, line.listMarkerImage.heightPt);
 }
 
@@ -41,7 +41,7 @@ export function alignPictureBullet(line: LayoutLine): void {
 export function placePictureBullet(page: DocxLayoutPage, line: LayoutLine): void {
   const image = line.listMarkerImage;
   if (!image) return;
-  const baseline = line.baseline ?? lineTextOffset(line) + largestLineFont(line) * 0.85;
+  const baseline = line.baseline ?? lineTextOffset(line) + lineTextAscent(line);
   page.images.push({
     ...image,
     x: line.x - (line.listMarkerOffset ?? image.widthPt),

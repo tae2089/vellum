@@ -5,7 +5,7 @@ import { estimateTextWidth, getEffectiveFontSize } from "../docx-metrics.js";
 import type { DocxRunStyle } from "../docx-types.js";
 import type { PositionedRun } from "../docx-wrap.js";
 import { combinedRowOffsets, combinedRows, verticalBoxScale } from "./east-asian-layout.js";
-import { largestLineFont, runBaselineShift } from "./line-vertical.js";
+import { lineTextAscent, runBaselineShift } from "./line-vertical.js";
 
 type PageSize = { width: number; height: number };
 const ASCENT = 0.85;
@@ -20,7 +20,7 @@ export function eastAsianRunRect(
   const font = getEffectiveFontSize(run.style);
   const vertical = run.style.eastAsianLayout?.vert;
   const baseline =
-    (line.baseline ?? textOffset + largestLineFont(line) * ASCENT) +
+    (line.baseline ?? textOffset + lineTextAscent(line)) +
     runBaselineShift(run.style) +
     (run.baselineShift ?? 0);
   const top = vertical ? -ASCENT : combinedRowOffsets[0] - ASCENT / 2;

@@ -1,5 +1,6 @@
 import { lineTextOffset } from "../docx-inline.js";
 import type { LayoutLine } from "../docx-layout-types.js";
+import { lineTextAscent } from "../docx-para/line-vertical.js";
 import { drawRunDecoration } from "../docx-run-draw.js";
 import type { PositionedRun } from "../docx-wrap.js";
 
@@ -29,7 +30,7 @@ export function lineFontSize(line: LayoutLine): number {
 
 /** Where the text of a line stands on the canvas (#2875, #2587, #2614). */
 export function lineBaseline(line: LayoutLine): number {
-  return line.y + (line.baseline ?? lineTextOffset(line) + lineFontSize(line) * 0.85);
+  return line.y + (line.baseline ?? lineTextOffset(line) + lineTextAscent(line));
 }
 
 /**

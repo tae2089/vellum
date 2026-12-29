@@ -1,6 +1,7 @@
 import { resolveHeaderFooterForPage } from "./docx-header-footer.js";
 import type { DocxLayoutPage, LayoutCell, LayoutLine, LayoutShape } from "./docx-layout.js";
 import { getEffectiveFontSize, getVertAlignPdfOffset } from "./docx-metrics.js";
+import { pdfLineBaseline } from "./docx-para/line-vertical.js";
 import {
   clipShapePdf,
   drawChartCmdsPdf,
@@ -85,10 +86,10 @@ function emitStyledPdfRun(
 
 function drawLineCmds(cmds: string[], line: LayoutLine, pageH: number, ctx: PdfExportCtx): void {
   if (line.listMarker) {
-    const fontSize = line.runs[0]?.style.fontSize ?? 11;
+    const fs = line.runs[0]?.style.fontSize ?? 11;
     const mx = Math.max(12, line.x - (line.listMarkerOffset ?? 16));
-    const my = pageH - line.y - fontSize;
-    emitSimplePdfText(cmds, line.listMarker, mx, my, fontSize, "#000000", ctx);
+    const my = pageH - line.y - pdfLineBaseline(line, fs);
+    emitSimplePdfText(cmds, line.listMarker, mx, my, fs, "#000000", ctx);
   }
   let prevLayoutEndX: number | undefined;
   let prevPdfEndX: number | undefined;
@@ -100,14 +101,9 @@ function drawLineCmds(cmds: string[], line: LayoutLine, pageH: number, ctx: PdfE
       Math.abs(layoutRx - prevLayoutEndX) < 0.05
         ? Math.max(layoutRx, prevPdfEndX)
         : layoutRx;
-    const drawnW = pushShapedRunPdf(
-      cmds,
-      run,
-      rx,
-      pageH - line.y - run.style.fontSize,
-      run.style.fontSize,
-      false,
-      (r, px, py) => emitStyledPdfRun(cmds, r, px, py, ctx),
+    const py = pageH - line.y - pdfLineBaseline(line, run.style.fontSize);
+    const drawnW = pushShapedRunPdf(cmds, run, rx, py, run.style.fontSize, false, (r, x, y) =>
+      emitStyledPdfRun(cmds, r, x, y, ctx),
     );
     prevLayoutEndX = layoutRx + run.width;
     prevPdfEndX = rx + drawnW;
