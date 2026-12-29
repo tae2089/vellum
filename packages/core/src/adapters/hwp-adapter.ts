@@ -34,6 +34,9 @@ import {
   clampDocumentPages,
   resolveCanvasRenderSize,
 } from "./canvas-limits.js";
+import { buildSlimHwpxArchive } from "./hwpx-slim-stream.js";
+import { isStreamingRandomAccessSource } from "./office-media-loader.js";
+import { isZipBuffer } from "./office-zip.js";
 import { initDocumentWorker, WorkerDocumentLoad } from "./worker-document-load.js";
 
 const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
@@ -109,6 +112,7 @@ async function rasterizeSvgToCanvas(
 
 export class HwpWasmDocumentAdapter implements DocumentAdapter {
   readonly id = "hwp-wasm";
+  readonly supportsRandomAccess = true;
   private workerClient: HwpWorkerClientLike;
   private readonly requests: WorkerDocumentLoad<HwpWorkerClientLike>;
   private readonly fontLoader: WebFontLoader;
@@ -167,6 +171,23 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
         );
         await initDocumentWorker(worker, wasmBaseUrl, options);
         check();
+        if (isStreamingRandomAccessSource(source)) {
+          if (isZipBuffer(source.bytes)) {
+            const slim = await buildSlimHwpxArchive(source.randomAccess);
+            check();
+            const info = await worker.open(slim.bytes, source.fileName, options.password);
+            if (slim.warnings.length > 0) {
+              info.warnings = [...(info.warnings ?? []), ...slim.warnings];
+            }
+            return info;
+          }
+          // Temporary safe fallback for OLE2 .hwp > 8 MiB until Slice 3B adds hwp-ole2-slim.ts.
+          const bytes = await source.randomAccess.readAll({
+            maxBytes: options.maxDocumentBytes ?? 100 * 1024 * 1024,
+          });
+          check();
+          return worker.open(bytes, source.fileName, options.password);
+        }
         return worker.open(source.bytes, source.fileName, options.password);
       },
       (worker, info) => {

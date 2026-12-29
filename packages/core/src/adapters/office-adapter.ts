@@ -14,6 +14,7 @@ import type {
 import { decodeXmlEntities } from "../xml-entities.js";
 import { AdapterLoad } from "./adapter-load.js";
 import { applyCanvasRenderSize, resolveCanvasRenderSize } from "./canvas-limits.js";
+import { isStreamingRandomAccessSource } from "./office-media-loader.js";
 import { searchOfficePages } from "./office-search.js";
 import {
   createZipReadBudget,
@@ -21,6 +22,7 @@ import {
   listZipEntries,
   readZipEntryText,
 } from "./office-zip.js";
+import { indexZipCentralDirectory, readZipEntryFromSource } from "./office-zip-stream.js";
 
 export { buildOfficeSearchRegex, findPageTextMatches } from "./office-search.js";
 
@@ -134,6 +136,7 @@ function blockToText(block: OfficeBlock): string {
 
 export class OfficeDocumentAdapter implements DocumentAdapter {
   readonly id = "office";
+  readonly supportsRandomAccess = true;
   private readonly loads = new AdapterLoad();
   private searchPolicy: EngineOptions["trustedTypesPolicy"];
   private pages: OfficePageModel[] = [];
@@ -156,7 +159,10 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
       lowerName.endsWith(".hwpx") ||
       source.mimeType.toLowerCase().includes("hwpx") ||
       source.mimeType.toLowerCase().startsWith(HWPX_MIME);
-    const entries = listZipEntries(source.bytes);
+    const streaming = isStreamingRandomAccessSource(source);
+    const entries = streaming
+      ? await indexZipCentralDirectory(source.randomAccess)
+      : listZipEntries(source.bytes);
     const targetEntries = isHwpx
       ? entries
           .filter((e) => /^Contents\/section\d+\.xml$/i.test(e.name))
@@ -172,8 +178,11 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
 
     const blocks: OfficeBlock[] = [];
     const budget = createZipReadBudget();
+    const decoder = new TextDecoder("utf-8");
     for (const entry of targetEntries) {
-      const xml = await readZipEntryText(source.bytes, entry, { budget });
+      const xml = streaming
+        ? decoder.decode(await readZipEntryFromSource(source.randomAccess, entry, { budget }))
+        : await readZipEntryText(source.bytes, entry, { budget });
       check();
       blocks.push(...parseXmlBlocks(xml, isHwpx ? "hwpx" : "docx"));
     }

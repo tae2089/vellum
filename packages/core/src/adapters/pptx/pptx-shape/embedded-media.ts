@@ -1,3 +1,4 @@
+import type { RandomAccessSource } from "../../../random-access-source.js";
 import { getXmlAttr, matchTagBlocks } from "../../docx/docx-xml.js";
 import { matchBalancedTags } from "../../office-xml-balance.js";
 import {
@@ -7,6 +8,7 @@ import {
   ZIP_MAX_ENTRY_BYTES,
   type ZipEntryMeta,
 } from "../../office-zip.js";
+import { readZipEntryFromSource } from "../../office-zip-stream.js";
 import { findEntry } from "../pptx-helpers.js";
 import { isPptxNodeHidden } from "../pptx-style-refs.js";
 import type { PptxEmbeddedMedia, PptxImage } from "../pptx-types.js";
@@ -157,6 +159,32 @@ function validSignature(bytes: Uint8Array, mime: string): boolean {
       return startsWith(bytes, "OggS");
     default:
       return false;
+  }
+}
+
+/** Load just the requested ZIP part from a `RandomAccessSource` on demand (never autoplay). */
+export async function readPptxEmbeddedMediaFromSource(
+  source: RandomAccessSource,
+  entriesByLower: ReadonlyMap<string, ZipEntryMeta>,
+  media: PptxEmbeddedMedia,
+): Promise<Uint8Array | null> {
+  if (
+    !localPart(media.archivePath) ||
+    resolveClipMime(media.archivePath, media.kind) !== media.mimeType
+  )
+    return null;
+  try {
+    const entry = entriesByLower.get(media.archivePath.toLowerCase());
+    if (!entry?.uncompressedSize || entry.uncompressedSize > ZIP_MAX_ENTRY_BYTES) return null;
+    const data = await readZipEntryFromSource(source, entry, {
+      maxBytes: ZIP_MAX_ENTRY_BYTES,
+      budget: createZipReadBudget(ZIP_MAX_ENTRY_BYTES),
+    });
+    return data.byteLength === entry.uncompressedSize && validSignature(data, media.mimeType)
+      ? data
+      : null;
+  } catch {
+    return null;
   }
 }
 
