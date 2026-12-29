@@ -78,7 +78,7 @@ async function runReopenScenario(
   steps.push("reopen-isolation");
 
   await viewer
-    .getByRole("toolbar", { name: "Document toolbar" })
+    .getByRole("toolbar", { name: "Page and zoom" })
     .getByRole("button", { name: "Next", exact: true })
     .click();
   await expect(viewer.locator('.page-slot[data-page="1"] .text-layer')).toContainText("2페이지", {

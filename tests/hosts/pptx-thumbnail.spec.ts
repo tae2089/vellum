@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseTheme } from "../more-menu";
 import { button } from "./edit-fixture";
 import { numberedDeck } from "./pptx-deck";
 
@@ -25,7 +26,7 @@ test("PPTX fifth thumbnail matches slide 5 after rotation and dark mode #2383", 
   for (const rotated of [false, true]) {
     if (rotated) {
       await button(p, "Rotate").click();
-      await button(p, "Dark").click();
+      await chooseTheme(p, "dark");
     }
     await last.scrollIntoViewIfNeeded();
     await expect(thumbnail).toHaveAttribute("data-rendered-page", "4");

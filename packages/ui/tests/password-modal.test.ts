@@ -86,7 +86,7 @@ function renderShell(overrides: {
     onViewModeChange: vi.fn(),
     onRotate: vi.fn(),
     onPrint: vi.fn(),
-    onToggleTheme: vi.fn(),
+    onThemeChange: vi.fn(),
     onSearchQueryChange: vi.fn(),
     onSearchSubmit: vi.fn(),
     onSearchNext: vi.fn(),

@@ -47,7 +47,9 @@ async function expectTransform(pane: Locator, zoom: 1 | 2, rotation: 0 | 90) {
     }
     for (const offset of frame.offset) expect(Math.abs(offset)).toBeLessThanOrEqual(1);
   }).toPass({ timeout: 15_000 });
-  await expect(pane.locator(".toolbar").getByText(`${zoom * 100}%`, { exact: true })).toBeVisible();
+  await expect(
+    pane.locator(".viewer-dock").getByText(`${zoom * 100}%`, { exact: true }),
+  ).toBeVisible();
   await expect(pane.locator('.page-slot[data-page="0"] .text-layer')).toContainText(
     "Vellum 한글 PDF",
   );

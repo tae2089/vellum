@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { chooseTheme } from "../more-menu";
 import { button, evidence } from "./edit-fixture";
 
 test("Office tabs isolate view controls and restore the current search hit #2386", async ({
@@ -15,7 +16,7 @@ test("Office tabs isolate view controls and restore the current search hit #2386
   await expect(deck).toBeAttached();
   await button(p, "Zoom in").click();
   await button(p, "Zoom in").click();
-  await button(p, "Dark").click();
+  await chooseTheme(p, "dark");
   await outline.click();
   await button(p, "Search").click();
   const input = search.getByRole("textbox");
@@ -33,7 +34,7 @@ test("Office tabs isolate view controls and restore the current search hit #2386
   await picker.setInputFiles("tests/fixtures/korean-sample.xlsx");
   await expect(sheet).toBeAttached();
   await expect(search).toHaveCount(0);
-  await expect(button(p, "Dark")).toBeVisible();
+  await expect(p.locator("vellum-viewer")).toHaveAttribute("theme", "light");
   await expect(p.getByText("100%", { exact: true })).toBeVisible();
   await tools.click();
   await expect(p.locator(".hub-drawer")).toHaveAttribute("data-active-tool", "layers");
@@ -46,7 +47,7 @@ test("Office tabs isolate view controls and restore the current search hit #2386
   await expect(search).toContainText("2 / 2");
   await expect(p.locator(".search-hit.active").first()).toBeVisible();
   await expect(outline).toHaveAttribute("aria-selected", "true");
-  await expect(button(p, "Light")).toBeVisible();
+  await expect(p.locator("vellum-viewer")).toHaveAttribute("theme", "dark");
   await expect(p.getByText("150%", { exact: true })).toBeVisible();
   await expect(p.locator(".page-input")).toHaveValue("2");
   await expect(tabs.first()).toContainText("korean-sample.pptx");

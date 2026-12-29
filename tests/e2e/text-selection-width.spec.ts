@@ -4,7 +4,7 @@ import { dragText, lastWordBox, locateTextSpan, openTextSample } from "./text-se
 test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
 
 async function expectSpanWidth(viewer: Locator, text: string) {
-  await expect(viewer.locator(".toolbar").getByText("100%", { exact: true })).toBeVisible();
+  await expect(viewer.locator(".viewer-dock").getByText("100%", { exact: true })).toBeVisible();
   await expect(viewer.locator('.page-slot[data-page="0"] .text-layer')).toHaveAttribute(
     "data-rotation",
     "0",

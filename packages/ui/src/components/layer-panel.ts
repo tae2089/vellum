@@ -88,10 +88,10 @@ export class VellumLayerPanelElement extends LitElement {
     .layer-notice {
       margin: 2px 10px 8px;
       padding: 8px 10px;
-      border-inline-start: 3px solid #2563eb;
+      border-inline-start: 3px solid var(--vellum-accent, #0e6b52);
       border-radius: 4px;
-      background: var(--vellum-tool-info-bg, #eff6ff);
-      color: var(--vellum-tool-accent, #1e3a8a);
+      background: var(--vellum-tool-info-bg, var(--vellum-accent-soft, #dcefe7));
+      color: var(--vellum-tool-accent, var(--vellum-accent, #0e6b52));
       font-size: 13px;
       line-height: 1.5;
       white-space: normal;

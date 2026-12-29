@@ -248,8 +248,8 @@ export class VellumAttachmentPanelElement extends LitElement {
       flex-shrink: 0;
     }
     .dl-btn:hover {
-      border-color: #2563eb;
-      color: var(--vellum-tool-accent, #2563eb);
+      border-color: var(--vellum-accent, #0e6b52);
+      color: var(--vellum-tool-accent, var(--vellum-accent, #0e6b52));
     }
   `,
   ];

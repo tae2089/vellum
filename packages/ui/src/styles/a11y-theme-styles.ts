@@ -10,7 +10,13 @@ export const a11yThemeStyles = css`
     --vellum-text: #ffffff;
     --vellum-text-muted: #ffff00;
     --vellum-accent: #00ffff;
+    --vellum-accent-soft: #003b3b;
+    --vellum-on-accent: #000000;
     --vellum-shadow: none;
+  }
+
+  :host([theme="high-contrast"]) :is(.icon-btn, .segmented button)[aria-pressed="true"] {
+    border-color: var(--vellum-accent);
   }
 
   :host([theme="high-contrast"]) button {

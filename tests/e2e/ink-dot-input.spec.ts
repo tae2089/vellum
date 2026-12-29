@@ -15,7 +15,7 @@ test("a stationary ink click previews, commits and redoes one round dot (#1424)"
     mimeType: "application/pdf",
     buffer: Buffer.from(flattenTextPdf()),
   });
-  await viewer.locator('[data-action="view-mode"]').selectOption("single");
+  await viewer.locator('[data-view-mode="single"]').click();
   await viewer.locator('button[data-tool="ink"]').click();
   const layer = viewer.locator('.page-slot[data-page="0"] .annotation-layer');
   const preview = layer.locator(".annot-svg:not([data-annot-id]) circle");
@@ -93,7 +93,7 @@ for (const [initial, moved, expected] of [
       initial,
     );
     await expect(
-      viewer.locator(".toolbar").getByText(`${initial * 100}%`, { exact: true }),
+      viewer.locator(".viewer-dock").getByText(`${initial * 100}%`, { exact: true }),
     ).toBeVisible();
     await viewer.locator('button[data-tool="ink"]').click();
     const layer = viewer.locator('.page-slot[data-page="0"] .annotation-layer');
@@ -127,7 +127,7 @@ for (const [initial, moved, expected] of [
       gesture("touchmove", moved);
     }, moved);
     await expect(
-      viewer.locator(".toolbar").getByText(`${expected * 100}%`, { exact: true }),
+      viewer.locator(".viewer-dock").getByText(`${expected * 100}%`, { exact: true }),
     ).toBeVisible();
     await touch("pointerup", 2);
     await touch("pointerup", 1);

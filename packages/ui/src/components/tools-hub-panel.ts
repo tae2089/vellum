@@ -74,19 +74,20 @@ export class VellumToolsHubElement extends LitElement {
       font-family: system-ui, -apple-system, sans-serif;
     }
     .hub-trigger {
-      padding: 5px 10px;
-      border-radius: 6px;
+      height: var(--vellum-control-md, 36px);
+      padding: 0 var(--vellum-space-3, 12px);
+      border-radius: var(--vellum-radius-md, 8px);
       border: 1px solid var(--vellum-tool-border, #cbd5e1);
       background: var(--vellum-tool-raised, #f8fafc);
       color: var(--vellum-tool-text, #0f172a);
-      font-size: 12px;
-      font-weight: 500;
+      font-size: var(--vellum-text-md, 13px);
+      font-weight: 600;
       cursor: pointer;
     }
     .hub-trigger[aria-expanded="true"] {
-      background: var(--vellum-tool-info-bg, #dbeafe);
-      border-color: #2563eb;
-      color: var(--vellum-tool-accent, #1d4ed8);
+      background: var(--vellum-tool-info-bg, var(--vellum-accent-soft, #dcefe7));
+      border-color: var(--vellum-accent, #0e6b52);
+      color: var(--vellum-tool-accent, var(--vellum-accent, #0e6b52));
     }
     .hub-drawer {
       position: fixed;
@@ -131,9 +132,9 @@ export class VellumToolsHubElement extends LitElement {
       cursor: pointer;
     }
     .hub-tab[aria-selected="true"] {
-      background: #2563eb;
-      border-color: #2563eb;
-      color: #ffffff;
+      background: var(--vellum-accent, #0e6b52);
+      border-color: var(--vellum-accent, #0e6b52);
+      color: var(--vellum-on-accent, #ffffff);
     }
     .hub-security {
       display: flex;

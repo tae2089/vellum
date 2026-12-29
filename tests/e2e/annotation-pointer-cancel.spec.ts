@@ -159,7 +159,7 @@ test("a replaced single-page layer and lost capture discard the draft and keep h
     mimeType: "application/pdf",
     buffer: buildTextPdf(2),
   });
-  await viewer.locator('[data-action="view-mode"]').selectOption("single");
+  await viewer.locator('[data-view-mode="single"]').click();
   await viewer.locator('button[data-tool="rectangle"]').click();
   const layer = viewer.locator(".annotation-layer");
   const draft = layer.locator(".annot-draft");

@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Locator, test } from "@playwright/test";
+import { pressFlatten } from "../more-menu";
 import { evidence, openSample } from "./issue-viewer";
 
 async function download(v: Locator, action: string, path: string) {
   const [d] = await Promise.all([
     v.page().waitForEvent("download"),
-    v.locator(`[data-action="${action}"]`).click(),
+    action === "flatten-pdf" ? pressFlatten(v) : v.locator(`[data-action="${action}"]`).click(),
   ]);
   await d.saveAs(path);
   return path;

@@ -131,7 +131,7 @@ test("a delayed reconnect restores page three and paints it at 150% (#1264)", as
   await viewer.locator('[data-thumb-page="2"] .thumb-select').click();
   await expectPage(viewer, 3, 3, 1.5);
   await reconnect(viewer, 3);
-  await expect(viewer.locator(".toolbar").getByText("150%", { exact: true })).toBeVisible();
+  await expect(viewer.locator(".viewer-dock").getByText("150%", { exact: true })).toBeVisible();
   await expectPage(viewer, 3, 3, 1.5);
 });
 

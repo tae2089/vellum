@@ -27,15 +27,14 @@ test("supports PDF links, view modes, Fit Page, page extraction, and bulk search
   await expect(viewer.locator(".page-input")).toHaveValue("2");
 
   // View modes & Fit Page
-  const viewSelect = viewer.locator('select[data-action="view-mode"]');
-  await viewSelect.selectOption("single");
+  await viewer.locator('[data-view-mode="single"]').click();
   await expect(viewer.locator(".page-slot")).toHaveCount(1);
 
-  await viewSelect.selectOption("facing");
+  await viewer.locator('[data-view-mode="facing"]').click();
   await expect(viewer.locator(".viewport.view-facing")).toBeVisible();
   await expect(viewer.locator(".page-slot")).toHaveCount(2);
 
-  await viewSelect.selectOption("continuous");
+  await viewer.locator('[data-view-mode="continuous"]').click();
   await expect(viewer.locator(".page-slot")).toHaveCount(2);
   await viewer.locator('button[data-action="fit-page"]').click();
 

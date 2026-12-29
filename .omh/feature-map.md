@@ -3,10 +3,10 @@
 <!-- omh:feature pdf-viewing -->
 ## PDF 보기와 쪽 이동
 
-PDF를 열어 쪽을 그리고, 확대·회전·쪽 이동을 하며 잘못된 파일은 오류로 알린다
+PDF를 열어 쪽을 그리고, 문서 아래 막대로 확대·회전·쪽 이동을, 위쪽 막대와 더보기 메뉴로 저장·테마 변경을 하며 잘못된 파일은 오류로 알린다
 
-- Files: ["packages/core/src/engine.ts","packages/core/src/adapters/pdf-wasm-adapter.ts","packages/ui/src/components/viewer-viewport.ts"]
-- Evidence: ["tests/hosts/viewer-journey.spec.ts","tests/hosts/smoke.spec.ts"]
+- Files: ["packages/core/src/engine.ts","packages/core/src/adapters/pdf-wasm-adapter.ts","packages/ui/src/components/viewer-viewport.ts","packages/ui/src/components/viewer-toolbar.ts","packages/ui/src/components/viewer-dock.ts","packages/ui/src/components/viewer-more-menu.ts"]
+- Evidence: ["tests/hosts/viewer-journey.spec.ts","tests/hosts/smoke.spec.ts","tests/hosts/viewer-bar.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->
 

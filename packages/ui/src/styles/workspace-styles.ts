@@ -83,9 +83,9 @@ export const workspaceStyles = css`
     white-space: nowrap;
   }
   .ws-btn.active {
-    background: #2563eb;
-    border-color: #2563eb;
-    color: #ffffff;
+    background: var(--vellum-accent, #0e6b52);
+    border-color: var(--vellum-accent, #0e6b52);
+    color: var(--vellum-on-accent, #ffffff);
   }
   .workspace-notice {
     display: flex;

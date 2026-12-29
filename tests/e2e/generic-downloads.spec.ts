@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { openMore } from "../more-menu";
 import { navigationPdf } from "./page-navigation-fixture";
 import { replaceDocument } from "./replace-document";
 
@@ -74,6 +75,7 @@ async function button(viewer: Locator, action: Action) {
     await second.hover();
     return second.locator('[data-page-action="extract"]');
   }
+  if (action === "flatten") await openMore(viewer);
   return viewer.locator(`button[data-action="${action}-pdf"]`);
 }
 

@@ -6,10 +6,15 @@ import { permissionStatusStyles } from "./permission-status-styles.js";
 import { printBudgetStyles } from "./print-budget-styles.js";
 import { responsiveStyles } from "./responsive-styles.js";
 import { toolPanelTheme } from "./tool-panel-theme.js";
+import { viewerBarStyles } from "./viewer-bar-styles.js";
 import { viewerStyles } from "./viewer-styles.js";
+import { viewerSizeStyles, viewerThemeStyles } from "./viewer-theme-styles.js";
 
 export const vellumViewerStyles = [
+  viewerThemeStyles,
+  viewerSizeStyles,
   viewerStyles,
+  viewerBarStyles,
   annotationStyles,
   responsiveStyles,
   actionConfirmationStyles,

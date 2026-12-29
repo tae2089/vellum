@@ -28,7 +28,7 @@ export const annotationStyles = css`
   }
   .tool-btn.active {
     border-color: var(--vellum-accent);
-    background: rgba(37, 99, 235, 0.12);
+    background: var(--vellum-accent-soft);
     color: var(--vellum-accent);
     font-weight: 600;
   }
@@ -315,7 +315,7 @@ export const annotationStyles = css`
 
   .active-toggle {
     border-color: var(--vellum-accent);
-    background: rgba(37, 99, 235, 0.14);
+    background: var(--vellum-accent-soft);
     color: var(--vellum-accent);
     font-weight: 600;
   }

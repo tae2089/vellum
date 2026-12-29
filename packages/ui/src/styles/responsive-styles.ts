@@ -8,14 +8,6 @@ export const responsiveStyles = css`
   /* Each split pane has its own available width. Let the groups move
      together first, then wrap their controls if a group alone is wider. */
   @media (min-width: 769px) {
-    .toolbar {
-      flex-wrap: wrap;
-      height: auto;
-      min-height: 46px;
-      box-sizing: border-box;
-      padding-block: 6px;
-    }
-    .toolbar > .toolbar-group,
     .annotation-toolbar > .toolbar-group {
       min-width: 0;
       max-width: 100%;
@@ -23,22 +15,6 @@ export const responsiveStyles = css`
     }
   }
   @media (max-width: 768px) {
-    .toolbar {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
-      height: auto;
-      min-height: 48px;
-      padding: 6px 8px;
-      gap: 6px;
-    }
-
-    .toolbar button {
-      min-height: 36px;
-      padding: 0 8px;
-      white-space: nowrap;
-    }
-
     .annotation-toolbar button {
       min-height: 36px;
     }
@@ -52,7 +28,7 @@ export const responsiveStyles = css`
     }
 
     .viewport {
-      padding: 12px;
+      padding: 12px 12px var(--vellum-page-bar-space);
       touch-action: pan-x pan-y;
     }
   }

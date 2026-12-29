@@ -75,9 +75,9 @@ async function expectFit(
         viewHeight: viewport.clientHeight,
       };
     });
-    // Fit reserves 64 CSS pixels per axis. Zoom rounds to the nearest percentage point.
+    // Fit reserves 64 CSS pixels per axis, and 54 more below the page for the page bar. Zoom rounds to the nearest percentage point.
     const fitWidth = (bounds.viewWidth - 64) / width;
-    const fitPage = Math.min(fitWidth, (bounds.viewHeight - 64) / height);
+    const fitPage = Math.min(fitWidth, (bounds.viewHeight - 64 - 54) / height);
     const scale = action === "Fit Page" ? fitPage : fitWidth;
     expect(Math.abs(bounds.width - width * scale)).toBeLessThanOrEqual(width * 0.005 + 1);
     expect(Math.abs(bounds.height - height * scale)).toBeLessThanOrEqual(height * 0.005 + 1);
@@ -99,7 +99,7 @@ for (const mode of ["single", "continuous"]) {
     page,
   }) => {
     const viewer = await openMixedPdf(page);
-    await viewer.getByRole("combobox", { name: "View mode" }).selectOption(mode);
+    await viewer.locator(`[data-view-mode="${mode}"]`).click();
     await expect(viewer.locator(".page-slot")).toHaveCount(mode === "single" ? 1 : 3);
     if (mode === "single") {
       await viewer.getByRole("button", { name: "Next", exact: true }).click();

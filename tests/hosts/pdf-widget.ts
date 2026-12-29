@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { pressFlatten } from "../more-menu";
 // Minimal AcroForm with a single widget and no appearance stream.
 export function widgetPdf(field: string) {
   const objects = [
@@ -23,7 +24,7 @@ export function widgetPdf(field: string) {
 
 export async function reopenFlattened(page: Page) {
   const download = page.waitForEvent("download");
-  await page.locator('button[data-action="flatten-pdf"]').click();
+  await pressFlatten(page);
   const path = await (await download).path();
   await page.reload();
   await page.locator("#file-picker").setInputFiles(path);

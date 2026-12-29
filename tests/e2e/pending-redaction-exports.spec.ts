@@ -12,6 +12,7 @@ for (const action of Object.keys(buttons) as PendingRedactionExportKind[]) {
     const {
       viewer,
       trigger,
+      press,
       dialog,
       cancel,
       confirm,
@@ -23,7 +24,7 @@ for (const action of Object.keys(buttons) as PendingRedactionExportKind[]) {
     } = await openViewer(page, action);
     const output = outputs[action];
     // A non-redaction annotation does not require a decision.
-    await trigger.click();
+    await press();
     await expectLog(...output);
     await expect(dialog).toBeHidden();
     await addMarks(viewer);
@@ -33,7 +34,7 @@ for (const action of Object.keys(buttons) as PendingRedactionExportKind[]) {
     await probe.evaluate((state) => {
       state.cancelNext = true;
     });
-    await trigger.click();
+    await press();
     await expectLog(warning(true));
     await expect(dialog).toBeHidden();
     expect(await pendingState(viewer)).toEqual(pending);

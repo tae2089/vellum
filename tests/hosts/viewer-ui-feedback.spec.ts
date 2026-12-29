@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { chooseTheme } from "../more-menu";
 import { button, comments, form } from "./edit-fixture";
 
 const shots = process.env.VELLUM_EVIDENCE;
@@ -80,7 +81,7 @@ test("Fit Width shows both pages of a facing spread #2588", async ({ page: p }) 
     { size: [792, 612], labels: [["Page 3", 80, 500]] },
     { size: [612, 792], labels: [["Page 4", 80, 700]] },
   ]);
-  await p.getByRole("combobox", { name: "View mode" }).selectOption({ label: "Facing" });
+  await p.locator('[data-view-mode="facing"]').click();
   for (const [left, right] of [
     [1, 2],
     [3, 4],
@@ -228,7 +229,7 @@ test("Tools Hub follows the dark theme on every tab #2617", async ({ page: p }) 
   await p.goto("/");
   await p.locator("#file-picker").setInputFiles(form);
   await expect(button(p, "Page 1")).toBeVisible();
-  await button(p, "Dark").click();
+  await chooseTheme(p, "dark");
   await shot(p, "2617-closed");
   expect.soft(await lowContrast(p, "vellum-tools-hub")).toEqual([]);
   await button(p, "Tools").click();
@@ -247,7 +248,7 @@ test("read-only review notice follows the dark theme #2586", async ({ page: p })
   await p.locator("#file-picker").setInputFiles("tests/fixtures/rich-korean-sample.docx");
   await expect(button(p, "Page 1")).toBeVisible();
   await comments(p);
-  await button(p, "Dark").click();
+  await chooseTheme(p, "dark");
   const notice = p.locator("#review-readonly-notice");
   await expect(notice).toBeVisible();
   await p.waitForTimeout(250);

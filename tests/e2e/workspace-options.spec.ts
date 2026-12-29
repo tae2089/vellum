@@ -157,9 +157,13 @@ async function expectOptions(pane: Locator, policy: Partial<typeof restricted>) 
     ["merge-pdf", policy.readOnly],
     ["save-pdf", hidden.includes("save")],
     ["toggle-search", hidden.includes("search")],
-    ["view-mode", hidden.includes("viewMode")],
   ] as const) {
-    await expect(pane.locator(`.toolbar [data-action="${action}"]`)).toHaveCount(absent ? 0 : 1);
+    await expect(pane.locator(`[data-action="${action}"]`)).toHaveCount(absent ? 0 : 1);
+  }
+  // The page bar is there only while a document is open.
+  if (await pane.locator(".viewer-dock").count()) {
+    const modes = pane.locator('[data-action="view-mode"]');
+    await expect(modes).toHaveCount(hidden.includes("viewMode") ? 0 : 1);
   }
 }
 

@@ -86,9 +86,9 @@ export class VellumPasswordModalElement extends LitElement {
     }
 
     button.primary {
-      border-color: var(--vellum-accent, #2563eb);
-      background: var(--vellum-accent, #2563eb);
-      color: #ffffff;
+      border-color: var(--vellum-accent, #0e6b52);
+      background: var(--vellum-accent, #0e6b52);
+      color: var(--vellum-on-accent, #ffffff);
       font-weight: 600;
     }
   `;

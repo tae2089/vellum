@@ -4,6 +4,7 @@ import {
   getDocumentPermissionSummary,
   inspectPdfEncryption,
 } from "../../../packages/core/dist/pdf-encryption-inspect.js";
+import { pressFlatten } from "../../more-menu";
 import { button } from "../edit-fixture";
 
 function buildSearchablePdf(): Uint8Array {
@@ -128,7 +129,7 @@ test("#4003 Flatten PDF and Extract Page open encryption dialog without Tools Hu
 }) => {
   await openAndRedactWithoutToolsHub(page);
 
-  await page.locator('[data-action="flatten-pdf"]').click();
+  await pressFlatten(page);
   const notice = page.locator('[data-action="redaction-security-dialog"]');
   await expect(notice).toBeVisible();
   await notice.locator('[data-action="set-new-password"]').click();

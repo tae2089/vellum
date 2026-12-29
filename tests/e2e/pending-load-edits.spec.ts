@@ -64,20 +64,18 @@ async function pauseRead(viewer: Locator, operation: "replace" | "merge") {
 
 async function expectControls(viewer: Locator, locked: boolean) {
   const controls = [
-    ...[
-      "merge-pdf",
-      "flatten-pdf",
-      "undo",
-      "redo",
-      "import-xfdf",
-      "add-watermark",
-      "apply-redactions",
-    ].map((action) => `button[data-action="${action}"]`),
+    ...["merge-pdf", "undo", "redo", "import-xfdf", "add-watermark", "apply-redactions"].map(
+      (action) => `button[data-action="${action}"]`,
+    ),
     ...["note", "rectangle", "redact"].map((tool) => `button[data-tool="${tool}"]`),
     ...["rotate", "move-down", "delete"].map(
       (action) => `[data-thumb-page="0"] button[data-page-action="${action}"]`,
     ),
   ];
+  // Flattening is in the closed More menu, so only its state can be read.
+  const flatten = viewer.locator('button[data-action="flatten-pdf"]');
+  if (locked) await expect(flatten).toBeDisabled();
+  else await expect(flatten).toBeEnabled();
   for (const selector of controls) {
     const button = viewer.locator(selector);
     await expect(button).toBeVisible();

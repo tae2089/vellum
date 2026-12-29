@@ -2,6 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import type { PendingRedactionExportKind } from "../../packages/core/src/pending-redactions.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { pressFlatten } from "../more-menu";
 import { mockPrinting, type PrintSnapshot } from "./mock-printing";
 import { replaceDocument } from "./replace-document";
 
@@ -133,7 +134,10 @@ export async function openViewer(page: Page, action: PendingRedactionExportKind)
     await host.syncAnnotations();
   });
   const probe = await observeExports(viewer);
-  const trigger = viewer.locator(buttons[action]);
+  // A menu item is gone once pressed, so focus returns to the button of its menu.
+  const inMenu = action === "flatten";
+  const trigger = viewer.locator(inMenu ? '[data-action="more"]' : buttons[action]);
+  const press = () => (inMenu ? pressFlatten(viewer) : trigger.click());
   const dialog = viewer.locator('dialog[data-action="confirm-dialog"]');
   const cancel = dialog.locator('[data-action="cancel"]');
   const confirm = dialog.locator('[data-action="confirm"]');
@@ -150,7 +154,7 @@ export async function openViewer(page: Page, action: PendingRedactionExportKind)
   });
 
   async function openWarning() {
-    await trigger.click();
+    await press();
     await expect(dialog).toBeVisible();
     await expect(cancel).toBeFocused();
     await expect(confirm).toBeVisible();
@@ -162,6 +166,7 @@ export async function openViewer(page: Page, action: PendingRedactionExportKind)
   return {
     viewer,
     trigger,
+    press,
     dialog,
     cancel,
     confirm,

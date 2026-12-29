@@ -31,6 +31,7 @@ import {
 import type { LinkLayerOptions } from "./link-layer.js";
 import { renderSearchBar, searchBarState } from "./search-bar.js";
 import { renderSignaturePopover } from "./signature-status.js";
+import { renderViewerDock } from "./viewer-dock.js";
 import { type ViewerModuleOptions, viewerModule } from "./viewer-module.js";
 import { computeLiveStatus, renderLoadErrorBanner, resolveEmptyHint } from "./viewer-notices.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
@@ -76,7 +77,7 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState,
   onDismissWarnings?: () => void;
   redacting: boolean;
   viewMode: ViewMode;
-  theme: "light" | "dark" | "high-contrast";
+  theme: ViewerToolbarProps["theme"];
   fileAccept?: string;
   disabledElements?: string[];
   customHeaderItems?: CustomHeaderItem[];
@@ -116,7 +117,7 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState,
   onViewModeChange: (mode: ViewMode) => void;
   onRotate: () => void;
   onPrint: (trigger: HTMLButtonElement, genericPrintTitle?: boolean) => void;
-  onToggleTheme: () => void;
+  onThemeChange: ViewerToolbarProps["onThemeChange"];
   onSearchQueryChange: (query: string) => void;
   onToggleWholeWord: () => void;
   onToggleRegex: () => void;
@@ -176,7 +177,6 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       messages,
       sidebarOpen,
       searchOpen,
-      viewMode: props.viewMode,
       theme,
       readOnly,
       permissions: props.permissions,
@@ -204,14 +204,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       onMergePdfFile: props.onMergePdfFile,
       onSavePdf: props.onSavePdf,
       onFlattenPdf: props.onFlattenPdf,
-      onGoToPage: props.onGoToPage,
-      onZoomChange: props.onZoomChange,
-      onFitWidth: props.onFitWidth,
-      onFitPage: props.onFitPage,
-      onViewModeChange: props.onViewModeChange,
-      onRotate: props.onRotate,
       onPrint: props.onPrint,
-      onToggleTheme: props.onToggleTheme,
+      onThemeChange: props.onThemeChange,
     })}
     ${renderSignaturePopover(props.signatureReport, props.signaturePanelOpen, messages, props.onCloseSignaturePanel, props.locale)}
     ${
@@ -316,6 +310,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
             })
           : nothing
       }
+      <div class="stage">
       <main class="viewport view-${props.viewMode}" part="viewport" tabindex="-1"
         @copy=${(event: ClipboardEvent) => copyPageSelection(event, props)}>
         ${renderWithFormLayerOptions(formLayerOpts, () =>
@@ -345,6 +340,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           }),
         )}
       </main>
+      ${renderViewerDock({ ...props, show: (id) => !disabledSet.has(id) })}
+      </div>
       ${
         props.activeCustomPanel
           ? html`

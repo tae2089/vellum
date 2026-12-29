@@ -5,7 +5,7 @@ export const actionConfirmationStyles = css`
     --confirm-danger: #b42318;
     --confirm-on-danger: #ffffff;
     --confirm-hint: #4b5563;
-    --confirm-focus: var(--vellum-accent, #2563eb);
+    --confirm-focus: var(--vellum-accent, #0e6b52);
     box-sizing: border-box;
     inline-size: min(440px, calc(100vw - 32px));
     max-block-size: calc(100vh - 32px);

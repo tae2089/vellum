@@ -30,7 +30,6 @@ test("desktop and split toolbars expose controls without horizontal clipping #23
   await p.setViewportSize({ width: 1142, height: 900 });
   await openFile(p, sample, true);
   const primary = p.locator('[data-pane="primary"]');
-  await button(p, "Dark").focus();
   await checkRows(primary);
   await p.setViewportSize({ width: 1280, height: 900 });
   await button(p, "Split View").click();
