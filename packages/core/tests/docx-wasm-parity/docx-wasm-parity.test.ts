@@ -131,4 +131,22 @@ describe("#3889 DOCX TS/Rust golden parity harness", () => {
     expect(caught).toBeInstanceOf(VellumError);
     expect((caught as VellumError).code).toBe("WASM_LOAD_FAILED");
   });
+
+  it("matches live TS parseDocxArchive on real fixture rich-korean-sample.docx with 0 diffs", async () => {
+    const fixturePath = resolve(
+      import.meta.dirname,
+      "../../../../tests/fixtures/rich-korean-sample.docx",
+    );
+    const bytes = new Uint8Array(readFileSync(fixturePath));
+    setOfficeWasmModule(null);
+    const tsDoc = await parseDocxArchive(bytes, "rich-korean-sample.docx");
+    const wasmDoc = parseDocxDocumentFromWasm(bytes, "rich-korean-sample.docx", undefined, wasm);
+    const expected = normalizeDocxForBaseline(tsDoc);
+    const actual = normalizeDocxForBaseline({ ...wasmDoc, parserPath: "ts" });
+    const diffs = diffJsonValues(expected, actual);
+    expect(
+      diffs,
+      `rich-korean-sample.docx TS vs WASM mismatch:\n${formatParityDiffs(diffs)}`,
+    ).toEqual([]);
+  });
 });
