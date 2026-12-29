@@ -39,6 +39,7 @@ export type VellumErrorCode =
   | "JPEG_STAMP_COPY_FAILED"
   | "XFDF_IMPORT_FAILED"
   | "PAGE_OPERATION_FAILED"
+  | "STREAMING_MEMORY_LIMIT_EXCEEDED"
   | "UNKNOWN";
 
 export interface VellumErrorOptions {
@@ -107,6 +108,7 @@ const KNOWN_ERROR_CODES = new Set<VellumErrorCode>([
   "JPEG_STAMP_COPY_FAILED",
   "XFDF_IMPORT_FAILED",
   "PAGE_OPERATION_FAILED",
+  "STREAMING_MEMORY_LIMIT_EXCEEDED",
   "UNKNOWN",
 ]);
 

@@ -68,6 +68,8 @@ export const enMessages: VellumMessages = {
       "Could not create a JPEG copy for the stamp. The original image was not used as a fallback.",
     XFDF_IMPORT_FAILED: "Failed to import XFDF annotations.",
     PAGE_OPERATION_FAILED: "Failed to complete page operation or save PDF.",
+    STREAMING_MEMORY_LIMIT_EXCEEDED:
+      "This operation requires loading the entire document into memory and exceeds the configured memory budget.",
     UNKNOWN: "An unknown error occurred.",
   },
   // biome-ignore-end lint/style/useNamingConvention: VellumErrorCode keys use CONSTANT_CASE

@@ -5,6 +5,7 @@ import type {
   DocumentAdapter,
   DocumentInfo,
   EngineOptions,
+  LoadDocumentOptions,
   LoadedDocumentSource,
   SearchResult,
   ViewerState,
@@ -98,11 +99,10 @@ export function findMatchingAdapter(
   adapters: DocumentAdapter[],
   resolved: LoadedDocumentSource,
 ): DocumentAdapter {
-  const adapter = adapters.find((a) =>
-    a.canHandle(resolved.mimeType, resolved.fileName, resolved.bytes),
-  );
+  const header = resolved.randomAccess?.headerBytes ?? resolved.bytes;
+  const adapter = adapters.find((a) => a.canHandle(resolved.mimeType, resolved.fileName, header));
   // The HWP adapter claims every OLE2 file; a host adapter that decrypts Office files still wins.
-  if ((!adapter || adapter.id === "hwp-wasm") && isEncryptedOfficeFile(resolved.bytes)) {
+  if ((!adapter || adapter.id === "hwp-wasm") && isEncryptedOfficeFile(header)) {
     throw new VellumError(
       "OFFICE_ENCRYPTED_UNSUPPORTED",
       "Password-protected Office files are not supported.",
@@ -116,4 +116,24 @@ export function findMatchingAdapter(
     );
   }
   return adapter;
+}
+
+/** Materializes full bytes only for adapters that do not opt into `RandomAccessSource` (#3971). */
+export async function prepareSourceForAdapter(
+  adapter: DocumentAdapter,
+  resolved: LoadedDocumentSource,
+  inMemoryMaxBytes: number | undefined,
+  loadOpts?: LoadDocumentOptions,
+): Promise<LoadedDocumentSource> {
+  const ra = resolved.randomAccess;
+  if (adapter.supportsRandomAccess || !ra || resolved.bytes.byteLength >= ra.size) {
+    return resolved;
+  }
+  const limit = inMemoryMaxBytes ?? 100 * 1024 * 1024;
+  const bytes = await ra.readAll({
+    maxBytes: limit,
+    signal: loadOpts?.signal,
+    onProgress: loadOpts?.onProgress,
+  });
+  return { ...resolved, bytes, transferable: true };
 }

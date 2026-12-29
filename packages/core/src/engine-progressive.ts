@@ -1,12 +1,15 @@
-import { progressiveOptions } from "./adapters/adapter-load.js";
+import { checkRequest, progressiveOptions } from "./adapters/adapter-load.js";
 import {
   extractFileName,
   resolveDocumentSource,
   resolveMaxDocumentBytes,
   resolveMimeType,
 } from "./document-loader.js";
+import { findMatchingAdapter, prepareSourceForAdapter } from "./engine-state.js";
 import { VellumError } from "./errors.js";
+import { checkLocalSource } from "./local-file-chunk-reader.js";
 import { ProgressivePdfLoader } from "./progressive-pdf-loader.js";
+import { resolveRandomAccessDocumentSource } from "./random-access-loader.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -132,12 +135,22 @@ function mergeProgressiveOptions(
   rawOptions?: LoadDocumentOptions,
   defaultMaxBytes?: number,
   onProgressOverride?: LoadDocumentOptions["onProgress"],
+  defaultMaxStreamingBytes?: number,
 ): LoadDocumentOptions | undefined {
-  if (defaultMaxBytes === undefined && !onProgressOverride) return rawOptions;
+  if (
+    defaultMaxBytes === undefined &&
+    defaultMaxStreamingBytes === undefined &&
+    !onProgressOverride
+  )
+    return rawOptions;
   return {
     ...rawOptions,
     ...(defaultMaxBytes !== undefined && rawOptions?.maxDocumentBytes === undefined
       ? { maxDocumentBytes: defaultMaxBytes }
+      : {}),
+    ...(defaultMaxStreamingBytes !== undefined &&
+    rawOptions?.maxStreamingDocumentBytes === undefined
+      ? { maxStreamingDocumentBytes: defaultMaxStreamingBytes }
       : {}),
     ...(onProgressOverride ? { onProgress: onProgressOverride } : {}),
   };
@@ -152,8 +165,14 @@ export async function resolveDocumentSourceWithProgressive(
   rawOptions?: LoadDocumentOptions,
   defaultMaxBytes?: number,
   onProgressOverride?: LoadDocumentOptions["onProgress"],
+  defaultMaxStreamingBytes?: number,
 ): Promise<LoadedDocumentSource> {
-  const options = mergeProgressiveOptions(rawOptions, defaultMaxBytes, onProgressOverride);
+  const options = mergeProgressiveOptions(
+    rawOptions,
+    defaultMaxBytes,
+    onProgressOverride,
+    defaultMaxStreamingBytes,
+  );
   if (
     !options?.enableProgressiveStreaming ||
     !(typeof source === "string" || source instanceof URL)
@@ -209,4 +228,49 @@ export async function resolveDocumentSourceWithProgressive(
     }
     return resolveDocumentSource(source, options);
   }
+}
+
+/** Coordinates progressive, random-access (64 KiB header), and legacy in-memory engine loads. */
+export async function runEngineDocumentLoad(params: {
+  adapters: DocumentAdapter[];
+  source: DocumentSource;
+  opts: EngineOptions;
+  loadOptions?: LoadDocumentOptions;
+  onProgress: (progress: import("./types.js").LoadProgress) => void;
+  onCandidate: (adapter: DocumentAdapter) => void;
+}): Promise<{ candidate: DocumentAdapter; docInfo: DocumentInfo }> {
+  const { adapters, source, opts, loadOptions, onProgress, onCandidate } = params;
+  const prog = await tryLoadProgressiveViaAdapter(adapters, source, opts, loadOptions);
+  if (prog) {
+    onCandidate(prog.adapter);
+    return { candidate: prog.adapter, docInfo: prog.docInfo };
+  }
+  checkRequest(opts);
+  const merged = mergeProgressiveOptions(
+    loadOptions,
+    opts.maxDocumentBytes,
+    onProgress,
+    opts.maxStreamingDocumentBytes,
+  );
+  const hasStreamingAdapter = adapters.some((a) => a.supportsRandomAccess);
+  const resolved = hasStreamingAdapter
+    ? await resolveRandomAccessDocumentSource(source, merged)
+    : await resolveDocumentSourceWithProgressive(
+        source,
+        loadOptions,
+        opts.maxDocumentBytes,
+        onProgress,
+      );
+  checkLocalSource(source, loadOptions?.signal);
+  checkRequest(opts);
+  const candidate = findMatchingAdapter(adapters, resolved);
+  onCandidate(candidate);
+  const prepared = await prepareSourceForAdapter(
+    candidate,
+    resolved,
+    opts.maxDocumentBytes,
+    merged,
+  );
+  const docInfo = await candidate.load(prepared, opts);
+  return { candidate, docInfo };
 }

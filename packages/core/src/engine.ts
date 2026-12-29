@@ -1,4 +1,4 @@
-import { checkRequest, EngineLoads, finishLoad } from "./adapters/adapter-load.js";
+import { EngineLoads, finishLoad } from "./adapters/adapter-load.js";
 import { LazyDocumentAdapter } from "./adapters/lazy-adapter.js";
 import type {
   Annotation,
@@ -12,14 +12,12 @@ import { EngineEdits } from "./engine-edits.js";
 import * as pdfOps from "./engine-pdf-ops.js";
 import {
   renderEnginePageTiles as renderEnginePage,
-  resolveDocumentSourceWithProgressive,
-  tryLoadProgressiveViaAdapter,
+  runEngineDocumentLoad,
 } from "./engine-progressive.js";
 import {
   collectRedactionRegions,
   createInitialViewerState,
   createUnloadedStatePatch,
-  findMatchingAdapter,
   loadedState,
   snapshotEngineLoad,
 } from "./engine-state.js";
@@ -138,29 +136,23 @@ export class VellumEngine {
     let candidate: DocumentAdapter | undefined;
     this.setState({ loading: true, loadProgress: null, error: null, errorCode: null });
     try {
-      const prog = await tryLoadProgressiveViaAdapter(adapters, source, opts, loadOptions);
-      let docInfo: DocumentInfo;
-      if (prog) {
-        candidate = prog.adapter;
-        docInfo = prog.docInfo;
-      } else {
-        checkRequest(opts);
-        const resolved = await resolveDocumentSourceWithProgressive(
-          source,
-          loadOptions,
-          opts.maxDocumentBytes,
-          (p) => {
-            if (this.isStaleRequest(reqId)) return;
-            this.setState({ loadProgress: p });
-            checkLocalSource(source, loadOptions?.signal);
-            loadOptions?.onProgress?.(p);
-          },
-        );
-        checkLocalSource(source, loadOptions?.signal);
-        checkRequest(opts);
-        candidate = findMatchingAdapter(adapters, resolved);
-        docInfo = await candidate.load(resolved, opts);
-      }
+      const loaded = await runEngineDocumentLoad({
+        adapters,
+        source,
+        opts,
+        loadOptions,
+        onProgress: (p) => {
+          if (this.isStaleRequest(reqId)) return;
+          this.setState({ loadProgress: p });
+          checkLocalSource(source, loadOptions?.signal);
+          loadOptions?.onProgress?.(p);
+        },
+        onCandidate: (a) => {
+          candidate = a;
+        },
+      });
+      candidate = loaded.candidate;
+      const { docInfo } = loaded;
       if (this.isStaleRequest(reqId)) return docInfo;
       finishLoad(opts, true);
       this.activateAdapter(candidate);

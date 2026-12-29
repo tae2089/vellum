@@ -87,6 +87,10 @@ export interface LoadedDocumentSource {
   mimeType: string;
   /** True when the loader freshly allocated `bytes` so ownership can be transferred zero-copy. */
   transferable?: boolean;
+  /** Total logical file size when `bytes` holds only a 64 KiB magic header prefix (#3971). */
+  totalSize?: number;
+  /** Optional random-access slice reader for streaming/on-demand adapters (#3971). */
+  randomAccess?: import("./random-access-source.js").RandomAccessSource;
 }
 
 export interface NormalizedRect {
@@ -196,6 +200,8 @@ export interface ImportXfdfOptions {
 
 export interface DocumentAdapter {
   readonly id: string;
+  /** True when `load()` can accept a 64 KiB header prefix + `randomAccess` slice source (#3971). */
+  readonly supportsRandomAccess?: boolean;
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean;
   load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo>;
   renderPage(pageIndex: number, canvas: HTMLCanvasElement, options: RenderOptions): Promise<void>;
@@ -275,6 +281,8 @@ export interface EngineOptions {
   requireCrossOriginIsolated?: boolean;
   /** Default maximum permitted document size in bytes (defaults to `100 MiB`). */
   maxDocumentBytes?: number;
+  /** Maximum permitted size for streaming/random-access documents (defaults to `~4 GiB` when unset). */
+  maxStreamingDocumentBytes?: number;
   /** Disable interactive AcroForm fields (#1038). */
   disableForms?: boolean;
   /** Disable text-layer selection (#1038). */
@@ -321,6 +329,8 @@ export interface LoadDocumentOptions {
   rangeChunkSize?: number;
   /** Maximum permitted downloaded document size in bytes (default: 100 MiB). */
   maxDocumentBytes?: number;
+  /** Maximum permitted size for streaming/random-access documents (defaults to `~4 GiB` when unset). */
+  maxStreamingDocumentBytes?: number;
   /** Incremental download progress callback. */
   onProgress?: (progress: LoadProgress) => void;
 }
