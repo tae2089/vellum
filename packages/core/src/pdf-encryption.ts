@@ -169,7 +169,8 @@ function buildSecurityPlan(
   // When permissions are restricted and ownerPassword is empty or equals userPassword,
   // generate a random owner password so opening as user cannot bypass restrictions (#606).
   const needsDistinctOwner =
-    (hasAnyRestrictedPermissionFlag(permissionFlags) ||
+    ((options.rawPermissionFlags !== undefined &&
+      hasAnyRestrictedPermissionFlag(permissionFlags)) ||
       hasRestrictedPermissions(options.permissions)) &&
     (!options.ownerPassword || options.ownerPassword === options.userPassword);
   let ownerRand: Uint8Array | undefined;

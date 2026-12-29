@@ -363,7 +363,7 @@ export class VellumEngine {
     info: typeof this.edits.removedRedactionSecurity,
     hadSigs?: boolean,
   ) => this.edits.restoreRemovedSecurity(this.activeAdapter, info, hadSigs);
-  applyRedactions = (regions: RedactionRegion[], options?: ApplyRedactionsOptions) =>
+  applyRedactions = async (regions: RedactionRegion[], options?: ApplyRedactionsOptions) =>
     this.edits.redaction(
       pdfOps.runEngineApplyRedactions(this.requireAdapter(), regions, options, this.options),
     );

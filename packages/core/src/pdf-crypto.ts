@@ -219,7 +219,7 @@ export function computePdfPermissionFlags(permissions: PdfEncryptionPermissions 
     flags |= 0x0004 | 0x0800;
   }
   if (permissions.modify === true) {
-    flags |= 0x0008;
+    flags |= 0x0008 | 0x0400;
   }
   if (permissions.copy !== false) {
     flags |= 0x0010 | 0x0200;

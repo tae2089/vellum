@@ -255,15 +255,22 @@ fn decode_objstm_strict(
             return Err(fail());
         }
         let body = trim_bytes(&data[start..end]);
-        out.push((
-            obj_num,
+        let entry = if let Some(sp) = split_object_stream(body) {
+            PdfObjEntry {
+                obj_num,
+                gen_num: 0,
+                dict: latin1_to_string(&body[..sp.dict_end]),
+                stream: Some(body[sp.data_start..sp.data_end].to_vec()),
+            }
+        } else {
             PdfObjEntry {
                 obj_num,
                 gen_num: 0,
                 dict: latin1_to_string(body),
                 stream: None,
-            },
-        ));
+            }
+        };
+        out.push((obj_num, entry));
     }
     Ok(out)
 }

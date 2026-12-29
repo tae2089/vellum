@@ -99,10 +99,10 @@ fn owner_content_streams(id: u32, entries: &BTreeMap<u32, PdfObjEntry>) -> Vec<u
         return entries.get(&cid).map_or_else(
             || vec![cid],
             |t| {
-                if t.stream.is_some() {
-                    vec![cid]
-                } else {
+                if t.stream.is_none() && t.dict.trim_start().starts_with('[') {
                     scan_pdf_references(&t.dict)
+                } else {
+                    vec![cid]
                 }
             },
         );
@@ -128,9 +128,7 @@ fn collect_owner_used_names(
         if !visited.insert(sid) {
             continue;
         }
-        let Some(entry) = entries.get(&sid) else {
-            continue;
-        };
+        let entry = entries.get(&sid)?;
         let decoded = decode_content_stream(entry)?;
         scan_pdf_name_tokens(&decoded, &mut used);
         // Any child Form XObject or tiling Pattern lacking its own /Resources inherits this scope.
