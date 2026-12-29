@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 test("#2867 extracts alignment for DOCX chart paragraphs", async () => {
   const body = ["left", "center", "right"]

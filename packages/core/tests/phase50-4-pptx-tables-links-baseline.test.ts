@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DocxDocumentAdapter } from "../src/adapters/docx/docx-adapter.js";
 import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { renderDocxPageToCanvas } from "../src/adapters/docx/docx-renderer.js";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
 import { PptxDocumentAdapter } from "../src/adapters/pptx/pptx-adapter.js";
@@ -9,6 +8,7 @@ import { drawPptxTable, resolvePptxTablePalette } from "../src/adapters/pptx/ppt
 import { drawPptxBoxTextLines } from "../src/adapters/pptx/pptx-text-render.js";
 import { XlsxDocumentAdapter } from "../src/adapters/xlsx/xlsx-adapter.js";
 import { setOfficeWasmModule } from "../src/worker/office-wasm-bridge.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 import { parsePptxArchive } from "./pptx-test-parse.js";
 import { parseXlsxArchive } from "./xlsx-test-parse.js";
 

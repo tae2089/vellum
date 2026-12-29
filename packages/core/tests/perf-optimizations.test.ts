@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyDicomWindowLevel } from "../src/adapters/dicom-adapter.js";
 import { parseDxfEntities } from "../src/adapters/dxf-parser.js";
-import { tryParseDocxStreamWithWasm } from "../src/adapters/office-wasm-helpers.js";
 import { decodeTiffPageDescriptor } from "../src/adapters/tiff-adapter.js";
 import { diffPageTexts } from "../src/document-diff.js";
 import { VellumEngine } from "../src/engine.js";
@@ -10,11 +9,7 @@ import { readBlobInChunks } from "../src/local-file-chunk-reader.js";
 import { rc4Transform } from "../src/pdf-crypto.js";
 import type { DocumentAdapter, LoadProgress } from "../src/types.js";
 import { type BinaryWasmExports, setBinaryWasmModule } from "../src/worker/binary-wasm-bridge.js";
-import {
-  DEFAULT_OOXML_WASM_THRESHOLD_BYTES,
-  type OoxmlWasmExports,
-  setOfficeWasmModule,
-} from "../src/worker/office-wasm-bridge.js";
+import { setOfficeWasmModule } from "../src/worker/office-wasm-bridge.js";
 
 function createMockWasmHeap(initialBytes = 2 * 1024 * 1024) {
   let heap = new Uint8Array(initialBytes);
@@ -79,105 +74,6 @@ function createMockWasmHeap(initialBytes = 2 * 1024 * 1024) {
 afterEach(() => {
   setOfficeWasmModule(null);
   setBinaryWasmModule(null);
-});
-
-describe("Office WASM adapter helpers", () => {
-  it("routes large DOCX body and PPTX slide XML via WASM with clean fallbacks", () => {
-    const heap = createMockWasmHeap();
-    const docxFn = vi.fn(() =>
-      heap.writeString(
-        JSON.stringify({
-          title: "Doc",
-          blocks: [
-            {
-              kind: "paragraph",
-              runs: [
-                {
-                  text: "From WASM",
-                  hyperlinkId: "rIdLink",
-                  style: { bold: true, italic: false, underline: false, strike: false },
-                },
-              ],
-              headingLevel: 1,
-              align: "center",
-              imageRefs: ["rIdImg1"],
-            },
-            { kind: "pageBreak" },
-            {
-              kind: "table",
-              rows: [["Cell A", "Cell B"]],
-            },
-          ],
-          truncated: false,
-        }),
-      ),
-    );
-    const pptxFn = vi.fn(() =>
-      heap.writeString(
-        JSON.stringify({
-          slideIndex: 0,
-          textBoxes: [{ x: 10, y: 10, width: 100, height: 40, paragraphs: ["Slide WASM"] }],
-          tables: [],
-          images: [
-            {
-              x: 0,
-              y: 0,
-              width: 80,
-              height: 60,
-              embedId: "rIdImg",
-              srcRect: { l: 0.1, t: 0, r: 0.1, b: 0 },
-            },
-          ],
-          connectors: [
-            { x: 0, y: 0, width: 50, height: 10, strokeColor: "#FF0000", strokeWidth: 2 },
-          ],
-        }),
-      ),
-    );
-    setOfficeWasmModule({
-      ...heap,
-      _vellum_rs_parse_docx_stream_xml: docxFn,
-      _vellum_rs_parse_pptx_slide_xml: pptxFn,
-    } as unknown as OoxmlWasmExports);
-
-    const pad = " ".repeat(DEFAULT_OOXML_WASM_THRESHOLD_BYTES);
-    const rels = new Map([
-      ["rIdLink", { target: "https://example.com", type: "hyperlink" }],
-      ["rIdImg1", { target: "media/img1.png", type: "image" }],
-    ]);
-    const docxBlocks = tryParseDocxStreamWithWasm("Doc", `<w:body>${pad}</w:body>`, rels);
-    expect(docxBlocks?.[0]).toMatchObject({
-      kind: "paragraph",
-      spaceAfter: 6,
-      defaultFontSize: 11,
-      runs: [expect.objectContaining({ text: "From WASM", hyperlink: "https://example.com" })],
-    });
-    expect(docxBlocks?.[1]).toMatchObject({
-      kind: "image",
-      mediaPath: "word/media/img1.png",
-    });
-    expect(docxBlocks?.[2]).toEqual({ kind: "pageBreak" });
-    expect(docxBlocks?.[3]).toMatchObject({
-      kind: "table",
-      rows: [
-        [
-          {
-            paragraphs: [expect.objectContaining({ spaceAfter: 6, defaultFontSize: 11 })],
-          },
-          {
-            paragraphs: [expect.objectContaining({ spaceAfter: 6, defaultFontSize: 11 })],
-          },
-        ],
-      ],
-    });
-    expect(docxFn).toHaveBeenCalledTimes(1);
-    expect(
-      tryParseDocxStreamWithWasm("Doc", `<w:body><w:hyperlink/>${pad}</w:body>`, rels),
-    ).not.toBeNull();
-    expect(
-      tryParseDocxStreamWithWasm("Doc", `<w:body><w:footnoteReference/>${pad}</w:body>`, rels),
-    ).toBeNull();
-  });
 });
 
 describe("Binary WASM adapter helpers", () => {

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 test("#3450 resolves hAnsi separately without splitting combining accents or changing CJK fonts", async () => {
   const run = (text: string, fonts: string) =>

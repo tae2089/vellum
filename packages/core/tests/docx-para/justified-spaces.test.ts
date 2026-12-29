@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
 import { layoutDocxDocument } from "../../src/adapters/docx/docx-layout.js";
 import { justifyPositionedRuns } from "../../src/adapters/docx/docx-metrics.js";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
 import { DEFAULT_RUN_STYLE } from "../../src/adapters/docx/docx-types.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 test("#2882 justified text has original spaces in search text and spans", async () => {
   const source = "ALPHA BETA WIDEWORD";

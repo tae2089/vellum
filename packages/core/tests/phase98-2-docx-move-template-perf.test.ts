@@ -4,7 +4,6 @@ import {
   parseNumbering,
   resolveDocxListMarker,
 } from "../src/adapters/docx/docx-numbering.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import {
   acceptAllTrackedChanges,
   applyTrackedChangeDecision,
@@ -23,6 +22,7 @@ import {
 import { DEFAULT_RUN_STYLE } from "../src/adapters/docx/docx-types.js";
 import { listZipEntries, readZipEntryText } from "../src/adapters/office-zip.js";
 import { assertWellFormedXml } from "../src/xfa-xml-scan.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 

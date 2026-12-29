@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { layoutDocxDocument } from "../../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 test("#2768 merges list-level and paragraph-mark formatting on markers only", async () => {
   const level = (i: number, props: string) =>

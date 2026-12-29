@@ -1,3 +1,5 @@
+import { fitGroup } from "../adapters/docx/docx-page/shape-group.js";
+import { fittedHeight } from "../adapters/docx/docx-page/textbox.js";
 import { parseOoxmlChartXml } from "../adapters/office-charts-omml.js";
 import type { OoxmlWasmExports } from "./office-wasm-bridge.js";
 import { withWasmBuffers } from "./wasm-memory.js";
@@ -81,19 +83,61 @@ function hydrateDocxCharts(document: Record<string, unknown>): void {
     kind?: string;
     widthPt?: number;
     heightPt?: number;
+    align?: string;
     chartXml?: string;
+    chartPath?: string;
   }>;
   if (!Array.isArray(blocks)) return;
+  const warnings = new Set<string>(
+    Array.isArray(document.warnings) ? (document.warnings as string[]) : [],
+  );
   for (let i = 0; i < blocks.length; i++) {
     const blk = blocks[i];
     if (blk?.kind === "chart" && blk.chartXml !== undefined) {
+      const chart = parseOoxmlChartXml(blk.chartXml);
+      if (chart.unsupportedType === "limitExceeded" && blk.chartPath) {
+        warnings.add(`Skipped oversized chart (${blk.chartPath}): exceeds limit.`);
+      }
       blocks[i] = {
         kind: "chart",
         widthPt: blk.widthPt,
         heightPt: blk.heightPt,
-        chart: parseOoxmlChartXml(blk.chartXml),
+        ...(blk.align ? { align: blk.align } : {}),
+        chart,
       } as unknown as (typeof blocks)[number];
     }
+  }
+  if (warnings.size > 0) {
+    document.warnings = [...warnings];
+  }
+}
+
+function hydrateDocxShapes(node: unknown): void {
+  if (!node || typeof node !== "object" || ArrayBuffer.isView(node)) return;
+  if (Array.isArray(node)) {
+    for (const item of node) hydrateDocxShapes(item);
+    return;
+  }
+  const obj = node as {
+    kind?: string;
+    widthPt?: number;
+    heightPt?: number;
+    textbox?: { autoFit?: boolean; paragraphs?: unknown[]; tables?: unknown[] };
+    members?: Array<{ shape?: unknown }>;
+  };
+  if (obj.kind === "shape" && obj.textbox?.autoFit) {
+    obj.heightPt = fittedHeight(
+      obj.textbox as Parameters<typeof fittedHeight>[0],
+      obj.widthPt ?? 0,
+      obj.heightPt ?? 0,
+    );
+  }
+  if (obj.kind === "shape" && Array.isArray(obj.members)) {
+    for (const m of obj.members) hydrateDocxShapes(m.shape);
+    fitGroup(obj as Parameters<typeof fitGroup>[0]);
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    if (k !== "media" && v && typeof v === "object") hydrateDocxShapes(v);
   }
 }
 
@@ -115,5 +159,6 @@ export function decodeDocxArchiveBinary(bytes: Uint8Array): DecodedDocxEnvelope 
   if (!env.ok) return env;
   env.document.media = readMediaMap(bytes, view, metaEnd);
   hydrateDocxCharts(env.document);
+  hydrateDocxShapes(env.document.blocks);
   return env;
 }

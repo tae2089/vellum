@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
 import { mathRunHeight, mathRunWidth } from "../../src/adapters/office-math/run-box.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 const NS =
   'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"';

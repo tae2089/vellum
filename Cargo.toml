@@ -39,6 +39,6 @@ doc_markdown = "allow"
 overflow-checks = true
 panic = "abort"
 opt-level = "z"
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"

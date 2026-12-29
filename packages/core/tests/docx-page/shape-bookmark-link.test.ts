@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { layoutDocxDocument } from "../../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 const target =
   '<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:bookmarkStart w:id="1" w:name="next"/><w:r><w:t>Destination</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>';

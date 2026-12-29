@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 it("resolves body-level and inline bookmarks after final layout and leaves missing anchors unresolved", async () => {
   const body = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>

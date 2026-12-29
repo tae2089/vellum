@@ -8,7 +8,7 @@ export type { WasmDocxArchiveOptions };
 export type WasmDocxArchiveEnvelope = DecodedDocxEnvelope;
 
 import { decodePptxArchiveBinary } from "./pptx-wasm-decode.js";
-import { allocUtf8Checked, type WasmHeapModule, withWasmBuffers } from "./wasm-memory.js";
+import { type WasmHeapModule, withWasmBuffers } from "./wasm-memory.js";
 import { decodeXlsxWorkbookBinary } from "./xlsx-wasm-decode.js";
 
 /** Default XML byte threshold above which Office Worker routes parsing to `vellum_core.wasm`. */
@@ -67,67 +67,6 @@ export interface OoxmlWasmExports extends WasmHeapModule {
     optionsJsonPtr: number,
     outLenPtr: number,
   ): number;
-  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-  _vellum_rs_parse_docx_stream_xml?(titlePtr: number, xmlPtr: number): number;
-  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-  _vellum_rs_parse_pptx_slide_xml?(slideIndex: number, xmlPtr: number): number;
-}
-
-export interface WasmDocxStreamRun {
-  text: string;
-  hyperlinkId?: string;
-  style: {
-    bold: boolean;
-    italic: boolean;
-    underline: boolean;
-    strike: boolean;
-    fontSize?: number;
-    color?: string;
-  };
-}
-
-export type WasmDocxStreamBlock =
-  | {
-      kind: "paragraph";
-      runs: WasmDocxStreamRun[];
-      headingLevel: number | null;
-      align: string;
-      imageRefs: string[];
-      imageSizes?: Array<[number, number]>;
-      indentLeft?: number;
-      firstLineIndent?: number;
-      spaceBefore?: number;
-      spaceAfter?: number;
-    }
-  | { kind: "table"; rows: string[][] }
-  | { kind: "pageBreak" };
-
-export interface WasmDocxStreamDocument {
-  title: string;
-  blocks: WasmDocxStreamBlock[];
-  truncated: boolean;
-}
-
-export interface WasmPptxStreamSlide {
-  slideIndex: number;
-  textBoxes: Array<{ x: number; y: number; width: number; height: number; paragraphs: string[] }>;
-  tables: Array<{ x: number; y: number; width: number; height: number; rows: string[][] }>;
-  images: Array<{
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    embedId: string;
-    srcRect?: { l: number; t: number; r: number; b: number };
-  }>;
-  connectors?: Array<{
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    strokeColor: string;
-    strokeWidth: number;
-  }>;
 }
 
 export type OoxmlEngineSource = "wasm" | "ts-fallback";
@@ -318,36 +257,6 @@ export function parseDocxArchiveWithWasm(
   mod: OoxmlWasmExports | null = registeredModule,
 ): WasmDocxArchiveEnvelope | null {
   return runDocxArchiveWasm(bytes, fileName, options, mod);
-}
-
-export function parseDocxStreamWithWasm(
-  title: string,
-  xml: string,
-  mod: OoxmlWasmExports | null = registeredModule,
-): WasmDocxStreamDocument | null {
-  const parse = mod?._vellum_rs_parse_docx_stream_xml;
-  if (!mod || !parse) return null;
-  return withWasmBuffers(mod, ({ utf8 }) => {
-    const titlePtr = utf8(title, "docx-title");
-    const xmlPtr = utf8(xml, "docx-xml");
-    const outPtr = parse.call(mod, titlePtr, xmlPtr);
-    return readAndFreeJson<WasmDocxStreamDocument>(mod, outPtr);
-  });
-}
-
-export function parsePptxSlideWithWasm(
-  slideIndex: number,
-  xml: string,
-  mod: OoxmlWasmExports | null = registeredModule,
-): WasmPptxStreamSlide | null {
-  if (!mod?._vellum_rs_parse_pptx_slide_xml) return null;
-  const xmlPtr = allocUtf8Checked(mod, xml, "pptx-slide");
-  try {
-    const outPtr = mod._vellum_rs_parse_pptx_slide_xml(slideIndex, xmlPtr);
-    return readAndFreeJson<WasmPptxStreamSlide>(mod, outPtr);
-  } finally {
-    mod._free(xmlPtr);
-  }
 }
 
 /**

@@ -1,11 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
-import { tryParseDocxStreamWithWasm } from "../src/adapters/office-wasm-helpers.js";
-import {
-  DEFAULT_OOXML_WASM_THRESHOLD_BYTES,
-  type OoxmlWasmExports,
-  setOfficeWasmModule,
-} from "../src/worker/office-wasm-bridge.js";
+import { describe, expect, it } from "vitest";
+import { DEFAULT_OOXML_WASM_THRESHOLD_BYTES } from "../src/worker/office-wasm-bridge.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 function createStoredZip(entries: Array<{ name: string; content: string }>): Uint8Array {
   const enc = new TextEncoder();
@@ -53,87 +48,10 @@ function createStoredZip(entries: Array<{ name: string; content: string }>): Uin
   return out;
 }
 
-function makeDocxMock(docxJson: string): { mod: OoxmlWasmExports; fn: ReturnType<typeof vi.fn> } {
-  const fn = vi.fn(() => 100);
-  const mod: OoxmlWasmExports = {
-    // biome-ignore lint/style/useNamingConvention: Emscripten heap mock
-    HEAPU8: new Uint8Array(1024 * 1024),
-    _malloc: () => 16,
-    _free: () => {},
-    // biome-ignore lint/style/useNamingConvention: Emscripten runtime method
-    UTF8ToString: () => docxJson,
-    // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-    _vellum_rs_free_string: () => {},
-    // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-    _vellum_rs_parse_docx_stream_xml: fn,
-  };
-  return { mod, fn };
-}
-
-afterEach(() => {
-  setOfficeWasmModule(null);
-});
-
-describe("Phase 53-1 — DOCX large WASM routing & parity (#1175, #1176, #1178, #1185, #1550, #1554, #1555)", () => {
+describe("Phase 53-1 — DOCX Rust WASM parity (#1175, #1176, #1178, #1185, #1550, #1554, #1555)", () => {
   const pad = " ".repeat(DEFAULT_OOXML_WASM_THRESHOLD_BYTES + 256);
 
-  it("#1178: maps indentLeft, firstLineIndent, spaceBefore, spaceAfter from WASM paragraph JSON", () => {
-    const json = JSON.stringify({
-      title: "t",
-      truncated: false,
-      blocks: [
-        {
-          kind: "paragraph",
-          runs: [
-            {
-              text: "Total",
-              style: { bold: false, italic: false, underline: false, strike: false },
-            },
-          ],
-          headingLevel: null,
-          align: "left",
-          imageRefs: [],
-          indentLeft: 72,
-          firstLineIndent: 12,
-          spaceBefore: 18,
-          spaceAfter: 12,
-        },
-      ],
-    });
-    const { mod, fn } = makeDocxMock(json);
-    setOfficeWasmModule(mod);
-    const blocks = tryParseDocxStreamWithWasm("t", `<w:body>${pad}</w:body>`);
-    expect(fn).toHaveBeenCalledTimes(1);
-    expect(blocks?.[0]).toMatchObject({
-      kind: "paragraph",
-      indentLeft: 72,
-      firstLineIndent: 12,
-      spaceBefore: 18,
-      spaceAfter: 12,
-    });
-  });
-
-  it("#1185 & #1550: routes numbering, textboxes, and styled docs to full TS parser for exact parity", async () => {
-    const { mod, fn } = makeDocxMock(JSON.stringify({ title: "t", truncated: false, blocks: [] }));
-    setOfficeWasmModule(mod);
-
-    expect(
-      tryParseDocxStreamWithWasm(
-        "t",
-        `<w:body><w:p><w:pPr><w:numPr/></w:pPr></w:p>${pad}</w:body>`,
-      ),
-    ).toBeNull();
-    expect(tryParseDocxStreamWithWasm("t", `<w:body><w:txbxContent/>${pad}</w:body>`)).toBeNull();
-    expect(
-      tryParseDocxStreamWithWasm(
-        "t",
-        `<w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr></w:p>${pad}</w:body>`,
-        undefined,
-        true,
-      ),
-    ).toBeNull();
-    expect(fn).not.toHaveBeenCalled();
-
+  it("#1185 & #1550: parses styled docs cleanly via Rust WASM", async () => {
     const docxBytes = createStoredZip([
       {
         name: "word/styles.xml",
@@ -146,7 +64,6 @@ describe("Phase 53-1 — DOCX large WASM routing & parity (#1175, #1176, #1178, 
       },
     ]);
     const doc = await parseDocxArchive(docxBytes, "styled.docx");
-    expect(fn).not.toHaveBeenCalled();
     expect(doc.blocks[0]?.kind === "paragraph" && doc.blocks[0].headingLevel).toBe(1);
     expect(doc.blocks[0]?.kind === "paragraph" && doc.blocks[0].runs[0]?.style.fontSize).toBe(20);
     expect(doc.blocks[0]?.kind === "paragraph" && doc.blocks[0].runs[0]?.style.bold).toBe(true);

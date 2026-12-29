@@ -21,6 +21,46 @@ pub struct DocxDirectionOverride {
     pub group: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxLineSpacing {
+    pub line: f64,
+    pub rule: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxDropCap {
+    pub lines: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxWatermark {
+    pub text: String,
+    pub angle_deg: f64,
+    pub color: String,
+    pub opacity: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxParagraphFrame {
+    pub width: f64,
+    pub height: f64,
+    pub x: f64,
+    pub y: f64,
+    pub horizontal: String,
+    pub vertical: String,
+    pub horizontal_space: f64,
+    pub vertical_space: f64,
+    pub wrap: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub x_align: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub y_align: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocxEastAsianLayout {
@@ -120,4 +160,32 @@ pub(crate) fn parse_east_asian_layout(rpr_body: &str) -> Option<DocxEastAsianLay
         vert,
         vert_compress,
     })
+}
+
+pub(crate) fn parse_underline_extra(
+    rpr_body: &str,
+) -> (Option<bool>, Option<String>, Option<String>) {
+    let Some(u) = find_tag_blocks(rpr_body, "u").into_iter().next() else {
+        return (None, None, None);
+    };
+    let a = split_block(u).0;
+    let val = w_attr(a, "val");
+    let on = val != Some("none");
+    let style = val
+        .filter(|v| !v.is_empty() && *v != "none" && *v != "single")
+        .map(str::to_string);
+    let color = w_attr(a, "color").and_then(normalize_hex);
+    (Some(on), style, color)
+}
+
+pub(crate) fn parse_num_attr_scaled(rpr_body: &str, tag: &str, div: f64) -> Option<f64> {
+    let blk = find_tag_blocks(rpr_body, tag).into_iter().next()?;
+    let v = w_attr(split_block(blk).0, "val")?.parse::<f64>().ok()?;
+    v.is_finite().then_some(v / div)
+}
+
+pub(crate) fn parse_emphasis_mark(rpr_body: &str) -> Option<String> {
+    let blk = find_tag_blocks(rpr_body, "em").into_iter().next()?;
+    let v = w_attr(split_block(blk).0, "val")?;
+    (!v.is_empty() && v != "none").then(|| v.to_string())
 }

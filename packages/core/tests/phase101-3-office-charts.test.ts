@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import {
   OOXML_CHART_MAX_POINT_INDEX,
   OOXML_CHART_MAX_POINTS,
@@ -7,6 +6,7 @@ import {
   parseOoxmlChartXml,
   renderOoxmlChartToCanvas,
 } from "../src/adapters/office-charts-omml.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 import { parsePptxArchive } from "./pptx-test-parse.js";
 import { parseXlsxArchive } from "./xlsx-test-parse.js";
 

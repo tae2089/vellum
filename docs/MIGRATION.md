@@ -402,3 +402,13 @@ XLSX parsing now runs exclusively through the Rust WASM (`VXW1`) binary path ins
 - **Required runtime assets for XLSX**: Deploy `vellum_core.wasm` and `vellum_core.mjs` under your configured `assetsPath` (defaults to `/vellum-assets`). When WASM assets cannot be loaded, opening an `.xlsx` file fails explicitly with `VellumError("WASM_LOAD_FAILED")` instead of silently falling back to a JS parser.
 - **Removed legacy XLSX streaming exports**: `parseXlsxSharedStringsWithWasm`, `parseXlsxSheetWithWasm`, `WasmXlsxStreamCell`, `WasmXlsxStreamSheet`, and the raw C FFI symbols `_vellum_rs_parse_xlsx_shared_strings_xml` / `_vellum_rs_parse_xlsx_sheet_xml` have been removed. Use `XlsxDocumentAdapter` / `VellumEngine.openDocument()` (or `parseXlsxWorkbookFromWasm` in internal Worker contexts) instead.
 - **Self-hosting checklist**: Run `pnpm build:wasm` (or `pnpm build:wasm:docker`) and copy `packages/core/assets/wasm/vellum_core.{wasm,mjs}` into `<public-root>/vellum-assets/wasm/` (see [SELF_HOSTING.md](./SELF_HOSTING.md)).
+
+## DOCX Rust WASM-only Cutover (#3888)
+
+DOCX parsing now runs exclusively through the Rust WASM (`VDW1`) binary path inside the dedicated Office Worker (Chrome, Safari/WebKit, Firefox) and Node `worker_threads`, matching all 4 golden parity baselines with 0 diffs. The combined XLSX+PPTX+DOCX `vellum_core.wasm` binary is **`1.53 MiB`** (`1,600,584` bytes).
+
+### Breaking changes
+
+- **Required runtime assets for DOCX**: Deploy `vellum_core.wasm` and `vellum_core.mjs` under your configured `assetsPath` (defaults to `/vellum-assets`). Missing WASM assets fail explicitly with `VellumError("WASM_LOAD_FAILED")`.
+- **Removed legacy DOCX parser and helpers**: `packages/core/src/adapters/docx/docx-parser.ts`, dead zero-reference parser-only helpers (`docx-page/header/read-blocks.ts`, `docx-page/paragraph-media.ts`, `docx-para/numbering-pictures.ts`, `docx-para/property-revisions.ts`), `packages/core/src/adapters/office-wasm-helpers.ts`, and `packages/core/src/adapters/office-wasm-parity.ts` have been removed.
+- **Removed streaming FFI exports**: `_vellum_rs_parse_docx_stream_xml` and `_vellum_rs_parse_pptx_slide_xml` have been removed from `vellum_core.wasm` and `office-wasm-bridge.ts`. Use `DocxDocumentAdapter` / `VellumEngine.openDocument()` (or `parseDocxDocumentFromWasm` in internal Worker contexts) instead.

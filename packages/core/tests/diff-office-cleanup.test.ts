@@ -8,7 +8,6 @@ import {
 } from "../src/worker/binary-wasm-extra.js";
 import {
   type OoxmlWasmExports,
-  parseDocxStreamWithWasm,
   parseXlsxWorkbookWithWasm,
 } from "../src/worker/office-wasm-bridge.js";
 
@@ -27,7 +26,6 @@ const textDiff = {
   unchangedCount: 0,
   changeRatio: 1,
 };
-const doc = { title: "문서", blocks: [], truncated: false };
 const sheet = {
   rows: 0,
   cols: 0,
@@ -98,10 +96,6 @@ function fixture(failAt = 0) {
       expect([read(a), read(b)]).toEqual(["가", "나"]);
       return writeJson(textDiff);
     },
-    _vellum_rs_parse_docx_stream_xml(title, xml) {
-      expect([read(title), read(xml)]).toEqual(["문서", "<body/>"]);
-      return writeJson(doc);
-    },
     _vellum_rs_parse_xlsx_workbook(bytesPtr, bytesLen, namePtr) {
       expect([heap.subarray(bytesPtr, bytesPtr + bytesLen), read(namePtr)]).toEqual([
         archive,
@@ -160,13 +154,6 @@ const operations = [
     count: 4,
   },
   {
-    name: "DOCX stream",
-    run: (mod: Bridge) => parseDocxStreamWithWasm("문서", "<body/>", mod),
-    expected: doc,
-    output: [outputPtr],
-    count: 2,
-  },
-  {
     name: "XLSX workbook",
     run: (mod: Bridge) => parseXlsxWorkbookWithWasm(archive, "book.xlsx", undefined, mod),
     expected: { ok: true, workbook: sheet },
@@ -219,15 +206,6 @@ describe("diff and Office temporary WASM buffers (#1406)", () => {
       ok: true,
       workbook: sheet,
     });
-    verify(2, [outputPtr]);
-  });
-
-  it("releases the Rust string and both inputs when parsing the output fails", () => {
-    const { mod, verify } = fixture();
-    vi.spyOn(mod, "UTF8ToString").mockReturnValueOnce("{");
-    expect(() => parseDocxStreamWithWasm("문서", "<body/>", mod)).toThrow(SyntaxError);
-    verify(2, [outputPtr]);
-    expect(parseDocxStreamWithWasm("문서", "<body/>", mod)).toEqual(doc);
     verify(2, [outputPtr]);
   });
 

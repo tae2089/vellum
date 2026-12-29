@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseParaFlowFlags } from "../../src/adapters/docx/docx-style-props.js";
 import { parseStylesWithDefaults } from "../../src/adapters/docx/docx-styles.js";
-import { hasUnsupportedDocxWasmFeatures } from "../../src/adapters/office-wasm-parity.js";
 
 describe("DOCX w:suppressLineNumbers (#2930)", () => {
   it("comes from the paragraph or its style, and can be turned off", () => {
@@ -14,9 +13,5 @@ describe("DOCX w:suppressLineNumbers (#2930)", () => {
     expect(parseParaFlowFlags('<w:suppressLineNumbers w:val="0"/>', styles.get("S"))).toEqual({
       suppressLineNumbers: false,
     });
-  });
-
-  it("is left to the TypeScript parser", () => {
-    expect(hasUnsupportedDocxWasmFeatures("<w:suppressLineNumbers/>")).toBe(true);
   });
 });

@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
 import { layoutDocxDocument } from "../../src/adapters/docx/docx-layout.js";
 import { layoutParagraphIntoLines } from "../../src/adapters/docx/docx-layout-extras.js";
-import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
 import type { DocxParagraph } from "../../src/adapters/docx/docx-types.js";
+import { parseDocxArchive } from "../docx-test-parse.js";
 
 test("#2840 allocates a line for an empty paragraph with a list marker", () => {
   const para: DocxParagraph = {

@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { exportDocxLayoutToPdf } from "../src/adapters/docx/docx-pdf-export.js";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
 import { findPageTextMatches } from "../src/adapters/office-adapter.js";
@@ -7,6 +6,7 @@ import { listZipEntries, readZipEntryBytes } from "../src/adapters/office-zip.js
 import { XlsxDocumentAdapter } from "../src/adapters/xlsx/xlsx-adapter.js";
 import { buildXlsxPageSpans, computeXlsxGridLayout } from "../src/adapters/xlsx/xlsx-renderer.js";
 import type { WebFontLoader } from "../src/fonts/font-loader.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const enc = new TextEncoder();

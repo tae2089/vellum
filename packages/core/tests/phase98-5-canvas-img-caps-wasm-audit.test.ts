@@ -693,8 +693,6 @@ describe("Phase 98-5 #1160: WASM bridge active path verification", () => {
     const mod: OoxmlWasmExports = {
       ...heap,
       // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-      _vellum_rs_parse_docx_stream_xml: docxSpy,
-      // biome-ignore lint/style/useNamingConvention: Rust C ABI export
       _vellum_rs_parse_docx_archive: () => {
         docxSpy();
         return heap.writeStr(
@@ -724,8 +722,6 @@ describe("Phase 98-5 #1160: WASM bridge active path verification", () => {
           }),
         );
       },
-      // biome-ignore lint/style/useNamingConvention: Rust C ABI export
-      _vellum_rs_parse_pptx_slide_xml: pptxSpy,
       // biome-ignore lint/style/useNamingConvention: Rust C ABI export
       _vellum_rs_parse_pptx_archive: () => {
         pptxSpy(0);

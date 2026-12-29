@@ -7,12 +7,12 @@ import {
   getVertAlignPdfOffset,
 } from "../src/adapters/docx/docx-metrics.js";
 import { formatNumValue } from "../src/adapters/docx/docx-numbering.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { exportDocxLayoutToPdf } from "../src/adapters/docx/docx-pdf-export.js";
 import { parseTrueTypeMetrics } from "../src/adapters/docx/docx-pdf-font.js";
 import { DEFAULT_RUN_STYLE } from "../src/adapters/docx/docx-types.js";
 import { estimateTextWidth, wrapRuns } from "../src/adapters/docx/docx-wrap.js";
 import { decodeRawLatin1 } from "../src/pdf-raw-latin1.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 const enc = new TextEncoder();
 

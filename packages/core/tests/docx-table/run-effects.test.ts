@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { parseParaFlowFlags } from "../../src/adapters/docx/docx-style-props.js";
 import { parseStylesWithDefaults } from "../../src/adapters/docx/docx-styles.js";
 import { parseRunStyle } from "../../src/adapters/docx/docx-xml.js";
-import { hasUnsupportedDocxWasmFeatures } from "../../src/adapters/office-wasm-parity.js";
 
 const effects =
   '<w:shd w:val="pct25" w:color="FF0000" w:fill="FFFF00"/>' +
@@ -30,16 +29,9 @@ describe("DOCX run effects and line alignment fields (#2560, #2491, #2490, #2614
     });
   });
 
-  it("leaves plain runs without them and sends them to the TypeScript parser", () => {
+  it("leaves plain runs without them", () => {
     const plain = parseRunStyle('<w:shd w:val="clear" w:fill="FFFF00"/>');
     expect(plain).not.toHaveProperty("shadingPattern");
     expect(plain).not.toHaveProperty("glow");
-    for (const xml of [
-      "<w14:textFill/>",
-      "<w14:glow/>",
-      "<w:eastAsianLayout/>",
-      "<w:textAlignment/>",
-    ])
-      expect(hasUnsupportedDocxWasmFeatures(xml), xml).toBe(true);
   });
 });

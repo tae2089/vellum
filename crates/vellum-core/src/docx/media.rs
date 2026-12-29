@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use crate::docx::paragraphs::extract_run_text;
+use crate::docx::shapes::parse_anchor;
 use crate::docx::types::{
     DocxChartRef, DocxImageBlock, DocxPictureStyle, DocxRuby, DocxRun, DocxRunStyle,
 };
@@ -11,7 +12,7 @@ use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::SheetRel;
 use crate::xlsx::zip::{ZipEntryMeta, ZipReadBudget};
-use crate::xml_stream::{decode_entities_bounded, find_attr};
+use crate::xml_stream::find_attr;
 
 const EMU_PER_PT: f64 = 12_700.0;
 
@@ -59,6 +60,7 @@ pub(crate) fn parse_drawing_image(
                 .map(str::to_string)
         });
     let gray = !find_tag_blocks(blip_body, "grayscl").is_empty();
+    let anchor = is_floating.then(|| parse_anchor(d_body)).flatten();
     Some(DocxImageBlock {
         kind: "image",
         media_path: rel.target.clone(),
@@ -66,7 +68,74 @@ pub(crate) fn parse_drawing_image(
         height_pt,
         alt,
         floating: is_floating.then_some(true),
-        picture_style: Some(DocxPictureStyle { gray }),
+        anchor,
+        align: None,
+        picture_style: Some(DocxPictureStyle { gray, href: None }),
+        keep_inline: false,
+    })
+}
+
+fn parse_css_len_pt(style: &str, prop: &str) -> Option<f64> {
+    let lower = style.to_ascii_lowercase();
+    let needle = format!("{prop}:");
+    let mut rest = &lower[..];
+    while let Some(pos) = rest.find(&needle) {
+        let prev_ok = pos == 0 || matches!(rest.as_bytes()[pos - 1], b';' | b' ' | b'\t' | b'\n');
+        let after = rest[pos + needle.len()..].trim_start();
+        if prev_ok {
+            let end = after
+                .find(|c: char| !c.is_ascii_digit() && c != '.')
+                .unwrap_or(after.len());
+            let num = after[..end].parse::<f64>().ok()?;
+            let unit = after[end..].trim_start();
+            return Some(if unit.starts_with("in") {
+                num * 72.0
+            } else if unit.starts_with("px") {
+                num * 0.75
+            } else if unit.starts_with("cm") {
+                num * 28.346_456_7
+            } else if unit.starts_with("mm") {
+                num * 2.834_645_67
+            } else {
+                num
+            });
+        }
+        rest = after;
+    }
+    None
+}
+
+pub(crate) fn parse_vml_image(
+    xml: &str,
+    rels: &HashMap<String, SheetRel>,
+) -> Option<DocxImageBlock> {
+    let img = find_tag_blocks(xml, "imagedata").into_iter().next()?;
+    let ia = split_block(img).0;
+    let rid = find_attr(ia, "r:id")
+        .or_else(|| find_attr(ia, "o:relid"))
+        .or_else(|| find_attr(ia, "id"))?;
+    let rel = rels.get(rid).filter(|r| !r.is_external)?;
+    let (width_pt, height_pt) = find_tag_blocks(xml, "shape")
+        .into_iter()
+        .next()
+        .and_then(|sh| find_attr(split_block(sh).0, "style"))
+        .map_or((100.0, 60.0), |st| {
+            (
+                parse_css_len_pt(st, "width").unwrap_or(100.0),
+                parse_css_len_pt(st, "height").unwrap_or(60.0),
+            )
+        });
+    Some(DocxImageBlock {
+        kind: "image",
+        media_path: rel.target.trim_start_matches('/').to_string(),
+        width_pt,
+        height_pt,
+        alt: None,
+        floating: None,
+        anchor: None,
+        align: None,
+        picture_style: None,
+        keep_inline: true,
     })
 }
 
@@ -92,40 +161,28 @@ pub(crate) fn extract_para_chart(
                     parse_emu_pt(a, "cy").unwrap_or(200.0),
                 )
             });
+    let align = find_tag_blocks(split_block(p_xml).1, "pPr")
+        .into_iter()
+        .next()
+        .and_then(|ppr| find_tag_blocks(split_block(ppr).1, "jc").into_iter().next())
+        .and_then(|jc| {
+            match find_attr(split_block(jc).0, "w:val")
+                .or_else(|| find_attr(split_block(jc).0, "val"))
+            {
+                Some("center") => Some("center".to_string()),
+                Some("right" | "end") => Some("right".to_string()),
+                Some("both") => Some("justify".to_string()),
+                Some("distribute") => Some("distribute".to_string()),
+                _ => None,
+            }
+        });
     Some(DocxChartRef {
         kind: "chart",
         width_pt,
         height_pt,
         chart_xml,
-    })
-}
-
-pub(crate) fn parse_omml_run(
-    omath_xml: &str,
-    base_style: &DocxRunStyle,
-    decode_budget: &mut usize,
-) -> Option<DocxRun> {
-    let mut text = String::new();
-    for t_blk in find_tag_blocks(split_block(omath_xml).1, "t") {
-        let raw = split_block(t_blk).1;
-        text.push_str(
-            &decode_entities_bounded(raw, decode_budget).unwrap_or_else(|_| raw.to_string()),
-        );
-    }
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let mut st = base_style.clone();
-    st.italic = true;
-    Some(DocxRun {
-        text: trimmed.to_string(),
-        style: st,
-        hyperlink: None,
-        tooltip: None,
-        bookmarks: None,
-        footnote_ref_id: None,
-        endnote_ref_id: None,
+        chart_path: Some(rel.target.clone()),
+        align,
     })
 }
 
@@ -177,7 +234,7 @@ pub(crate) fn parse_ruby_run(
 
 pub(crate) fn collect_media_paths_from_runs(runs: &[DocxRun], out: &mut Vec<String>) {
     for r in runs {
-        if let Some(img) = &r.style.inline {
+        if let Some(crate::docx::types::DocxInlineMedia::Image(img)) = &r.style.inline {
             out.push(img.media_path.clone());
         }
     }

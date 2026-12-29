@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { extractHeaderWatermark } from "../src/adapters/docx/docx-header-footer.js";
 import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { renderDocxPageToCanvas } from "../src/adapters/docx/docx-renderer.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 function createStoredZip(
   entries: Array<{ name: string; content: string | Uint8Array }>,

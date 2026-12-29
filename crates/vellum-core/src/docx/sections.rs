@@ -4,12 +4,13 @@ use std::collections::HashMap;
 
 use crate::docx::direct_body_blocks;
 use crate::docx::header_table::format_hf_table_rows;
+use crate::docx::note_labels::extract_header_watermark;
 use crate::docx::numbering::DocxNumbering;
 use crate::docx::paragraphs::parse_paragraph_xml_with_rels;
-use crate::docx::styles::{ParsedStyles, twips_pt, w_attr};
+use crate::docx::styles::{ParsedStyles, parse_border_edge, parse_toggle, twips_pt, w_attr};
 use crate::docx::tables::parse_table_xml;
 use crate::docx::types::{
-    DocxBlock, DocxHeaderFooterBlocks, DocxHeaderFooterSet, DocxLineNumbering, DocxPageSetup,
+    DocxBlock, DocxHeaderFooterSet, DocxLineNumbering, DocxPageSetup, DocxParagraphBorders,
 };
 use crate::pptx::ancestors::read_text_opt;
 use crate::pptx::theme::split_block;
@@ -90,8 +91,10 @@ fn parse_hf_part(
 
     for (kind, blk) in direct_body_blocks(body_xml) {
         if kind == "tbl" {
-            let tbl = parse_table_xml(blk, styles, &mut numbering, &mut run_count, 50_000, 0);
-            blocks.push(DocxBlock::Table(Box::new(tbl)));
+            if let Ok(tbl) = parse_table_xml(blk, styles, &mut numbering, &mut run_count, 50_000, 0)
+            {
+                blocks.push(DocxBlock::Table(Box::new(tbl)));
+            }
             texts.extend(format_hf_table_rows(blk, styles, rels));
             continue;
         }
@@ -146,11 +149,12 @@ fn load_hf_set(
     if refs.is_empty() {
         return inherited.cloned().unwrap_or_default();
     }
-    let mut set = DocxHeaderFooterSet::default();
-    let mut blocks = DocxHeaderFooterBlocks::default();
+    let title_pg = parse_toggle(sect_pr_xml, "titlePg") == Some(true);
+    let mut set = inherited.cloned().unwrap_or_default();
+    let mut blocks = set.blocks.take().unwrap_or_default();
     let mut loaded_any = false;
 
-    for r_blk in refs {
+    for r_blk in &refs {
         let attrs = split_block(r_blk).0;
         let kind = w_attr(attrs, "type").unwrap_or("default");
         let Some(rid) = find_attr(attrs, "r:id").or_else(|| find_attr(attrs, "id")) else {
@@ -162,6 +166,11 @@ fn load_hf_set(
         let Some(part_xml) = read_text_opt(bytes, entries, &rel.target, budget) else {
             continue;
         };
+        if ref_tag == "headerReference"
+            && let Some(wm) = extract_header_watermark(&part_xml)
+        {
+            set.watermark = Some(wm);
+        }
         let (text, align, paras) = parse_hf_part(&part_xml, styles, doc_rels);
         loaded_any = true;
         match kind {
@@ -186,7 +195,12 @@ fn load_hf_set(
             }
         }
     }
-    if loaded_any {
+    if title_pg {
+        set.different_first_page = Some(true);
+    } else if !refs.is_empty() {
+        set.different_first_page = None;
+    }
+    if loaded_any || title_pg || !set.default_text.is_empty() || set.first_text.is_some() {
         let has_blocks =
             blocks.default.is_some() || blocks.first.is_some() || blocks.even.is_some();
         if has_blocks {
@@ -213,7 +227,11 @@ pub(crate) fn parse_page_background(doc_xml: &str, settings_xml: Option<&str>) -
         .map(|c| format!("#{c}"))
 }
 
-#[allow(clippy::too_many_arguments, clippy::implicit_hasher)]
+#[allow(
+    clippy::too_many_arguments,
+    clippy::implicit_hasher,
+    clippy::too_many_lines
+)]
 pub(crate) fn parse_sect_pr_full(
     sect_pr_xml: &str,
     bytes: &[u8],
@@ -247,6 +265,8 @@ pub(crate) fn parse_sect_pr_full(
         if let Some(v) = twips_pt(a, "left") {
             ps.margin_left = v;
         }
+        ps.header_distance = twips_pt(a, "header").filter(|&v| v >= 0.0);
+        ps.footer_distance = twips_pt(a, "footer").filter(|&v| v >= 0.0);
     }
     if let Some(cols) = find_tag_blocks(sect_pr_xml, "cols").into_iter().next() {
         let a = split_block(cols).0;
@@ -262,8 +282,54 @@ pub(crate) fn parse_sect_pr_full(
         }
     }
     if let Some(pn) = find_tag_blocks(sect_pr_xml, "pgNumType").into_iter().next() {
-        ps.page_number_start =
-            w_attr(split_block(pn).0, "start").and_then(|v| v.parse::<usize>().ok());
+        let a = split_block(pn).0;
+        ps.page_number_start = w_attr(a, "start").and_then(|v| v.parse::<usize>().ok());
+        ps.page_number_format = w_attr(a, "fmt")
+            .filter(|v| !v.is_empty())
+            .map(str::to_string);
+    }
+    if let Some(pb) = find_tag_blocks(sect_pr_xml, "pgBorders").into_iter().next() {
+        let b_body = split_block(pb).1;
+        let edge = |t: &str| {
+            find_tag_blocks(b_body, t)
+                .into_iter()
+                .next()
+                .and_then(parse_border_edge)
+        };
+        let borders = DocxParagraphBorders {
+            top: edge("top"),
+            bottom: edge("bottom"),
+            left: edge("left").or_else(|| edge("start")),
+            right: edge("right").or_else(|| edge("end")),
+        };
+        if borders.top.is_some()
+            || borders.bottom.is_some()
+            || borders.left.is_some()
+            || borders.right.is_some()
+        {
+            ps.page_borders = Some(borders);
+        }
+    }
+    if let Some(va) = find_tag_blocks(sect_pr_xml, "vAlign").into_iter().next()
+        && let Some(val) = w_attr(split_block(va).0, "val")
+    {
+        ps.v_align = match val {
+            "center" | "bottom" | "top" => Some(val.to_string()),
+            _ => None,
+        };
+    }
+    for (tag, target) in [
+        ("footnotePr", &mut ps.footnote_format),
+        ("endnotePr", &mut ps.endnote_format),
+    ] {
+        if let Some(np) = find_tag_blocks(sect_pr_xml, tag).into_iter().next()
+            && let Some(nf) = find_tag_blocks(split_block(np).1, "numFmt")
+                .into_iter()
+                .next()
+            && let Some(fmt) = w_attr(split_block(nf).0, "val")
+        {
+            *target = Some(fmt.to_string());
+        }
     }
     if let Some(ln) = find_tag_blocks(sect_pr_xml, "lnNumType").into_iter().next() {
         let a = split_block(ln).0;

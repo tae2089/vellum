@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { XlsxDocumentAdapter } from "../src/adapters/xlsx/xlsx-adapter.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 function createStoredZip(entries: Array<{ name: string; content: string }>): Uint8Array {

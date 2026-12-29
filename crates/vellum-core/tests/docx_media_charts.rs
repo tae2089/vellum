@@ -95,10 +95,11 @@ fn parses_inline_floating_images_binary_media_charts_omml_and_ruby() {
         panic!("expected para");
     };
     assert_eq!(p.runs.len(), 3);
-    assert_eq!(
-        p.runs[0].style.inline.as_ref().expect("img").alt.as_deref(),
-        Some("로고")
-    );
+    let Some(vellum_core::docx::types::DocxInlineMedia::Image(img)) = &p.runs[0].style.inline
+    else {
+        panic!("expected inline image");
+    };
+    assert_eq!(img.alt.as_deref(), Some("로고"));
     assert_eq!(p.runs[1].text, "E=mc^2");
     assert!(p.runs[1].style.italic);
     assert_eq!(p.runs[2].text, "漢字");

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 
 const encoder = new TextEncoder();
 

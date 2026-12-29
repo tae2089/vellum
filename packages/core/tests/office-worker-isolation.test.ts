@@ -85,8 +85,6 @@ describe("Office Worker task isolation (#1536)", () => {
   it.each(["OFFICE_WORKER_TIMEOUT", "OFFICE_WORKER_FAILED"])(
     "rejects only the active document on %s and resumes queued work in a fresh Worker",
     async (code) => {
-      const parser = await import("../src/adapters/docx/docx-parser.js");
-      const fallback = vi.spyOn(parser, "parseDocxArchive");
       const first = client.parseDocxOffThread(docx, "first.docx", assets);
       const failure = expect(first).rejects.toMatchObject({ name: "VellumError", code });
       const next = client.parseDocxOffThread(docx, "next.docx", assets);
@@ -117,7 +115,6 @@ describe("Office Worker task isolation (#1536)", () => {
       await expect(next).resolves.toMatchObject({ title: "next.docx" });
       replacement.reply("diff-rgba");
       await expect(diff).resolves.toMatchObject({ changedPixels: 0 });
-      expect(fallback).not.toHaveBeenCalled();
       expect(workers).toHaveLength(2);
       expect(vi.getTimerCount()).toBe(0);
     },

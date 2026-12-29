@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DocxDocumentAdapter } from "../src/adapters/docx/docx-adapter.js";
 import { layoutDocxDocument } from "../src/adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { formatOmmlToPlainText, parseOmmlMath } from "../src/adapters/office-omml.js";
 import { PptxDocumentAdapter } from "../src/adapters/pptx/pptx-adapter.js";
+import { parseDocxArchive } from "./docx-test-parse.js";
 import { parsePptxArchive } from "./pptx-test-parse.js";
 
 function buildStoredZip(files: Record<string, string | Uint8Array>): Uint8Array {
