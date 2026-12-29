@@ -40,7 +40,8 @@ fn own_effects(shape: &str) -> Option<&str> {
 }
 
 pub(crate) fn has_unsupported_effects(xml: &str) -> bool {
-    const NEVER: [&str; 3] = ["a:outerShdw", "a:innerShdw", "a:reflection"];
+    const NEVER: [&str; 2] = ["a:innerShdw", "a:reflection"];
+    const SHADOW: [&str; 1] = ["a:outerShdw"];
     const EDGES: [&str; 2] = ["a:glow", "a:softEdge"];
     if !xml.contains("<a:effectLst") {
         return false;
@@ -49,20 +50,30 @@ pub(crate) fn has_unsupported_effects(xml: &str) -> bool {
     if lists.iter().any(|list| holds(list, &NEVER)) {
         return true;
     }
-    if !holds(xml, &EDGES) {
+    let check_shadow = holds(xml, &SHADOW);
+    let check_edges = holds(xml, &EDGES);
+    if !check_shadow && !check_edges {
         return false;
     }
-    let mut painted = Vec::new();
+    let mut painted_shadows = Vec::new();
+    let mut painted_edges = Vec::new();
     for name in ["sp", "pic"] {
         for shape in find_tag_blocks(xml, name) {
-            if name == "pic" || !is_line_shape(shape) {
-                painted.extend(own_effects(shape).map(str::as_ptr));
+            if name == "pic" {
+                painted_edges.extend(own_effects(shape).map(str::as_ptr));
+            } else if !is_line_shape(shape)
+                && let Some(effects) = own_effects(shape)
+            {
+                painted_shadows.push(effects.as_ptr());
+                painted_edges.push(effects.as_ptr());
             }
         }
     }
-    lists
-        .iter()
-        .any(|list| holds(list, &EDGES) && !painted.contains(&list.as_ptr()))
+    lists.iter().any(|list| {
+        let ptr = list.as_ptr();
+        (check_shadow && holds(list, &SHADOW) && !painted_shadows.contains(&ptr))
+            || (check_edges && holds(list, &EDGES) && !painted_edges.contains(&ptr))
+    })
 }
 
 /// Gives shapes with `useBgFill` the background of the slide they are on (#2576).
@@ -85,5 +96,66 @@ pub(crate) fn fill_with_background(slide: &mut PptxSlide, width: f64, height: f6
         if let PptxSlideElement::TextBox(shape) = element {
             set(shape);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_unsupported_effects;
+    use crate::pptx::shapes::paint::shape_paint;
+    use crate::pptx::theme::parse_theme_xml;
+    use std::collections::HashMap;
+
+    const OUTER_SHDW_SHARP: &str = r#"<a:outerShdw dist="152400" dir="2700000" blurRad="0"><a:srgbClr val="000000"><a:alpha val="50000"/></a:srgbClr></a:outerShdw>"#;
+    const OUTER_SHDW_BLUR: &str = r#"<a:outerShdw dist="152400" dir="2700000" blurRad="63500"><a:srgbClr val="000000"><a:alpha val="50000"/></a:srgbClr></a:outerShdw>"#;
+
+    #[test]
+    fn direct_shape_outer_shadow_is_parsed_and_suppresses_warning() {
+        let theme = parse_theme_xml("");
+        let rels = HashMap::new();
+        let sharp_body = format!(
+            r#"<p:spPr><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="44AA77"/></a:solidFill><a:effectLst>{OUTER_SHDW_SHARP}</a:effectLst></p:spPr>"#
+        );
+        let blur_body = format!(
+            r#"<p:spPr><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="44AA77"/></a:solidFill><a:effectLst>{OUTER_SHDW_BLUR}</a:effectLst></p:spPr>"#
+        );
+        let sharp = shape_paint(&sharp_body, &theme, &rels, None)
+            .shadow
+            .expect("sharp shadow");
+        assert!((sharp.blur - 0.0).abs() < 1e-6);
+        assert!(sharp.offset_x > 8.0 && sharp.offset_y > 8.0);
+        let blurred = shape_paint(&blur_body, &theme, &rels, None)
+            .shadow
+            .expect("blurred shadow");
+        assert!((blurred.blur - 5.0).abs() < 1e-6);
+        assert!(!has_unsupported_effects(&format!(
+            "<p:spTree><p:sp>{sharp_body}</p:sp><p:sp>{blur_body}</p:sp></p:spTree>"
+        )));
+    }
+
+    #[test]
+    fn empty_effect_list_clears_style_shadow_and_unsupported_warnings_remain() {
+        let theme_xml = format!(
+            "<a:theme><a:themeElements><a:fmtScheme><a:effectStyleLst><a:effectStyle><a:effectLst>{OUTER_SHDW_SHARP}</a:effectLst></a:effectStyle></a:effectStyleLst></a:fmtScheme></a:themeElements></a:theme>"
+        );
+        let theme = parse_theme_xml(&theme_xml);
+        let rels = HashMap::new();
+        let with_style = r#"<p:spPr><a:prstGeom prst="rect"/></p:spPr><p:style><a:effectRef idx="1"><a:srgbClr val="000000"/></a:effectRef></p:style>"#;
+        assert!(
+            shape_paint(with_style, &theme, &rels, None)
+                .shadow
+                .is_some()
+        );
+        let cleared = r#"<p:spPr><a:prstGeom prst="rect"/><a:effectLst/></p:spPr><p:style><a:effectRef idx="1"><a:srgbClr val="000000"/></a:effectRef></p:style>"#;
+        assert!(shape_paint(cleared, &theme, &rels, None).shadow.is_none());
+
+        let inner = r#"<p:sp><p:spPr><a:prstGeom prst="rect"/><a:effectLst><a:innerShdw/></a:effectLst></p:spPr></p:sp>"#;
+        let refl = r#"<p:sp><p:spPr><a:prstGeom prst="rect"/><a:effectLst><a:reflection/></a:effectLst></p:spPr></p:sp>"#;
+        let pic_shadow = format!(
+            r#"<p:pic><p:spPr><a:prstGeom prst="rect"/><a:effectLst>{OUTER_SHDW_SHARP}</a:effectLst></p:spPr></p:pic>"#
+        );
+        assert!(has_unsupported_effects(inner));
+        assert!(has_unsupported_effects(refl));
+        assert!(has_unsupported_effects(&pic_shadow));
     }
 }
