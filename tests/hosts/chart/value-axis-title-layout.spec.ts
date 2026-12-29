@@ -14,21 +14,29 @@ test("#2715 leaves an ink-free gutter between a vertical title and currency tick
     const ctx = c.getContext("2d");
     if (!ctx) throw new Error("Missing chart canvas context");
     const scale = c.width / 720;
-    const dark = (x: number, w: number) => {
-      const data = ctx.getImageData(
-        Math.ceil(x * scale),
-        Math.ceil(175 * scale),
-        Math.floor(w * scale),
-        Math.ceil(16 * scale),
-      ).data;
-      let count = 0;
-      for (let i = 0; i < data.length; i += 4) if ((data[i] ?? 255) < 140) count++;
-      return count;
+    // Columns with ink in the band of the middle tick, from the chart's edge to its axis. The first
+    // blank run after the title is the gutter, wherever the font puts it.
+    const [left, width] = [Math.ceil(43 * scale), Math.floor(102 * scale)];
+    const height = Math.ceil(16 * scale);
+    const { data } = ctx.getImageData(left, Math.ceil(175 * scale), width, height);
+    const inked = Array.from({ length: width }, (_, x) =>
+      Array.from({ length: height }, (_, y) => data[(y * width + x) * 4] ?? 255).some(
+        (red) => red < 170,
+      ),
+    );
+    const title = inked.indexOf(true);
+    let end = title;
+    while (inked.slice(end, end + Math.ceil(3 * scale)).includes(true)) end++;
+    const ticks = inked.indexOf(true, end);
+    return {
+      title: (end - title) / scale,
+      gap: (ticks - end) / scale,
+      ticks: inked.slice(ticks).filter(Boolean).length / scale,
     };
-    return { title: dark(43, 14), gap: dark(57, 6), ticks: dark(65, 80) };
   });
   expect(marks.title).toBeGreaterThan(4);
+  expect(marks.title).toBeLessThan(16);
+  expect(marks.gap).toBeGreaterThan(4);
   expect(marks.ticks).toBeGreaterThan(15);
-  expect(marks.gap).toBeLessThan(4);
   await captureSlide(page, info, 2715);
 });

@@ -3,7 +3,7 @@ import { captureSlide, openSlide } from "../pptx-table-fixture";
 import { ink, para, textBox } from "./fixture";
 
 test("PPTX shape list style turns inherited italic off #2780", async ({ page: p }, info) => {
-  const text = para("<a:r><a:t>Upright HHHHllll</a:t></a:r>");
+  const text = para("<a:r><a:t>HHHHllll</a:t></a:r>");
   const level = (flags: string) => `<a:lvl1pPr><a:defRPr sz="3200" ${flags}/></a:lvl1pPr>`;
   const master = `<p:sldMaster><p:txStyles><p:bodyStyle>${level('i="1"')}</p:bodyStyle></p:txStyles></p:sldMaster>`;
   const layout = `<p:sldLayout><p:cSld><p:spTree>${textBox(40, 200, 400, 60, "", level('i="0"'), '<p:ph idx="2"/>')}</p:spTree></p:cSld></p:sldLayout>`;

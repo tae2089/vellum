@@ -12,9 +12,9 @@ test("DOCX a table style indents list paragraphs too #3712", async ({ page: p })
     '<w:style w:type="table" w:styleId="T"><w:pPr><w:ind w:left="1440"/></w:pPr></w:style>',
     [{ name: "word/numbering.xml", data: new TextEncoder().encode(numbering) }],
   );
-  const dark = async (x: number) =>
-    (await countColors(canvas, { x, y: 55, width: 30, height: 15 })).dark;
+  const ink = async (x: number) =>
+    (await countColors(canvas, { x, y: 55, width: 30, height: 15 })).ink;
   // 72pt into the cell, not at its edge.
-  await expect.poll(() => dark(132)).toBeGreaterThan(20);
-  expect(await dark(62)).toBe(0);
+  await expect.poll(() => ink(132)).toBeGreaterThan(20);
+  expect(await ink(62)).toBe(0);
 });
