@@ -2,10 +2,16 @@
 
 use std::collections::{HashMap, HashSet};
 
+pub use crate::pptx::theme::color::resolve_drawing_color;
+pub use crate::pptx::theme::fill::{parse_gradient_fill, parse_picture_tile};
 pub use crate::pptx::theme_extra::parse_pattern_fill;
-use crate::pptx::types::{PptxGradientFill, PptxGradientStop};
+use crate::pptx::types::PptxGradientFill;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
+use crate::xlsx::links::SheetRel;
 use crate::xml_stream::find_attr;
+
+pub(crate) mod color;
+pub(crate) mod fill;
 
 #[derive(Debug, Clone, Default)]
 pub struct PptxThemeColors {
@@ -19,6 +25,11 @@ pub struct PptxThemeColors {
     pub minor_font: Option<String>,
     pub minor_ea: Option<String>,
     pub minor_cs: Option<String>,
+    /// The theme's whole `a:fmtScheme` element, for style matrix references; empty without one.
+    pub format_scheme: std::sync::Arc<str>,
+    /// The theme part's relationships, for the pictures of its style entries. Whoever reads the
+    /// theme part fills them in.
+    pub format_rels: HashMap<String, SheetRel>,
 }
 
 impl PptxThemeColors {
@@ -55,6 +66,8 @@ impl PptxThemeColors {
             minor_font: None,
             minor_ea: None,
             minor_cs: None,
+            format_scheme: "".into(),
+            format_rels: HashMap::new(),
         }
     }
 
@@ -115,175 +128,11 @@ pub(crate) fn split_block(block: &str) -> (&str, &str) {
     (attrs, body)
 }
 
+/// The bytes of a `#rrggbb` colour.
 pub(crate) fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
-    let h = hex.trim().trim_start_matches('#');
-    if h.len() != 6 {
-        return None;
-    }
-    let r = u8::from_str_radix(&h[0..2], 16).ok()?;
-    let g = u8::from_str_radix(&h[2..4], 16).ok()?;
-    let b = u8::from_str_radix(&h[4..6], 16).ok()?;
+    let value = u32::from_str_radix(hex.trim().strip_prefix('#')?.get(..6)?, 16).ok()?;
+    let [_, r, g, b] = value.to_be_bytes();
     Some((r, g, b))
-}
-
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn to_hex(r: f64, g: f64, b: f64) -> String {
-    let byte = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    format!("#{:02x}{:02x}{:02x}", byte(r), byte(g), byte(b))
-}
-
-#[allow(clippy::many_single_char_names)]
-fn rgb_to_hsl(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let l = f64::midpoint(max, min);
-    let d = max - min;
-    if d == 0.0 {
-        return (0.0, 0.0, l);
-    }
-    let s = if l > 0.5 {
-        d / (2.0 - max - min)
-    } else {
-        d / (max + min)
-    };
-    let h = if (max - r).abs() < f64::EPSILON {
-        ((g - b) / d + if g < b { 6.0 } else { 0.0 }) / 6.0
-    } else if (max - g).abs() < f64::EPSILON {
-        ((b - r) / d + 2.0) / 6.0
-    } else {
-        ((r - g) / d + 4.0) / 6.0
-    };
-    (h, s, l)
-}
-
-fn hue2rgb(p: f64, q: f64, mut t: f64) -> f64 {
-    if t < 0.0 {
-        t += 1.0;
-    }
-    if t > 1.0 {
-        t -= 1.0;
-    }
-    if t < 1.0 / 6.0 {
-        return p + (q - p) * 6.0 * t;
-    }
-    if t < 0.5 {
-        return q;
-    }
-    if t < 2.0 / 3.0 {
-        return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
-    }
-    p
-}
-
-#[allow(clippy::many_single_char_names)]
-fn hsl_to_rgb(h: f64, s: f64, l: f64) -> (f64, f64, f64) {
-    if s == 0.0 {
-        return (l, l, l);
-    }
-    let q = if l < 0.5 {
-        l * (1.0 + s)
-    } else {
-        l + s - l * s
-    };
-    let p = 2.0 * l - q;
-    (
-        hue2rgb(p, q, h + 1.0 / 3.0),
-        hue2rgb(p, q, h),
-        hue2rgb(p, q, h - 1.0 / 3.0),
-    )
-}
-
-fn parse_pct(raw: Option<&str>) -> Option<f64> {
-    let s = raw?.trim();
-    if let Some(p) = s.strip_suffix('%') {
-        return p.parse::<f64>().ok().map(|v| v / 100.0);
-    }
-    s.parse::<f64>().ok().map(|v| v / 100_000.0)
-}
-
-#[allow(clippy::many_single_char_names)]
-fn apply_color_transforms(hex: &str, body: &str) -> String {
-    let Some((ri, gi, bi)) = parse_hex_rgb(hex) else {
-        return hex.to_string();
-    };
-    let mut r = f64::from(ri) / 255.0;
-    let mut g = f64::from(gi) / 255.0;
-    let mut b = f64::from(bi) / 255.0;
-    let lum_mod = find_tag_blocks(body, "lumMod")
-        .into_iter()
-        .next()
-        .and_then(|blk| parse_pct(find_attr(split_block(blk).0, "val")));
-    let lum_off = find_tag_blocks(body, "lumOff")
-        .into_iter()
-        .next()
-        .and_then(|blk| parse_pct(find_attr(split_block(blk).0, "val")));
-    if lum_mod.is_some() || lum_off.is_some() {
-        let (h, s, mut l) = rgb_to_hsl(r, g, b);
-        if let Some(m) = lum_mod {
-            l *= m;
-        }
-        if let Some(o) = lum_off {
-            l += o;
-        }
-        let rgb = hsl_to_rgb(h, s, l.clamp(0.0, 1.0));
-        r = rgb.0;
-        g = rgb.1;
-        b = rgb.2;
-    }
-    if let Some(tint) = find_tag_blocks(body, "tint")
-        .into_iter()
-        .next()
-        .and_then(|blk| parse_pct(find_attr(split_block(blk).0, "val")))
-    {
-        r = r * tint + (1.0 - tint);
-        g = g * tint + (1.0 - tint);
-        b = b * tint + (1.0 - tint);
-    }
-    if let Some(shade) = find_tag_blocks(body, "shade")
-        .into_iter()
-        .next()
-        .and_then(|blk| parse_pct(find_attr(split_block(blk).0, "val")))
-    {
-        r *= shade;
-        g *= shade;
-        b *= shade;
-    }
-    to_hex(r, g, b)
-}
-
-#[must_use]
-pub fn resolve_drawing_color(xml: &str, theme: &PptxThemeColors) -> Option<String> {
-    if let Some(blk) = find_tag_blocks(xml, "srgbClr").into_iter().next() {
-        let (attrs, body) = split_block(blk);
-        let val = find_attr(attrs, "val")?;
-        let base = format!("#{}", val.trim().to_ascii_lowercase());
-        return Some(if body.is_empty() {
-            base
-        } else {
-            apply_color_transforms(&base, body)
-        });
-    }
-    if let Some(blk) = find_tag_blocks(xml, "schemeClr").into_iter().next() {
-        let (attrs, body) = split_block(blk);
-        let val = find_attr(attrs, "val")?;
-        let base = theme.get(val)?;
-        return Some(if body.is_empty() {
-            base.to_string()
-        } else {
-            apply_color_transforms(base, body)
-        });
-    }
-    if let Some(blk) = find_tag_blocks(xml, "sysClr").into_iter().next() {
-        let (attrs, body) = split_block(blk);
-        let val = find_attr(attrs, "lastClr")?;
-        let base = format!("#{}", val.trim().to_ascii_lowercase());
-        return Some(if body.is_empty() {
-            base
-        } else {
-            apply_color_transforms(&base, body)
-        });
-    }
-    None
 }
 
 #[must_use]
@@ -302,6 +151,9 @@ pub fn parse_theme_xml(xml: &str) -> PptxThemeColors {
                 theme.colors.insert(name.to_ascii_lowercase(), hex);
             }
         }
+    }
+    if let Some(scheme) = find_tag_blocks(xml, "fmtScheme").into_iter().next() {
+        theme.format_scheme = scheme.into();
     }
     let pick_tf = |g: &str, t: &str| {
         find_tag_blocks(g, t)
@@ -325,36 +177,6 @@ pub fn parse_theme_xml(xml: &str) -> PptxThemeColors {
         theme.minor_cs = pick_tf(mb, "cs");
     }
     theme
-}
-
-#[must_use]
-pub fn parse_gradient_fill(grad_xml: &str, theme: &PptxThemeColors) -> Option<PptxGradientFill> {
-    let (_, body) = split_block(grad_xml);
-    let mut stops = Vec::new();
-    for gs in find_tag_blocks(body, "gs") {
-        let (attrs, gs_body) = split_block(gs);
-        let pos = parse_pct(find_attr(attrs, "pos"))
-            .unwrap_or(0.0)
-            .clamp(0.0, 1.0);
-        if let Some(color) = resolve_drawing_color(gs_body, theme) {
-            stops.push(PptxGradientStop { pos, color });
-        }
-    }
-    if stops.is_empty() {
-        return None;
-    }
-    stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
-    let angle_deg = find_tag_blocks(body, "lin")
-        .into_iter()
-        .next()
-        .and_then(|l| find_attr(split_block(l).0, "ang"))
-        .and_then(|a| a.parse::<f64>().ok())
-        .map_or(0.0, |a| a / 60_000.0);
-    Some(PptxGradientFill {
-        angle_deg,
-        stops,
-        ..PptxGradientFill::default()
-    })
 }
 
 #[must_use]

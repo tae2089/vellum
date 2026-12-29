@@ -196,11 +196,3 @@ fn keeps_the_formatting_of_each_math_run() {
     let shown: Vec<(&str, &str)> = runs.iter().map(|r| (r.0.as_str(), r.1.as_str())).collect();
     assert_eq!(shown, [("x+", "#ff0000"), ("ℝ", "#111827")]);
 }
-
-#[test]
-fn tmp_dump_shape() {
-    let theme: &[u8] = br#"<a:theme><a:themeElements><a:clrScheme name="c"><a:accent1><a:srgbClr val="00AA00"/></a:accent1></a:clrScheme></a:themeElements></a:theme>"#;
-    let body = r#"<w:p><w:r><w:t>body</w:t></w:r></w:p><w:p><w:r><w:drawing><wp:inline><wp:extent cx="2540000" cy="1270000"/><a:graphic><a:graphicData><wps:wsp><wps:spPr><a:prstGeom prst="rect"/></wps:spPr><wps:style><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef></wps:style></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#;
-    let doc = parse(body, &[("word/theme/theme1.xml", theme)]).expect("parses");
-    println!("{}", serde_json::to_string(&doc.blocks).unwrap());
-}

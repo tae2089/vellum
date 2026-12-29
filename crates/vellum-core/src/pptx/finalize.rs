@@ -6,7 +6,9 @@ use serde::Serialize;
 
 use crate::pptx::ancestors::find_entry;
 use crate::pptx::archive_meta::is_av_media_ext;
+use crate::pptx::effects::UNSUPPORTED_EFFECTS_WARNING;
 use crate::pptx::embedded_media::UNSUPPORTED_MEDIA_WARNING;
+use crate::pptx::types::PptxShapeLink;
 use crate::pptx::types::{
     PptxParagraph, PptxParseOptions, PptxPresentationModel, PptxSlide, PptxSlideElement,
 };
@@ -32,6 +34,10 @@ pub(crate) fn resolve_slide_jumps(slides: &mut [PptxSlide], visible_slide_paths:
         };
         for text in &mut slide.text_boxes {
             resolve_paragraph_jumps(&mut text.paragraphs, &resolve);
+            resolve_link(&mut text.link, &resolve);
+        }
+        for image in &mut slide.images {
+            resolve_link(&mut image.link, &resolve);
         }
         for table in &mut slide.tables {
             for cell in table.cells.iter_mut().flatten() {
@@ -42,7 +48,9 @@ pub(crate) fn resolve_slide_jumps(slides: &mut [PptxSlide], visible_slide_paths:
             match el {
                 PptxSlideElement::TextBox(text) => {
                     resolve_paragraph_jumps(&mut text.paragraphs, &resolve);
+                    resolve_link(&mut text.link, &resolve);
                 }
+                PptxSlideElement::Image(image) => resolve_link(&mut image.link, &resolve),
                 PptxSlideElement::Table(table) => {
                     for cell in table.cells.iter_mut().flatten() {
                         resolve_paragraph_jumps(&mut cell.paragraphs, &resolve);
@@ -51,6 +59,12 @@ pub(crate) fn resolve_slide_jumps(slides: &mut [PptxSlide], visible_slide_paths:
                 _ => (),
             }
         }
+    }
+}
+
+fn resolve_link(link: &mut PptxShapeLink, resolve: &impl Fn(&str) -> Option<usize>) {
+    if let Some(path) = link.dest_slide_path.as_deref() {
+        link.dest_slide_index = resolve(path);
     }
 }
 
@@ -76,6 +90,7 @@ pub(crate) fn collect_media_and_warnings(
     hidden_count: usize,
     dup_refs: usize,
     has_any_unsupported_media: bool,
+    has_any_unsupported_effects: bool,
 ) -> (BTreeMap<String, Vec<u8>>, Vec<String>) {
     let mut media = BTreeMap::new();
     let mut warnings = Vec::new();
@@ -100,6 +115,9 @@ pub(crate) fn collect_media_and_warnings(
     }
     if dup_refs > 0 {
         warnings.push(format!("Skipped {dup_refs} duplicate slide reference(s)."));
+    }
+    if has_any_unsupported_effects {
+        warnings.push(UNSUPPORTED_EFFECTS_WARNING.to_string());
     }
     if has_any_unsupported_media {
         warnings.push(UNSUPPORTED_MEDIA_WARNING.to_string());

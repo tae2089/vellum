@@ -136,3 +136,45 @@ fn a_fraction_is_one_line_of_text_with_a_stacked_form() {
         json!([{"num": ["a+b"], "den": ["c"], "bar": true}])
     );
 }
+
+#[test]
+fn colors_apply_their_modifiers_in_written_order() {
+    use vellum_core::pptx::theme::{PptxThemeColors, resolve_drawing_color};
+    let theme = PptxThemeColors::with_defaults();
+    let color = |xml: &str| resolve_drawing_color(xml, &theme).expect("color");
+    assert_eq!(color(r#"<a:prstClr val="dkRed"/>"#), "#8b0000");
+    assert_eq!(color(r#"<a:sysClr val="window"/>"#), "#ffffff");
+    assert_eq!(
+        color(r#"<a:srgbClr val="FF0000"><a:alpha val="50%"/></a:srgbClr>"#),
+        "rgba(255, 0, 0, 0.5)"
+    );
+    assert_eq!(color(r#"<a:scrgbClr r="100000" g="0" b="0"/>"#), "#ff0000");
+    assert_eq!(
+        color(r#"<a:srgbClr val="000000"><a:tint val="50000"/></a:srgbClr>"#),
+        "#bcbcbc"
+    );
+}
+
+#[test]
+fn a_picture_keeps_its_crop_effects_and_link() {
+    let presentation = r#"<p:presentation><p:sldIdLst><p:sldId id="256" r:id="r1"/></p:sldIdLst></p:presentation>"#;
+    let rels = r#"<Relationships><Relationship Id="r1" Type="x/slide" Target="slides/slide1.xml"/></Relationships>"#;
+    let slide = r#"<p:sld><p:cSld><p:spTree><p:pic><p:nvPicPr><p:cNvPr id="2" name="Photo"><a:hlinkClick r:id="r9"/></p:cNvPr></p:nvPicPr><p:blipFill><a:blip r:embed="r2"><a:duotone><a:prstClr val="black"/><a:prstClr val="white"/></a:duotone></a:blip><a:srcRect l="10000"/></p:blipFill><p:spPr><a:xfrm flipH="1"><a:off x="0" y="0"/><a:ext cx="12700" cy="12700"/></a:xfrm></p:spPr></p:pic></p:spTree></p:cSld></p:sld>"#;
+    let slide_rels = r#"<Relationships><Relationship Id="r9" Type="x/hyperlink" Target="https://example.com" TargetMode="External"/></Relationships>"#;
+    let zip = build_stored_zip(&[
+        ("ppt/presentation.xml", presentation.as_bytes()),
+        ("ppt/_rels/presentation.xml.rels", rels.as_bytes()),
+        ("ppt/slides/slide1.xml", slide.as_bytes()),
+        ("ppt/slides/_rels/slide1.xml.rels", slide_rels.as_bytes()),
+    ]);
+    let parsed = parse_pptx_archive(&zip, "pic.pptx", &PptxParseOptions::default()).expect("parse");
+    let image = serde_json::to_value(&parsed.slides[0].images[0]).expect("json");
+    assert_eq!(image["mediaPath"], "pptx-image-unavailable:/Photo");
+    assert_eq!(image["srcRect"]["l"], 0.1);
+    assert_eq!(image["corrections"][0]["kind"], "duo");
+    assert_eq!(image["hyperlink"], "https://example.com");
+    assert_eq!(
+        image["corrections"],
+        json!([{"kind": "duo", "low": [0, 0, 0], "high": [255, 255, 255]}])
+    );
+}
