@@ -134,6 +134,7 @@ export function executeWorkerRedactionsAtomic(
           redactedFieldNames,
           beforeBytes,
           redactedTokens,
+          { core: runtime.getCore() ?? undefined },
         ),
     );
     for (const nm of newlyRedactedAnnotNames) redactedAnnotNames.add(nm);
