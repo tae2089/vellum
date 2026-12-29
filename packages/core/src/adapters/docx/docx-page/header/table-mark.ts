@@ -32,16 +32,26 @@ function margin(xml: string, sides: string[]): number | undefined {
   return undefined;
 }
 
-/** `shading:left:right:vAlign` of one cell. */
+function cellVMerge(tcPr: string): string {
+  const tag = /<w:vMerge\b[^>]*>/.exec(tcPr)?.[0];
+  if (!tag) return "";
+  return getXmlAttr(tag, "w:val") === "restart" ? "r" : "c";
+}
+
+/** `shading:left:right:vAlign:top:bottom:vMerge` of one cell (#3902). */
 function cellSpec(tcPr: string, tableMargins: string): string {
   const own = matchTagBlocks(tcPr, "w:tcMar")[0]?.body ?? "";
-  const side = (names: string[]) => margin(own, names) ?? margin(tableMargins, names) ?? 5.4;
+  const side = (names: string[], fallback: number) =>
+    margin(own, names) ?? margin(tableMargins, names) ?? fallback;
   const fill = attrOf(tcPr, "w:shd", "w:fill") ?? "";
   return [
     /^[0-9a-f]{6}$/i.test(fill) ? fill.toLowerCase() : "",
-    side(["left", "start"]),
-    side(["right", "end"]),
+    side(["left", "start"], 5.4),
+    side(["right", "end"], 5.4),
     attrOf(tcPr, "w:vAlign", "w:val") ?? "",
+    side(["top"], 2),
+    side(["bottom"], 2),
+    cellVMerge(tcPr),
   ].join(":");
 }
 
@@ -96,7 +106,7 @@ function rowParagraph(row: string, grid: number[], lines: string[], margins: str
 export function tableRows(table: string): string {
   const grid = [...table.matchAll(/<w:gridCol\b[^>]*w:w="(\d+)"/g)].map((m) => Number(m[1]));
   const borders = matchTagBlocks(table, "w:tblBorders")[0]?.body ?? "";
-  const lines = edges(borders, ["top", "bottom", "left", "right", "insideV"]);
+  const lines = edges(borders, ["top", "bottom", "left", "right", "insideH", "insideV"]);
   const margins = matchTagBlocks(table, "w:tblCellMar")[0]?.body ?? "";
   return matchTagBlocks(table, "w:tr")
     .map((row) => rowParagraph(row.body, grid, lines, margins))

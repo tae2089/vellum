@@ -19,13 +19,20 @@ export function borderBoxes(spec: string, line: LayoutLine): HeaderBox[] {
   );
   const box = { y: line.y, height: line.height };
   if (!columns) return [{ ...box, x: line.x, width: line.width, borders }];
-  const inside = borders.insideV;
+  const insideV = borders.insideV;
+  const insideH = borders.insideH;
   return rowCells(spec).map((cell) => ({
     ...box,
     x: line.x + cell.x,
     width: cell.width,
     // A fill has to be painted before the header's text, unlike the body's boxes (#3430).
     ...(cell.shading ? { shading: `#${cell.shading}`, inHeader: true } : {}),
-    borders: { ...borders, left: borders.left ?? inside, right: borders.right ?? inside },
+    borders: {
+      ...borders,
+      top: borders.top ?? insideH,
+      bottom: borders.bottom ?? insideH,
+      left: borders.left ?? insideV,
+      right: borders.right ?? insideV,
+    },
   }));
 }

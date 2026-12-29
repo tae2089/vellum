@@ -109,9 +109,21 @@ export function rowCells(spec: string) {
   const formats = cells.split(",");
   let x = 0;
   return widths.split(",").map((value, i) => {
-    const [shading = "", left, right, vAlign = ""] = (formats[i] ?? "").split(":");
+    const [shading = "", left, right, vAlign = "", top, bottom, vMerge = ""] = (
+      formats[i] ?? ""
+    ).split(":");
     const width = Number(value) || 1;
-    const cell = { x, width, shading, left: Number(left) || 0, right: Number(right) || 0, vAlign };
+    const cell = {
+      x,
+      width,
+      shading,
+      left: Number(left) || 0,
+      right: Number(right) || 0,
+      vAlign,
+      top: top !== undefined && top !== "" ? Number(top) || 0 : 2,
+      bottom: bottom !== undefined && bottom !== "" ? Number(bottom) || 0 : 2,
+      vMerge,
+    };
     x += width;
     return cell;
   });
@@ -126,13 +138,15 @@ export function layoutRow<T extends CellPiece>(groups: T[][], spec: string): Row
     return cellLines(group, inner);
   });
   const count = Math.max(1, ...laid.map((cell) => cell.lines.length));
+  const topPad = Math.max(0, ...columns.map((c) => c.top));
+  const bottomPad = Math.max(0, ...columns.map((c) => c.bottom));
   const shifted = laid.map((cell, i) => {
     const spare = count - cell.lines.length;
     const vAlign = columns[i]?.vAlign;
     const above = vAlign === "center" ? Math.floor(spare / 2) : vAlign === "bottom" ? spare : 0;
     return [...Array<undefined>(above), ...cell.lines];
   });
-  const after = Math.max(0, ...laid.map((cell) => cell.after));
+  const after = Math.max(bottomPad, ...laid.map((cell) => cell.after));
   return Array.from({ length: count }, (_, row) => ({
     groups: shifted.map((cell) => cell[row]?.pieces ?? []),
     cells: shifted.map((cell, i) => {
@@ -143,7 +157,7 @@ export function layoutRow<T extends CellPiece>(groups: T[][], spec: string): Row
         align: cell[row]?.align ?? "",
       };
     }),
-    gap: Math.max(0, ...shifted.map((cell) => cell[row]?.gap ?? 0)),
+    gap: Math.max(row === 0 ? topPad : 0, ...shifted.map((cell) => cell[row]?.gap ?? 0)),
     gapAfter: row === count - 1 ? after : 0,
   }));
 }
