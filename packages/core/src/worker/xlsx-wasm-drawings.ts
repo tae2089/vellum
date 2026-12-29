@@ -52,9 +52,9 @@ function readShape(raw: RawShape, theme: Theme): XlsxSheetShape | undefined {
   const { shapeXml, shapePictures, smartArt, ...placed } = raw;
   if (shapeXml === undefined) return raw;
   const source = normalizeOfficeXml(shapeXml);
-  if (smartArt === "step") return { ...stepShape(source), ...placed };
+  if (smartArt === "step") return { ...stepShape(source, theme), ...placed };
   const xml = smartArt === "saved" ? resolveSavedColors(source, new Map(theme)) : source;
-  const shape = readDrawingShape(xml, (id) => shapePictures?.[id]);
+  const shape = readDrawingShape(xml, (id) => shapePictures?.[id], theme);
   return shape && { ...shape, ...placed };
 }
 
