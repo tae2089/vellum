@@ -110,6 +110,25 @@ describe("#3882 PPTX TS/Rust golden parity harness", () => {
     }
   });
 
+  it("Rust WASM parsePptxArchiveWithWasm matches tables portion of tables-media-charts-comments baseline with 0 diffs", () => {
+    const sample = corpus.find((s) => s.id === "tables-media-charts-comments");
+    expect(sample).toBeDefined();
+    if (!sample) return;
+    const res = parsePptxArchiveWithWasm(sample.bytes, sample.fileName, undefined, wasm);
+    expect(res?.ok).toBe(true);
+    if (!res?.ok) return;
+    const baselinePath = resolve(BASELINE_DIR, `${sample.id}.json`);
+    const expected = JSON.parse(readFileSync(baselinePath, "utf8")) as {
+      slides: Array<{ tables: unknown[] }>;
+    };
+    const actual = res.presentation.slides as Array<{ tables: unknown[] }>;
+    const diffs = diffJsonValues(expected.slides[0]?.tables, actual[0]?.tables);
+    expect(
+      diffs,
+      `[tables-media-charts-comments] tables mismatch:\n${formatParityDiffs(diffs)}`,
+    ).toEqual([]);
+  });
+
   it("Rust WASM rejects all error corpus PPTX files with expected VellumError codes", () => {
     for (const sample of errorCorpus) {
       const res = parsePptxArchiveWithWasm(sample.bytes, sample.fileName, sample.options, wasm);

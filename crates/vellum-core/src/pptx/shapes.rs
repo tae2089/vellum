@@ -2,9 +2,11 @@
 
 use std::collections::HashMap;
 
+pub use crate::pptx::shapes_geom::{BoxPt, GroupTransform};
 use crate::pptx::shapes_geom::{
     direct_child_blocks, parse_custom_geom, parse_emu_pt, parse_stroke, read_box_from_xfrm,
 };
+use crate::pptx::tables::{PptxTable, PptxTablePalette, parse_graphic_frame_table};
 use crate::pptx::text::{parse_body_props, parse_rich_paragraphs};
 use crate::pptx::theme::{
     PptxThemeColors, parse_gradient_fill, parse_pattern_fill, resolve_drawing_color, split_block,
@@ -13,70 +15,6 @@ use crate::pptx::types::{PptxConnector, PptxParseError, PptxSlideElement, PptxTe
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::SheetRel;
 use crate::xml_stream::find_attr;
-
-#[derive(Debug, Clone, Copy)]
-pub struct BoxPt {
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct GroupTransform {
-    pub x: f64,
-    pub y: f64,
-    pub ch_x: f64,
-    pub ch_y: f64,
-    pub sx: f64,
-    pub sy: f64,
-}
-
-impl Default for GroupTransform {
-    fn default() -> Self {
-        Self {
-            x: 0.0,
-            y: 0.0,
-            ch_x: 0.0,
-            ch_y: 0.0,
-            sx: 1.0,
-            sy: 1.0,
-        }
-    }
-}
-
-impl GroupTransform {
-    fn map(&self, b: BoxPt) -> BoxPt {
-        BoxPt {
-            x: self.x + (b.x - self.ch_x) * self.sx,
-            y: self.y + (b.y - self.ch_y) * self.sy,
-            w: b.w * self.sx,
-            h: b.h * self.sy,
-        }
-    }
-
-    fn compose(&self, outer: BoxPt, ch_off: (f64, f64), ch_ext: (f64, f64)) -> Self {
-        let mapped = self.map(outer);
-        let sx = if ch_ext.0 > 0.0 {
-            mapped.w / ch_ext.0
-        } else {
-            1.0
-        };
-        let sy = if ch_ext.1 > 0.0 {
-            mapped.h / ch_ext.1
-        } else {
-            1.0
-        };
-        Self {
-            x: mapped.x,
-            y: mapped.y,
-            ch_x: ch_off.0,
-            ch_y: ch_off.1,
-            sx,
-            sy,
-        }
-    }
-}
 
 #[derive(Debug, Clone)]
 pub struct TxStyleDef {
@@ -192,6 +130,14 @@ pub fn collect_placeholder_boxes(layout_xml: &str) -> HashMap<String, BoxPt> {
     map
 }
 
+#[derive(Debug)]
+pub struct SlideWalkOut<'a> {
+    pub boxes: &'a mut Vec<PptxTextBox>,
+    pub connectors: &'a mut Vec<PptxConnector>,
+    pub tables: &'a mut Vec<PptxTable>,
+    pub elements: &'a mut Vec<PptxSlideElement>,
+}
+
 #[allow(
     clippy::too_many_arguments,
     clippy::implicit_hasher,
@@ -204,15 +150,26 @@ pub fn walk_shape_tree(
     placeholders: &HashMap<String, BoxPt>,
     tx_styles: &MasterTxStyles,
     rels: &HashMap<String, SheetRel>,
+    table_styles: &HashMap<String, PptxTablePalette>,
     skip_placeholders: bool,
     shape_count: &mut usize,
     max_shapes: usize,
-    out_boxes: &mut Vec<PptxTextBox>,
-    out_connectors: &mut Vec<PptxConnector>,
-    out_elements: &mut Vec<PptxSlideElement>,
+    out: &mut SlideWalkOut<'_>,
 ) -> Result<(), PptxParseError> {
     for (kind, blk) in direct_child_blocks(sp_tree_body) {
         let body = split_block(blk).1;
+        if kind == "graphicFrame" {
+            if let Some((raw_box, mut tbl)) = parse_graphic_frame_table(body, theme, table_styles) {
+                let b = transform.map(raw_box);
+                tbl.x = b.x;
+                tbl.y = b.y;
+                tbl.width = b.w;
+                tbl.height = b.h;
+                out.tables.push(tbl.clone());
+                out.elements.push(PptxSlideElement::Table(Box::new(tbl)));
+            }
+            continue;
+        }
         if kind == "grpSp" {
             let grp_xfrm = find_tag_blocks(body, "grpSpPr")
                 .into_iter()
@@ -258,12 +215,11 @@ pub fn walk_shape_tree(
                 placeholders,
                 tx_styles,
                 rels,
+                table_styles,
                 skip_placeholders,
                 shape_count,
                 max_shapes,
-                out_boxes,
-                out_connectors,
-                out_elements,
+                out,
             )?;
             continue;
         }
@@ -304,8 +260,8 @@ pub fn walk_shape_tree(
                 head_end,
                 tail_end,
             };
-            out_connectors.push(conn.clone());
-            out_elements.push(PptxSlideElement::Connector(conn));
+            out.connectors.push(conn.clone());
+            out.elements.push(PptxSlideElement::Connector(conn));
             continue;
         }
         let ph_type = find_tag_blocks(body, "ph").into_iter().next().map(|p| {
@@ -388,8 +344,8 @@ pub fn walk_shape_tree(
             body_text: bp.body_text,
             is_title: is_title.then_some(true),
         };
-        out_boxes.push(tb.clone());
-        out_elements.push(PptxSlideElement::TextBox(Box::new(tb)));
+        out.boxes.push(tb.clone());
+        out.elements.push(PptxSlideElement::TextBox(Box::new(tb)));
     }
     Ok(())
 }

@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use crate::pptx::shapes::{
-    BoxPt, GroupTransform, MasterTxStyles, collect_placeholder_boxes, parse_master_tx_styles,
-    walk_shape_tree,
+    BoxPt, GroupTransform, MasterTxStyles, SlideWalkOut, collect_placeholder_boxes,
+    parse_master_tx_styles, walk_shape_tree,
 };
 use crate::pptx::theme::{PptxThemeColors, parse_slide_background, parse_theme_xml, split_block};
 use crate::pptx::types::{
@@ -114,6 +114,13 @@ pub(crate) fn load_master(
     let mut connectors = Vec::new();
     let mut elements = Vec::new();
     if let Some(tree) = find_tag_blocks(&xml, "spTree").into_iter().next() {
+        let mut tables = Vec::new();
+        let mut out = SlideWalkOut {
+            boxes: &mut boxes,
+            connectors: &mut connectors,
+            tables: &mut tables,
+            elements: &mut elements,
+        };
         walk_shape_tree(
             split_block(tree).1,
             GroupTransform::default(),
@@ -121,12 +128,11 @@ pub(crate) fn load_master(
             &HashMap::new(),
             &tx_styles,
             &rels,
+            &HashMap::new(),
             true,
             shape_count,
             max_shapes,
-            &mut boxes,
-            &mut connectors,
-            &mut elements,
+            &mut out,
         )?;
     }
     Ok(CachedMaster {
@@ -183,6 +189,13 @@ pub(crate) fn load_layout(
     let mut connectors = Vec::new();
     let mut elements = Vec::new();
     if let Some(tree) = find_tag_blocks(&xml, "spTree").into_iter().next() {
+        let mut tables = Vec::new();
+        let mut out = SlideWalkOut {
+            boxes: &mut boxes,
+            connectors: &mut connectors,
+            tables: &mut tables,
+            elements: &mut elements,
+        };
         walk_shape_tree(
             split_block(tree).1,
             GroupTransform::default(),
@@ -190,12 +203,11 @@ pub(crate) fn load_layout(
             &placeholders,
             &tx_styles,
             &rels,
+            &HashMap::new(),
             true,
             shape_count,
             max_shapes,
-            &mut boxes,
-            &mut connectors,
-            &mut elements,
+            &mut out,
         )?;
     }
     Ok(CachedLayout {

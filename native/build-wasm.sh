@@ -122,7 +122,7 @@ TARGET_DIR="${CARGO_TARGET_DIR:-${ROOT_DIR}/.cache/cargo-target}"
 RUST_LIB="${TARGET_DIR}/${RUST_TARGET}/release/libvellum_wasm.a"
 
 echo "[vellum] Linking Rust core WASM module (vellum_core.mjs + vellum_core.wasm)..."
-emcc -Os \
+emcc -Oz \
   -sMODULARIZE=1 \
   -sEXPORT_ES6=1 \
   -sALLOW_MEMORY_GROWTH=1 \

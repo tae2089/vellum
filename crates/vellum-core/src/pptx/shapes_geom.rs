@@ -1,10 +1,74 @@
 //! PPTX custom geometry, paragraphs, and XML child-block helpers (#3883).
 
-use crate::pptx::shapes::BoxPt;
 use crate::pptx::theme::{PptxThemeColors, resolve_drawing_color, split_block};
 use crate::pptx::types::{PptxCustomGeom, PptxCustomPath, PptxPathCommand};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xml_stream::find_attr;
+
+#[derive(Debug, Clone, Copy)]
+pub struct BoxPt {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct GroupTransform {
+    pub x: f64,
+    pub y: f64,
+    pub ch_x: f64,
+    pub ch_y: f64,
+    pub sx: f64,
+    pub sy: f64,
+}
+
+impl Default for GroupTransform {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            ch_x: 0.0,
+            ch_y: 0.0,
+            sx: 1.0,
+            sy: 1.0,
+        }
+    }
+}
+
+impl GroupTransform {
+    pub fn map(&self, b: BoxPt) -> BoxPt {
+        BoxPt {
+            x: self.x + (b.x - self.ch_x) * self.sx,
+            y: self.y + (b.y - self.ch_y) * self.sy,
+            w: b.w * self.sx,
+            h: b.h * self.sy,
+        }
+    }
+
+    #[must_use]
+    pub fn compose(&self, outer: BoxPt, ch_off: (f64, f64), ch_ext: (f64, f64)) -> Self {
+        let mapped = self.map(outer);
+        let sx = if ch_ext.0 > 0.0 {
+            mapped.w / ch_ext.0
+        } else {
+            1.0
+        };
+        let sy = if ch_ext.1 > 0.0 {
+            mapped.h / ch_ext.1
+        } else {
+            1.0
+        };
+        Self {
+            x: mapped.x,
+            y: mapped.y,
+            ch_x: ch_off.0,
+            ch_y: ch_off.1,
+            sx,
+            sy,
+        }
+    }
+}
 
 pub(crate) const EMU_PER_PT: f64 = 12_700.0;
 
@@ -231,6 +295,7 @@ pub(crate) fn direct_child_blocks(xml: &str) -> Vec<(&'static str, &str)> {
             "sp" => Some("sp"),
             "grpSp" => Some("grpSp"),
             "cxnSp" => Some("cxnSp"),
+            "graphicFrame" => Some("graphicFrame"),
             _ => None,
         };
         if let Some(k) = kind {
