@@ -2,7 +2,7 @@ import type { RedactionRegion, RedactionResult } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
 import { detectPdfEncryptionState } from "../pdf-object-parser.js";
-import { verifyRedactionIntegrity } from "../redaction-verify.js";
+import type { RedactionIntegrityReport } from "../redaction-verify.js";
 import {
   clearStoreHistoryJournal,
   cloneStoreHistorySnapshot,
@@ -10,7 +10,8 @@ import {
   scrubStoreAnnotationsForRedactions,
 } from "./annotation-history-scrub.js";
 import { captureLiveDocSnapshot, restoreLiveDocSnapshot } from "./edit-rollback.js";
-import { scrubRedactedAnnotDisplayData } from "./pdf-annot-redact-scrub.js";
+import { scrubAndVerifyPostRedaction } from "./pdf-redact-post-wasm-bridge.js";
+import { withoutPostSaveAnnotScrub } from "./pdf-redact-save-hook.js";
 import { decryptToPlainBytes, resolveScrubReEncryptOptions } from "./pdf-worker-save.js";
 import {
   cloneImportedPdfAnnotations,
@@ -20,7 +21,6 @@ import {
 import { savePdfDocument } from "./pdfium-page-ops.js";
 import { applyPdfRedactions } from "./pdfium-redaction.js";
 import { withRedactedAnnotNameCollector } from "./pdfium-redaction-annot.js";
-import { scrubRedactedSideCopies } from "./pdfium-redaction-metadata.js";
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
 
 function collectSurvivingDocText(runtime: PdfiumRuntime): string {
@@ -49,18 +49,8 @@ function collectSurvivingDocText(runtime: PdfiumRuntime): string {
   return out;
 }
 
-function assertNoResidualNonBodyLeaks(
-  runtime: PdfiumRuntime,
-  cleanedBytes: Uint8Array,
-  redactedTokens: ReadonlySet<string>,
-): void {
-  if (redactedTokens.size === 0 || detectPdfEncryptionState(cleanedBytes) !== "unencrypted") return;
-  const survivingAll = collectSurvivingDocText(runtime);
-  const exclusive = [...redactedTokens].filter(
-    (t) => t.trim().length > 0 && !survivingAll.includes(t.trim()),
-  );
-  if (exclusive.length === 0) return;
-  const check = verifyRedactionIntegrity(cleanedBytes, exclusive);
+function assertNoNonBodyReportLeaks(check: RedactionIntegrityReport | undefined): void {
+  if (!check) return;
   if (check.nonBodyLeaks.length === 0 && check.nonBodyUninspected.length === 0) return;
   const locs = [
     ...new Set([
@@ -74,49 +64,81 @@ function assertNoResidualNonBodyLeaks(
   );
 }
 
-function runDisplayDataScrubOnSavedBytes(
+function computeExclusiveRedactedTokens(
   runtime: PdfiumRuntime,
-  bytes: Uint8Array,
+  redactedTokens: ReadonlySet<string>,
+): string[] {
+  if (redactedTokens.size === 0) return [];
+  const survivingAll = collectSurvivingDocText(runtime);
+  return [...redactedTokens].filter((t) => t.trim().length > 0 && !survivingAll.includes(t.trim()));
+}
+
+function runPostRedactSinglePass(
+  runtime: PdfiumRuntime,
+  savedBytes: Uint8Array,
   redactedFieldNames: ReadonlySet<string>,
   redactedAnnotNames: ReadonlySet<string>,
   pruneUnreachable: boolean,
   redactedTokens: ReadonlySet<string>,
-): Uint8Array {
-  const encState = detectPdfEncryptionState(bytes);
-  if (
-    redactedFieldNames.size === 0 &&
-    redactedAnnotNames.size === 0 &&
-    !pruneUnreachable &&
-    !(encState === "encrypted" && redactedTokens.size > 0)
-  ) {
-    return bytes;
-  }
-  if (encState === "unknown") {
+): { bytes: Uint8Array; warnings: string[] } {
+  const core = runtime.getCore() ?? undefined;
+  const encState = detectPdfEncryptionState(savedBytes);
+  const scrubAnnots =
+    pruneUnreachable || redactedFieldNames.size > 0 || redactedAnnotNames.size > 0;
+  const exclusive =
+    encState === "encrypted" || encState === "unencrypted"
+      ? computeExclusiveRedactedTokens(runtime, redactedTokens)
+      : [];
+
+  if (encState === "unknown" && scrubAnnots) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       "Cannot verify annotation redaction cleanup: PDF encryption status could not be determined.",
     );
   }
   if (encState === "encrypted") {
+    if (!scrubAnnots && redactedTokens.size === 0) return { bytes: savedBytes, warnings: [] };
     const { pdfium, docHandle } = runtime.requireDoc();
     const pwd = runtime.getPassword();
-    const reEncryptOpts = resolveScrubReEncryptOptions(bytes, pwd, undefined);
-    const plain = decryptToPlainBytes(pdfium, docHandle, bytes, pwd);
-    const sidePlain = scrubRedactedSideCopies(plain, [...redactedTokens]).bytes;
-    const scrubbedPlain = scrubRedactedAnnotDisplayData(sidePlain, {
-      redactedFieldNames,
-      redactedAnnotNames,
-      pruneUnreachable,
-    });
-    assertNoResidualNonBodyLeaks(runtime, scrubbedPlain.bytes, redactedTokens);
-    if (scrubbedPlain.bytes === plain) return bytes;
-    return encryptPdfBytes(scrubbedPlain.bytes, reEncryptOpts).bytes;
+    const reEncryptOpts = resolveScrubReEncryptOptions(savedBytes, pwd, undefined);
+    const plain = decryptToPlainBytes(pdfium, docHandle, savedBytes, pwd);
+    const res = scrubAndVerifyPostRedaction(
+      plain,
+      {
+        scrubSideCopies: true,
+        redactedTokens: [...redactedTokens],
+        scrubAnnots,
+        redactedFieldNames: [...redactedFieldNames],
+        redactedAnnotNames: [...redactedAnnotNames],
+        pruneUnreachableAnnots: pruneUnreachable,
+        verifyIntegrity: exclusive.length > 0,
+        verifyTerms: exclusive,
+      },
+      core,
+    );
+    assertNoNonBodyReportLeaks(res.integrity);
+    const outBytes =
+      res.changed && res.bytes !== plain
+        ? encryptPdfBytes(res.bytes, reEncryptOpts).bytes
+        : savedBytes;
+    return { bytes: outBytes, warnings: res.warnings };
   }
-  return scrubRedactedAnnotDisplayData(bytes, {
-    redactedFieldNames,
-    redactedAnnotNames,
-    pruneUnreachable,
-  }).bytes;
+  const res = scrubAndVerifyPostRedaction(
+    savedBytes,
+    {
+      scrubSideCopies: true,
+      redactedTokens: [...redactedTokens],
+      scrubAnnots,
+      redactedFieldNames: [...redactedFieldNames],
+      redactedAnnotNames: [...redactedAnnotNames],
+      pruneUnreachableAnnots: pruneUnreachable,
+      verifyIntegrity: encState === "unencrypted" && exclusive.length > 0,
+      verifyTerms: exclusive,
+    },
+    core,
+  );
+  assertNoNonBodyReportLeaks(res.integrity);
+  return { bytes: res.bytes, warnings: res.warnings };
 }
 
 export interface WorkerRedactionContext {
@@ -233,22 +255,22 @@ export function executeWorkerRedactionsAtomic(
     }
 
     if (result.pagesModified > 0) {
-      const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
-      const side = scrubRedactedSideCopies(saved, [...redactedTokens]);
-      const sideWarnings = filterSideWarnings(saved, side.warnings);
-      if (sideWarnings.length > 0) {
-        result.warnings = [...(result.warnings ?? []), ...sideWarnings];
-      }
-      const cleaned = runDisplayDataScrubOnSavedBytes(
+      const saved = withoutPostSaveAnnotScrub(
+        () => new Uint8Array(savePdfDocument(pdfium, docHandle)),
+      );
+      const post = runPostRedactSinglePass(
         runtime,
-        side.bytes,
+        saved,
         redactedFieldNames,
         redactedAnnotNames,
         removedAnnotCount > 0,
         redactedTokens,
       );
-      if (cleaned !== saved) runtime.reloadPdfBytesPreservingState(cleaned);
-      assertNoResidualNonBodyLeaks(runtime, cleaned, redactedTokens);
+      const sideWarnings = filterSideWarnings(saved, post.warnings);
+      if (sideWarnings.length > 0) {
+        result.warnings = [...(result.warnings ?? []), ...sideWarnings];
+      }
+      if (post.bytes !== saved) runtime.reloadPdfBytesPreservingState(post.bytes);
       runtime.markDirty();
       runtime.invalidateSearchIndex(regions.map((region) => region.pageIndex));
     }

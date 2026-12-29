@@ -1,17 +1,28 @@
 import { detectPdfEncryptionState } from "../pdf-object-parser.js";
-import { scrubRedactedAnnotDisplayData } from "./pdf-annot-redact-scrub.js";
-import { scrubRedactedSideCopies } from "./pdfium-redaction-metadata.js";
-import type { PdfiumModule } from "./pdfium-types.js";
+import { scrubAndVerifyPostRedaction } from "./pdf-redact-post-wasm-bridge.js";
+import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 
 export interface PendingPostSaveScrub {
   redactedFieldNames: Set<string>;
   redactedAnnotNames: Set<string>;
   pruneUnreachable: boolean;
   redactedTokens: Set<string>;
+  core?: VellumCoreModule;
 }
 
 const pendingScrubs = new WeakMap<PdfiumModule, Map<number, PendingPostSaveScrub>>();
 let inPostSaveScrub = false;
+
+/** Executes `fn` while suppressing the nested `savePdfDocument` post-save scrub hook (#3968). */
+export function withoutPostSaveAnnotScrub<T>(fn: () => T): T {
+  const prev = inPostSaveScrub;
+  inPostSaveScrub = true;
+  try {
+    return fn();
+  } finally {
+    inPostSaveScrub = prev;
+  }
+}
 
 /** Registers (or merges) pending post-save annotation/struct/metadata scrub state for a PDFium doc (#3957, #3958). */
 export function markDocNeedsPostSaveAnnotScrub(
@@ -22,6 +33,7 @@ export function markDocNeedsPostSaveAnnotScrub(
     redactedAnnotNames: ReadonlySet<string>;
     pruneUnreachable: boolean;
     redactedTokens?: ReadonlySet<string>;
+    core?: VellumCoreModule;
   },
 ): void {
   let map = pendingScrubs.get(pdfium);
@@ -37,6 +49,7 @@ export function markDocNeedsPostSaveAnnotScrub(
       for (const t of info.redactedTokens) existing.redactedTokens.add(t);
     }
     existing.pruneUnreachable = existing.pruneUnreachable || info.pruneUnreachable;
+    if (info.core) existing.core = info.core;
     return;
   }
   map.set(docHandle, {
@@ -44,6 +57,7 @@ export function markDocNeedsPostSaveAnnotScrub(
     redactedAnnotNames: new Set(info.redactedAnnotNames),
     pruneUnreachable: info.pruneUnreachable,
     redactedTokens: new Set(info.redactedTokens ?? []),
+    core: info.core,
   });
 }
 
@@ -65,19 +79,28 @@ export function maybeScrubSavedRedactedAnnots(
   if (detectPdfEncryptionState(bytes) !== "unencrypted") return rawBuffer;
   inPostSaveScrub = true;
   try {
-    let cur: Uint8Array = bytes;
-    if (pending.redactedTokens.size > 0) {
-      cur = scrubRedactedSideCopies(cur, [...pending.redactedTokens]).bytes;
-    }
-    if (
+    const scrubSideCopies = pending.redactedTokens.size > 0;
+    const scrubAnnots =
       pending.pruneUnreachable ||
       pending.redactedFieldNames.size > 0 ||
-      pending.redactedAnnotNames.size > 0
-    ) {
-      cur = scrubRedactedAnnotDisplayData(cur, pending).bytes;
-    }
-    if (cur === bytes) return rawBuffer;
-    return cur.buffer.slice(cur.byteOffset, cur.byteOffset + cur.byteLength) as ArrayBuffer;
+      pending.redactedAnnotNames.size > 0;
+    const res = scrubAndVerifyPostRedaction(
+      bytes,
+      {
+        scrubSideCopies,
+        redactedTokens: scrubSideCopies ? [...pending.redactedTokens] : [],
+        scrubAnnots,
+        redactedFieldNames: [...pending.redactedFieldNames],
+        redactedAnnotNames: [...pending.redactedAnnotNames],
+        pruneUnreachableAnnots: pending.pruneUnreachable,
+      },
+      pending.core,
+    );
+    if (!res.changed || res.bytes === bytes) return rawBuffer;
+    return res.bytes.buffer.slice(
+      res.bytes.byteOffset,
+      res.bytes.byteOffset + res.bytes.byteLength,
+    ) as ArrayBuffer;
   } finally {
     inPostSaveScrub = false;
   }

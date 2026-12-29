@@ -3,6 +3,7 @@
 use std::ffi::CStr;
 use std::os::raw::c_char;
 
+use vellum_core::pdf_redact_post::{PostRedactRequest, scrub_and_verify_redacted_pdf};
 use vellum_core::pdf_type3_redact::{
     Type3BatchRedactRequest, redact_type3_pages_batch, scrub_pages_tree_resources,
 };
@@ -84,6 +85,56 @@ pub unsafe extern "C" fn vellum_rs_scrub_pages_tree_resources(
     })
 }
 
+/// Runs single-pass post-redaction side-copy scrubbing, annotation/structure-tree cleanup,
+/// and location-classified integrity verification. Always writes report JSON to
+/// `*out_report_json_ptr` (free via `vellum_rs_free_string`), and returns rewritten PDF bytes
+/// (free via `vellum_rs_free_bytes`) only when `ok && changed`.
+///
+/// # Safety
+/// `pdf_ptr` must be valid for `pdf_len` bytes, `req_json_ptr` must be a valid UTF-8 C string,
+/// and `out_report_json_ptr` / `out_pdf_len` must be valid writable pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vellum_rs_scrub_and_verify_redacted_pdf(
+    pdf_ptr: *const u8,
+    pdf_len: usize,
+    req_json_ptr: *const c_char,
+    out_report_json_ptr: *mut *mut c_char,
+    out_pdf_len: *mut usize,
+) -> *mut u8 {
+    if !out_pdf_len.is_null() {
+        unsafe { *out_pdf_len = 0 };
+    }
+    if !out_report_json_ptr.is_null() {
+        unsafe { *out_report_json_ptr = std::ptr::null_mut() };
+    }
+    if pdf_ptr.is_null()
+        || pdf_len == 0
+        || req_json_ptr.is_null()
+        || out_report_json_ptr.is_null()
+        || out_pdf_len.is_null()
+    {
+        return std::ptr::null_mut();
+    }
+    let pdf_bytes = unsafe { std::slice::from_raw_parts(pdf_ptr, pdf_len) };
+    let Ok(req_json) = (unsafe { CStr::from_ptr(req_json_ptr) }).to_str() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(req) = serde_json::from_str::<PostRedactRequest>(req_json) else {
+        return std::ptr::null_mut();
+    };
+    let output = scrub_and_verify_redacted_pdf(pdf_bytes, &req);
+    let Ok(report_json) = serde_json::to_string(&output.report) else {
+        return std::ptr::null_mut();
+    };
+    unsafe {
+        *out_report_json_ptr = into_c_string(report_json);
+    }
+    if output.pdf_bytes.is_empty() {
+        return std::ptr::null_mut();
+    }
+    alloc_out_bytes(output.pdf_bytes, out_pdf_len)
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::CString;
@@ -141,6 +192,32 @@ mod tests {
             assert!(meta.contains("\"pageIndex\":0"));
             assert!(meta.contains("\"removedCount\":1"));
             vellum_rs_free_string(meta_ptr);
+            vellum_rs_free_bytes(out_ptr, out_len);
+        }
+    }
+
+    #[test]
+    fn ffi_scrubs_and_verifies_redacted_pdf() {
+        let pdf = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Alt (SECRET99) >>\nendobj\n4 0 obj\n<< /Author (SECRET99) >>\nendobj\nxref\n0 5\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000201 00000 n \ntrailer\n<< /Size 5 /Root 1 0 R /Info 4 0 R >>\nstartxref\n240\n%%EOF\n";
+        let req = CString::new(r#"{"scrubSideCopies":true,"redactedTokens":["SECRET99"],"verifyIntegrity":true,"verifyTerms":["SECRET99"]}"#).expect("req");
+        let mut rep_ptr: *mut c_char = std::ptr::null_mut();
+        let mut out_len: usize = 0;
+        unsafe {
+            let out_ptr = vellum_rs_scrub_and_verify_redacted_pdf(
+                pdf.as_ptr(),
+                pdf.len(),
+                req.as_ptr(),
+                &raw mut rep_ptr,
+                &raw mut out_len,
+            );
+            assert!(!rep_ptr.is_null());
+            assert!(!out_ptr.is_null());
+            assert!(out_len > 0);
+            let rep = CStr::from_ptr(rep_ptr).to_str().expect("utf8");
+            assert!(rep.contains("\"ok\":true"));
+            assert!(rep.contains("\"changed\":true"));
+            assert!(rep.contains("\"leakedTerms\":[]"));
+            vellum_rs_free_string(rep_ptr);
             vellum_rs_free_bytes(out_ptr, out_len);
         }
     }

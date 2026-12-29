@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
@@ -13,6 +13,14 @@ import { applyPdfRedactions } from "../src/worker/pdfium-redaction.js";
 import { scrubRedactedSideCopies } from "../src/worker/pdfium-redaction-metadata.js";
 import type { PdfiumModule } from "../src/worker/pdfium-types.js";
 import { HAS_WASM, loadWasm } from "./xlsx-cell/pdf-annot-helpers.js";
+
+const HAS_CHROMIUM = (() => {
+  try {
+    return existsSync(chromium.executablePath());
+  } catch {
+    return false;
+  }
+})();
 
 function hasSwiftPdfKit(): boolean {
   try {
@@ -137,7 +145,7 @@ describe("#3958 tagged PDF /StructElem /OBJR and /ParentTree cleanup", () => {
     expect(out).not.toContain("1 8 0 R");
   });
 
-  it.skipIf(!HAS_WASM)(
+  it.skipIf(!HAS_WASM || !HAS_CHROMIUM)(
     "redacts mailto link in real Chrome tagged Korean Type 3 PDF without rasterizing (#3958)",
     async () => {
       const browser = await chromium.launch();

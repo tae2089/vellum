@@ -227,6 +227,7 @@ export function runRustWasmType3Batch(
     password,
     beforeCommit,
     new Set(wasmOut.meta.fallbackContentObjNums),
+    core,
   );
   if (!verified) return { succeeded: new Map(), fallbackTargets: [...targets] };
   if (wasmOut.meta.hadPagesResources) markDocNeedsPagesResourceScrub(pdfium, docHandle, core);

@@ -245,6 +245,7 @@ export function applyPdfRedactions(
       redactedAnnotNames: removedAnnotNames,
       pruneUnreachable: removedAnnotCount > 0,
       redactedTokens: effectiveTokens,
+      core: options?.core,
     });
   }
   let removedObjects = phaseA.removedObjects;
