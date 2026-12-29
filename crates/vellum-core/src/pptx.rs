@@ -3,6 +3,8 @@
 pub mod ancestors;
 pub mod shapes;
 pub mod shapes_geom;
+pub mod table_types;
+pub mod tables;
 pub mod text;
 pub mod theme;
 pub mod types;
@@ -15,7 +17,8 @@ use crate::pptx::ancestors::{
     CachedLayout, CachedMaster, load_layout, part_rels_path, pick_slide_title, read_text_opt,
     show_master_sp,
 };
-use crate::pptx::shapes::{GroupTransform, MasterTxStyles, walk_shape_tree};
+use crate::pptx::shapes::{GroupTransform, MasterTxStyles, SlideWalkOut, walk_shape_tree};
+use crate::pptx::tables::{PptxTablePalette, parse_table_styles_xml};
 use crate::pptx::theme::{PptxThemeColors, parse_slide_background, split_block};
 use crate::pptx::types::{PptxParseError, PptxParseOptions, PptxPresentationModel, PptxSlide};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
@@ -103,6 +106,8 @@ pub fn parse_pptx_archive(
         )));
     }
 
+    let table_styles_xml = read_text_opt(bytes, &entries, "ppt/tableStyles.xml", &mut budget);
+    let mut table_styles_cache: HashMap<String, HashMap<String, PptxTablePalette>> = HashMap::new();
     let max_shapes = options.max_shapes.unwrap_or(PPTX_MAX_SHAPES);
     let mut shape_count = 0usize;
     let mut masters: HashMap<String, CachedMaster> = HashMap::new();
@@ -164,7 +169,26 @@ pub fn parse_pptx_archive(
             elements.extend(l.elements.clone());
         }
         let mut own_boxes = Vec::new();
+        let mut tables = Vec::new();
+        let empty_ts = HashMap::new();
+        let ts_key = layout
+            .and_then(|l| l.master_path.as_deref())
+            .unwrap_or("")
+            .to_string();
+        let table_styles = if let Some(xml) = table_styles_xml.as_deref() {
+            table_styles_cache
+                .entry(ts_key)
+                .or_insert_with(|| parse_table_styles_xml(xml, &theme))
+        } else {
+            &empty_ts
+        };
         if let Some(tree) = find_tag_blocks(&slide_xml, "spTree").into_iter().next() {
+            let mut out = SlideWalkOut {
+                boxes: &mut own_boxes,
+                connectors: &mut connectors,
+                tables: &mut tables,
+                elements: &mut elements,
+            };
             walk_shape_tree(
                 split_block(tree).1,
                 GroupTransform::default(),
@@ -172,12 +196,11 @@ pub fn parse_pptx_archive(
                 placeholders,
                 &tx_styles,
                 &slide_rels,
+                table_styles,
                 false,
                 &mut shape_count,
                 max_shapes,
-                &mut own_boxes,
-                &mut connectors,
-                &mut elements,
+                &mut out,
             )?;
         }
         let title = pick_slide_title(&own_boxes, &text_boxes, raw_idx + 1);
@@ -200,7 +223,7 @@ pub fn parse_pptx_archive(
             background_gradient,
             text_boxes,
             images: Vec::new(),
-            tables: Vec::new(),
+            tables,
             connectors: (!connectors.is_empty()).then_some(connectors),
             elements: (!elements.is_empty()).then_some(elements),
             charts: None,

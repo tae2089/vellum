@@ -242,13 +242,15 @@ pub struct PptxConnector {
     pub tail_end: Option<String>,
 }
 
+use crate::pptx::tables::PptxTable;
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "item", rename_all = "camelCase")]
 pub enum PptxSlideElement {
     TextBox(Box<PptxTextBox>),
     Connector(PptxConnector),
     Image(Value),
-    Table(Value),
+    Table(Box<PptxTable>),
     Chart(Value),
 }
 
@@ -263,7 +265,7 @@ pub struct PptxSlide {
     pub background_gradient: Option<PptxGradientFill>,
     pub text_boxes: Vec<PptxTextBox>,
     pub images: Vec<Value>,
-    pub tables: Vec<Value>,
+    pub tables: Vec<PptxTable>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connectors: Option<Vec<PptxConnector>>,
     #[serde(skip_serializing_if = "Option::is_none")]
