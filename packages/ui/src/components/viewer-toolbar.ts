@@ -52,6 +52,7 @@ export interface ViewerToolbarProps extends ViewerModuleOptions, ViewerToolsStat
   searchOpen: boolean;
   theme: ViewerTheme;
   readOnly?: boolean;
+  hideTitle?: boolean;
   fileAccept?: string;
   disabledElements?: ReadonlySet<string> | ((id: string) => boolean);
   customHeaderItems?: CustomHeaderItem[];
@@ -103,7 +104,7 @@ function renderLeftGroup(props: ViewerToolbarProps, show: Show) {
   return html`
     <div class="toolbar-group toolbar-lead">
       ${show("sidebar") ? renderSidebarToggle(props) : nothing}
-      ${doc?.title ? html`<span class="doc-title" title=${doc.title}>${doc.title}</span>` : nothing}
+      ${doc?.title && !props.hideTitle ? html`<span class="doc-title" title=${doc.title}>${doc.title}</span>` : nothing}
       ${renderPermissionBadge(doc, props.permissions, props.locale)}
       ${renderSignatureBadge(
         props.signatureReport,

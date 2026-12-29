@@ -7,6 +7,9 @@ export const viewerBarStyles = css`
     --vellum-page-bar-space: calc(
       var(--vellum-control-md) + var(--vellum-space-2) + 2 * var(--vellum-space-4) + 2px
     );
+    --vellum-page-bar-space-2: calc(
+      var(--vellum-page-bar-space) + var(--vellum-control-md) + var(--vellum-space-half)
+    );
   }
 
   .toolbar {
@@ -194,11 +197,6 @@ export const viewerBarStyles = css`
   }
   /* The page bar takes two rows in a narrow window or a split pane. */
   @container stage (max-width: 570px) {
-    .viewport {
-      padding-bottom: calc(
-        2 * var(--vellum-control-md) + var(--vellum-space-half) + var(--vellum-space-2) + 2 *
-          var(--vellum-space-4) + 2px
-      );
-    }
+    .viewport { padding-bottom: var(--vellum-page-bar-space-2); }
   }
 `;

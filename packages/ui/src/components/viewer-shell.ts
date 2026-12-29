@@ -76,6 +76,7 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState,
   onToggleWarnings?: () => void;
   onDismissWarnings?: () => void;
   redacting: boolean;
+  hideTitle?: boolean;
   viewMode: ViewMode;
   theme: ViewerToolbarProps["theme"];
   fileAccept?: string;
@@ -178,6 +179,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       sidebarOpen,
       searchOpen,
       theme,
+      hideTitle: props.hideTitle,
       readOnly,
       permissions: props.permissions,
       locale: props.locale,

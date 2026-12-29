@@ -91,6 +91,7 @@ export class VellumViewerElement extends ViewerApi {
   /** @internal */ @state() warningsExpanded = false;
   /** @internal */ @state() warningsDismissed = false;
   /** @internal */ @state() redacting = false;
+  /** @internal Set by a workspace that masks titles. */ @state() hideTitle = false;
   /** @internal */ @state() viewMode: ViewMode = "continuous";
   private engine!: VellumEngine;
   private pendingPasswordSource: { source: DocumentSource; options?: LoadDocumentOptions } | null =
@@ -125,7 +126,7 @@ export class VellumViewerElement extends ViewerApi {
     annotations: this.annotations,
     engine: () => this.engine,
     viewerState: () => this.viewerState,
-    ui: () => ({ sidebarOpen: this.sidebarOpen, searchOpen: this.searchOpen, theme: this.theme }),
+    ui: () => ({ sidebarOpen: this.sidebarOpen, searchOpen: this.searchOpen }),
     signaturePanelOpen: () => this.signaturePanelOpen,
     pdfLayers: () => this.pdfLayers,
     pendingPasswordSource: () => this.pendingPasswordSource,
@@ -154,11 +155,10 @@ export class VellumViewerElement extends ViewerApi {
   protected updated(changed: Map<string, unknown>): void {
     const { mountRt, renderer, scrollSync, engine, loadEpoch } = this;
     const setLimit = (n: number) => renderer.setLimit(n, this.memoryBudgetBytes);
-    const setScrollSync = (e: boolean) => scrollSync.setEnabled(e);
     runViewerUpdatedHooks(this, changed, {
       mountRt,
       setLimit,
-      setScrollSync,
+      setScrollSync: (e) => scrollSync.setEnabled(e),
       setupObserver: (f) => this.setupObserver(f),
     });
     syncViewerLocale(this, changed, renderer, () => this.triggerRerender());

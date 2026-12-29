@@ -52,8 +52,11 @@ test("the top bar keeps one line and the page bar shows every control #4011", as
 test("no control is hidden on a phone or in a split pane #4011", async ({ page: p }) => {
   await p.setViewportSize({ width: 390, height: 844 });
   await openFile(p, sample);
-  await button(p, "Hide Panel").click();
+  // The panel is open over the page at first, and must leave the page bar in reach.
+  await expect(p.locator(".sidebar")).toBeVisible();
   await expectWhole(p.locator(".viewer-dock"));
+  await button(p, "Next").click();
+  await expect(p.locator(".page-input")).toHaveValue("2");
   await expectWhole(p.locator(".toolbar"), true);
   await p.setViewportSize({ width: 1280, height: 900 });
   await openFile(p, sample, true);
@@ -66,17 +69,22 @@ test("no control is hidden on a phone or in a split pane #4011", async ({ page: 
   }
 });
 
-test("the end of the last page scrolls clear of the page bar #4011", async ({ page: p }) => {
-  await openFile(p, sample);
-  await p.locator(".viewport").evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
-  await expect
-    .poll(async () => {
-      const last = await p.locator(".page-slot").last().boundingBox();
-      const bar = await p.locator(".viewer-dock").boundingBox();
-      return last && bar ? last.y + last.height <= bar.y : false;
-    })
-    .toBe(true);
-});
+for (const width of [1280, 390]) {
+  test(`the end of the last page scrolls clear of the page bar at ${width}px #4011`, async ({
+    page: p,
+  }) => {
+    await p.setViewportSize({ width, height: 844 });
+    await openFile(p, sample);
+    await p.locator(".viewport").evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+    await expect
+      .poll(async () => {
+        const last = await p.locator(".page-slot").last().boundingBox();
+        const bar = await p.locator(".viewer-dock").boundingBox();
+        return last && bar ? last.y + last.height <= bar.y : false;
+      })
+      .toBe(true);
+  });
+}
 
 test("the More menu works by keyboard and Escape closes only the menu #4011", async ({
   page: p,
@@ -165,4 +173,22 @@ test("--vellum-scale resizes the bars from the page around the viewer #4011", as
       return page && bar ? page.y + page.height <= bar.y : false;
     })
     .toBe(true);
+});
+
+test("a workspace that masks titles keeps the file name out of both top bars #4011", async ({
+  page: p,
+}) => {
+  await openFile(p, sample, true);
+  const names = p.locator(".toolbar .doc-title");
+  await expect(names).toHaveText("korean-sample.pdf");
+  await p.locator("vellum-workspace").evaluate((el) => {
+    (el as HTMLElement & { maskTitles: boolean }).maskTitles = true;
+  });
+  await button(p, "Split View").click();
+  await expect(button(p, "Page 1")).toHaveCount(2);
+  await expect(names).toHaveCount(0);
+  for (const pane of await p.locator("vellum-viewer").all()) {
+    await expect(pane.locator(".toolbar")).not.toContainText("korean-sample");
+    await expect(pane.locator('.toolbar [title*="korean-sample"]')).toHaveCount(0);
+  }
 });

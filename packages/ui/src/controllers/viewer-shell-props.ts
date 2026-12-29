@@ -56,6 +56,7 @@ export interface ViewerShellHost extends ViewerToolsState {
   onToggleWarnings?: () => void;
   onDismissWarnings?: () => void;
   redacting: boolean;
+  hideTitle?: boolean;
   viewMode: ViewMode;
   theme: "light" | "dark" | "high-contrast";
   fileAccept?: string;
@@ -152,6 +153,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     onToggleWarnings: host.onToggleWarnings,
     onDismissWarnings: host.onDismissWarnings,
     redacting: host.redacting,
+    hideTitle: host.hideTitle,
     viewMode: host.viewMode,
     theme: host.theme,
     fileAccept: host.fileAccept,
@@ -339,6 +341,7 @@ export function buildViewerPropsFromState(
     warningsExpanded?: boolean;
     warningsDismissed?: boolean;
     redacting: boolean;
+    hideTitle?: boolean;
     viewMode: ViewMode;
     theme: "light" | "dark" | "high-contrast";
     fileAccept?: string;
@@ -370,6 +373,7 @@ export function buildViewerPropsFromState(
     | "warningsExpanded"
     | "warningsDismissed"
     | "redacting"
+    | "hideTitle"
     | "viewMode"
     | "theme"
     | "fileAccept"

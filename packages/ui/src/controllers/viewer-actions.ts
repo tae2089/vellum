@@ -60,7 +60,6 @@ export interface ViewerActionContext {
   getUi: () => {
     sidebarOpen: boolean;
     searchOpen: boolean;
-    theme: "light" | "dark" | "high-contrast";
   };
   patch: (next: ViewerUiPatch) => void;
   renderer: ViewportRenderController;

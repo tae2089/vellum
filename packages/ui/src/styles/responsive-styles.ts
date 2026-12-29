@@ -26,9 +26,13 @@ export const responsiveStyles = css`
       z-index: 20;
       box-shadow: 0 8px 28px rgba(15, 23, 42, 0.28);
     }
+    /* The page bar stays in reach while the panel lies over the page. */
+    .body:has(.viewer-dock) .sidebar { bottom: var(--vellum-page-bar-space-2); }
 
     .viewport {
-      padding: 12px 12px var(--vellum-page-bar-space);
+      /* The room for the page bar below is set by the width of the view. */
+      padding-top: 12px;
+      padding-inline: 12px;
       touch-action: pan-x pan-y;
     }
   }
