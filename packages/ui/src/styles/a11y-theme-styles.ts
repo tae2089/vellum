@@ -43,6 +43,9 @@ export const a11yThemeStyles = css`
     border-color: var(--vellum-accent);
   }
 
+  /* Fields without a colour of their own are light otherwise, with the white text on them. */
+  :host([theme="high-contrast"]) vellum-tools-hub { color-scheme: dark; }
+
   :host([theme="high-contrast"]) button {
     border-width: 2px;
     font-weight: 700;

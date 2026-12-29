@@ -207,3 +207,19 @@ test("the More menu opens upward when the viewer ends at the bottom of the windo
   await expect(button(p, "Light")).toBeInViewport({ ratio: 1 });
   await expect(button(p, "Open File")).toBeInViewport({ ratio: 1 });
 });
+
+test("the open More menu stays usable when the window gets lower #4031", async ({ page: p }) => {
+  await p.setViewportSize({ width: 1280, height: 900 });
+  await openFile(p, sample);
+  await openMore(p);
+  await p.setViewportSize({ width: 1280, height: 240 });
+  const menu = p.locator(".menu-panel");
+  await expect
+    .poll(async () => {
+      const box = await menu.boundingBox();
+      return box ? box.y + box.height : Infinity;
+    })
+    .toBeLessThanOrEqual(240);
+  await button(p, "High Contrast").click();
+  await expect(p.locator("vellum-viewer")).toHaveAttribute("theme", "high-contrast");
+});

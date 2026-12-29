@@ -1,4 +1,5 @@
-import { html, nothing } from "lit";
+import { canCreateAnnotation } from "@vellum/core";
+import { html, nothing, type ReactiveElement } from "lit";
 import { shellAccess } from "../controllers/viewer-permissions.js";
 import {
   buildShellReviewPanelProps,
@@ -18,6 +19,39 @@ import type { ViewerShellProps } from "./viewer-shell.js";
 /** Same width as in annotation-chrome-styles. */
 const SIDE_BY_SIDE_PX = 900;
 
+type ReviewProps = ReturnType<typeof buildShellReviewPanelProps>;
+
+/** Opens the comment's own reply field. A tool or signature panel may lie over the comments. */
+async function focusReply(button: HTMLElement, id: string, props: ViewerShellProps) {
+  const root = button.getRootNode() as ShadowRoot;
+  const hub = toolsHubIn(button);
+  hub?.close();
+  props.onCloseSignaturePanel();
+  await hub?.updateComplete;
+  await (root.host as ReactiveElement).updateComplete;
+  root.querySelector<HTMLInputElement>(`[data-reply-for="${CSS.escape(id)}"]`)?.focus();
+}
+
+/** The row of a comment is not there while a filter hides it, and read-only rows take no reply. */
+function canReply(review: ReviewProps, id: string | null) {
+  return (
+    !review.readOnly &&
+    canCreateAnnotation(review.permissions ?? {}) &&
+    review.annotations.some((annotation) => annotation.id === id)
+  );
+}
+
+/** Edit, reply and delete by the selected annotation follow the same setting as the tools. */
+function selectedActions(props: ViewerShellProps, review: ReviewProps | null) {
+  const replies = review !== null && canReply(review, props.annotations.selectedId);
+  return {
+    onDelete: props.onDeleteAnnotation,
+    onReply: replies
+      ? (button: HTMLElement, id: string) => focusReply(button, id, props)
+      : undefined,
+  };
+}
+
 /** The parts of the shell that belong to annotating. Only a PDF can be annotated. */
 export function annotationChrome(props: ViewerShellProps) {
   const { annotations, messages, permissions } = props;
@@ -25,6 +59,8 @@ export function annotationChrome(props: ViewerShellProps) {
   const available = isPdf && !props.disabledElements?.includes("annotations");
   const { annotationsSupported } = shellAccess(props);
   const active = available && annotations.annotating;
+  const review = active && annotations.commentsOpen ? buildShellReviewPanelProps(props) : null;
+  const canSave = isPdf && !props.disabledElements?.includes("save");
   const state = annotationToolbarState(annotations);
   const common = { ...state, permissions, annotationsSupported, messages };
   const setActive = (annotating: boolean, barWidth: number) => {
@@ -37,15 +73,18 @@ export function annotationChrome(props: ViewerShellProps) {
     available,
     active,
     setActive,
-    phoneBar: available
-      ? renderPhoneBar({
-          messages,
-          annotating: active,
-          canSave: !props.disabledElements?.includes("save"),
-          onModeChange: (annotating) => setActive(annotating, 0),
-          onSave: props.onSavePdf,
-        })
-      : nothing,
+    actions: available ? selectedActions(props, review) : undefined,
+    phoneBar:
+      available || canSave
+        ? renderPhoneBar({
+            messages,
+            canAnnotate: available,
+            annotating: active,
+            canSave,
+            onModeChange: (annotating) => setActive(annotating, 0),
+            onSave: props.onSavePdf,
+          })
+        : nothing,
     menu: available
       ? {
           supported: annotationsSupported,
@@ -88,18 +127,17 @@ export function annotationChrome(props: ViewerShellProps) {
           onApplyRedactions: props.onApplyRedactions,
         })
       : nothing,
-    comments:
-      active && annotations.commentsOpen
-        ? html`<aside class="side-panel comments-panel" part="comments-panel" aria-label=${messages.comments}>
+    comments: review
+      ? html`<aside class="side-panel comments-panel" part="comments-panel" aria-label=${messages.comments}>
             <div class="side-panel-header">
               <strong>${messages.comments}</strong>
               <button type="button" class="icon-btn" data-action="close-comments" title=${messages.close}
                 aria-label=${messages.close} @click=${() => props.onCommentsOpenChange(false)}>${icon("close")}</button>
             </div>
             <div class="side-panel-content">
-              ${renderAnnotationReviewPanel({ ...buildShellReviewPanelProps(props), messages })}
+              ${renderAnnotationReviewPanel({ ...review, messages })}
             </div>
           </aside>`
-        : nothing,
+      : nothing,
   };
 }

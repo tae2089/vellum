@@ -49,7 +49,7 @@ export class VellumToolsHubElement extends LitElement {
     onModuleError: { attribute: false },
     open: { type: Boolean, reflect: true },
     docked: { type: Boolean, reflect: true },
-    activeTab: { type: String, attribute: "active-tab", reflect: true },
+    activeTab: { type: String, reflect: true },
     enabledTools: { attribute: false },
     messages: { attribute: false },
     layers: { attribute: false },

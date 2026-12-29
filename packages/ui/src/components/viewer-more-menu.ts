@@ -63,11 +63,15 @@ function menuParts(target: EventTarget | null) {
   return opener && menu ? { opener, menu } : null;
 }
 
-/** The menu is in the top layer, so it is placed by the button instead of by its parent. */
-function placeMenu(event: ToggleEvent): void {
+function onBeforeToggle(event: ToggleEvent): void {
   const parts = menuParts(event.currentTarget);
   if (!parts || event.newState !== "open") return;
-  const { opener, menu } = parts;
+  placeMenu(parts);
+  followWindow(parts);
+}
+
+/** The menu is in the top layer, so it is placed by the button instead of by its parent. */
+function placeMenu({ opener, menu }: { opener: HTMLElement; menu: HTMLElement }): void {
   const button = opener.getBoundingClientRect();
   const below = window.innerHeight - button.bottom - 2 * GAP_PX;
   const above = button.top - 2 * GAP_PX;
@@ -76,24 +80,31 @@ function placeMenu(event: ToggleEvent): void {
   menu.style.bottom = upward ? `${window.innerHeight - button.top + GAP_PX}px` : "auto";
   menu.style.right = `${Math.max(GAP_PX, window.innerWidth - button.right)}px`;
   menu.style.maxHeight = `${Math.max(0, upward ? above : below)}px`;
-  closeWhenBarResizes(menu);
 }
 
-const barObservers = new WeakMap<HTMLElement, ResizeObserver>();
+/** What ends following the window, for each open menu. */
+const following = new WeakMap<HTMLElement, AbortController>();
 
-/** The place is right only for this width. Removing the bar resizes it to 0, which ends this too. */
-function closeWhenBarResizes(menu: HTMLElement): void {
+/**
+ * Another width of the bar closes the menu, another height of the window only moves it.
+ * Removing the bar resizes it to 0, which ends this too.
+ */
+function followWindow(parts: { opener: HTMLElement; menu: HTMLElement }): void {
+  const { menu } = parts;
   const bar = menu.closest(".toolbar");
   if (!bar) return;
   const width = bar.clientWidth;
+  following.get(menu)?.abort();
+  const end = new AbortController();
+  following.set(menu, end);
   const observer = new ResizeObserver(() => {
     if (bar.clientWidth === width) return;
-    observer.disconnect();
+    end.abort();
     if (menu.matches(":popover-open")) menu.hidePopover();
   });
-  barObservers.get(menu)?.disconnect();
-  barObservers.set(menu, observer);
   observer.observe(bar);
+  end.signal.addEventListener("abort", () => observer.disconnect());
+  window.addEventListener("resize", () => placeMenu(parts), { signal: end.signal });
 }
 
 /** Safari does not focus a clicked button, so the menu itself takes the keys, such as Escape. */
@@ -101,7 +112,7 @@ function onToggle(event: ToggleEvent): void {
   const menu = menuParts(event.currentTarget)?.menu;
   if (!menu) return;
   if (event.newState === "open") menu.focus();
-  else barObservers.get(menu)?.disconnect();
+  else following.get(menu)?.abort();
 }
 
 /** The browser does not return focus to an opener inside a shadow root by itself. */
@@ -232,7 +243,7 @@ export function renderViewerMoreMenu(props: ViewerMoreMenuProps): TemplateResult
         tabindex="-1"
         role="group"
         aria-label=${label}
-        @beforetoggle=${placeMenu}
+        @beforetoggle=${onBeforeToggle}
         @toggle=${onToggle}
       >
         <div class="menu-overflow">

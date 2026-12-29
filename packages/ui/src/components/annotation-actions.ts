@@ -13,18 +13,15 @@ export interface AnnotationActionsProps {
   annotations: AnnotationController;
   edits?: AnnotationEdits;
   messages: VellumUiMessages;
+  /** Left out when the host turned annotating off. */
   onDelete?: () => void;
-}
-
-/** Opens the comment's own reply field, which is in the panel beside the page. */
-function focusReply(event: Event, id: string) {
-  const root = (event.currentTarget as HTMLElement).getRootNode() as ShadowRoot;
-  root.querySelector<HTMLInputElement>(`[data-reply-for="${CSS.escape(id)}"]`)?.focus();
+  /** Left out when the selected annotation has no reply field to go to. */
+  onReply?: (button: HTMLElement, id: string) => void;
 }
 
 /** Edit, reply and delete, right above the selected annotation. */
 export function renderAnnotationActions(props: AnnotationActionsProps) {
-  const { page, annotations, messages, onDelete } = props;
+  const { page, annotations, messages, onDelete, onReply } = props;
   const mark = annotations.annotations.find((a) => a.id === annotations.selectedId);
   if (!mark || mark.pageIndex !== page.pageIndex || !annotations.annotating || !onDelete)
     return nothing;
@@ -43,9 +40,9 @@ export function renderAnnotationActions(props: AnnotationActionsProps) {
       @pointerdown=${stop} @click=${stop} @auxclick=${stop}>
       ${renderEditButton(props.edits, messages)}
       ${
-        annotations.commentsOpen
+        onReply
           ? html`<button type="button" class="icon-btn" data-action="focus-reply" title=${messages.addReply}
-              aria-label=${messages.addReply} @click=${(event: Event) => focusReply(event, mark.id)}>${icon("reply")}</button>`
+              aria-label=${messages.addReply} @click=${(event: Event) => onReply(event.currentTarget as HTMLElement, mark.id)}>${icon("reply")}</button>`
           : nothing
       }
       <button type="button" class="icon-btn danger" data-action="delete" title=${messages.deleteAnnotation}

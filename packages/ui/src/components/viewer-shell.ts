@@ -319,7 +319,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
               onPointerStart: props.onAnnotPointerStart,
               onPointerMove: props.onAnnotPointerMove,
               onPointerEnd: props.onAnnotPointerEnd,
-              onDelete: props.onDeleteAnnotation,
+              actions: chrome.actions,
             },
           }),
         )}

@@ -50,7 +50,7 @@ export const editsKoUi: EditUiMessages = {
   remainingRedactionKindPattern: "무늬",
   remainingRedactionOnPage: "{page}쪽",
   remainingRedactionGoTo: "이동",
-  remainingRedactionGoAndRedact: "이동 후 영구 삭제",
+  remainingRedactionGoAndRedact: "이동 후 영구 삭제 도구 선택",
   remainingRedactionContinue: "그대로 진행",
   remainingRedactionCancel: "취소",
   redactionSecurityRemovedTitle: "기존 보안 설정이 해제됐습니다",

@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { annotate, openComments, openMore } from "../more-menu";
-import { button, evidence, openFile, sample } from "./edit-fixture";
+import { annotate, openComments, openMore, openTool } from "../more-menu";
+import { button, evidence, openFile, sample, save } from "./edit-fixture";
 
 async function drag(p: Page, layer: Locator, from: [number, number], to: [number, number]) {
   const box = await layer.boundingBox();
@@ -40,6 +40,54 @@ test("a PDF opens for reading and shows its tools and comments on request #4012 
   await button(p, "View").click();
   await expect(p.locator(".annotation-toolbar")).toHaveCount(0);
   await expect(layer).toHaveAttribute("data-tool", "select");
+});
+
+test("turning annotations off leaves no way to change them by pointer #4026 #4027", async ({
+  page: p,
+}, info) => {
+  await openFile(p, sample);
+  await annotate(p);
+  await button(p, "Rectangle").click();
+  await drag(p, p.locator(".annotation-layer").first(), [60, 300], [240, 360]);
+  const file = await save(p, info, "marked.pdf");
+  await p.goto("/");
+  const viewer = p.locator("vellum-viewer");
+  const disable = (ids: string[]) =>
+    viewer.evaluate((el, ids) => Object.assign(el, { disabledElements: ids }), ids);
+  await disable(["annotations"]);
+  await p.locator("#file-picker").setInputFiles(file);
+  await p.locator(".annot-rect").click();
+  await expect(p.locator(".annot-actions")).toHaveCount(0);
+  await expect(p.locator(".annotation-toolbar")).toHaveCount(0);
+  await p.setViewportSize({ width: 390, height: 844 });
+  await expect(button(p, "Annotate")).toHaveCount(0);
+  const saved = p.waitForEvent("download");
+  await button(p, "Save PDF").click();
+  await saved;
+  await disable(["annotations", "save"]);
+  await expect(p.locator(".phone-bar")).toHaveCount(0);
+  await expect(button(p, "Save PDF")).toHaveCount(0);
+});
+
+test("Reply is offered only while the comment can take one #4028", async ({ page: p }) => {
+  await p.setViewportSize({ width: 1440, height: 900 });
+  await openFile(p, sample);
+  await annotate(p);
+  await button(p, "Rectangle").click();
+  await drag(p, p.locator(".annotation-layer").first(), [60, 300], [240, 360]);
+  await p.locator(".annot-rect").click();
+  const reply = p.locator('[data-action="focus-reply"]');
+  await expect(reply).toBeVisible();
+  const type = p.locator('.comments-panel [data-filter="type"]');
+  await type.selectOption("highlight");
+  await expect(reply).toHaveCount(0);
+  await expect(p.locator('.annot-actions [data-action="delete"]')).toBeVisible();
+  await type.selectOption("all");
+  await openTool(p, "layers");
+  await reply.click();
+  await expect(p.locator(".reply-input")).toBeFocused();
+  await p.locator("vellum-viewer").evaluate((el) => Object.assign(el, { readOnly: true }));
+  await expect(reply).toHaveCount(0);
 });
 
 test("a stamp is chosen above the page and never covers it #4012", async ({ page: p }) => {

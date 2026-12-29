@@ -7,7 +7,7 @@ export const panelStyles = css`
   .body:has(vellum-tools-hub[open]) .comments-panel,
   .body:has(.sig-panel) :is(.comments-panel, vellum-tools-hub) { display: none; }
   /* Two documents side by side need the whole width. */
-  .body > vellum-tools-hub.side-panel[active-tab="diff"] {
+  .body > vellum-tools-hub.side-panel[activetab="diff"] {
     position: absolute;
     inset: 0;
     z-index: 16;

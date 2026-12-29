@@ -3,6 +3,18 @@ import { annotate, chooseTheme, openMore, openTool } from "../more-menu";
 import { lowContrast } from "./contrast";
 import { button, evidence, openFile, sample } from "./edit-fixture";
 
+test("a tools hub of its own opens the tool its attribute names #4030", async ({ page: p }) => {
+  await openFile(p, sample);
+  await openTool(p, "layers");
+  await p.evaluate(() => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      '<vellum-tools-hub id="own" open activetab="attachments"></vellum-tools-hub>',
+    );
+  });
+  await expect(p.locator("#own .hub-drawer")).toHaveAttribute("data-active-tool", "attachments");
+});
+
 test("one panel at a time is beside the page #4016", async ({ page: p }) => {
   await p.setViewportSize({ width: 1440, height: 900 });
   await openFile(p, sample);
@@ -75,8 +87,17 @@ for (const theme of ["light", "dark", "high-contrast"] as const) {
     await annotate(p);
     for (const part of [".toolbar", ".viewer-dock", ".annotation-toolbar", ".comments-panel"])
       expect.soft(await lowContrast(p, part, dark), part).toEqual([]);
-    await openTool(p, "security");
-    expect.soft(await lowContrast(p, "vellum-tools-hub", dark), "security").toEqual([]);
+    for (const [tool, content] of [
+      ["layers", "vellum-layer-panel"],
+      ["attachments", "vellum-attachment-panel"],
+      ["diff", "vellum-diff-viewer"],
+      ["security", "vellum-encryption-dialog form"],
+    ] as const) {
+      await openTool(p, tool);
+      // The content is loaded on first use and is checked too.
+      await expect(p.locator(content)).toBeVisible();
+      expect.soft(await lowContrast(p, "vellum-tools-hub", dark), tool).toEqual([]);
+    }
     if (theme === "high-contrast")
       await expect(p.locator(".hub-drawer")).toHaveCSS("background-color", "rgb(0, 0, 0)");
     await button(p, "Signature").click();

@@ -16,7 +16,7 @@ import type { AnnotationEdits } from "../controllers/annotation-edits.js";
 import { bindDraftPointer } from "../controllers/annotation-pointer.js";
 import type { SearchController } from "../controllers/search-controller.js";
 import { elementStyle } from "../styles/element-style.js";
-import { renderAnnotationActions } from "./annotation-actions.js";
+import { type AnnotationActionsProps, renderAnnotationActions } from "./annotation-actions.js";
 import { renderAnnotationLayer } from "./annotation-layer.js";
 import { type FormFieldChangeHandler, renderFormLayer } from "./form-layer.js";
 import { icon } from "./icons.js";
@@ -33,7 +33,7 @@ export interface ViewportAnnotationHandlers {
   onPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
   onPointerMove: (point: AnnotationPoint, pressure?: number) => void;
   onPointerEnd: (cancelled?: boolean) => void;
-  onDelete?: () => void;
+  actions?: Pick<AnnotationActionsProps, "onDelete" | "onReply">;
 }
 
 export interface ViewerViewportProps {
@@ -343,7 +343,7 @@ export function renderViewerViewport(
                   annotations,
                   edits: props.edits,
                   messages: getMessages(props.locale).ui,
-                  onDelete: props.annotationHandlers.onDelete,
+                  ...props.annotationHandlers.actions,
                 })
               : nothing
           }
