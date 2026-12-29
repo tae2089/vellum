@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "@playwright/test";
@@ -17,6 +17,14 @@ import { applyPdfRedactions } from "../src/worker/pdfium-redaction.js";
 import { scrubRedactedSideCopies } from "../src/worker/pdfium-redaction-metadata.js";
 import type { PdfiumModule } from "../src/worker/pdfium-types.js";
 import { HAS_WASM, loadWasm } from "./xlsx-cell/pdf-annot-helpers.js";
+
+const HAS_CHROMIUM = (() => {
+  try {
+    return existsSync(chromium.executablePath());
+  } catch {
+    return false;
+  }
+})();
 
 function hasSwiftPdfKit(): boolean {
   try {
@@ -195,7 +203,7 @@ describe("#3957 /Info, XMP /Metadata, and /Outlines redaction scrubbing", () => 
     expect(raw).toContain("Chromium");
   });
 
-  it.skipIf(!HAS_WASM)(
+  it.skipIf(!HAS_WASM || !HAS_CHROMIUM)(
     "redacts real Chrome Korean Type 3 PDF with matching /Title & /Author without rasterizing (#3957)",
     async () => {
       const browser = await chromium.launch();

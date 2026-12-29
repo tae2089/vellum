@@ -2,6 +2,7 @@ import { VellumError } from "../errors.js";
 import { parseIndirectObjects } from "../pdf-object-parser.js";
 import { verifyRedactionIntegrity } from "../redaction-verify.js";
 import { extractPdfVerificationText } from "../redaction-verify-stream.js";
+import { scrubAndVerifyPostRedaction } from "./pdf-redact-post-wasm-bridge.js";
 import { loadPdfBytesHandle } from "./pdfium-page-ops.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import { isSimpleStructuralPath } from "./pdfium-redaction-path.js";
@@ -12,7 +13,7 @@ import {
   countUnredactedGraphics,
   type SavedPageRedactionExpectation,
 } from "./pdfium-redaction-verify.js";
-import type { PdfiumModule } from "./pdfium-types.js";
+import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_PAGEOBJ_PATH = 2;
@@ -219,13 +220,26 @@ function hasUnverifiedLeak(
   candidateBytes: Uint8Array,
   exclusiveTerms: readonly string[],
   ignoredFallbackStreamObjNums: ReadonlySet<number>,
+  core?: VellumCoreModule,
 ): boolean {
   if (exclusiveTerms.length === 0) return false;
-  const report = verifyRedactionIntegrity(candidateBytes, exclusiveTerms);
+  const ignoreList = [...ignoredFallbackStreamObjNums];
+  const wasmCheck = core
+    ? scrubAndVerifyPostRedaction(
+        candidateBytes,
+        {
+          verifyIntegrity: true,
+          verifyTerms: exclusiveTerms,
+          ignoreStreamObjNums: ignoreList,
+        },
+        core,
+      ).integrity
+    : undefined;
+  const report = wasmCheck ?? verifyRedactionIntegrity(candidateBytes, exclusiveTerms);
   if (report.bodyLeakedTerms.length > 0) return true;
   assertNoNonBodyLeaks(report);
   if (report.bodyUninspectedStreams === 0) return false;
-  if (ignoredFallbackStreamObjNums.size === 0) return true;
+  if (wasmCheck || ignoredFallbackStreamObjNums.size === 0) return true;
   // Ignore uninspected /Contents streams strictly belonging to pages already queued for
   // full raster fallback; any other uninspected stream still fails closed.
   const remaining = parseIndirectObjects(candidateBytes).filter(
@@ -250,6 +264,7 @@ export function verifyAndImportType3Batch(
   password?: string,
   beforeCommit?: () => void,
   ignoredFallbackStreamObjNums: ReadonlySet<number> = new Set(),
+  core?: VellumCoreModule,
 ): Map<number, { removedCount: number; adjustedPreOutsideChars: number }> | null {
   if (candidateBytes.byteLength === 0 || targets.length === 0) return null;
   const adjustedMap = computeAdjustedPreChars(pdfium, sourceBytes, targets, password);
@@ -264,7 +279,9 @@ export function verifyAndImportType3Batch(
       bPtr,
     );
     if (!exclusiveTerms) return null;
-    if (hasUnverifiedLeak(candidateBytes, [...exclusiveTerms], ignoredFallbackStreamObjNums)) {
+    if (
+      hasUnverifiedLeak(candidateBytes, [...exclusiveTerms], ignoredFallbackStreamObjNums, core)
+    ) {
       return null;
     }
     const pagesToImport = [...new Set([...targets.map((t) => t.pageIndex), ...affectedPages])].sort(

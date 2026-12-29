@@ -41,7 +41,8 @@ pub use security_ffi::{
     vellum_rs_verify_pdf_signatures, vellum_rs_verify_pdf_signatures_with_options,
 };
 pub use type3_redact_ffi::{
-    vellum_rs_redact_type3_pages_batch, vellum_rs_scrub_pages_tree_resources,
+    vellum_rs_redact_type3_pages_batch, vellum_rs_scrub_and_verify_redacted_pdf,
+    vellum_rs_scrub_pages_tree_resources,
 };
 pub use xfdf_ffi::{
     vellum_rs_store_export_xfdf_with_page_sizes, vellum_rs_store_import_xfdf_report_json,

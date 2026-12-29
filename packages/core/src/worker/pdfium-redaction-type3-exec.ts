@@ -2,13 +2,16 @@ import type { AnnotationRect } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import { detectPdfEncryptionState } from "../pdf-object-parser.js";
 import type { PageInfo } from "../types.js";
-import { scrubRedactedAnnotDisplayData } from "./pdf-annot-redact-scrub.js";
-import { markDocNeedsPostSaveAnnotScrub } from "./pdf-redact-save-hook.js";
+import { scrubAndVerifyPostRedaction } from "./pdf-redact-post-wasm-bridge.js";
+import {
+  markDocNeedsPostSaveAnnotScrub,
+  withoutPostSaveAnnotScrub,
+} from "./pdf-redact-save-hook.js";
 import { tryRedactType3PagesBatchViaStream } from "./pdf-type3-page-redact.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import { redactPageAnnotations } from "./pdfium-redaction-annot.js";
-import { extractTextInBoxes, scrubRedactedSideCopies } from "./pdfium-redaction-metadata.js";
+import { extractTextInBoxes } from "./pdfium-redaction-metadata.js";
 import { redactPageObjects } from "./pdfium-redaction-page.js";
 import { type PageTextWorkBudget, redactType3PageViaRaster } from "./pdfium-redaction-partial.js";
 import {
@@ -225,20 +228,32 @@ function applyAnnotPreScrubIfNeeded(
     pruneUnreachable: boolean;
   },
   redactedTokens?: ReadonlySet<string>,
+  core?: VellumCoreModule,
 ): Uint8Array {
-  let out = sourceBytes;
-  if (detectPdfEncryptionState(out) !== "unencrypted") return out;
-  if (redactedTokens && redactedTokens.size > 0) {
-    out = scrubRedactedSideCopies(out, [...redactedTokens]).bytes;
-  }
-  const active =
+  if (detectPdfEncryptionState(sourceBytes) !== "unencrypted") return sourceBytes;
+  const scrubSideCopies = Boolean(redactedTokens && redactedTokens.size > 0);
+  const scrubAnnots = Boolean(
     annotScrub &&
-    (annotScrub.pruneUnreachable ||
-      annotScrub.redactedFieldNames.size > 0 ||
-      annotScrub.redactedAnnotNames.size > 0);
-  if (!active) return out;
-  markDocNeedsPostSaveAnnotScrub(pdfium, docHandle, annotScrub);
-  return scrubRedactedAnnotDisplayData(out, annotScrub).bytes;
+      (annotScrub.pruneUnreachable ||
+        annotScrub.redactedFieldNames.size > 0 ||
+        annotScrub.redactedAnnotNames.size > 0),
+  );
+  if (!scrubSideCopies && !scrubAnnots) return sourceBytes;
+  if (scrubAnnots && annotScrub) {
+    markDocNeedsPostSaveAnnotScrub(pdfium, docHandle, { ...annotScrub, core });
+  }
+  return scrubAndVerifyPostRedaction(
+    sourceBytes,
+    {
+      scrubSideCopies,
+      redactedTokens: scrubSideCopies && redactedTokens ? [...redactedTokens] : [],
+      scrubAnnots,
+      redactedFieldNames: annotScrub ? [...annotScrub.redactedFieldNames] : [],
+      redactedAnnotNames: annotScrub ? [...annotScrub.redactedAnnotNames] : [],
+      pruneUnreachableAnnots: Boolean(annotScrub?.pruneUnreachable),
+    },
+    core,
+  ).bytes;
 }
 
 /**
@@ -274,7 +289,7 @@ export function executeType3BatchRedactions(
   if (canVerifySavedBytes(pdfium)) {
     const rawSource =
       needsFreshSnapshot || !sourceDocBytes
-        ? new Uint8Array(savePdfDocument(pdfium, docHandle))
+        ? withoutPostSaveAnnotScrub(() => new Uint8Array(savePdfDocument(pdfium, docHandle)))
         : sourceDocBytes;
     const sourceBytes = applyAnnotPreScrubIfNeeded(
       pdfium,
@@ -282,6 +297,7 @@ export function executeType3BatchRedactions(
       rawSource,
       annotScrub,
       redactedTokens,
+      core,
     );
     const batch = tryRedactType3PagesBatchViaStream(
       pdfium,

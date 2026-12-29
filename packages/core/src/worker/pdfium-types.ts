@@ -273,6 +273,13 @@ export interface VellumCoreModule {
     pdfLen: number,
     outPdfLenPtr: number,
   ): number;
+  _vellum_rs_scrub_and_verify_redacted_pdf?(
+    pdfPtr: number,
+    pdfLen: number,
+    reqJsonPtr: number,
+    outReportJsonPtrPtr: number,
+    outPdfLenPtr: number,
+  ): number;
   _vellum_rs_store_create(): number;
   _vellum_rs_store_destroy(store: number): void;
   _vellum_rs_store_add_json(store: number, jsonPtr: number): number;

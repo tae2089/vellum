@@ -1,0 +1,177 @@
+//! Unit tests for single-pass post-redaction scrub & integrity verification (#3957, #3958, #3959).
+
+use std::fmt::Write as _;
+
+use crate::pdf_type3_redact::pdf_parse::{latin1_to_string, string_to_latin1};
+use crate::zlib_deflate::zlib_deflate;
+
+use super::{PostRedactRequest, scrub_and_verify_redacted_pdf, text_scrub};
+
+fn build_classic_pdf(objs: &[String], info_id: usize) -> Vec<u8> {
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offs = Vec::new();
+    for (i, body) in objs.iter().enumerate() {
+        offs.push(format!("{:010} 00000 n \n", pdf.len()));
+        let _ = write!(pdf, "{} 0 obj\n{body}\nendobj\n", i + 1);
+    }
+    let xref = pdf.len();
+    let _ = write!(pdf, "xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1);
+    for o in offs {
+        pdf.push_str(&o);
+    }
+    let info_part = if info_id > 0 {
+        format!(" /Info {info_id} 0 R")
+    } else {
+        String::new()
+    };
+    let _ = write!(
+        pdf,
+        "trailer\n<< /Size {} /Root 1 0 R{info_part} >>\nstartxref\n{xref}\n%%EOF\n",
+        objs.len() + 1
+    );
+    string_to_latin1(&pdf)
+}
+
+#[test]
+fn scrubs_korean_info_xmp_outlines_and_respects_boundaries() {
+    let xmp = "<x:xmpmeta><dc:title>&#xD64D;&#xAE38;&#xB3D9;</dc:title><dc:description>hong@example.com</dc:description><dc:subject>이산화가스 2010</dc:subject></x:xmpmeta>";
+    let xmp_comp = zlib_deflate(xmp.as_bytes());
+    let parts: Vec<Vec<u8>> = vec![
+        b"%PDF-1.4\n".to_vec(),
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Metadata 4 0 R /Outlines 5 0 R >>\nendobj\n"
+            .to_vec(),
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_vec(),
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n".to_vec(),
+        [
+            format!(
+                "4 0 obj\n<< /Type /Metadata /Subtype /XML /Filter /FlateDecode /Length {} >>\nstream\n",
+                xmp_comp.len()
+            )
+            .into_bytes(),
+            xmp_comp,
+            b"\nendstream\nendobj\n".to_vec(),
+        ]
+        .concat(),
+        b"5 0 obj\n<< /Type /Outlines /First 6 0 R /Last 6 0 R >>\nendobj\n".to_vec(),
+        format!(
+            "6 0 obj\n<< /Title {} /Parent 5 0 R >>\nendobj\n",
+            text_scrub::encode_pdf_unicode_string("홍길동과 이산의 보고서 10")
+        )
+        .into_bytes(),
+        format!(
+            "7 0 obj\n<< /Title {} /Author (hong@example.com) /Subject {} >>\nendobj\n",
+            text_scrub::encode_pdf_unicode_string("홍길동 이력서"),
+            text_scrub::encode_pdf_unicode_string("이산화가스 Sales 2010")
+        )
+        .into_bytes(),
+    ];
+    let mut cur = 0usize;
+    let mut offs = Vec::new();
+    let mut pdf = Vec::new();
+    for (i, p) in parts.iter().enumerate() {
+        if i > 0 {
+            offs.push(format!("{cur:010} 00000 n \n"));
+        }
+        cur += p.len();
+        pdf.extend_from_slice(p);
+    }
+    let mut tail = format!("xref\n0 8\n0000000000 65535 f \n{}", offs.join(""));
+    let _ = write!(
+        tail,
+        "trailer\n<< /Size 8 /Root 1 0 R /Info 7 0 R >>\nstartxref\n{cur}\n%%EOF\n"
+    );
+    pdf.extend_from_slice(tail.as_bytes());
+
+    let req = PostRedactRequest {
+        scrub_side_copies: true,
+        redacted_tokens: vec![
+            "홍길동".into(),
+            "hong@example.com".into(),
+            "이산".into(),
+            "10".into(),
+        ],
+        verify_integrity: true,
+        verify_terms: vec!["홍길동".into(), "hong@example.com".into()],
+        ..Default::default()
+    };
+    let out = scrub_and_verify_redacted_pdf(&pdf, &req);
+    assert!(out.report.ok);
+    assert!(out.report.changed);
+    let integrity = out.report.integrity.expect("integrity");
+    assert_eq!(integrity.leaked_terms, Vec::<String>::new());
+    assert!(integrity.non_body_leaks.is_empty());
+    let saved_str = latin1_to_string(&out.pdf_bytes);
+    assert!(saved_str.contains(&text_scrub::encode_pdf_unicode_string(
+        "이산화가스 Sales 2010"
+    )));
+}
+
+#[test]
+fn scrubs_tagged_objr_and_parent_tree_for_detached_link() {
+    let pdf = build_classic_pdf(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 7 0 R >>".into(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [5 0 R] >>".into(),
+            "<< /Type /Annot /Subtype /Link /Rect [10 200 180 220] /A << /S /URI /URI (mailto:gildong@example.com) >> /StructParent 1 >>".into(),
+            "<< /Type /Annot /Subtype /Link /Rect [10 150 180 170] /A << /S /URI /URI (https://keep.example.org) >> /StructParent 2 >>".into(),
+            "<< /Type /OBJR /Obj 4 0 R /Pg 3 0 R >>".into(),
+            "<< /Type /StructTreeRoot /K [8 0 R 9 0 R 10 0 R] /ParentTree 11 0 R >>".into(),
+            "<< /Type /StructElem /S /Link /P 7 0 R /K [0 << /Type /OBJR /Obj 4 0 R /Pg 3 0 R >>] >>".into(),
+            "<< /Type /StructElem /S /Link /P 7 0 R /K [6 0 R 1] >>".into(),
+            "<< /Type /StructElem /S /Link /P 7 0 R /K [2 << /Type /OBJR /Obj 5 0 R /Pg 3 0 R >>] >>".into(),
+            "<< /Type /ParentTree /Nums [0 10 0 R 1 8 0 R 2 10 0 R] >>".into(),
+        ],
+        0,
+    );
+    let req = PostRedactRequest {
+        scrub_annots: true,
+        prune_unreachable_annots: true,
+        verify_integrity: true,
+        verify_terms: vec!["gildong@example.com".into(), "mailto:".into()],
+        ..Default::default()
+    };
+    let out = scrub_and_verify_redacted_pdf(&pdf, &req);
+    assert!(out.report.ok, "{:?}", out.report.error_message);
+    let s = latin1_to_string(&out.pdf_bytes);
+    assert!(!s.contains("gildong@example.com"));
+    assert!(s.contains("https://keep.example.org"));
+    assert!(s.contains("/Nums [ 0 10 0 R 2 10 0 R ]"));
+    assert_eq!(
+        out.report.integrity.expect("integrity").leaked_terms,
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn fails_closed_on_corrupt_objstm() {
+    let bad = [0x78u8, 0x9c, 0xff, 0xff, 0xff, 0xff];
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.5\n");
+    pdf.extend_from_slice(
+        format!(
+            "1 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length {} >>\nstream\n",
+            bad.len()
+        )
+        .as_bytes(),
+    );
+    pdf.extend_from_slice(&bad);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    let xref_off = pdf.len();
+    pdf.extend_from_slice(
+        format!("2 0 obj\n<< /Type /XRef /Size 3 /Root 3 0 R /W [1 4 2] /Length 0 >>\nstream\n\nendstream\nendobj\nstartxref\n{xref_off}\n%%EOF\n").as_bytes(),
+    );
+    let out = scrub_and_verify_redacted_pdf(
+        &pdf,
+        &PostRedactRequest {
+            scrub_annots: true,
+            redacted_annot_names: vec!["x".into()],
+            ..Default::default()
+        },
+    );
+    assert!(!out.report.ok);
+    assert_eq!(
+        out.report.error_code.as_deref(),
+        Some("PAGE_OPERATION_FAILED")
+    );
+}

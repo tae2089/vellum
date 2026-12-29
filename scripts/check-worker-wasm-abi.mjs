@@ -38,22 +38,13 @@ export const WASM_ABI_SPEC = {
       "_FPDF_SaveAsCopy",
     ],
     optional: [
-      {
-        name: "_FPDF_SetSystemFontInfo",
-        fallback: "Skip custom CJK/system font mapper registration.",
-      },
+      { name: "_FPDF_SetSystemFontInfo", fallback: "Skip custom CJK/system font mapper." },
       { name: "_FPDF_AddInstalledFont", fallback: "Rely on embedded PDF fonts only." },
-      {
-        name: "_FPDFText_GetText",
-        fallback: "Read characters individually via _FPDFText_GetUnicode.",
-      },
-      {
-        name: "_FPDFDest_GetView",
-        fallback: "Fall back to page-index-only destination navigation.",
-      },
-      { name: "_FPDFPageObj_GetClipPath", fallback: "Skip clip-path awareness during redaction." },
+      { name: "_FPDFText_GetText", fallback: "Read chars via _FPDFText_GetUnicode." },
+      { name: "_FPDFDest_GetView", fallback: "Fall back to page-index navigation." },
+      { name: "_FPDFPageObj_GetClipPath", fallback: "Skip clip-path awareness in redaction." },
       { name: "_FPDFAnnot_GetBorder", fallback: "Use default annotation border width." },
-      { name: "_FPDFAnnot_SetBorder", fallback: "Skip custom border serialization on export." },
+      { name: "_FPDFAnnot_SetBorder", fallback: "Skip custom border serialization." },
     ],
   },
   core: {
@@ -88,53 +79,21 @@ export const WASM_ABI_SPEC = {
       "_vellum_rs_redact_content_stream",
     ],
     optional: [
-      {
-        name: "_vellum_rs_free_bytes",
-        fallback: "Disable Rust-accelerated binary encryption/LUT helpers.",
-      },
-      {
-        name: "_vellum_rs_store_remap_delete_page",
-        fallback: "Skip automatic store remap on page delete.",
-      },
-      {
-        name: "_vellum_rs_store_remap_move_page",
-        fallback: "Skip automatic store remap on page reorder.",
-      },
-      {
-        name: "_vellum_rs_store_remap_rotate_page",
-        fallback: "Keep existing normalized annotation rects.",
-      },
-      {
-        name: "_vellum_rs_store_import_xfdf_with_page_sizes",
-        fallback: "Fall back to _vellum_rs_store_import_xfdf.",
-      },
-      {
-        name: "_vellum_rs_store_export_xfdf_with_page_sizes",
-        fallback: "Fall back to _vellum_rs_store_export_xfdf.",
-      },
-      {
-        name: "_vellum_rs_verify_pdf_signatures_with_options",
-        fallback: "Fall back to _vellum_rs_verify_pdf_signatures.",
-      },
-      {
-        name: "_vellum_rs_analyze_pdf_gc_json",
-        fallback: "Use TypeScript GC stream deduplication.",
-      },
+      { name: "_vellum_rs_free_bytes", fallback: "Disable Rust binary crypto/LUT helpers." },
+      { name: "_vellum_rs_store_remap_delete_page", fallback: "Skip remap on page delete." },
+      { name: "_vellum_rs_store_remap_move_page", fallback: "Skip remap on page reorder." },
+      { name: "_vellum_rs_store_remap_rotate_page", fallback: "Keep existing normalized rects." },
+      { name: "_vellum_rs_store_import_xfdf_with_page_sizes", fallback: "Use basic XFDF import." },
+      { name: "_vellum_rs_store_export_xfdf_with_page_sizes", fallback: "Use basic XFDF export." },
+      { name: "_vellum_rs_verify_pdf_signatures_with_options", fallback: "Use basic sig verify." },
+      { name: "_vellum_rs_analyze_pdf_gc_json", fallback: "Use TS GC stream deduplication." },
       { name: "_vellum_rs_encrypt_rc4", fallback: "Use pure TypeScript RC4 fallback." },
-      {
-        name: "_vellum_rs_encrypt_aes_cbc",
-        fallback: "Use WebCrypto / TypeScript AES-CBC fallback.",
-      },
+      { name: "_vellum_rs_encrypt_aes_cbc", fallback: "Use WebCrypto/TS AES-CBC fallback." },
       { name: "_vellum_rs_diff_rgba_json", fallback: "Use TypeScript pixel diff fallback." },
       { name: "_vellum_rs_diff_text_lines_json", fallback: "Use TypeScript line diff fallback." },
-      {
-        name: "_vellum_rs_redact_type3_pages_batch",
-        fallback: "Use TypeScript batch Type 3 content-stream redactor.",
-      },
-      {
-        name: "_vellum_rs_scrub_pages_tree_resources",
-        fallback: "Use TypeScript /Pages /Resources scrubber.",
-      },
+      { name: "_vellum_rs_redact_type3_pages_batch", fallback: "Use TS batch Type 3 redactor." },
+      { name: "_vellum_rs_scrub_pages_tree_resources", fallback: "Use TS /Pages scrubber." },
+      { name: "_vellum_rs_scrub_and_verify_redacted_pdf", fallback: "Use TS post-redact pass." },
     ],
   },
 };
