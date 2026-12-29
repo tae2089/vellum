@@ -85,7 +85,7 @@ function extractPageText(pdfium: PdfiumModule, bytes: Uint8Array, pageIndex: num
 
 describe.skipIf(!HAS_WASM)("#3955 single-pass multi-page Type 3 batch redaction", () => {
   it("batches 4 of 5 Type 3 pages into <= 2 PDFium document loads and prunes shared font side-channels", async () => {
-    const { pdfium } = await loadWasm();
+    const { pdfium, core } = await loadWasm();
     const cmap = makeSimpleType3CMap([
       [1, 0x004b], // K (kept)
       [2, 0x0053], // S (secret on pages 0..3)
@@ -118,7 +118,12 @@ describe.skipIf(!HAS_WASM)("#3955 single-pass multi-page Type 3 batch redaction"
       pageIndex,
       rect: { x: 0.17, y: 0.4, width: 0.1, height: 0.15 },
     }));
-    const res = applyPdfRedactions(pdfium, docHandle, pages, regions, undefined, pdf);
+    const wasmSpy = vi.spyOn(core, "_vellum_rs_redact_type3_pages_batch");
+    const res = applyPdfRedactions(pdfium, docHandle, pages, regions, undefined, pdf, undefined, {
+      core,
+    });
+    expect(wasmSpy).toHaveBeenCalledTimes(1);
+    wasmSpy.mockRestore();
     expect(loadMemSpy.mock.calls.length).toBeLessThanOrEqual(2);
     loadMemSpy.mockRestore();
 
@@ -137,7 +142,7 @@ describe.skipIf(!HAS_WASM)("#3955 single-pass multi-page Type 3 batch redaction"
   });
 
   it("falls back to raster only for unsupported sibling page in a mixed batch", async () => {
-    const { pdfium } = await loadWasm();
+    const { pdfium, core } = await loadWasm();
     const cmap = makeSimpleType3CMap([
       [1, 0x004b], // K
       [2, 0x0058], // X
@@ -165,7 +170,9 @@ describe.skipIf(!HAS_WASM)("#3955 single-pass multi-page Type 3 batch redaction"
       pageIndex,
       rect: { x: 0.17, y: 0.4, width: 0.1, height: 0.15 },
     }));
-    const res = applyPdfRedactions(pdfium, docHandle, pages, regions, undefined, pdf);
+    const res = applyPdfRedactions(pdfium, docHandle, pages, regions, undefined, pdf, undefined, {
+      core,
+    });
     expect(res.rasterizedPages).toEqual([1]);
     expect(res.warnings).toHaveLength(1);
     expect(res.warnings?.[0]).toContain("Page 2");
@@ -174,5 +181,106 @@ describe.skipIf(!HAS_WASM)("#3955 single-pass multi-page Type 3 batch redaction"
     expect(extractPageText(pdfium, saved, 0)).not.toContain("X");
     pdfium._FPDF_CloseDocument(docHandle);
     pdfium._free(dataPtr);
+  });
+
+  it("matches TypeScript batch output 1:1 on a 10-page Type 3 document via Rust WASM and benchmarks execution", async () => {
+    const { pdfium, core } = await loadWasm();
+    const cmap = makeSimpleType3CMap([
+      [1, 0x004b], // K (kept)
+      [2, 0x0053], // S (secret on all 10 pages)
+      [3, 0x004d], // M (kept tail)
+      [4, 0x0054], // T (kept tail)
+    ]);
+    // 1: Catalog, 2: Pages, 3..12: Pages 0..9, 13..22: Contents, 23: Font, 24: CharProc, 25: ToUnicode
+    const pageCount = 10;
+    const kids = Array.from({ length: pageCount }, (_, i) => `${3 + i} 0 R`).join(" ");
+    const pdf = buildPdf([
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      `<< /Type /Pages /Kids [${kids}] /Count ${pageCount} >>`,
+      ...Array.from(
+        { length: pageCount },
+        (_, i) =>
+          `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents ${13 + i} 0 R /Resources << /Font << /F1 23 0 R >> >> >>`,
+      ),
+      ...Array.from({ length: pageCount }, (_, i) =>
+        streamObj(
+          `BT /F1 20 Tf 20 100 Td <01020304> Tj 0 -30 Td <0103${i % 2 === 0 ? "04" : "03"}> Tj ET`,
+        ),
+      ),
+      "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 750 750] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /g1 24 0 R /g2 24 0 R /g3 24 0 R /g4 24 0 R >> /Encoding << /Type /Encoding /Differences [1 /g1 /g2 /g3 /g4] >> /FirstChar 1 /LastChar 4 /Widths [750 750 750 750] /ToUnicode 25 0 R >>",
+      streamObj("750 0 0 0 750 750 d1 0 0 750 750 re f"),
+      streamObj(cmap),
+    ]);
+    const pages = Array.from({ length: pageCount }, (_, pageIndex) => ({
+      pageIndex,
+      width: 300,
+      height: 200,
+      rotation: 0 as const,
+    }));
+    const regions = Array.from({ length: pageCount }, (_, pageIndex) => ({
+      pageIndex,
+      // Cover only glyph <02> ("S") at x=35..50, y=100..115 -> normalized x=0.115..0.168, y=0.42..0.52
+      rect: { x: 0.115, y: 0.42, width: 0.053, height: 0.1 },
+    }));
+
+    // Run Rust WASM batch
+    const wasmDoc = loadPdfBytesHandle(pdfium, pdf);
+    const wasmSpy = vi.spyOn(core, "_vellum_rs_redact_type3_pages_batch");
+    const tWasm0 = performance.now();
+    const wasmRes = applyPdfRedactions(
+      pdfium,
+      wasmDoc.docHandle,
+      pages,
+      regions,
+      undefined,
+      pdf,
+      undefined,
+      { core },
+    );
+    const tWasmMs = performance.now() - tWasm0;
+    expect(wasmSpy).toHaveBeenCalledTimes(1);
+    wasmSpy.mockRestore();
+    const wasmSaved = new Uint8Array(savePdfDocument(pdfium, wasmDoc.docHandle));
+    pdfium._FPDF_CloseDocument(wasmDoc.docHandle);
+    pdfium._free(wasmDoc.dataPtr);
+
+    // Run TypeScript batch (no core)
+    const tsDoc = loadPdfBytesHandle(pdfium, pdf);
+    const tTs0 = performance.now();
+    const tsRes = applyPdfRedactions(
+      pdfium,
+      tsDoc.docHandle,
+      pages,
+      regions,
+      undefined,
+      pdf,
+      undefined,
+      { core: undefined },
+    );
+    const tTsMs = performance.now() - tTs0;
+    const tsSaved = new Uint8Array(savePdfDocument(pdfium, tsDoc.docHandle));
+    pdfium._FPDF_CloseDocument(tsDoc.docHandle);
+    pdfium._free(tsDoc.dataPtr);
+
+    console.info(
+      `[bench] 10-page Type 3 batch redaction: Rust WASM=${tWasmMs.toFixed(1)}ms, TS=${tTsMs.toFixed(1)}ms`,
+    );
+
+    expect(wasmRes.pagesModified).toBe(10);
+    expect(wasmRes.rasterizedPages).toBeUndefined();
+    expect(wasmRes.warnings).toBeUndefined();
+    expect(wasmRes.pagesModified).toBe(tsRes.pagesModified);
+    expect(tsRes.rasterizedPages).toBeUndefined();
+    expect(tsRes.warnings).toBeUndefined();
+
+    for (let i = 0; i < pageCount; i++) {
+      const wasmText = extractPageText(pdfium, wasmSaved, i);
+      const tsText = extractPageText(pdfium, tsSaved, i);
+      expect(wasmText).toBe(tsText);
+      expect(wasmText).not.toContain("S");
+      expect(wasmText).toContain("K");
+    }
+    expect(verifyRedactionIntegrity(wasmSaved, ["<0053>", "/g2"]).leakedTerms).toEqual([]);
+    expect(verifyRedactionIntegrity(tsSaved, ["<0053>", "/g2"]).leakedTerms).toEqual([]);
   });
 });

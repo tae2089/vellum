@@ -127,6 +127,14 @@ export const WASM_ABI_SPEC = {
       },
       { name: "_vellum_rs_diff_rgba_json", fallback: "Use TypeScript pixel diff fallback." },
       { name: "_vellum_rs_diff_text_lines_json", fallback: "Use TypeScript line diff fallback." },
+      {
+        name: "_vellum_rs_redact_type3_pages_batch",
+        fallback: "Use TypeScript batch Type 3 content-stream redactor.",
+      },
+      {
+        name: "_vellum_rs_scrub_pages_tree_resources",
+        fallback: "Use TypeScript /Pages /Resources scrubber.",
+      },
     ],
   },
 };

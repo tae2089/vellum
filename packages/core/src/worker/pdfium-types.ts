@@ -260,6 +260,19 @@ export interface VellumCoreModule {
   _free(ptr: number): void;
   _vellum_rs_version(): number;
   _vellum_rs_free_string(ptr: number): void;
+  _vellum_rs_free_bytes?(ptr: number, len: number): void;
+  _vellum_rs_redact_type3_pages_batch?(
+    pdfPtr: number,
+    pdfLen: number,
+    reqJsonPtr: number,
+    outMetaJsonPtrPtr: number,
+    outPdfLenPtr: number,
+  ): number;
+  _vellum_rs_scrub_pages_tree_resources?(
+    pdfPtr: number,
+    pdfLen: number,
+    outPdfLenPtr: number,
+  ): number;
   _vellum_rs_store_create(): number;
   _vellum_rs_store_destroy(store: number): void;
   _vellum_rs_store_add_json(store: number, jsonPtr: number): number;

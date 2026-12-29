@@ -235,6 +235,7 @@ export function applyPdfRedactions(
       docBytes,
       phaseA.needsFreshSnapshot,
       options?.password,
+      options?.core,
     );
     removedObjects += batchRes.removedObjects;
     rasterizedPages.push(...batchRes.rasterizedPages);

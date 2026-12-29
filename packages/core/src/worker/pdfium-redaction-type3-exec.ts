@@ -20,7 +20,7 @@ import {
   countUnredactedGraphics,
   type SavedPageRedactionExpectation,
 } from "./pdfium-redaction-verify.js";
-import type { PdfiumModule } from "./pdfium-types.js";
+import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
 export interface PhaseAPageOutcome {
@@ -224,6 +224,7 @@ export function executeType3BatchRedactions(
   sourceDocBytes: Uint8Array | undefined,
   needsFreshSnapshot: boolean,
   password?: string,
+  core?: VellumCoreModule,
 ): Type3BatchExecResult {
   const result: Type3BatchExecResult = {
     removedObjects: 0,
@@ -250,6 +251,8 @@ export function executeType3BatchRedactions(
         pageTokens: t.pageTokens,
       })),
       password,
+      undefined,
+      core,
     );
     const fallbacks: Type3PageBatchTarget[] = [];
     for (const target of targets) {
