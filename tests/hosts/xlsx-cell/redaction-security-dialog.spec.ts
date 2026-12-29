@@ -177,3 +177,43 @@ test("#4003 shows visible error dialog when encryption-dialog chunk fails to loa
   );
   expect(seen).toContain("WASM_LOAD_FAILED");
 });
+
+test("#4004 extracting a page from a password-free restricted PDF prompts before creating an unprotected file", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.locator("#file-picker").setInputFiles({
+    name: "owner-protected-no-redact.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(makeOwnerProtectedPdf()),
+  });
+  await expect(button(page, "Page 1")).toBeVisible();
+
+  const extractBtn = page.locator('[data-page-action="extract"]').first();
+  if (!(await extractBtn.isVisible())) {
+    await button(page, "Toggle Sidebar").click();
+  }
+  await expect(extractBtn).toBeVisible();
+
+  const dlPromise = page.waitForEvent("download");
+  await extractBtn.click();
+  const notice = page.locator('[data-action="redaction-security-dialog"]');
+  await expect(notice).toBeVisible();
+  await notice.locator('[data-action="set-new-password"]').click();
+
+  const encDialog = page.locator("vellum-encryption-dialog");
+  await expect(encDialog).toBeVisible();
+  await encDialog.locator('input[name="userPassword"]').fill("extractpass123");
+  await encDialog.locator('input[name="confirmUserPassword"]').fill("extractpass123");
+  await encDialog.locator('button[type="submit"]').click();
+
+  const dl = await dlPromise;
+  const path = await dl.path();
+  if (!path) throw new Error("missing download path");
+  const fs = await import("node:fs");
+  const extracted = new Uint8Array(fs.readFileSync(path));
+  const info = inspectPdfEncryption(extracted);
+  expect(info?.algorithm).toBe("aes-256");
+  expect(info?.permissions).toEqual({ print: false, copy: true, modify: true, annotate: false });
+  expect(getDocumentPermissionSummary(extracted, "extractpass123")?.accessLevel).toBe("user");
+});

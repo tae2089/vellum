@@ -206,7 +206,15 @@ export interface WorkerErrorResponse {
   ok: false;
   code: VellumErrorCode;
   message: string;
-  details?: { sizeBytes: number; maxDocumentBytes?: number; maxRangeBytes?: number };
+  details?: {
+    sizeBytes?: number;
+    maxDocumentBytes?: number;
+    maxRangeBytes?: number;
+    requiresOwnerPasswordDecision?: string;
+    algorithm?: string;
+    permissionFlags?: string;
+    hasRestrictions?: string;
+  };
 }
 
 export type WorkerResponse = WorkerSuccessResponse | WorkerErrorResponse;

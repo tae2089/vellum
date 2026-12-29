@@ -26,6 +26,8 @@ export interface EditUiMessages {
   redactionSecuritySaveUnprotected?: string;
   redactionSecurityDialogLoadErrorTitle?: string;
   redactionSecurityDialogLoadError?: string;
+  extractSecurityRemovedTitle?: string;
+  extractSecurityRemovedMessage?: string;
 }
 
 export const editsKoUi: EditUiMessages = {
@@ -59,6 +61,9 @@ export const editsKoUi: EditUiMessages = {
   redactionSecurityDialogLoadErrorTitle: "암호 설정 창을 열 수 없습니다",
   redactionSecurityDialogLoadError:
     "암호 설정 창을 불러오지 못했습니다. 다시 시도하거나 '보안 없이 저장'을 선택해 주세요.",
+  extractSecurityRemovedTitle: "추출한 파일에 기존 보안 설정이 유지되지 않습니다",
+  extractSecurityRemovedMessage:
+    "이 문서의 원래 암호를 모두 확인할 수 없어 추출한 파일에는 기존 보안 설정이 포함되지 않습니다. 암호나 인쇄·편집 제한이 필요하면 새로 설정해 주세요.",
 };
 
 export const editsEnUi: EditUiMessages = {
@@ -92,4 +97,7 @@ export const editsEnUi: EditUiMessages = {
   redactionSecurityDialogLoadErrorTitle: "Could not open password settings",
   redactionSecurityDialogLoadError:
     "Could not load the password settings dialog. Please try again or choose Save without security.",
+  extractSecurityRemovedTitle: "Existing security settings will not be kept",
+  extractSecurityRemovedMessage:
+    "Because the document's original passwords cannot all be verified, the extracted file will not keep the existing security settings. Set a new password if you need password protection or restrictions.",
 };
