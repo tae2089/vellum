@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { getMessages } from "../../packages/core/src/i18n.js";
 import { extractPdfLayers } from "../../packages/core/src/pdf-layers.js";
+import { openTool } from "../more-menu";
 import { buildTwoLayerPdfBytes } from "./layers-fixture";
 import { replaceDocument } from "./replace-document";
 
@@ -19,12 +20,9 @@ async function openViewer(page: Page, locale: Locale, hideBlue = false) {
   return viewer;
 }
 
-async function openLayers(viewer: Locator, locale: Locale) {
-  const ui = getMessages(locale).ui;
-  const tools = viewer.locator("vellum-tools-hub");
-  await tools.getByRole("button", { name: ui.toolsHub, exact: true }).click();
-  await tools.getByRole("tab", { name: ui.toolLayers, exact: true }).click();
-  const panel = tools.locator("vellum-layer-panel");
+async function openLayers(viewer: Locator) {
+  await openTool(viewer, "layers");
+  const panel = viewer.locator("vellum-layer-panel");
   await expect(panel.getByRole("checkbox")).toHaveCount(2);
   return panel;
 }
@@ -81,7 +79,7 @@ test("toggling OCG layer updates canvas pixels, thumbnail, and preserves annotat
     });
   });
 
-  const panel = await openLayers(viewer, "en");
+  const panel = await openLayers(viewer);
   await panel.getByRole("checkbox", { name: "Red Layer" }).uncheck();
   await expectPixels(viewer, false, true);
 
@@ -121,7 +119,7 @@ for (const locale of ["ko", "en"] as const) {
   }) => {
     const ui = getMessages(locale).ui;
     const viewer = await openViewer(page, locale, true);
-    const panel = await openLayers(viewer, locale);
+    const panel = await openLayers(viewer);
     const red = panel.getByRole("checkbox", { name: "Red Layer" });
     const blue = panel.getByRole("checkbox", { name: "Blue Layer" });
     const notice = panel.locator('.layer-notice[role="status"]');
@@ -166,7 +164,7 @@ for (const locale of ["ko", "en"] as const) {
       mimeType: "application/pdf",
       buffer: saved,
     });
-    await openLayers(viewer, locale);
+    await openLayers(viewer);
     await expectState(false, true);
     await red.check();
     await expectState(true, true);

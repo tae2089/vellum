@@ -199,6 +199,7 @@ export const viewerBarStyles = css`
     .toolbar .doc-title { flex: 1 1 0; contain: inline-size; }
   }
   /* What gives way first in a narrow window or a split pane is still in the More menu. */
+  .menu-item[aria-pressed="true"] { background: var(--vellum-accent-soft); color: var(--vellum-accent); }
   .menu-overflow { display: none; }
   @container bar (max-width: 720px) {
     .toolbar-end > :is([data-action="print"], [data-action="merge-pdf"]) { display: none; }

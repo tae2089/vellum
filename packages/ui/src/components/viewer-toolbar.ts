@@ -17,8 +17,8 @@ import {
   type AnnotationMenu,
   type OverflowItem,
   renderViewerMoreMenu,
+  type ToolItem,
 } from "./viewer-more-menu.js";
-import "./tools-hub-panel.js";
 
 export type ViewMode = "continuous" | "single" | "facing";
 
@@ -48,6 +48,8 @@ export interface ViewerToolsState {
 }
 
 export interface ViewerToolbarProps extends ViewerModuleOptions, ViewerToolsState {
+  /** Items of the page bar for the More menu of a phone. */
+  pageView?: OverflowItem[];
   permissions?: import("@vellum/core").EffectiveUiPermissions;
   locale?: import("@vellum/core").VellumLocale;
   viewerState: ViewerState;
@@ -60,6 +62,7 @@ export interface ViewerToolbarProps extends ViewerModuleOptions, ViewerToolsStat
   /** Reading or annotating. Left out when the open document cannot be annotated. */
   mode?: { annotating: boolean; onChange: (annotating: boolean, barWidth: number) => void };
   annotationMenu?: AnnotationMenu;
+  tools?: ToolItem[];
   fileAccept?: string;
   disabledElements?: ReadonlySet<string> | ((id: string) => boolean);
   customHeaderItems?: CustomHeaderItem[];
@@ -172,7 +175,8 @@ function overflowItems(props: ViewerToolbarProps, show: Show, editDisabled: bool
       run: props.onPrint,
     });
   }
-  if (show("merge") && !readOnly) {
+  const doc = props.viewerState?.document;
+  if (show("merge") && !readOnly && (!doc || doc.mimeType === "application/pdf")) {
     items.push({
       action: "merge-pdf",
       icon: "merge",
@@ -198,12 +202,9 @@ function renderPrintButton(props: ViewerToolbarProps) {
 function renderFileActions(props: ViewerToolbarProps, show: Show, editDisabled: boolean) {
   const { messages, viewerState, readOnly } = props;
   const isPdf = viewerState?.document?.mimeType === "application/pdf";
+  // Merging and saving are for PDFs, so another open document does not show them.
+  const offered = isPdf || !viewerState?.document;
   return html`
-    ${
-      show("openFile") && !viewerState?.document
-        ? html`<button type="button" class="text-btn" @click=${props.onOpenFileClick}>${messages.openFile}</button>`
-        : nothing
-    }
     <input
       id="file-picker"
       type="file"
@@ -211,7 +212,7 @@ function renderFileActions(props: ViewerToolbarProps, show: Show, editDisabled: 
       @change=${props.onFileInputChange}
     />
     ${
-      show("merge") && !readOnly
+      show("merge") && !readOnly && offered
         ? html`<button type="button" class="text-btn" data-action="merge-pdf" ?disabled=${editDisabled} @click=${props.onMergePdfClick}>
             ${messages.mergePdf}
           </button>`
@@ -225,38 +226,13 @@ function renderFileActions(props: ViewerToolbarProps, show: Show, editDisabled: 
       @change=${props.onMergePdfFile}
     />
     ${
-      show("save")
+      show("save") && offered
         ? html`<button type="button" class="text-btn primary-btn" data-action="save-pdf" ?disabled=${!isPdf} @click=${(event: MouseEvent) => props.onSavePdf(event.currentTarget as HTMLButtonElement)}>
             ${messages.savePdf}
           </button>`
         : nothing
     }
   `;
-}
-
-function renderToolsHub(props: ViewerToolbarProps) {
-  const { viewerState } = props;
-  return html`<vellum-tools-hub
-    .trustedTypesPolicy=${props.trustedTypesPolicy}
-    .onModuleError=${props.onModuleError}
-    .messages=${props.messages}
-    .layers=${props.pdfLayers ?? []}
-    .layerLimitExceeded=${props.pdfLayerLimitExceeded ?? false}
-    .layersReadOnly=${props.readOnly || props.permissions?.canModify === false}
-    .attachments=${props.pdfAttachments ?? []}
-    .encryptionAvailable=${viewerState?.document?.mimeType === "application/pdf" && !viewerState?.loading}
-    .encryptStatus=${props.encryptStatus ?? ""}
-    .encryptError=${props.encryptError ?? ""}
-    @layer-toggle=${(e: CustomEvent<{ id: string; visible: boolean }>) =>
-      props.onLayerToggle?.(e.detail.id, e.detail.visible)}
-    @layer-show-all=${() => props.onLayerShowAll?.()}
-    @layer-hide-all=${() => props.onLayerHideAll?.()}
-    .onEncryptionRequest=${(e: CustomEvent<PdfEncryptionOptions>) => {
-      const source = e.currentTarget as HTMLElement;
-      const trigger = source.shadowRoot?.querySelector<HTMLButtonElement>('button[type="submit"]');
-      if (trigger) props.onEncryptSave?.(e.detail, trigger);
-    }}
-  ></vellum-tools-hub>`;
 }
 
 function renderRightGroup(props: ViewerToolbarProps, show: Show) {
@@ -268,7 +244,6 @@ function renderRightGroup(props: ViewerToolbarProps, show: Show) {
       ${show("search") ? renderSearchToggle(props) : nothing}
       ${show("print") ? renderPrintButton(props) : nothing}
       ${renderFileActions(props, show, editDisabled)}
-      ${show("tools") ? renderToolsHub(props) : nothing}
       ${(props.customHeaderItems ?? []).map(
         (item) => html`
           <button
@@ -288,6 +263,8 @@ function renderRightGroup(props: ViewerToolbarProps, show: Show) {
         readOnly: props.readOnly,
         flattenDisabled: editDisabled,
         annotations: props.annotationMenu,
+        tools: show("tools") ? props.tools : undefined,
+        pageView: props.pageView,
         overflow: overflowItems(props, show, editDisabled),
         crossOriginIsolated: Boolean(viewerState?.crossOriginIsolated),
         onOpenFileClick: props.onOpenFileClick,

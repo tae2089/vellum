@@ -12,7 +12,7 @@ async function checkRows(viewer: Locator) {
     );
   expect(clipped).toEqual([]);
   await annotate(viewer);
-  for (const label of ["Hide Panel", "Next", "Zoom in", "Search", "Tools", "Highlight", "More"]) {
+  for (const label of ["Hide Panel", "Next", "Zoom in", "Search", "Highlight", "More"]) {
     await expect(viewer.getByRole("button", { name: label, exact: true })).toBeInViewport({
       ratio: 0.98,
     });

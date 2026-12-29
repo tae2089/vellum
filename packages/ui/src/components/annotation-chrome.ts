@@ -11,6 +11,8 @@ import {
   renderToolOptions,
 } from "./annotation-toolbar.js";
 import { icon } from "./icons.js";
+import { renderPhoneBar } from "./phone-bar.js";
+import { toolsHubIn } from "./side-panels.js";
 import type { ViewerShellProps } from "./viewer-shell.js";
 
 /** Same width as in annotation-chrome-styles. */
@@ -25,15 +27,25 @@ export function annotationChrome(props: ViewerShellProps) {
   const active = available && annotations.annotating;
   const state = annotationToolbarState(annotations);
   const common = { ...state, permissions, annotationsSupported, messages };
+  const setActive = (annotating: boolean, barWidth: number) => {
+    annotations.setAnnotating(annotating);
+    // In a narrower view the panel would lie over the page, so it opens only on request.
+    annotations.commentsOpen = barWidth > SIDE_BY_SIDE_PX;
+    props.onSelectTool("select");
+  };
   return {
     available,
     active,
-    setActive: (annotating: boolean, barWidth: number) => {
-      annotations.setAnnotating(annotating);
-      // In a narrower view the panel would lie over the page, so it opens only on request.
-      annotations.commentsOpen = barWidth > SIDE_BY_SIDE_PX;
-      props.onSelectTool("select");
-    },
+    setActive,
+    phoneBar: available
+      ? renderPhoneBar({
+          messages,
+          annotating: active,
+          canSave: !props.disabledElements?.includes("save"),
+          onModeChange: (annotating) => setActive(annotating, 0),
+          onSave: props.onSavePdf,
+        })
+      : nothing,
     menu: available
       ? {
           supported: annotationsSupported,
@@ -51,7 +63,13 @@ export function annotationChrome(props: ViewerShellProps) {
       ? renderAnnotationToolbar({
           ...common,
           onSelectTool: props.onSelectTool,
-          onToggleComments: () => props.onCommentsOpenChange(!annotations.commentsOpen),
+          onToggleComments: (event) => {
+            const hub = toolsHubIn(event.currentTarget as HTMLElement);
+            const covered = Boolean(hub?.open || props.signaturePanelOpen);
+            hub?.close();
+            props.onCloseSignaturePanel();
+            props.onCommentsOpenChange(covered || !annotations.commentsOpen);
+          },
           onUndo: props.onUndo,
           onRedo: props.onRedo,
         })

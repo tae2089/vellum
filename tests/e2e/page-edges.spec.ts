@@ -1,5 +1,7 @@
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { VellumViewerElement } from "../../packages/ui/src/vellum-viewer.js";
+import { pressMore } from "../more-menu";
 import { replaceDocument } from "./replace-document";
 
 const PDF = path.resolve("tests/fixtures/korean-sample.pdf");
@@ -77,9 +79,11 @@ test("centers small pages and keeps both edges reachable through 400% zoom (#137
 
 test("reaches both edges at 100% in all layouts on a 390px screen (#1374)", async ({ page }) => {
   const viewer = await openPdf(page, 390);
-  await viewer.getByRole("button", { name: "Hide Panel" }).click();
+  await expect(viewer.locator(".sidebar")).toBeHidden();
+  // The document opens at the width of the screen.
+  await viewer.evaluate((el) => (el as VellumViewerElement).getEngine().setZoom(1));
   for (const mode of ["continuous", "single", "facing"] as const) {
-    await viewer.locator(`[data-view-mode="${mode}"]`).click();
+    await pressMore(viewer, `menu-view-${mode}`);
     await checkEdges(viewer, mode, 100, false);
   }
 });

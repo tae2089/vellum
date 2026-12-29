@@ -22,13 +22,17 @@ class VellumPageMedia extends LitElement {
     .clip { position: absolute; display: flex; flex-direction: column; justify-content: flex-end;
       align-items: flex-start; gap: 4px; min-width: 0; }
     button, audio, video, p { pointer-events: auto; }
-    button { font: 13px sans-serif; padding: 4px 10px; border-radius: 6px; border: 1px solid #334155;
-      background: #ffffffee; color: #0f172a; cursor: pointer; max-width: 100%; overflow: hidden;
+    button { font: 600 var(--vellum-text-md, 13px) system-ui, sans-serif;
+      min-height: var(--vellum-control-sm, 30px); padding: 0 var(--vellum-space-3, 12px);
+      border-radius: var(--vellum-radius-md, 8px); border: 1px solid var(--vellum-text-muted, #56645e);
+      background: var(--vellum-surface, #ffffff); color: var(--vellum-text, #16211d);
+      box-shadow: var(--vellum-shadow, 0 2px 8px #0003); cursor: pointer; max-width: 100%; overflow: hidden;
       text-overflow: ellipsis; white-space: nowrap; }
-    button:focus-visible { outline: 3px solid #2563eb; outline-offset: 2px; }
+    button:focus-visible { outline: 3px solid var(--vellum-accent, #0e6b52); outline-offset: 2px; }
     video { width: 100%; max-height: 100%; min-height: 0; background: #000; }
     audio { width: 100%; min-width: 220px; }
-    p { margin: 0; font: 13px sans-serif; background: #fff; color: #b91c1c; padding: 4px 8px; }
+    p { margin: 0; font: 13px sans-serif; background: var(--vellum-surface, #fff);
+      color: var(--vellum-danger-text, #b91c1c); padding: 4px 8px; }
   `;
 
   declare page: PageInfo;

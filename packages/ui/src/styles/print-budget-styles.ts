@@ -156,7 +156,7 @@ export const printBudgetStyles = css`
   .print-dialog-actions button[data-action="confirm-print"] {
     background: var(--print-accent);
     border-color: var(--print-accent);
-    color: #ffffff;
+    color: var(--vellum-on-accent, #ffffff);
   }
 
   .print-dialog-actions button:disabled {

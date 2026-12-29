@@ -3,9 +3,11 @@ import { a11yThemeStyles } from "./a11y-theme-styles.js";
 import { actionConfirmationStyles } from "./action-confirmation-styles.js";
 import { annotationChromeStyles } from "./annotation-chrome-styles.js";
 import { annotationStyles } from "./annotation-styles.js";
+import { panelStyles } from "./panel-styles.js";
 import { permissionStatusStyles } from "./permission-status-styles.js";
 import { printBudgetStyles } from "./print-budget-styles.js";
 import { responsiveStyles } from "./responsive-styles.js";
+import { smallViewStyles } from "./small-view-styles.js";
 import { toolPanelTheme } from "./tool-panel-theme.js";
 import { viewerBarStyles } from "./viewer-bar-styles.js";
 import { viewerStyles } from "./viewer-styles.js";
@@ -21,7 +23,9 @@ export const vellumViewerStyles = [
   responsiveStyles,
   actionConfirmationStyles,
   permissionStatusStyles,
+  panelStyles,
   printBudgetStyles,
+  smallViewStyles,
   a11yThemeStyles,
   toolPanelTheme,
 ];

@@ -52,7 +52,8 @@ test("the top bar keeps one line and the page bar shows every control #4011", as
 test("no control is hidden on a phone or in a split pane #4011", async ({ page: p }) => {
   await p.setViewportSize({ width: 390, height: 844 });
   await openFile(p, sample);
-  // The panel is open over the page at first, and must leave the page bar in reach.
+  // The panel lies over the page and must leave the page bar in reach.
+  await button(p, "Show Panel").click();
   await expect(p.locator(".sidebar")).toBeVisible();
   await expectWhole(p.locator(".viewer-dock"));
   await button(p, "Next").click();

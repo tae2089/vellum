@@ -7,8 +7,9 @@ import {
   type PdfLayer,
   type VellumUiMessages,
 } from "@vellum/core";
-import { css, html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
+import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { ToolsDrawer } from "../controllers/tools-drawer.js";
+import { toolsHubStyles } from "../styles/tools-hub-styles.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { mailAttachmentsOf } from "./attachment-panel.js";
 import { type ViewerModuleOptions, viewerModule } from "./viewer-module.js";
@@ -47,7 +48,8 @@ export class VellumToolsHubElement extends LitElement {
     trustedTypesPolicy: { attribute: false },
     onModuleError: { attribute: false },
     open: { type: Boolean, reflect: true },
-    activeTab: { type: String },
+    docked: { type: Boolean, reflect: true },
+    activeTab: { type: String, attribute: "active-tab", reflect: true },
     enabledTools: { attribute: false },
     messages: { attribute: false },
     layers: { attribute: false },
@@ -67,117 +69,13 @@ export class VellumToolsHubElement extends LitElement {
     openedFromSecurityTab: { state: true },
   };
 
-  static styles = css`
-    :host {
-      display: inline-block;
-      position: relative;
-      font-family: system-ui, -apple-system, sans-serif;
-    }
-    .hub-trigger {
-      height: var(--vellum-control-md, 36px);
-      padding: 0 var(--vellum-space-3, 12px);
-      border-radius: var(--vellum-radius-md, 8px);
-      border: 1px solid var(--vellum-tool-border, #cbd5e1);
-      background: var(--vellum-tool-raised, #f8fafc);
-      color: var(--vellum-tool-text, #0f172a);
-      font-size: var(--vellum-text-md, 13px);
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .hub-trigger[aria-expanded="true"] {
-      background: var(--vellum-tool-info-bg, var(--vellum-accent-soft, #dcefe7));
-      border-color: var(--vellum-accent, #0e6b52);
-      color: var(--vellum-tool-accent, var(--vellum-accent, #0e6b52));
-    }
-    .hub-drawer {
-      position: fixed;
-      box-sizing:border-box;
-      top: 52px;
-      right: 12px;
-      width: min(400px, calc(100vw - 24px));
-      max-height: calc(100vh - 68px);
-      overflow-y: auto;
-      z-index: 50;
-      border: 1px solid var(--vellum-tool-border, #cbd5e1);
-      border-radius: 10px;
-      background: var(--vellum-tool-surface, #ffffff);
-      color: var(--vellum-tool-text, #0f172a);
-      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
-      padding: 12px;
-    }
-    .hub-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 10px;
-    }
-    .hub-header strong {
-      font-size: 13px;
-    }
-    .hub-tabs {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 4px;
-      margin-bottom: 12px;
-      border-bottom: 1px solid var(--vellum-tool-divider, #e2e8f0);
-      padding-bottom: 8px;
-    }
-    .hub-tab {
-      padding: 4px 8px;
-      border-radius: 6px;
-      border: 1px solid var(--vellum-tool-border, #cbd5e1);
-      background: var(--vellum-tool-raised, #f8fafc);
-      color: var(--vellum-tool-muted, #334155);
-      font-size: 12px;
-      cursor: pointer;
-    }
-    .hub-tab[aria-selected="true"] {
-      background: var(--vellum-accent, #0e6b52);
-      border-color: var(--vellum-accent, #0e6b52);
-      color: var(--vellum-on-accent, #ffffff);
-    }
-    .hub-security {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .hub-close {
-      padding: 3px 8px;
-      border-radius: 6px;
-      border: 1px solid var(--vellum-tool-border, #cbd5e1);
-      background: var(--vellum-tool-raised, #f8fafc);
-      font-size: 12px;
-      cursor: pointer;
-    }
-    .hub-unavailable {
-      margin-bottom: 8px;
-      padding: 8px 10px;
-      border-radius: 6px;
-      border: 1px solid var(--vellum-tool-warn-border, #fde68a);
-      background: var(--vellum-tool-warn-bg, #fffbeb);
-      color: var(--vellum-tool-warn-text, #92400e);
-      font-size: 12px;
-    }
-    .hub-status {
-      padding: 6px 10px;
-      border-radius: 6px;
-      font-size: 12px;
-    }
-    .hub-status.ok {
-      border: 1px solid var(--vellum-tool-ok-border, #bbf7d0);
-      background: var(--vellum-tool-ok-bg, #f0fdf4);
-      color: var(--vellum-tool-ok-text, #166534);
-    }
-    .hub-status.err {
-      border: 1px solid var(--vellum-tool-err-border, #fecaca);
-      background: var(--vellum-tool-err-bg, #fef2f2);
-      color: var(--vellum-tool-err-text, #991b1b);
-    }
-  `;
+  static styles = toolsHubStyles;
 
   trustedTypesPolicy?: ViewerModuleOptions["trustedTypesPolicy"];
   onModuleError?: ViewerModuleOptions["onModuleError"];
   open = false;
+  /** Shown as a panel without its own button and tabs. The host opens a tool with openTool(). */
+  docked = false;
   activeTab: ToolsHubTab = "layers";
   enabledTools: readonly ToolsHubTab[] = DEFAULT_ENABLED_TOOLS;
   messages: VellumUiMessages = enMessages.ui;
@@ -213,14 +111,26 @@ export class VellumToolsHubElement extends LitElement {
   }
 
   private get encryptionTrigger(): HTMLButtonElement | null {
+    if (this.docked) return this.moreButton;
     const selector = this.openedFromSecurityTab
       ? '[data-tool-tab="security"]'
       : '[data-action="toggle-tools-hub"]';
     return this.shadowRoot?.querySelector<HTMLButtonElement>(selector) ?? null;
   }
 
+  /** The button of the menu that opened this docked panel. */
+  get moreButton(): HTMLButtonElement | null {
+    const root = this.getRootNode() as Partial<ShadowRoot>;
+    return root.querySelector?.<HTMLButtonElement>('[data-action="more"]') ?? null;
+  }
+
+  openTool(tab: ToolsHubTab): void {
+    this.open = true;
+    this.selectTab(tab);
+  }
+
   private cancelEncryption(): void {
-    if (this.openedFromSecurityTab) this.encryptionOpen = false;
+    if (this.openedFromSecurityTab && !this.docked) this.encryptionOpen = false;
     else this.close();
   }
 
@@ -337,59 +247,50 @@ export class VellumToolsHubElement extends LitElement {
     const tabs = this.getVisibleTabs();
     const resolvedTab = tabs.includes(this.activeTab) ? this.activeTab : (tabs[0] ?? "layers");
 
+    const title = this.docked
+      ? resolveToolsHubLabel(resolvedTab, this.messages)
+      : this.messages.toolsHub;
     return html`
-      <button
-        type="button"
-        class="hub-trigger"
-        data-action="toggle-tools-hub"
-        aria-expanded=${this.open ? "true" : "false"}
-        @click=${this.toggleOpen}
-      >
-        ${this.messages.toolsHub}
-      </button>
       ${
-        this.open
-          ? html`
-              <section
-                class="hub-drawer"
-                role="region"
-                aria-label=${this.messages.toolsHub}
-                data-active-tool=${resolvedTab}
-              >
-                <div class="hub-header">
-                  <strong>${this.messages.toolsHub}</strong>
-                  <button
-                    type="button"
-                    class="hub-close"
-                    data-action="close-tools-hub"
-                    @click=${this.close}
-                  >
-                    ${this.messages.close}
-                  </button>
-                </div>
+        this.docked
+          ? nothing
+          : html`<button type="button" class="hub-trigger" data-action="toggle-tools-hub"
+              aria-expanded=${this.open ? "true" : "false"} @click=${this.toggleOpen}>
+              ${this.messages.toolsHub}
+            </button>`
+      }
+      ${this.open ? this.renderDrawer(resolvedTab, title, tabs) : nothing}
+    `;
+  }
+
+  private renderDrawer(active: ToolsHubTab, title: string, tabs: ToolsHubTab[]): TemplateResult {
+    const panel = viewerModule(active, this, this.renderActivePanel(active), () => this.close());
+    return html`
+      <section class="hub-drawer" role="region" aria-label=${title} data-active-tool=${active}>
+        <div class="hub-header">
+          <strong>${title}</strong>
+          <button type="button" class="hub-close" data-action="close-tools-hub" @click=${this.close}>
+            ${this.messages.close}
+          </button>
+        </div>
+        ${
+          this.docked
+            ? html`<div class="hub-content">${panel}</div>`
+            : html`
                 <div class="hub-tabs" role="tablist" aria-label=${this.messages.toolsHub}>
                   ${tabs.map(
-                    (tab) => html`
-                      <button
-                        type="button"
-                        role="tab"
-                        class="hub-tab"
-                        data-tool-tab=${tab}
-                        aria-selected=${tab === resolvedTab ? "true" : "false"}
-                        @click=${() => this.selectTab(tab)}
-                      >
-                        ${resolveToolsHubLabel(tab, this.messages)}
-                      </button>
-                    `,
+                    (
+                      tab,
+                    ) => html`<button type="button" role="tab" class="hub-tab" data-tool-tab=${tab}
+                      aria-selected=${tab === active ? "true" : "false"} @click=${() => this.selectTab(tab)}>
+                      ${resolveToolsHubLabel(tab, this.messages)}
+                    </button>`,
                   )}
                 </div>
-                <div role="tabpanel">
-                  ${viewerModule(resolvedTab, this, this.renderActivePanel(resolvedTab), () => this.close())}
-                </div>
-              </section>
-            `
-          : nothing
-      }
+                <div role="tabpanel">${panel}</div>
+              `
+        }
+      </section>
     `;
   }
 }

@@ -30,8 +30,10 @@ import {
 } from "./form-layer-options.js";
 import type { LinkLayerOptions } from "./link-layer.js";
 import { renderSearchBar, searchBarState } from "./search-bar.js";
+import { renderSheetTabs } from "./sheet-tabs.js";
+import { documentTools, renderToolsPanel } from "./side-panels.js";
 import { renderSignaturePopover } from "./signature-status.js";
-import { renderViewerDock } from "./viewer-dock.js";
+import { pageViewItems, renderViewerDock } from "./viewer-dock.js";
 import { type ViewerModuleOptions, viewerModule } from "./viewer-module.js";
 import { computeLiveStatus, renderLoadErrorBanner, resolveEmptyHint } from "./viewer-notices.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
@@ -165,6 +167,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
   const chrome = annotationChrome(props);
   const isPdf = doc?.mimeType === "application/pdf";
 
+  const dock = { ...props, show: (id: string) => !disabledSet.has(id) };
   const formLayerOpts = resolveFormLayerOptions(props);
   return html`
     <div
@@ -175,8 +178,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       aria-label=${messages.a11yStatusRegion}
     >${computeLiveStatus(st, messages)}</div>
     ${renderViewerToolbar({
-      trustedTypesPolicy: props.trustedTypesPolicy,
-      onModuleError: props.onModuleError,
+      pageView: pageViewItems(dock),
       viewerState: st,
       messages,
       sidebarOpen,
@@ -187,6 +189,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
         ? { annotating: chrome.active, onChange: chrome.setActive }
         : undefined,
       annotationMenu: chrome.menu,
+      tools: documentTools(props),
       readOnly,
       permissions: props.permissions,
       locale: props.locale,
@@ -195,15 +198,6 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       customHeaderItems: props.customHeaderItems,
       signatureReport: props.signatureReport,
       signaturePanelOpen: props.signaturePanelOpen,
-      pdfLayers: props.pdfLayers,
-      pdfLayerLimitExceeded: props.pdfLayerLimitExceeded,
-      pdfAttachments: props.pdfAttachments,
-      encryptStatus: props.encryptStatus,
-      encryptError: props.encryptError,
-      onLayerToggle: props.onLayerToggle,
-      onLayerShowAll: props.onLayerShowAll,
-      onLayerHideAll: props.onLayerHideAll,
-      onEncryptSave: props.onEncryptSave,
       onToggleSignaturePanel: props.onToggleSignaturePanel,
       onToggleSidebar: props.onToggleSidebar,
       onToggleSearch: props.onToggleSearch,
@@ -216,7 +210,6 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       onPrint: props.onPrint,
       onThemeChange: props.onThemeChange,
     })}
-    ${renderSignaturePopover(props.signatureReport, props.signaturePanelOpen, messages, props.onCloseSignaturePanel, props.locale)}
     ${
       st?.loading && st.loadProgress
         ? html`
@@ -315,6 +308,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
             pageLinks: props.pageLinks,
             linkOptions: props.linkOptions,
             viewMode: props.viewMode,
+            onOpenFileClick: disabledSet.has("openFile") ? undefined : props.onOpenFileClick,
             onGoToPage: props.onGoToPage,
             onFormFieldChange: props.onFormFieldChange,
             search: props.search,
@@ -330,9 +324,12 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           }),
         )}
       </main>
-      ${renderViewerDock({ ...props, show: (id) => !disabledSet.has(id) })}
+      ${renderViewerDock(dock)}
+      ${renderSheetTabs(st, messages, props.onGoToPage)}
       </div>
       ${chrome.comments}
+      ${renderToolsPanel(props)}
+      ${renderSignaturePopover(props.signatureReport, props.signaturePanelOpen, messages, props.onCloseSignaturePanel, props.locale)}
       ${
         props.activeCustomPanel
           ? html`
@@ -352,6 +349,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           : nothing
       }
     </div>
+    ${chrome.phoneBar}
     ${
       props.signatureModalOpen
         ? viewerModule(

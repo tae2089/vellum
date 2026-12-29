@@ -10,6 +10,9 @@ export interface ControlUiMessages extends MediaUiMessages {
   modeAnnotate?: string;
   annotationTools?: string;
   xfdfFile?: string;
+  documentTools?: string;
+  sheets?: string;
+  emptyTitle?: string;
 }
 
 export const controlEnUi: ControlUiMessages = {
@@ -22,6 +25,9 @@ export const controlEnUi: ControlUiMessages = {
   modeAnnotate: "Annotate",
   annotationTools: "Annotation tools",
   xfdfFile: "Annotation file",
+  documentTools: "Document tools",
+  sheets: "Sheets",
+  emptyTitle: "Drop a document here",
 };
 
 export const controlKoUi: ControlUiMessages = {
@@ -34,4 +40,7 @@ export const controlKoUi: ControlUiMessages = {
   modeAnnotate: "주석",
   annotationTools: "주석 도구",
   xfdfFile: "주석 파일",
+  documentTools: "문서 도구",
+  sheets: "시트",
+  emptyTitle: "여기에 문서를 놓으세요",
 };

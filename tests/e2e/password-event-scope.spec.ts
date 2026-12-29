@@ -2,6 +2,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import { enMessages } from "../../packages/core/src/i18n.js";
 import type { VellumEncryptionDialogElement } from "../../packages/ui/src/components/encryption-dialog.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { openTool } from "../more-menu";
 import { mountHwpEditor } from "./hwp-editor";
 import { loadDemoComponents } from "./load-demo-components";
 import { buildVersionPdf } from "./range-version-fixture";
@@ -147,8 +148,7 @@ test("the viewer saves and reopens a generated PDF without forwarding form event
     buffer: buildVersionPdf("A"),
   });
   const hub = viewer.locator("vellum-tools-hub");
-  await hub.locator('[data-action="toggle-tools-hub"]').click();
-  await hub.locator('[data-tool-tab="security"]').click();
+  await openTool(viewer, "security");
   const dialog = hub.locator("vellum-encryption-dialog");
   const encryption = await prepareEncryption(dialog);
   await dialog.locator('button[type="submit"]').click();

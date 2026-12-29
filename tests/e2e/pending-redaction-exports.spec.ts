@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { PendingRedactionExportKind } from "../../packages/core/src/pending-redactions.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
-import { annotate } from "../more-menu";
+import { annotate, openTool } from "../more-menu";
 import { addMarks, buttons, openViewer, outputs, pendingState } from "./pending-redaction-fixture";
 import { replaceDocument } from "./replace-document";
 
@@ -142,8 +142,7 @@ test("the encrypted save control also asks before saving with pending marks (#11
     "save",
   );
   await addMarks(viewer);
-  await viewer.locator('[data-action="toggle-tools-hub"]').click();
-  await viewer.locator('[data-tool-tab="security"]').click();
+  await openTool(viewer, "security");
   const card = viewer.locator("vellum-encryption-dialog");
   const submit = card.locator('button[type="submit"]');
   await expect(submit).toBeVisible();

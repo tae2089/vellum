@@ -40,6 +40,13 @@ const paths = {
   importFile: svg`<path d="M12 4v10M8.5 10.5 12 14l3.5-3.500M5 19.500h14" />`,
   exportFile: svg`<path d="M12 14V4M8.5 7.5 12 4l3.5 3.500M5 19.500h14" />`,
   merge: svg`<path d="M7 4v4c0 4 5 3 5 8v4M17 4v4c0 4-5 3-5 8M9.5 17.5 12 20l2.5-2.5" />`,
+  layers: svg`<path d="m4 14 8 4 8-4M4 10l8 4 8-4-8-4z" />`,
+  attachment: svg`<path d="m18.5 11.5-6.5 6.5a4 4 0 0 1-5.7-5.7l7-7a2.7 2.7 0 0 1 3.8 3.8l-7 7a1.3 1.3 0 0 1-1.9-1.9l6-6" />`,
+  measure: svg`<path d="m3.5 15.5 12-12 5 5-12 12zM7 12l2 2M10 9l2.5 2.5M13 6l2 2" />`,
+  compare: svg`<path d="M4 5h7v14H4zM13 5h7v14h-7M6 9h3M15 9h3M15 12h3" />`,
+  lock: svg`<rect x="5.5" y="10.5" width="13" height="9.5" rx="2" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />`,
+  shield: svg`<path d="m12 3 7.5 3v5.5c0 4.5-3 7.7-7.5 9.5-4.5-1.8-7.5-5-7.5-9.5V6z" />`,
+  save: svg`<path d="M5 4.5h11l3.5 3.5v11.5h-14.5zM8.5 4.5v5h6v-5M8 19.5v-6h8v6" />`,
   warning: svg`<path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v4M12 17v.01" />`,
 };
 

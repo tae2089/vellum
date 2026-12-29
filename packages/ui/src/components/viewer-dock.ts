@@ -1,6 +1,7 @@
 import type { VellumUiMessages, ViewerState } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { type IconName, icon } from "./icons.js";
+import type { OverflowItem } from "./viewer-more-menu.js";
 import type { ViewMode } from "./viewer-toolbar.js";
 
 export interface ViewerDockProps {
@@ -17,10 +18,16 @@ export interface ViewerDockProps {
   onRotate: () => void;
 }
 
-function dockButton(name: IconName, label: string, disabled: boolean, press: () => void) {
+function dockButton(
+  name: IconName,
+  label: string,
+  disabled: boolean,
+  press: () => void,
+  extra = "",
+) {
   return html`<button
     type="button"
-    class="icon-btn"
+    class="icon-btn ${extra}"
     title=${label}
     aria-label=${label}
     ?disabled=${disabled}
@@ -82,8 +89,36 @@ function renderViewModes({ messages, viewMode, onViewModeChange }: ViewerDockPro
         >${icon(mode)}</button>`,
       )}
     </div>
-    <span class="dock-divider"></span>
+    <span class="dock-divider dock-extra"></span>
   `;
+}
+
+/** What the page bar leaves to the More menu on a phone, where it has room for one row. */
+export function pageViewItems(props: ViewerDockProps): OverflowItem[] {
+  const { messages, show, viewMode } = props;
+  if (!props.viewerState?.document) return [];
+  const item = (name: IconName, label: string, run: () => void, pressed?: boolean) => ({
+    action: `view-${name}`,
+    icon: name,
+    label,
+    disabled: false,
+    pressed,
+    run,
+  });
+  const mode = (name: ViewMode, label: string) =>
+    item(name, label, () => props.onViewModeChange(name), viewMode === name);
+  return [
+    ...(show("viewMode")
+      ? [
+          mode("continuous", messages.viewContinuous),
+          mode("single", messages.viewSingle),
+          mode("facing", messages.viewFacing),
+        ]
+      : []),
+    item("fitWidth", messages.fitWidth, props.onFitWidth),
+    item("fitPage", messages.fitPage, props.onFitPage),
+    ...(show("rotate") ? [item("rotate", messages.rotate, props.onRotate)] : []),
+  ];
 }
 
 /** The bar that floats over the page: where the reader is, and how the page is shown. */
@@ -98,18 +133,18 @@ export function renderViewerDock(props: ViewerDockProps): TemplateResult | typeo
       ${dockButton("minus", messages.zoomOut, zoom <= 0.25, () => props.onZoomChange(-0.25))}
       <span class="dock-zoom">${Math.round(zoom * 100)}%</span>
       ${dockButton("plus", messages.zoomIn, zoom >= 4, () => props.onZoomChange(0.25))}
-      ${dockButton("fitWidth", messages.fitWidth, false, props.onFitWidth)}
+      ${dockButton("fitWidth", messages.fitWidth, false, props.onFitWidth, "dock-extra")}
       <button
         type="button"
-        class="icon-btn"
+        class="icon-btn dock-extra"
         data-action="fit-page"
         title=${messages.fitPage}
         aria-label=${messages.fitPage}
         @click=${props.onFitPage}
       >${icon("fitPage")}</button>
-      <span class="dock-divider"></span>
+      <span class="dock-divider dock-extra"></span>
       ${show("viewMode") ? renderViewModes(props) : nothing}
-      ${show("rotate") ? dockButton("rotate", messages.rotate, false, props.onRotate) : nothing}
+      ${show("rotate") ? dockButton("rotate", messages.rotate, false, props.onRotate, "dock-extra") : nothing}
     </div>
   `;
 }

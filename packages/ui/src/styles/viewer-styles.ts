@@ -9,6 +9,7 @@ export const viewerStyles = css`
     min-height: 480px;
     background: var(--vellum-bg);
     color: var(--vellum-text);
+    accent-color: var(--vellum-accent);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     font-size: 13px;
     box-sizing: border-box;
@@ -116,7 +117,6 @@ export const viewerStyles = css`
     padding: 8px;
     border-radius: 8px;
     border: 2px solid transparent;
-    background: var(--vellum-surface-alt);
   }
 
   .thumb-item.active {
@@ -271,23 +271,20 @@ export const viewerStyles = css`
     outline: 1px solid rgba(234, 88, 12, 0.9);
   }
 
-  .empty-state,
   .error-banner {
-    margin: auto;
     max-width: 460px;
-    padding: 28px;
-    border-radius: 12px;
+    padding: var(--vellum-space-3) var(--vellum-space-4);
+    border: 1px solid;
+    border-radius: var(--vellum-radius-lg);
     background: var(--vellum-surface);
-    border: 1px dashed var(--vellum-border);
-    text-align: center;
     line-height: 1.5;
+    text-align: center;
   }
 
   .error-banner {
     overflow-wrap: anywhere;
-    border-style: solid;
-    border-color: #ef4444;
-    color: #ef4444;
+    border-color: var(--vellum-danger);
+    color: var(--vellum-danger);
   }
 
   .load-progress {
@@ -339,11 +336,6 @@ export const viewerStyles = css`
   input[type="file"] {
     display: none;
   }
-  .sig-badge.neutral {
-    color: #334155;
-    border-color: rgba(100, 116, 139, 0.5);
-    background: rgba(241, 245, 249, 0.9);
-  }
 
   .page-spacer, .thumb-spacer { width: 1px; flex-shrink: 0; pointer-events: none; }
   .page-spacer { grid-column: 1 / -1; }
@@ -351,7 +343,8 @@ export const viewerStyles = css`
 
   .load-error-banner {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 8px 14px; background: #fef2f2; color: #991b1b; border-bottom: 1px solid #fecaca; font-size: 13px;
+    padding: var(--vellum-space-2) var(--vellum-space-3); background: var(--vellum-danger-soft); color: var(--vellum-danger-text);
+    border-bottom: 1px solid var(--vellum-border); font-size: var(--vellum-text-md);
   }
   .load-error-banner span { overflow-wrap: anywhere; }
 

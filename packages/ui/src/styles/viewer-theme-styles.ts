@@ -16,6 +16,8 @@ export const viewerThemeStyles = css`
     --vellum-danger-fill: #b3372f;
     --vellum-danger-soft: #fdeeeb;
     --vellum-danger-text: #7d241d;
+    --vellum-warn-soft: #fdf1d8;
+    --vellum-warn-text: #6f4a06;
     --vellum-shadow: 0 1px 2px rgba(18, 38, 30, 0.1), 0 10px 28px rgba(18, 38, 30, 0.12);
   }
 
@@ -33,6 +35,8 @@ export const viewerThemeStyles = css`
     --vellum-danger-fill: #b3372f;
     --vellum-danger-soft: #3a1f1c;
     --vellum-danger-text: #f6c3bb;
+    --vellum-warn-soft: #3a2c10;
+    --vellum-warn-text: #f3d08a;
     --vellum-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45);
   }
 `;

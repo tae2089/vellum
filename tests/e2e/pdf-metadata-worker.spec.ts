@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { coopCoepHeaders } from "../../apps/demo-isolation";
+import { openTool } from "../more-menu";
 import { objectStreamPdf } from "./pdf-metadata-fixture";
 import { replaceDocument } from "./replace-document";
 
@@ -48,29 +49,28 @@ async function paintedWidth(canvas: Locator) {
 
 async function openTools(viewer: Locator) {
   const tools = viewer.locator("vellum-tools-hub");
-  await tools.locator('[data-action="toggle-tools-hub"]').click();
-  await tools.locator('[data-tool-tab="layers"]').click();
+  await openTool(viewer, "layers");
   return tools;
 }
 
-async function checkTools(tools: Locator, layer: string, filename: string) {
+async function checkTools(viewer: Locator, tools: Locator, layer: string, filename: string) {
   const panel = tools.locator("vellum-layer-panel");
   await expect(panel.locator(".layer-name")).toHaveText([layer]);
   await expect(panel.getByRole("checkbox", { name: layer, exact: true })).toBeChecked();
-  await tools.locator('[data-tool-tab="attachments"]').click();
+  await openTool(viewer, "attachments");
   const attachments = tools.locator("vellum-attachment-panel");
   await expect(attachments.locator(".att-item")).toHaveCount(1);
   await expect(attachments.locator(".att-name")).toHaveAttribute("title", filename);
   await expect(attachments.locator('[data-action="download"]')).toBeEnabled();
 }
 
-async function checkPending(tools: Locator) {
+async function checkPending(viewer: Locator, tools: Locator) {
   await expect(tools.locator("vellum-layer-panel")).toBeVisible();
   await expect(tools.locator(".layer-item")).toHaveCount(0);
-  await tools.locator('[data-tool-tab="attachments"]').click();
+  await openTool(viewer, "attachments");
   await expect(tools.locator("vellum-attachment-panel")).toBeVisible();
   await expect(tools.locator(".att-item")).toHaveCount(0);
-  await tools.locator('[data-tool-tab="layers"]').click();
+  await openTool(viewer, "layers");
 }
 
 test("the first page and zoom are usable before the PDF metadata Worker loads (#1533)", async ({
@@ -85,9 +85,9 @@ test("the first page and zoom are usable before the PDF metadata Worker loads (#
     await viewer.getByRole("button", { name: "Zoom in", exact: true }).click();
     await expect.poll(() => paintedWidth(canvas)).toBeGreaterThan(before);
     const tools = await openTools(viewer);
-    await checkPending(tools);
+    await checkPending(viewer, tools);
     release();
-    await checkTools(tools, "Annotations", "notes.txt");
+    await checkTools(viewer, tools, "Annotations", "notes.txt");
   } finally {
     release();
   }
@@ -100,14 +100,14 @@ test("loaded layers and files are cleared while the next PDF waits for metadata 
   try {
     await openPdf(viewer, "A");
     const first = await openTools(viewer);
-    await checkTools(first, "Annotations", "notes.txt");
+    await checkTools(viewer, first, "Annotations", "notes.txt");
     await first.locator('[data-action="close-tools-hub"]').click();
     await openPdf(viewer, "B");
     await expect.poll(requests).toBe(2);
     const second = await openTools(viewer);
-    await checkPending(second);
+    await checkPending(viewer, second);
     release();
-    await checkTools(second, "Approvals", "approval.txt");
+    await checkTools(viewer, second, "Approvals", "approval.txt");
   } finally {
     release();
   }
@@ -148,7 +148,7 @@ test("replacing a PDF stops its pending metadata Worker and shows only the new t
     await expect.poll(() => state.jsonValue()).toEqual({ firstStopped: true, created: 2 });
     release();
     const tools = await openTools(viewer);
-    await checkTools(tools, "Approvals", "approval.txt");
+    await checkTools(viewer, tools, "Approvals", "approval.txt");
     await expect(viewer.locator(".text-layer")).toContainText("Final approval");
   } finally {
     release();
@@ -171,7 +171,7 @@ test("a failed replacement leaves the current PDF's pending metadata available (
     await expect(viewer.getByTestId("load-error-banner")).toContainText("empty.pdf");
     await expect(viewer.locator(".text-layer").first()).toContainText("Project overview");
     release();
-    await checkTools(await openTools(viewer), "Annotations", "notes.txt");
+    await checkTools(viewer, await openTools(viewer), "Annotations", "notes.txt");
   } finally {
     release();
   }
@@ -202,6 +202,6 @@ test("a metadata Worker error is reported separately and the PDF stays usable (#
   await expect(viewer.getByTestId("load-error-banner")).toHaveCount(0);
   const tools = await openTools(viewer);
   await expect(tools.locator(".layer-item")).toHaveCount(0);
-  await tools.locator('[data-tool-tab="attachments"]').click();
+  await openTool(viewer, "attachments");
   await expect(tools.locator(".att-item")).toHaveCount(0);
 });

@@ -89,18 +89,12 @@ export const responsiveStyles = css`
   }
 
   .doc-warnings-banner {
-    background: #fef3c7;
-    color: #92400e;
-    border-bottom: 1px solid #f59e0b;
+    background: var(--vellum-warn-soft);
+    color: var(--vellum-warn-text);
+    border-bottom: 1px solid var(--vellum-border);
     padding: 6px 12px;
     font-size: 12px;
     flex-shrink: 0;
-  }
-
-  :host([theme="dark"]) .doc-warnings-banner {
-    background: #451a03;
-    color: #fde68a;
-    border-bottom-color: #b45309;
   }
 
   .doc-warnings-row {

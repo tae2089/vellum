@@ -4,7 +4,7 @@ import { customElement, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import { closeFromButton } from "../controllers/workspace-close.js";
 import { WorkspaceEdits } from "../controllers/workspace-edits.js";
-import { fitLoadedPane, observeWorkspaceWidth } from "../controllers/workspace-layout.js";
+import { observeWorkspaceWidth } from "../controllers/workspace-layout.js";
 import { WorkspacePane } from "../controllers/workspace-pane.js";
 import { WorkspaceReset, type WorkspaceResetOptions } from "../controllers/workspace-reset.js";
 import { WorkspaceState, type WorkspaceTab } from "../controllers/workspace-state.js";
@@ -306,13 +306,11 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     const primaryLoad = (event: Event) => {
       if (session !== this.session) return;
       this.onPrimaryLoad(event);
-      fitLoadedPane(event.currentTarget as VellumViewerElement);
     };
     const secondaryLoad = (event: Event) => {
       if (session !== this.session || !secondaryTab) return;
       const pane = event.currentTarget as VellumViewerElement;
       if (this.edits.loadSecondary(pane)) this.requestUpdate();
-      fitLoadedPane(pane);
     };
     const isSplit = this.splitMode || this.closingSplit;
     const ui = getMessages(this.locale).ui;

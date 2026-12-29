@@ -2,6 +2,7 @@ import path from "node:path";
 import { type Download, expect, type Locator, type Page, test } from "@playwright/test";
 import { getMessages } from "../../packages/core/src/i18n.js";
 import type { VellumEncryptionDialogElement } from "../../packages/ui/src/components/encryption-dialog.js";
+import { openTool } from "../more-menu";
 import { loadDemoComponents } from "./load-demo-components";
 import { replaceDocument } from "./replace-document";
 
@@ -124,18 +125,19 @@ async function openSecurity(page: Page, locale: Locale) {
   await replaceDocument(viewer, pdf);
   await expect(viewer.locator(".text-layer").first()).toContainText("Vellum 한글 PDF");
   const hub = viewer.locator("vellum-tools-hub");
-  const toggle = hub.getByRole("button", { name: ui.toolsHub, exact: true });
-  const security = hub.getByRole("tab", { name: ui.toolSecurity, exact: true });
+  const more = viewer.locator('[data-action="more"]');
   const dialog = encryptionForm(hub.locator("vellum-encryption-dialog"), locale);
-  await toggle.focus();
-  await page.keyboard.press("Enter");
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
-  await security.focus();
-  await page.keyboard.press("Enter");
-  await expect(security).toHaveAttribute("aria-selected", "true");
+  /** With the keyboard only, as someone without a mouse would. */
+  async function reopen() {
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await viewer.getByRole("button", { name: ui.toolSecurity, exact: true }).focus();
+    await page.keyboard.press("Enter");
+  }
+  await reopen();
   await dialog.expectFresh();
   const expectSaves = await observeSaves(page, hub.locator("vellum-encryption-dialog"));
-  return { ...dialog, expectSaves, security, hub, toggle };
+  return { ...dialog, expectSaves, hub, more, reopen };
 }
 
 for (const locale of ["ko", "en"] as const) {
@@ -150,17 +152,17 @@ for (const locale of ["ko", "en"] as const) {
     await expect(dialog.cancel).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(dialog.form).toBeHidden();
-    await expect(dialog.security).toBeFocused();
+    await expect(dialog.more).toBeFocused();
     await dialog.expectSaves(0);
 
-    await page.keyboard.press("Enter");
+    await dialog.reopen();
     await dialog.expectFresh();
     await dialog.enterSyntheticValues();
     await page.keyboard.press("Escape");
     await expect(dialog.form).toBeHidden();
-    await expect(dialog.security).toBeFocused();
+    await expect(dialog.more).toBeFocused();
     await dialog.expectSaves(0);
-    await page.keyboard.press("Enter");
+    await dialog.reopen();
     await dialog.expectFresh();
   });
 
@@ -226,27 +228,20 @@ test("composing and repeated keys do not dismiss or resubmit the encryption form
   await expect(dialog.hub.getByRole("alert")).toHaveCount(0);
 });
 
-test("reopening the hub on Security returns focus to the hub toggle on Escape (#1231)", async ({
+test("another tool or closing the panel discards what was typed for encryption (#1231)", async ({
   page,
 }) => {
   const dialog = await openSecurity(page, "en");
   await dialog.enterSyntheticValues();
-  await dialog.hub.locator('[data-tool-tab="layers"]').click();
+  await openTool(page.locator("vellum-viewer"), "layers");
   await expect(dialog.form).toBeHidden();
-  await dialog.security.focus();
-  await page.keyboard.press("Enter");
+  await dialog.reopen();
   await dialog.expectFresh();
   await dialog.enterSyntheticValues();
   await dialog.hub.locator('[data-action="close-tools-hub"]').click();
-  await expect(dialog.toggle).toHaveAttribute("aria-expanded", "false");
-  await dialog.toggle.focus();
-  await page.keyboard.press("Enter");
-  await expect(dialog.security).toHaveAttribute("aria-selected", "true");
-  await dialog.expectFresh();
-  await page.keyboard.press("Escape");
   await expect(dialog.form).toBeHidden();
-  await expect(dialog.toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(dialog.toggle).toBeFocused();
+  await dialog.reopen();
+  await dialog.expectFresh();
   await dialog.expectSaves(0);
 });
 

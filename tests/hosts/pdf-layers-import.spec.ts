@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
 import { extractPdfLayers } from "../../packages/core/src/pdf-layers.js";
 import { buildTwoLayerPdfBytes } from "../e2e/layers-fixture";
+import { openTool } from "../more-menu";
 import { button, form, openFile, save } from "./edit-fixture";
 
 const file = {
@@ -11,8 +12,7 @@ const file = {
 };
 
 async function layers(p: Page) {
-  await button(p, "Tools").click();
-  await p.getByRole("tab", { name: "Layers" }).click();
+  await openTool(p, "layers");
   const panel = p.locator("vellum-layer-panel");
   await expect(panel.getByRole("checkbox")).toHaveCount(2);
   return {
@@ -61,7 +61,7 @@ for (const mode of ["extract", "changed", "merge"]) {
       const live = await layers(p);
       await expect(live.red).toBeChecked();
       await expect(live.blue).not.toBeChecked();
-      await button(p, "Tools").click();
+      await openTool(p, "layers");
       path = await save(p, info, "merged.pdf");
     } else {
       await p.goto("/");
@@ -73,7 +73,7 @@ for (const mode of ["extract", "changed", "merge"]) {
         await expectColors(p, 0, true, true);
         await red.uncheck();
         await expectColors(p, 0, false, true);
-        await button(p, "Tools").click();
+        await openTool(p, "layers");
         const updated = await save(p, info, "changed.pdf");
         await p.goto("/");
         await p.locator("#file-picker").setInputFiles(updated);

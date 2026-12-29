@@ -4,6 +4,7 @@ import type { AnnotationEdits } from "../controllers/annotation-edits.js";
 import type { AddWatermark } from "../controllers/watermarks.js";
 import type { ViewerTheme } from "../vellum-viewer.js";
 import { type IconName, icon } from "./icons.js";
+import type { ToolItem } from "./side-panels.js";
 import { openAddWatermark, renderAddWatermark } from "./watermark-dialog.js";
 
 export interface ViewerMoreMenuProps {
@@ -22,6 +23,9 @@ export interface ViewerMoreMenuProps {
   annotations?: AnnotationMenu;
   /** Buttons of the bar that move here when the bar is narrow. */
   overflow: OverflowItem[];
+  /** How the page is shown, for a phone. */
+  pageView?: OverflowItem[];
+  tools?: ToolItem[];
 }
 
 export interface OverflowItem {
@@ -29,8 +33,12 @@ export interface OverflowItem {
   icon: IconName;
   label: string;
   disabled: boolean;
+  /** Set for a choice that is on or off. */
+  pressed?: boolean;
   run: (opener: HTMLButtonElement) => void;
 }
+
+export type { ToolItem };
 
 export interface AnnotationMenu {
   supported: boolean;
@@ -127,6 +135,7 @@ function menuItem(
   label: string,
   disabled: boolean,
   run: (opener: HTMLButtonElement) => void,
+  count?: number,
 ) {
   return html`<button
     type="button"
@@ -134,7 +143,7 @@ function menuItem(
     data-action=${action}
     ?disabled=${disabled}
     @click=${choose(run)}
-  >${icon(name)}${label}</button>`;
+  >${icon(name)}${label}${count ? html`<span class="menu-count">${count}</span>` : nothing}</button>`;
 }
 
 function renderThemes({ messages, theme, onThemeChange }: ViewerMoreMenuProps) {
@@ -159,12 +168,45 @@ function renderThemes({ messages, theme, onThemeChange }: ViewerMoreMenuProps) {
   `;
 }
 
+function renderPageView(items: OverflowItem[]) {
+  return html`<div class="menu-view">
+    ${items.map(
+      (item) => html`<button
+        type="button"
+        class="menu-item"
+        data-action=${`menu-${item.action}`}
+        aria-pressed=${item.pressed === undefined ? nothing : item.pressed ? "true" : "false"}
+        @click=${choose(item.run)}
+      >${icon(item.icon)}${item.label}</button>`,
+    )}
+  </div>`;
+}
+
 function renderAnnotationItems(menu: AnnotationMenu, messages: VellumUiMessages) {
   return html`
     ${menuItem("add-watermark", "drop", messages.watermark, !menu.supported, openAddWatermark)}
     <div class="menu-label">${messages.xfdfFile ?? ""}</div>
     ${menuItem("import-xfdf", "importFile", messages.importXfdf, !menu.canImport, menu.onImportXfdfClick)}
     ${menuItem("export-xfdf", "exportFile", messages.exportXfdf, !menu.canExport, menu.onExportXfdf)}
+  `;
+}
+
+const TOOL_ICONS = {
+  layers: "layers",
+  attachments: "attachment",
+  measurements: "measure",
+  diff: "compare",
+  security: "lock",
+} as const satisfies Record<ToolItem["tab"], IconName>;
+
+function renderToolItems(tools: ToolItem[], messages: VellumUiMessages) {
+  return html`
+    <div class="menu-label">${messages.documentTools ?? messages.toolsHub}</div>
+    <div class="menu-tools">
+      ${tools.map(({ tab, label, count, open }) =>
+        menuItem(`tool-${tab}`, TOOL_ICONS[tab], label, false, open, count),
+      )}
+    </div>
   `;
 }
 
@@ -209,6 +251,8 @@ export function renderViewerMoreMenu(props: ViewerMoreMenuProps): TemplateResult
             : nothing
         }
         ${annotations ? renderAnnotationItems(annotations, messages) : nothing}
+        ${props.tools?.length ? renderToolItems(props.tools, messages) : nothing}
+        ${props.pageView?.length ? renderPageView(props.pageView) : nothing}
         ${show("theme") ? renderThemes(props) : nothing}
         <span class="badge ${props.crossOriginIsolated ? "ok" : ""}">
           SAB: ${props.crossOriginIsolated ? "ON" : "OFF"}

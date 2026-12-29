@@ -19,7 +19,7 @@ export interface AnnotationToolbarProps {
   commentsOpen: boolean;
   messages: VellumUiMessages;
   onSelectTool: (tool: AnnotationTool) => void;
-  onToggleComments: () => void;
+  onToggleComments: (event: Event) => void;
   onUndo: () => void;
   onRedo: () => void;
 }

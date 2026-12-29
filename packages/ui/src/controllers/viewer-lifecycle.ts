@@ -10,6 +10,7 @@ import {
   type VellumLocale,
   type ViewerState,
 } from "@vellum/core";
+import type { VellumToolsHubElement } from "../components/tools-hub-panel.js";
 import type { ViewMode } from "../components/viewer-toolbar.js";
 import {
   computePageScrollTop,
@@ -145,13 +146,11 @@ export interface ViewerShortcutContext {
 export function handleViewerHostKeyDown(ctx: ViewerShortcutContext): void {
   if (ctx.event.defaultPrevented || !isActiveViewerForShortcut(ctx.host, ctx.event)) return;
   if (!ctx.signatureModalOpen && ctx.event.key === "Escape" && !ctx.event.isComposing) {
-    const hub = ctx.renderRoot.querySelector<HTMLElement & { close(): void }>(
-      "vellum-tools-hub[open]",
-    );
+    const hub = ctx.renderRoot.querySelector<VellumToolsHubElement>("vellum-tools-hub[open]");
     if (hub) {
       ctx.event.preventDefault();
       hub.close();
-      hub.shadowRoot?.querySelector<HTMLButtonElement>(".hub-trigger")?.focus();
+      hub.moreButton?.focus();
       return;
     }
   }

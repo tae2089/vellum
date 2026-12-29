@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
-import { openMore } from "../more-menu";
+import { openMore, openTool } from "../more-menu";
 import { navigationPdf } from "./page-navigation-fixture";
 import { replaceDocument } from "./replace-document";
 
@@ -52,8 +52,7 @@ async function openViewer(page: Page, generic: boolean) {
 
 async function encryptionButton(viewer: Locator) {
   const hub = viewer.locator("vellum-tools-hub");
-  await hub.locator('[data-action="toggle-tools-hub"]').click();
-  await hub.locator('[data-tool-tab="security"]').click();
+  await openTool(viewer, "security");
   const form = hub.locator("vellum-encryption-dialog form");
   // Test only the download name. Keep the temporary values inside the browser.
   await form.evaluate((form) => {

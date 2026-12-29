@@ -10,7 +10,7 @@ export const button = (p: Page, name: string) => p.getByRole("button", { name, e
 export async function openFile(p: Page, path: string, workspace = false) {
   await p.goto(workspace ? "/workspace.html" : "/");
   await p.locator("#file-picker").setInputFiles(path);
-  await expect(button(p, "Page 1")).toBeVisible();
+  await expect(p.locator(".page-slot canvas").first()).toBeVisible();
   if (path !== sample) await expect(nameField(p)).toBeVisible();
 }
 export async function save(p: Page, info: TestInfo, file: string) {

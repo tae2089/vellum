@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { chooseTheme } from "../more-menu";
+import { chooseTheme, openTool } from "../more-menu";
 import { button, evidence } from "./edit-fixture";
 
 test("Office tabs isolate view controls and restore the current search hit #2386", async ({
@@ -25,10 +25,9 @@ test("Office tabs isolate view controls and restore the current search hit #2386
   await expect(search).toContainText("1 / 2");
   await input.press("Enter");
   await expect(search).toContainText("2 / 2");
-  const tools = button(p, "Tools");
-  await tools.click();
-  await p.locator('[data-tool-tab="attachments"]').click();
-  await p.locator(".hub-close").click();
+  const drawer = p.locator(".hub-drawer");
+  await openTool(p, "measurements");
+  await expect(drawer).toHaveAttribute("data-active-tool", "measurements");
   await button(p, "+ Tab").click();
   await expect(p.locator(".empty-state")).toBeVisible();
   await picker.setInputFiles("tests/fixtures/korean-sample.xlsx");
@@ -36,9 +35,7 @@ test("Office tabs isolate view controls and restore the current search hit #2386
   await expect(search).toHaveCount(0);
   await expect(p.locator("vellum-viewer")).toHaveAttribute("theme", "light");
   await expect(p.getByText("100%", { exact: true })).toBeVisible();
-  await tools.click();
-  await expect(p.locator(".hub-drawer")).toHaveAttribute("data-active-tool", "layers");
-  await p.locator(".hub-close").click();
+  await expect(drawer).toHaveCount(0);
   await button(p, "Page 2").click();
   await expect(p.locator(".page-input")).toHaveValue("2");
   await tabs.first().click();
@@ -51,8 +48,7 @@ test("Office tabs isolate view controls and restore the current search hit #2386
   await expect(p.getByText("150%", { exact: true })).toBeVisible();
   await expect(p.locator(".page-input")).toHaveValue("2");
   await expect(tabs.first()).toContainText("korean-sample.pptx");
-  await tools.click();
-  await expect(p.locator(".hub-drawer")).toHaveAttribute("data-active-tool", "attachments");
+  await expect(drawer).toHaveAttribute("data-active-tool", "measurements");
   await p.locator(".hub-close").click();
   await evidence(p, 2386);
   await tabs.last().click();

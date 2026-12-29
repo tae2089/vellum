@@ -16,6 +16,10 @@ All notable changes to **Vellum** will be documented in this file.
 
 - **View and Annotate modes for PDFs (`#4012`, `#4013`)**: A PDF opens for reading. **Annotate** shows the named tools in a bar on the left and the comments in a panel on the right (`::part(comments-panel)`); edit, reply and delete appear above the selected annotation. Selecting an annotation or a tool from code enters the mode too, and workspace tabs remember it. Watermark and XFDF import and export moved to the More menu. The Comments tab of the side panel remains for documents that cannot be annotated.
 - **Redaction wording and reminder (`#4014`)**: Korean texts now call redaction `영구 삭제` everywhere. The apply button appears above the page only while marks wait to be applied.
+- **Document tools beside the page (`#4016`, `#4017`)**: Layers, attachments, measurements, comparison and security open from the More menu as a panel on the right, and comparison takes the whole width. The Tools button of the top bar is gone; the `vellum-tools-*` events and `<vellum-tools-hub>` on its own work as before. The signature report opens as the same kind of panel. Layers and security are offered for PDFs only.
+- **Start, loading and error pages (`#4015`)**: The empty viewer, a document that is loading and a file that cannot be opened have new pages. **Open File** is on the empty and error pages and in the More menu.
+- **Office files (`#4019`)**: Spreadsheets show their sheets as tabs below the page. Merge PDF and Save PDF are hidden while another kind of document is open.
+- **Narrow windows, tablets and phones (`#4018`, `#4020`)**: In a narrow window or split pane, print and merge move to the More menu and panels lie over the page. On a phone the tools, the View and Annotate switch and Save PDF are below the page, a document opens at the width of the screen with the page list closed, and panels come up from below.
 
 ### Fixed
 
