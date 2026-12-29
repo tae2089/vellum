@@ -61,6 +61,21 @@ export class PdfWorkerGuard {
         return;
       }
     }
+    if (code === "PAGE_OPERATION_FAILED" && details?.requiresOwnerPasswordDecision === "true") {
+      this.postMessage({
+        id,
+        ok: false,
+        code,
+        message,
+        details: {
+          requiresOwnerPasswordDecision: "true",
+          algorithm: String(details.algorithm ?? "aes-256"),
+          permissionFlags: String(details.permissionFlags ?? "-4"),
+          hasRestrictions: String(details.hasRestrictions ?? "false"),
+        },
+      });
+      return;
+    }
     this.postMessage({ id, ok: false, code, message });
   }
 

@@ -97,6 +97,8 @@ export function resolveScrubReEncryptOptions(
         details: {
           requiresOwnerPasswordDecision: "true",
           algorithm: origEnc?.algorithm ?? "rc4-128",
+          permissionFlags: String(origEnc?.permissionFlags ?? -4),
+          hasRestrictions: String(origEnc?.hasRestrictions ?? false),
         },
       },
     );
