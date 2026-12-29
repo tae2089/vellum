@@ -100,4 +100,16 @@ class ViewerModule extends AsyncDirective {
   }
 }
 
+export async function loadEncryptionDialogModule(policy?: TrustedTypesPolicyLike): Promise<void> {
+  await importBundled(
+    policy,
+    import.meta.url,
+    "./encryption-dialog.js",
+    () => import("./encryption-dialog.js"),
+  );
+  if (typeof customElements !== "undefined" && !customElements.get("vellum-encryption-dialog")) {
+    await customElements.whenDefined("vellum-encryption-dialog");
+  }
+}
+
 export const viewerModule = directive(ViewerModule);
