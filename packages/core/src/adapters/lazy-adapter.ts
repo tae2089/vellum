@@ -24,6 +24,7 @@ import { AdapterLoad, withLoadGuard } from "./adapter-load.js";
 
 export interface LazyDocumentAdapterConfig {
   readonly id: string;
+  readonly supportsRandomAccess?: boolean;
   match(mimeType: string, fileName: string, bytes: Uint8Array): boolean;
   loadAdapter(policy?: TrustedTypesPolicyLike): Promise<DocumentAdapter>;
 }
@@ -34,6 +35,7 @@ export interface LazyDocumentAdapterConfig {
  */
 export class LazyDocumentAdapter implements DocumentAdapter {
   readonly id: string;
+  readonly supportsRandomAccess?: boolean;
   private readonly matchFn: LazyDocumentAdapterConfig["match"];
   private readonly loadAdapterFn: LazyDocumentAdapterConfig["loadAdapter"];
   private instance: DocumentAdapter | null = null;
@@ -44,6 +46,7 @@ export class LazyDocumentAdapter implements DocumentAdapter {
 
   constructor(config: LazyDocumentAdapterConfig) {
     this.id = config.id;
+    this.supportsRandomAccess = config.supportsRandomAccess;
     this.matchFn = config.match;
     this.loadAdapterFn = config.loadAdapter;
   }

@@ -68,6 +68,8 @@ export const koMessages: VellumMessages = {
       "도장용 JPEG 사본을 만들지 못했습니다. 원본 이미지를 대신 사용하지 않았습니다.",
     XFDF_IMPORT_FAILED: "XFDF 주석 데이터를 불러오지 못했습니다.",
     PAGE_OPERATION_FAILED: "페이지 편집 또는 저장 작업을 처리하지 못했습니다.",
+    STREAMING_MEMORY_LIMIT_EXCEEDED:
+      "이 작업은 문서 전체를 메모리에 적재해야 하며 설정된 메모리 예산을 초과합니다.",
     UNKNOWN: "알 수 없는 오류가 발생했습니다.",
   },
   // biome-ignore-end lint/style/useNamingConvention: VellumErrorCode keys use CONSTANT_CASE

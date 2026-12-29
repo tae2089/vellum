@@ -253,6 +253,8 @@ export {
   ProgressivePdfLoader,
   type ProgressivePdfLoaderOptions,
 } from "./progressive-pdf-loader.js";
+export * from "./random-access-loader.js";
+export * from "./random-access-source.js";
 export {
   isLinearizedPdfHeader,
   RangeChunkReader,
