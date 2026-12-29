@@ -7,6 +7,10 @@ use serde::Serialize;
 use crate::pptx::ancestors::read_text_opt;
 use crate::pptx::shapes_geom::{BoxPt, DEFAULT_BOX, read_box_from_xfrm};
 use crate::pptx::theme::{PptxThemeColors, resolve_drawing_color, split_block};
+use crate::pptx::types::{
+    PptxAdjustments, PptxDashStyle, PptxEdgeEffects, PptxGradientFill, PptxPatternFill,
+    PptxPictureBrush, PptxShapeLink, PptxSides, PptxStrokeGeometry,
+};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::SheetRel;
 use crate::xlsx::zip::{ZipEntryMeta, ZipReadBudget};
@@ -27,7 +31,7 @@ pub enum PptxPictureEffect {
     Lum { bright: f64, contrast: f64 },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PptxImage {
     pub x: f64,
@@ -47,6 +51,36 @@ pub struct PptxImage {
     pub stroke_width: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rot: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_gradient: Option<PptxGradientFill>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_pattern: Option<PptxPatternFill>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_image: Option<PptxPictureBrush>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_rect: Option<PptxSides>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dash_style: Option<PptxDashStyle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_gradient: Option<PptxGradientFill>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub double_stroke: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_geometry: Option<PptxStrokeGeometry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip_h: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip_v: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adjustments: Option<PptxAdjustments>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge_effects: Option<PptxEdgeEffects>,
+    #[serde(flatten)]
+    pub link: PptxShapeLink,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -193,6 +227,7 @@ pub(crate) fn parse_pic(
             stroke_color,
             stroke_width,
             rot,
+            ..PptxImage::default()
         },
     ))
 }

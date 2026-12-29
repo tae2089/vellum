@@ -255,7 +255,12 @@ pub(crate) fn parse_custom_geom(sp_pr_body: &str) -> Option<PptxCustomGeom> {
             push_path_cmd(&mut commands, name, tag, inner);
             cursor = next_start;
         }
-        paths.push(PptxCustomPath { w, h, commands });
+        paths.push(PptxCustomPath {
+            w,
+            h,
+            commands,
+            ..PptxCustomPath::default()
+        });
     }
     (!paths.is_empty()).then_some(PptxCustomGeom { paths })
 }

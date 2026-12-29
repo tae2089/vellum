@@ -20,7 +20,9 @@ use crate::pptx::text_props::parse_body_props;
 use crate::pptx::theme::{
     PptxThemeColors, parse_gradient_fill, parse_pattern_fill, resolve_drawing_color, split_block,
 };
-use crate::pptx::types::{PptxConnector, PptxParseError, PptxSlideElement, PptxTextBox};
+use crate::pptx::types::{
+    PptxConnector, PptxDashStyle, PptxParseError, PptxSlideElement, PptxTextBox,
+};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::SheetRel;
 use crate::xlsx::zip::{ZipEntryMeta, ZipReadBudget};
@@ -102,7 +104,7 @@ pub fn walk_shape_tree(
                 img.width = b.w;
                 img.height = b.h;
                 out.images.push(img.clone());
-                out.elements.push(PptxSlideElement::Image(img));
+                out.elements.push(PptxSlideElement::Image(Box::new(img)));
             }
             continue;
         }
@@ -152,15 +154,10 @@ pub fn walk_shape_tree(
                     width: b.w,
                     height: b.h,
                     media_path: rel.target.clone(),
-                    src_rect: None,
-                    opacity: None,
-                    corrections: None,
-                    stroke_color: None,
-                    stroke_width: None,
-                    rot: None,
+                    ..PptxImage::default()
                 };
                 out.images.push(img.clone());
-                out.elements.push(PptxSlideElement::Image(img));
+                out.elements.push(PptxSlideElement::Image(Box::new(img)));
             }
             continue;
         }
@@ -250,11 +247,12 @@ pub fn walk_shape_tree(
                 y: b.y,
                 width: b.w,
                 height: b.h,
-                connector_type,
+                connector_type: Some(connector_type),
                 stroke_color,
                 stroke_width,
                 head_end,
                 tail_end,
+                ..PptxConnector::default()
             };
             out.connectors.push(conn.clone());
             out.elements.push(PptxSlideElement::Connector(conn));
@@ -337,7 +335,7 @@ pub fn walk_shape_tree(
         if stroke_color.is_none() && find_tag_blocks(sp_pr_body, "ln").is_empty() {
             stroke_color = ln_ref;
         }
-        let dash_style = parse_dash_style(sp_pr_body);
+        let dash_style = parse_dash_style(sp_pr_body).map(PptxDashStyle::Preset);
         let paragraphs = parse_rich_paragraphs(
             body,
             theme,
@@ -393,6 +391,7 @@ pub fn walk_shape_tree(
             font_scale: bp.font_scale,
             body_text: bp.body_text,
             is_title: is_title.then_some(true),
+            ..PptxTextBox::default()
         };
         out.boxes.push(tb.clone());
         out.elements.push(PptxSlideElement::TextBox(Box::new(tb)));

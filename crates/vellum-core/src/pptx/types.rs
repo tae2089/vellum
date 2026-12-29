@@ -2,6 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::pptx::paint_types::{
+    PptxAdjustments, PptxDashStyle, PptxEdgeEffects, PptxGlow, PptxGradientFrame, PptxGradientPath,
+    PptxLineEndSize, PptxPictureBrush, PptxShadow, PptxShapeLink, PptxSides,
+    PptxSlideBackgroundFill, PptxStrokeGeometry,
+};
+pub use crate::pptx::slide_types::PptxPictureTile;
 pub use crate::pptx::slide_types::{PptxPresentationModel, PptxSlide};
 pub use crate::pptx::text_types::{
     PptxBodyText, PptxBoxInsets, PptxParagraph, PptxRun, PptxTabStop,
@@ -36,11 +42,21 @@ pub struct PptxGradientStop {
     pub color: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PptxGradientFill {
     pub angle_deg: f64,
     pub stops: Vec<PptxGradientStop>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame: Option<PptxGradientFrame>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rot_with_shape: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tile_rect: Option<PptxSides>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<PptxGradientPath>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -86,7 +102,7 @@ pub enum PptxPathCommand {
     Close,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PptxCustomPath {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -94,6 +110,10 @@ pub struct PptxCustomPath {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub h: Option<f64>,
     pub commands: Vec<PptxPathCommand>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -123,7 +143,7 @@ pub struct PptxTextBox {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub dash_style: Option<String>,
+    pub dash_style: Option<PptxDashStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rot: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -146,6 +166,30 @@ pub struct PptxTextBox {
     pub body_text: Option<PptxBodyText>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub is_title: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_image_tone: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_image_tile: Option<PptxPictureTile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_gradient: Option<PptxGradientFill>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub double_stroke: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_geometry: Option<PptxStrokeGeometry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip_h: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip_v: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adjustments: Option<PptxAdjustments>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<PptxShadow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge_effects: Option<PptxEdgeEffects>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub use_slide_background: Option<PptxSlideBackgroundFill>,
+    #[serde(flatten)]
+    pub link: PptxShapeLink,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -155,7 +199,8 @@ pub struct PptxConnector {
     pub y: f64,
     pub width: f64,
     pub height: f64,
-    pub connector_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connector_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke_color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -164,6 +209,22 @@ pub struct PptxConnector {
     pub head_end: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tail_end: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dash_style: Option<PptxDashStyle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_gradient: Option<PptxGradientFill>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rot: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip_h: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flip_v: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adjustments: Option<PptxAdjustments>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_end_size: Option<PptxLineEndSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tail_end_size: Option<PptxLineEndSize>,
 }
 
 use crate::pptx::media::{PptxChartRef, PptxImage};
@@ -174,7 +235,7 @@ use crate::pptx::tables::PptxTable;
 pub enum PptxSlideElement {
     TextBox(Box<PptxTextBox>),
     Connector(PptxConnector),
-    Image(PptxImage),
+    Image(Box<PptxImage>),
     Table(Box<PptxTable>),
     Chart(PptxChartRef),
 }

@@ -350,7 +350,11 @@ pub fn parse_gradient_fill(grad_xml: &str, theme: &PptxThemeColors) -> Option<Pp
         .and_then(|l| find_attr(split_block(l).0, "ang"))
         .and_then(|a| a.parse::<f64>().ok())
         .map_or(0.0, |a| a / 60_000.0);
-    Some(PptxGradientFill { angle_deg, stops })
+    Some(PptxGradientFill {
+        angle_deg,
+        stops,
+        ..PptxGradientFill::default()
+    })
 }
 
 #[must_use]

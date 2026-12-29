@@ -7,6 +7,7 @@ pub mod chart_extras;
 pub mod embedded_media;
 pub mod finalize;
 pub mod media;
+pub mod paint_types;
 pub mod shape_styles;
 pub mod shapes;
 pub mod shapes_geom;
