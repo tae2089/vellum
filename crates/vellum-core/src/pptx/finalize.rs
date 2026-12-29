@@ -8,12 +8,57 @@ use crate::pptx::ancestors::find_entry;
 use crate::pptx::archive_meta::is_av_media_ext;
 use crate::pptx::effects::UNSUPPORTED_EFFECTS_WARNING;
 use crate::pptx::embedded_media::UNSUPPORTED_MEDIA_WARNING;
+use crate::pptx::media::PptxImage;
+use crate::pptx::tables::collect_table_media;
 use crate::pptx::types::PptxShapeLink;
-use crate::pptx::types::{PptxParagraph, PptxParseOptions, PptxPresentationModel, PptxSlide};
+use crate::pptx::types::{
+    PptxParagraph, PptxParseOptions, PptxPresentationModel, PptxSlide, PptxSlideElement,
+};
 use crate::xlsx::media::collect_unrenderable_media_warnings;
 use crate::xlsx::zip::{ZIP_MAX_ENTRY_BYTES, ZipEntryMeta, ZipReadBudget, read_zip_entry_bytes};
 
 const MAGIC_VPW1: [u8; 4] = *b"VPW1";
+const UNAVAILABLE_IMAGE: &str = "pptx-image-unavailable:/";
+
+fn collect_picture_media(picture: &PptxImage, paths: &mut Vec<String>) {
+    let path = &picture.media_path;
+    paths.push(if path.starts_with(UNAVAILABLE_IMAGE) {
+        path.clone()
+    } else {
+        path.to_ascii_lowercase()
+    });
+    if let Some(brush) = &picture.fill_image {
+        paths.push(brush.path.to_ascii_lowercase());
+    }
+}
+
+pub(crate) fn collect_slide_media(slide: &PptxSlide, paths: &mut Vec<String>) {
+    for picture in &slide.images {
+        collect_picture_media(picture, paths);
+    }
+    paths.extend(
+        slide
+            .text_boxes
+            .iter()
+            .filter_map(|shape| shape.fill_image_path.as_ref())
+            .map(|path| path.to_ascii_lowercase()),
+    );
+    for element in slide.elements.iter().flatten() {
+        match element {
+            PptxSlideElement::TextBox(shape) => {
+                if let Some(path) = &shape.fill_image_path {
+                    paths.push(path.to_ascii_lowercase());
+                }
+            }
+            PptxSlideElement::Image(picture) => collect_picture_media(picture, paths),
+            _ => (),
+        }
+    }
+    collect_table_media(&slide.tables, paths);
+    if let Some(path) = &slide.background_image_path {
+        paths.push(path.to_ascii_lowercase());
+    }
+}
 
 pub(crate) fn resolve_slide_jumps(slides: &mut [PptxSlide], visible_slide_paths: Vec<String>) {
     let path_to_index: HashMap<String, usize> = visible_slide_paths
@@ -93,6 +138,15 @@ pub(crate) fn collect_media_and_warnings(
             warnings.push(format!("Skipped oversized media file ({}).", entry.name));
         }
     }
+    collect_unrenderable_media_warnings(referenced_media, &media, &mut warnings);
+    for warning in &mut warnings {
+        if let Some(label) = warning
+            .strip_prefix("Missing embedded image: ")
+            .and_then(|path| path.strip_prefix(UNAVAILABLE_IMAGE))
+        {
+            *warning = format!("Missing embedded image: {label}");
+        }
+    }
     if hidden_count > 0 {
         warnings.push(format!("Skipped {hidden_count} hidden slide(s)."));
     }
@@ -105,7 +159,6 @@ pub(crate) fn collect_media_and_warnings(
     if has_any_unsupported_media {
         warnings.push(UNSUPPORTED_MEDIA_WARNING.to_string());
     }
-    collect_unrenderable_media_warnings(referenced_media, &media, &mut warnings);
     (media, warnings)
 }
 

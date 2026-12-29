@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::pptx::shapes::effects::reference;
 use crate::pptx::table_types::{PptxTable, PptxTableBorderSide, PptxTablePalette};
 use crate::pptx::text::xml::{attrs, body, child, children};
 use crate::pptx::theme::{PptxThemeColors, resolve_drawing_color};
@@ -69,15 +70,28 @@ fn read_region(xml: &str, theme: &PptxThemeColors, rels: &HashMap<String, SheetR
     let text = child(xml, "tcTxStyle");
     let style = child(xml, "tcStyle").map_or("", body);
     let borders = child(style, "tcBdr").map_or("", body);
-    let edges = ["left", "right", "top", "bottom", "insideH", "insideV"]
-        .map(|tag| child(borders, tag).and_then(|edge| border(body(edge), "ln", theme)));
+    let edges = ["left", "right", "top", "bottom", "insideH", "insideV"].map(|tag| {
+        let edge = body(child(borders, tag)?);
+        if child(edge, "ln").is_some() {
+            return border(edge, "ln", theme);
+        }
+        let format = reference(edge, "lnRef", theme).1?;
+        border(&format.xml, "ln", &format.theme)
+    });
+    let fill = if let Some(inline) = child(style, "fill") {
+        cell_fill(body(inline), theme, rels)
+    } else {
+        reference(style, "fillRef", theme)
+            .1
+            .and_then(|format| cell_fill(&format.xml, &format.theme, &format.theme.format_rels))
+    };
     let bold = match text.and_then(|node| find_attr(attrs(node), "b")) {
         Some("on" | "1" | "true") => Some(true),
         Some("off" | "0" | "false") => Some(false),
         _ => None,
     };
     Region {
-        fill: child(style, "fill").and_then(|fill| cell_fill(body(fill), theme, rels)),
+        fill,
         color: text.and_then(|node| resolve_drawing_color(body(node), theme)),
         bold,
         edges,

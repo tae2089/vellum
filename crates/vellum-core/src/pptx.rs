@@ -34,13 +34,13 @@ use crate::pptx::archive_meta::{
     parse_first_slide_num, parse_slide_size, resolve_slide_background, resolve_slide_theme,
 };
 use crate::pptx::effects::{fill_with_background, has_unsupported_effects};
-use crate::pptx::embedded_media::{parse_embedded_media, slide_has_media_declaration};
-use crate::pptx::finalize::{collect_media_and_warnings, resolve_slide_jumps};
+use crate::pptx::embedded_media::parse_embedded_media;
+use crate::pptx::finalize::{collect_media_and_warnings, collect_slide_media, resolve_slide_jumps};
 pub use crate::pptx::finalize::{parse_pptx_archive_binary, parse_pptx_archive_json};
 use crate::pptx::media::{parse_comment_authors, parse_slide_comments};
 use crate::pptx::shapes::{GroupTransform, MasterTxStyles, SlideWalkOut, walk_shape_tree};
 use crate::pptx::slide_types::chart_theme_slots;
-use crate::pptx::tables::{collect_table_media, read_table_styles};
+use crate::pptx::tables::read_table_styles;
 use crate::pptx::text::placeholders::PlaceholderStyles;
 use crate::pptx::theme::split_block;
 use crate::pptx::types::{PptxParseError, PptxParseOptions, PptxPresentationModel, PptxSlide};
@@ -288,10 +288,6 @@ pub fn parse_pptx_archive(
                 &mut out,
             )?;
         }
-        for img in &images {
-            referenced_media.push(img.media_path.to_ascii_lowercase());
-        }
-        collect_table_media(&tables, &mut referenced_media);
         let comments = parse_slide_comments(
             bytes,
             &entries,
@@ -313,15 +309,13 @@ pub fn parse_pptx_archive(
         let title = pick_slide_title(&own_boxes, &text_boxes, raw_idx + 1);
         text_boxes.extend(own_boxes);
         let background = resolve_slide_background(&slide_xml, &theme, &slide_rels, layout, master);
-        if let Some(path) = &background.image_path {
-            referenced_media.push(path.to_ascii_lowercase());
-        }
-
-        let embedded_media = slide_rels_xml.as_deref().map_or_else(Vec::new, |rx| {
-            parse_embedded_media(&slide_xml, rx, &slide_rels, &entries, &images)
-        });
-        let has_unsupported_media =
-            slide_has_media_declaration(&slide_xml) && embedded_media.is_empty();
+        let (embedded_media, has_unsupported_media) = parse_embedded_media(
+            &slide_xml,
+            slide_rels_xml.as_deref().unwrap_or_default(),
+            &slide_rels,
+            &entries,
+            &images,
+        );
         if has_unsupported_media {
             has_any_unsupported_media = true;
         }
@@ -354,6 +348,7 @@ pub fn parse_pptx_archive(
         });
         if let Some(slide) = slides.last_mut() {
             fill_with_background(slide, slide_width_pt, slide_height_pt);
+            collect_slide_media(slide, &mut referenced_media);
         }
     }
     resolve_slide_jumps(&mut slides, visible_slide_paths);

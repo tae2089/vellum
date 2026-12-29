@@ -2,6 +2,8 @@ import { attachChartUserShapes } from "../adapters/office-chart/extras/index.js"
 import { resolveChartTheme } from "../adapters/office-chart/theme-fill.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../adapters/office-charts-omml.js";
 import { normalizeOfficeXml } from "../adapters/office-zip.js";
+import { supportedShape } from "../adapters/pptx/pptx-extra-presets.js";
+import { documentWarnings } from "../document-warnings.js";
 
 const textDecoder = new TextDecoder();
 
@@ -79,6 +81,8 @@ function hydrateSlideCharts(presentation: Record<string, unknown>): void {
   const slides = presentation.slides as Array<{
     chartTheme?: Record<string, string>;
     charts?: RawChartRef[];
+    images?: Array<{ shapeType?: string }>;
+    textBoxes?: Array<{ shapeType?: string }>;
     elements?: Array<{ kind: string; item: RawChartRef }>;
   }>;
   if (!Array.isArray(slides)) return;
@@ -93,6 +97,15 @@ function hydrateSlideCharts(presentation: Record<string, unknown>): void {
     for (const el of slide.elements) {
       if (el.kind === "chart" && el.item) el.item = hydrate(el.item);
     }
+  }
+  if (
+    slides.some(
+      (slide) =>
+        (slide.textBoxes ?? []).some((shape) => !supportedShape(shape.shapeType)) ||
+        (slide.images ?? []).some((shape) => !supportedShape(shape.shapeType)),
+    )
+  ) {
+    warnings.add(documentWarnings.pptxPreset);
   }
   if (warnings.size > 0) {
     presentation.warnings = [...warnings];

@@ -35,3 +35,16 @@ test("#3930 PPTX chart hydration shares the parsed model only inside a slide wit
   });
   expect(second?.charts[0]?.chart).toMatchObject({ series: [{ color: "#449900" }] });
 });
+
+test("#3930 reports only unsupported renderer presets after PPTX decoding", () => {
+  const supported = decodePptxArchiveBinary(
+    presentationBytes([{ images: [{ shapeType: "ellipse" }] }]),
+  );
+  const fallback = decodePptxArchiveBinary(
+    presentationBytes([{ textBoxes: [{ shapeType: "unknownPreset" }] }]),
+  );
+  expect(supported?.ok && supported.presentation.warnings).toBeUndefined();
+  expect(fallback?.ok && fallback.presentation.warnings).toEqual([
+    "Some PPTX shapes use unsupported presets and are shown as rectangles.",
+  ]);
+});

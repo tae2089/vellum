@@ -121,3 +121,71 @@ fn distinguishes_builtin_fallback_palette_and_resolves_table_run_defaults() {
         assert!(cell.run_overrides[0][1].has_font_size);
     }
 }
+
+#[test]
+fn preserves_a_playable_clip_but_warns_about_an_unavailable_clip_on_the_same_slide() {
+    let slide = br#"<p:sld><p:cSld><p:spTree>
+      <p:pic><p:nvPicPr><p:cNvPr id="31" name="Narration"/><p:nvPr><a:audioFile r:link="local"/></p:nvPr></p:nvPicPr></p:pic>
+      <p:pic><p:nvPicPr><p:cNvPr id="32" name="Remote"/><p:nvPr><a:videoFile r:link="remote"/></p:nvPr></p:nvPicPr></p:pic>
+    </p:spTree></p:cSld></p:sld>"#;
+    let rels = br#"<Relationships>
+      <Relationship Id="local" Target="../media/voice.wav" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/audio"/>
+      <Relationship Id="remote" Target="https://example.com/remote.mp4" TargetMode="External" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/video"/>
+    </Relationships>"#;
+    let zip = build_stored_zip(&[
+        ("ppt/presentation.xml", b"<p:presentation/>"),
+        ("ppt/slides/slide1.xml", slide),
+        ("ppt/slides/_rels/slide1.xml.rels", rels),
+        (
+            "ppt/media/voice.wav",
+            b"Fixture only; no decoding during document load",
+        ),
+    ]);
+    let document =
+        parse_pptx_archive(&zip, "test.pptx", &PptxParseOptions::default()).expect("parse");
+    let slide = &document.slides[0];
+    let clips = slide
+        .embedded_media
+        .as_ref()
+        .expect("one resolved media relationship");
+    assert_eq!(clips.len(), 1);
+    assert_eq!(clips[0].archive_path, "ppt/media/voice.wav");
+    assert_eq!(slide.has_unsupported_media, Some(true));
+    assert!(!document.media.contains_key("ppt/media/voice.wav"));
+}
+
+#[test]
+fn resolves_inline_table_format_references_with_distinct_placeholder_colors() {
+    let slide = br#"<p:sld><p:cSld><p:spTree><p:graphicFrame>
+      <p:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="1270000"/></p:xfrm>
+      <a:graphic><a:graphicData><a:tbl>
+        <a:tblPr><a:tableStyle><a:wholeTbl><a:tcStyle>
+          <a:tcBdr><a:left><a:lnRef idx="1"><a:srgbClr val="662288"/></a:lnRef></a:left></a:tcBdr>
+          <a:fillRef idx="1"><a:srgbClr val="22AA44"/></a:fillRef>
+        </a:tcStyle></a:wholeTbl></a:tableStyle></a:tblPr>
+        <a:tr><a:tc/><a:tc><a:tcPr><a:noFill/></a:tcPr></a:tc></a:tr>
+      </a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld>"#;
+    let theme = br#"<a:theme><a:themeElements><a:fmtScheme>
+      <a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>
+      <a:lnStyleLst><a:ln w="76200"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst>
+    </a:fmtScheme></a:themeElements></a:theme>"#;
+    let zip = build_stored_zip(&[
+        ("ppt/presentation.xml", b"<p:presentation/>"),
+        ("ppt/slides/slide1.xml", slide),
+        ("ppt/theme/theme1.xml", theme),
+    ]);
+    let document =
+        parse_pptx_archive(&zip, "test.pptx", &PptxParseOptions::default()).expect("parse");
+    let cells = &document.slides[0].tables[0].cells[0];
+    assert_eq!(cells[0].fill_color.as_deref(), Some("#22aa44"));
+    let left = cells[0]
+        .borders
+        .as_ref()
+        .and_then(|b| b.left.as_ref())
+        .and_then(Option::as_ref)
+        .expect("theme outline");
+    assert_eq!(left.color, "#662288");
+    assert!((left.width - 6.0).abs() < f64::EPSILON);
+    assert_eq!(cells[1].no_fill, Some(true));
+    assert_eq!(cells[1].fill_color, None);
+}

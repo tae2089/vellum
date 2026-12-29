@@ -14,13 +14,12 @@ use crate::xlsx::zip::{ZIP_MAX_ENTRY_BYTES, ZipEntryMeta};
 use crate::xml_stream::find_attr;
 
 const MAX_CLIPS_PER_SLIDE: usize = 64;
-const MEDIA_TAGS: [&str; 5] = ["audioFile", "wavAudioFile", "videoFile", "audioCd", "media"];
 
 pub(crate) const UNSUPPORTED_MEDIA_WARNING: &str =
     "This presentation contains video or audio that cannot be played in the viewer.";
 
 #[must_use]
-pub(crate) fn slide_has_media_declaration(slide_xml: &str) -> bool {
+fn slide_has_media_declaration(slide_xml: &str) -> bool {
     ["audioFile", "wavAudioFile", "videoFile", "audioCd"]
         .iter()
         .any(|t| !find_tag_blocks(slide_xml, t).is_empty())
@@ -207,24 +206,27 @@ pub(crate) fn parse_embedded_media(
     rels: &HashMap<String, SheetRel>,
     entries: &[ZipEntryMeta],
     images: &[PptxImage],
-) -> Vec<PptxEmbeddedMedia> {
-    let has_media_tag = MEDIA_TAGS.iter().any(|t| slide_xml.contains(t));
-    if !has_media_tag {
-        return Vec::new();
+) -> (Vec<PptxEmbeddedMedia>, bool) {
+    if !slide_has_media_declaration(slide_xml) {
+        return (Vec::new(), false);
     }
     let media_rels = internal_media_rels(rels_xml, rels);
     if media_rels.is_empty() {
-        return Vec::new();
+        return (Vec::new(), true);
     }
     let mut clips = Vec::new();
+    let mut unsupported = false;
     let mut seen_ids = HashSet::new();
     for pic_blk in find_tag_blocks(slide_xml, "pic") {
         let body = split_block(pic_blk).1;
-        if is_pptx_node_hidden(body) || clips.len() >= MAX_CLIPS_PER_SLIDE {
+        if !slide_has_media_declaration(body) || is_pptx_node_hidden(body) {
             continue;
         }
-        let Some((archive_path, mime_type, kind)) = resolve_pic_clip(body, &media_rels, entries)
-        else {
+        let clip = (clips.len() < MAX_CLIPS_PER_SLIDE)
+            .then(|| resolve_pic_clip(body, &media_rels, entries))
+            .flatten();
+        let Some((archive_path, mime_type, kind)) = clip else {
+            unsupported = true;
             continue;
         };
         let c_nv_pr = find_tag_blocks(body, "cNvPr")
@@ -260,5 +262,6 @@ pub(crate) fn parse_embedded_media(
             rect,
         });
     }
-    clips
+    let empty = clips.is_empty();
+    (clips, unsupported || empty)
 }
