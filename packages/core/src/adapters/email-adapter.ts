@@ -10,7 +10,7 @@ import type {
   SearchResult,
 } from "../types.js";
 import { AdapterLoad } from "./adapter-load.js";
-import { attachmentBytes } from "./email-body-parts.js";
+import { attachmentBytes, attachmentLazyReaders } from "./email-body-parts.js";
 import {
   EMAIL_WARNINGS,
   type EmailDisplayOptions,
@@ -25,7 +25,10 @@ import {
   type WrappedEmailLine,
   wrapEmailLine,
 } from "./email-parser.js";
+import { parseEmlStream } from "./eml-stream.js";
+import { parseMsgStream } from "./msg-stream.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "./office-adapter.js";
+import { isStreamingRandomAccessSource } from "./office-media-loader.js";
 
 export type { EmailDisplayOptions, ParsedEmail, ParsedEmailAttachment };
 export {
@@ -65,7 +68,13 @@ export interface EmailAdapterOptions {
 export type EmailDocumentInfo = DocumentInfo & {
   mailAttachments?: {
     count: number;
-    files: { fileName: string; mimeType: string; size: number; data?: Uint8Array }[];
+    files: {
+      fileName: string;
+      mimeType: string;
+      size: number;
+      data?: Uint8Array;
+      read?: () => Promise<Uint8Array | undefined>;
+    }[];
   };
 };
 
@@ -77,6 +86,9 @@ function listedAttachments(attachments: readonly ParsedEmailAttachment[], countO
         mimeType: attachment.contentType,
         size: attachment.size,
         ...(attachmentBytes.has(attachment) ? { data: attachmentBytes.get(attachment) } : {}),
+        ...(attachmentLazyReaders.has(attachment)
+          ? { read: attachmentLazyReaders.get(attachment) }
+          : {}),
       }));
   return { count: attachments.length, files };
 }
@@ -112,6 +124,7 @@ function estimateLineWidthPx(line: WrappedEmailLine, isTitle: boolean): number {
 
 export class EmailDocumentAdapter implements DocumentAdapter {
   readonly id = "email";
+  readonly supportsRandomAccess = true;
   private readonly loads = new AdapterLoad();
   private pageLines: WrappedEmailLine[][] = [];
   private hideAddressHeaders: boolean;
@@ -147,7 +160,13 @@ export class EmailDocumentAdapter implements DocumentAdapter {
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
-    const email = parseEmailBytes(source.bytes, source.fileName);
+    const maxAttachmentBytes = options.maxDocumentBytes ?? 100 * 1024 * 1024;
+    const email = isStreamingRandomAccessSource(source)
+      ? isCfbfMsgMagic(source.bytes) || source.fileName.toLowerCase().endsWith(".msg")
+        ? await parseMsgStream(source.randomAccess, source.fileName, { maxAttachmentBytes })
+        : await parseEmlStream(source.randomAccess, source.fileName, { maxAttachmentBytes })
+      : parseEmailBytes(source.bytes, source.fileName);
+    check();
     const { pages: lines, truncated: pagesTruncated } = paginateEmailWithStats(
       email,
       LINES_PER_PAGE,

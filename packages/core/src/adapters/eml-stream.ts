@@ -1,0 +1,218 @@
+import { VellumError } from "../errors.js";
+import type { RandomAccessSource } from "../random-access-source.js";
+import { withLazyReader } from "./email-body-parts.js";
+import { extractBoundary, extractFilename, parseEmailHeaders } from "./email-headers.js";
+import { sanitizeEmailHtml } from "./email-html.js";
+import { MAX_EMAIL_BODY_CHARS } from "./email-limits.js";
+import { decodeBytesWithCharset, decodePartBody } from "./email-mime-decode.js";
+import type { ParsedEmail, ParsedEmailAttachment } from "./email-parser.js";
+
+const CHUNK_SIZE = 1024 * 1024;
+const HEADER_SCAN_LIMIT = 256 * 1024;
+const DEFAULT_MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
+const textDecoder = new TextDecoder("utf-8", { fatal: false });
+const textEncoder = new TextEncoder();
+
+function matchesAt(haystack: Uint8Array, needle: Uint8Array, pos: number): boolean {
+  for (let j = 1; j < needle.byteLength; j++) {
+    if (haystack[pos + j] !== needle[j]) return false;
+  }
+  return true;
+}
+
+function findBytes(haystack: Uint8Array, needle: Uint8Array, from = 0): number {
+  const limit = haystack.byteLength - needle.byteLength;
+  const first = needle[0];
+  if (first === undefined) return -1;
+  for (let i = from; i <= limit; i++) {
+    if (haystack[i] === first && matchesAt(haystack, needle, i)) return i;
+  }
+  return -1;
+}
+
+function findHeaderEnd(buf: Uint8Array): { headerEnd: number; bodyStart: number } | null {
+  const crlf = findBytes(buf, textEncoder.encode("\r\n\r\n"));
+  const lf = findBytes(buf, textEncoder.encode("\n\n"));
+  if (crlf >= 0 && (lf < 0 || crlf <= lf)) return { headerEnd: crlf, bodyStart: crlf + 4 };
+  if (lf >= 0) return { headerEnd: lf, bodyStart: lf + 2 };
+  return null;
+}
+
+async function scanBoundaryOffsets(
+  source: RandomAccessSource,
+  boundary: string,
+  startOffset: number,
+): Promise<number[]> {
+  const needle = textEncoder.encode(`--${boundary}`);
+  const overlap = needle.byteLength + 4;
+  const positions: number[] = [];
+  let cursor = startOffset;
+  while (cursor < source.size) {
+    const readLen = Math.min(CHUNK_SIZE, source.size - cursor);
+    const chunk = await source.readSlice(cursor, readLen);
+    let idx = 0;
+    while (idx < chunk.byteLength) {
+      const hit = findBytes(chunk, needle, idx);
+      if (hit < 0) break;
+      const abs = cursor + hit;
+      if (positions.length === 0 || abs > (positions.at(-1) ?? -1)) positions.push(abs);
+      idx = hit + needle.byteLength;
+    }
+    if (cursor + readLen >= source.size) break;
+    cursor += Math.max(1, readLen - overlap);
+  }
+  return positions;
+}
+
+function estimateDecodedSize(rawLen: number, encoding: string): number {
+  return encoding.toLowerCase() === "base64" ? Math.floor((rawLen * 3) / 4) : rawLen;
+}
+
+function makeLazyRangeReader(
+  source: RandomAccessSource,
+  start: number,
+  end: number,
+  encoding: string,
+  maxBytes: number,
+): () => Promise<Uint8Array | undefined> {
+  return async () => {
+    const rawLen = Math.max(0, end - start);
+    const est = estimateDecodedSize(rawLen, encoding);
+    if (est > maxBytes) {
+      throw new VellumError(
+        "STREAMING_MEMORY_LIMIT_EXCEEDED",
+        `Email attachment (${est} bytes) exceeds download memory limit (${maxBytes} bytes).`,
+        { details: { sizeBytes: est, maxDocumentBytes: maxBytes } },
+      );
+    }
+    const raw = await source.readSlice(start, rawLen);
+    return decodePartBody(textDecoder.decode(raw), encoding);
+  };
+}
+
+interface MultipartState {
+  bodyText: string;
+  monospaceLines?: number[];
+  attachments: ParsedEmailAttachment[];
+  warnings: string[];
+}
+
+async function readTextPart(
+  source: RandomAccessSource,
+  partBodyStart: number,
+  partEnd: number,
+  enc: string,
+  isHtml: boolean,
+  state: MultipartState,
+): Promise<void> {
+  const rawLen = Math.min(partEnd - partBodyStart, MAX_EMAIL_BODY_CHARS * 2);
+  const bytes = decodePartBody(
+    textDecoder.decode(await source.readSlice(partBodyStart, Math.max(0, rawLen))),
+    enc,
+  );
+  const text = decodeBytesWithCharset(bytes, "utf-8");
+  if (!isHtml) {
+    state.bodyText = text.slice(0, MAX_EMAIL_BODY_CHARS);
+    return;
+  }
+  const sanitized = sanitizeEmailHtml(text);
+  if (sanitized.truncated) state.warnings.push("Email HTML body was truncated.");
+  state.bodyText = sanitized.text;
+  if (sanitized.monospaceLines.length > 0) state.monospaceLines = sanitized.monospaceLines;
+}
+
+async function handleMultipartSegment(
+  source: RandomAccessSource,
+  partStart: number,
+  partEnd: number,
+  maxAttachmentBytes: number,
+  state: MultipartState,
+): Promise<boolean> {
+  const headProbe = await source.readSlice(partStart, Math.min(16_384, partEnd - partStart));
+  if (headProbe[0] === 0x2d && headProbe[1] === 0x2d) return false;
+  const split = findHeaderEnd(headProbe);
+  if (!split) return true;
+  const rawHdr = textDecoder.decode(headProbe.subarray(0, split.headerEnd)).replace(/^\r?\n/, "");
+  const partHeaders = parseEmailHeaders(rawHdr).headers;
+  const pType = (partHeaders.get("content-type") ?? "text/plain").toLowerCase();
+  const disp = (partHeaders.get("content-disposition") ?? "").toLowerCase();
+  const enc = partHeaders.get("content-transfer-encoding") ?? "8bit";
+  const partBodyStart = partStart + split.bodyStart;
+  const filename = extractFilename(partHeaders);
+  if (disp.startsWith("attachment") || filename) {
+    const att: ParsedEmailAttachment = {
+      filename: filename || `attachment-${state.attachments.length + 1}.bin`,
+      contentType: pType.split(";")[0]?.trim() || "application/octet-stream",
+      size: estimateDecodedSize(Math.max(0, partEnd - partBodyStart), enc),
+    };
+    const reader = makeLazyRangeReader(source, partBodyStart, partEnd, enc, maxAttachmentBytes);
+    state.attachments.push(withLazyReader(att, reader));
+    return true;
+  }
+  if (!state.bodyText && (pType.startsWith("text/plain") || pType.startsWith("text/html"))) {
+    await readTextPart(source, partBodyStart, partEnd, enc, pType.startsWith("text/html"), state);
+  }
+  return true;
+}
+
+async function processMultipartBody(
+  source: RandomAccessSource,
+  boundary: string,
+  topBodyStart: number,
+  maxAttachmentBytes: number,
+  state: MultipartState,
+): Promise<void> {
+  const markerBytes = textEncoder.encode(`--${boundary}`);
+  const offsets = await scanBoundaryOffsets(source, boundary, topBodyStart);
+  for (let i = 0; i + 1 < offsets.length; i++) {
+    const partStart = (offsets[i] ?? 0) + markerBytes.byteLength;
+    const partEnd = offsets[i + 1] ?? partStart;
+    if (partStart >= partEnd) continue;
+    if (!(await handleMultipartSegment(source, partStart, partEnd, maxAttachmentBytes, state))) {
+      break;
+    }
+  }
+}
+
+/**
+ * Streams an RFC 822 `.eml` message from a `RandomAccessSource`, scanning MIME boundaries in
+ * `1 MiB` chunks so 500 MB+ base64 attachments are indexed as lazy byte-range readers (#3989).
+ */
+export async function parseEmlStream(
+  source: RandomAccessSource,
+  fileName: string,
+  options?: { maxAttachmentBytes?: number },
+): Promise<ParsedEmail> {
+  const maxAttachmentBytes = options?.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
+  const topSlice = await source.readSlice(0, Math.min(HEADER_SCAN_LIMIT, source.size));
+  const topSplit = findHeaderEnd(topSlice);
+  const topHeaderRaw = textDecoder.decode(
+    topSplit ? topSlice.subarray(0, topSplit.headerEnd) : topSlice,
+  );
+  const { headers } = parseEmailHeaders(topHeaderRaw);
+  const topBodyStart = topSplit ? topSplit.bodyStart : topSlice.byteLength;
+  const boundary = extractBoundary(headers.get("content-type") ?? "text/plain");
+  const state: MultipartState = { bodyText: "", attachments: [], warnings: [] };
+
+  if (!boundary) {
+    const enc = headers.get("content-transfer-encoding") ?? "8bit";
+    await readTextPart(source, topBodyStart, source.size, enc, false, state);
+  } else {
+    await processMultipartBody(source, boundary, topBodyStart, maxAttachmentBytes, state);
+  }
+  const cc = headers.get("cc");
+  const bcc = headers.get("bcc");
+  return {
+    format: "eml",
+    subject: headers.get("subject") || fileName,
+    from: headers.get("from") ?? "",
+    to: headers.get("to") ?? "",
+    ...(cc ? { cc } : {}),
+    ...(bcc ? { bcc } : {}),
+    date: headers.get("date") ?? "",
+    bodyText: state.bodyText,
+    ...(state.monospaceLines ? { monospaceLines: state.monospaceLines } : {}),
+    attachments: state.attachments,
+    ...(state.warnings.length > 0 ? { warnings: state.warnings } : {}),
+  };
+}

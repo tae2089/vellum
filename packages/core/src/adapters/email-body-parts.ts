@@ -35,8 +35,20 @@ export function joinEmailBodyParts(parts: readonly EmailBodyPart[]): JoinedEmail
 /** The decoded bytes of an attachment, kept beside it so it can be downloaded (#3482). */
 export const attachmentBytes = new WeakMap<object, Uint8Array>();
 
+/** Lazy slice reader for streaming MSG/EML attachments so 1 GB+ payloads stay off RAM (#3989). */
+export const attachmentLazyReaders = new WeakMap<object, () => Promise<Uint8Array | undefined>>();
+
 /** The attachment, remembering its bytes. */
 export function withBytes<T extends object>(attachment: T, bytes: Uint8Array): T {
   attachmentBytes.set(attachment, bytes);
+  return attachment;
+}
+
+/** The attachment, remembering its lazy on-demand byte reader. */
+export function withLazyReader<T extends object>(
+  attachment: T,
+  reader: () => Promise<Uint8Array | undefined>,
+): T {
+  attachmentLazyReaders.set(attachment, reader);
   return attachment;
 }
