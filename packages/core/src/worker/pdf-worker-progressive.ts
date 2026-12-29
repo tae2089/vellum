@@ -35,7 +35,7 @@ const requirements = {
   search: "full",
   clearSearchIndex: "store",
   extractPages: "full",
-  getPageLinks: "full",
+  getPageLinks: "page",
   getTextObjects: "full",
   replaceTextObject: "full",
   setLayerVisibility: "full",
@@ -49,7 +49,7 @@ const requirements = {
   validateCompliance: "full",
   optimizeDocument: "full",
   convertToPdfA2b: "full",
-  getFormFields: "full",
+  getFormFields: "page",
   setFormFieldValue: "full",
   createFormField: "full",
 } satisfies Record<WorkerRequest["type"], "lifecycle" | "page" | "store" | "full">;
@@ -60,6 +60,7 @@ function changedDocument() {
 
 export class WorkerProgressiveController {
   private session: ProgressivePdfSession | null = null;
+  private maxInMemoryBytes = 100 * 1024 * 1024;
   private openEpoch = 0;
   private documentEpoch = 0;
   private materializing?: Promise<void>;
@@ -140,6 +141,14 @@ export class WorkerProgressiveController {
 
   async materializeIntoRuntime(runtime: PdfiumRuntime): Promise<void> {
     if (!this.session || runtime.hasFullDocBytes()) return;
+    const totalBytes = this.session.getStats().totalBytes;
+    if (totalBytes > this.maxInMemoryBytes) {
+      throw new VellumError(
+        "STREAMING_MEMORY_LIMIT_EXCEEDED",
+        "Streaming PDF exceeds the in-memory budget for full-document operations.",
+        { details: { sizeBytes: totalBytes, maxDocumentBytes: this.maxInMemoryBytes } },
+      );
+    }
     const current = this.guardRequest();
     this.materializing ??= this.loadFullDocument(runtime, this.session);
     const task = this.materializing;
@@ -176,12 +185,15 @@ export class WorkerProgressiveController {
     epoch: number,
   ): Promise<WorkerResponse> {
     const pdfium = runtime.requirePdfiumModule();
+    const maxInMemoryBytes = request.maxInMemoryBytes ?? 100 * 1024 * 1024;
     const params: ProgressiveOpenParams = {
       url: request.url,
+      blob: request.blob,
       fileName: request.fileName,
       password: request.password,
       chunkSize: request.chunkSize,
       maxDocumentBytes: request.maxDocumentBytes,
+      maxInMemoryBytes,
       headers: request.headers,
       credentials: request.credentials,
     };
@@ -204,6 +216,7 @@ export class WorkerProgressiveController {
         result.session.destroy();
         throw error;
       }
+      this.maxInMemoryBytes = maxInMemoryBytes;
       this.commit(result.session);
       onOpened();
       return {

@@ -2,6 +2,12 @@
 
 Baseline measurements collected via `pnpm bench:pdf` ([`scripts/run-perf-benchmark.mjs`](../scripts/run-perf-benchmark.mjs)) on `2026-12-24` (macOS, local Vite dev server with COOP/COEP headers, Playwright `chromium` and `webkit`).
 
+## 1 GB+ Streaming & Memory Budget Matrix (`2026-12-29`, `#3970`–`#3974`)
+
+| Format                              | Strategy                                                                                               | Max Resident Budget           | Oversized Full-Op Guard                                                                                   | Verification Test                               |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| **PDF** (`Blob`/`File`, HTTP `206`) | `FPDFAvail_*` chunk LRU (`512 KiB × 64` = `32 MiB`, temporary cap `64 MiB`), `HEAPU32` `4 GiB` offsets | `32 MiB` LRU (`64 MiB` burst) | `STREAMING_MEMORY_LIMIT_EXCEEDED` on `"full"` edits/save (`getPageLinks` & `getFormFields` stay `"page"`) | `packages/core/tests/pdf-1gb-streaming.test.ts` |
+
 ## 3D Z-Buffer Rasterizer & Plane Clipping Rust WASM (`2026-12-29`, `#3931`, `#3933`, `#3935`, `#3937`)
 
 Measured on `2026-12-29` (macOS, Node.js, real `vellum_core.wasm` **`2,723,171` bytes / `2.60 MiB`**, built with `opt-level = 2` + `emcc -O2`, `overflow-checks = true`, `panic = "abort"`, `lto = "fat"`). Head-to-head TS vs Rust WASM (including `ArrayBuffer.slice` copy for Transferable RPC):

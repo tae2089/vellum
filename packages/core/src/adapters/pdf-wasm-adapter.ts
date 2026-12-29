@@ -29,16 +29,18 @@ import { clampRenderDimensions } from "../worker/render-limits.js";
 import { PdfWorkerClient } from "../worker/worker-client.js";
 import { workerAbortHandler } from "./adapter-load.js";
 import {
+  loadPdfWasmFromSource,
   type ProgressiveAdapterLoadOptions,
   renderPdfWasmPageTiles,
   runPdfWasmProgressiveLoad,
 } from "./pdf-wasm-tiles.js";
-import { initPdfWorker, WorkerDocumentLoad } from "./worker-document-load.js";
+import { WorkerDocumentLoad } from "./worker-document-load.js";
 
 type PdfEdit<T> = (worker: PdfWorkerClient) => Promise<T>;
 
 export class PdfWasmDocumentAdapter implements DocumentAdapter {
   readonly id = "pdf-wasm";
+  readonly supportsRandomAccess = true;
   private readonly requests = new WorkerDocumentLoad(() => new PdfWorkerClient());
   private workerClient = new PdfWorkerClient();
   private readonly tileCache = new TileLruCache<Uint8ClampedArray<ArrayBuffer>>(64);
@@ -115,19 +117,12 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
             "Serve the page with Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp.",
         );
       }
-
-      const wasmBaseUrl = resolveSafeWasmBaseUrl(
-        options.assetsPath ?? "/vellum-assets",
-        options.allowedAssetOrigins,
-      );
-
-      await initPdfWorker(worker, wasmBaseUrl, options);
-      check();
-      return worker.open(
-        source.bytes,
-        source.fileName,
-        options.password,
-        source.transferable === true,
+      return loadPdfWasmFromSource(
+        worker,
+        source,
+        options,
+        (p) => resolveSafeWasmBaseUrl(p, options.allowedAssetOrigins),
+        check,
       );
     });
   }

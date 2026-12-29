@@ -35,7 +35,8 @@ export interface PdfiumAvailSession {
   destroy(): void;
 }
 
-type AvailModule = PdfiumModule & Partial<PdfiumAvailBindings>;
+// biome-ignore lint/style/useNamingConvention: External Emscripten heap view
+type AvailModule = PdfiumModule & Partial<PdfiumAvailBindings> & { HEAPU32?: Uint32Array };
 
 // These resources outlive a single WASM call. Register each successful acquisition
 // immediately so a failed open and a normal close share the same release path.
@@ -128,25 +129,29 @@ function bindAvailability(
 ): PdfiumAvailSession {
   const pendingSegments: ByteRangeSegment[] = [];
   const isDataAvailFn = resources.callback((_selfPtr: number, offset: number, size: number) => {
-    return source.isRangeAvailable(offset, size) ? PDF_DATA_AVAIL : PDF_DATA_NOTAVAIL;
+    return source.isRangeAvailable(offset >>> 0, size >>> 0) ? PDF_DATA_AVAIL : PDF_DATA_NOTAVAIL;
   }, "iiii");
 
   const getBlockFn = resources.callback(
     (_param: number, position: number, bufPtr: number, size: number) => {
-      const slice = source.readCachedSlice(position, size);
-      if (!slice || slice.byteLength < size) {
-        pendingSegments.push({ start: position, end: position + size });
+      const pos = position >>> 0;
+      const len = size >>> 0;
+      const slice = source.readCachedSlice(pos, len);
+      if (!slice || slice.byteLength < len) {
+        pendingSegments.push({ start: pos, end: pos + len });
         return 0;
       }
-      pdfium.HEAPU8.set(slice, bufPtr);
+      pdfium.HEAPU8.set(slice, bufPtr >>> 0);
       return 1;
     },
     "iiiii",
   );
 
   const addSegmentFn = resources.callback((_selfPtr: number, offset: number, size: number) => {
-    if (size > 0) {
-      pendingSegments.push({ start: offset, end: offset + size });
+    const off = offset >>> 0;
+    const len = size >>> 0;
+    if (len > 0) {
+      pendingSegments.push({ start: off, end: off + len });
     }
     return 0;
   }, "viii");
@@ -158,7 +163,15 @@ function bindAvailability(
   pdfium.HEAP32[fileAvailPtr >> 2] = 1;
   pdfium.HEAP32[(fileAvailPtr + 4) >> 2] = isDataAvailFn;
 
-  pdfium.HEAP32[fileAccessPtr >> 2] = source.fileLength;
+  if (pdfium.HEAPU32) {
+    pdfium.HEAPU32[fileAccessPtr >>> 2] = source.fileLength >>> 0;
+  } else {
+    new DataView(pdfium.HEAPU8.buffer, pdfium.HEAPU8.byteOffset + fileAccessPtr, 4).setUint32(
+      0,
+      source.fileLength >>> 0,
+      true,
+    );
+  }
   pdfium.HEAP32[(fileAccessPtr + 4) >> 2] = getBlockFn;
   pdfium.HEAP32[(fileAccessPtr + 8) >> 2] = 0;
 

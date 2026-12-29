@@ -279,10 +279,12 @@ export async function sendOpenProgressive(
   send: WorkerSendFn,
   params: {
     url: string;
+    blob?: Blob;
     fileName?: string;
     password?: string;
     chunkSize?: number;
     maxDocumentBytes?: number;
+    maxInMemoryBytes?: number;
     headers?: Record<string, string>;
     credentials?: RequestCredentials;
   },

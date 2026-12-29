@@ -144,6 +144,8 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
     // Materialize progressive full bytes BEFORE running sub-handlers like forms/text/layers (#879).
     const current = guardRequest(request);
     await progressive.maybeMaterialize(runtime, request.type);
+    if (request.type === "getFormFields")
+      await progressive.ensurePageAvail(request.pageIndex, runtime);
     current();
     const subRes = await dispatchSubHandlers(request);
     current();
@@ -322,6 +324,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       case "setFormFieldValue":
         return;
       case "getPageLinks": {
+        await progressive.ensurePageAvail(request.pageIndex, runtime);
         const { pdfium, docHandle, pages } = runtime.requireDoc();
         const page = pages[request.pageIndex];
         const links = page
