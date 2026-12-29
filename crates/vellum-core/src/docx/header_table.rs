@@ -54,21 +54,34 @@ fn margin(xml: &str, sides: &[&str]) -> Option<f64> {
     })
 }
 
-/// `shading:left:right:vAlign` of one cell.
+/// `shading:left:right:vAlign:top:bottom:vMerge` of one cell (#3902).
 fn cell_spec(tc_pr: &str, table_margins: &str) -> String {
     let own = first_body(tc_pr, "tcMar");
-    let side = |names: &[&str]| {
+    let side = |names: &[&str], or| {
         margin(own, names)
             .or_else(|| margin(table_margins, names))
-            .unwrap_or(5.4)
+            .unwrap_or(or)
     };
     let fill = attr_of(tc_pr, "shd", "fill")
         .filter(|c| is_hex(c))
         .map_or_else(String::new, str::to_ascii_lowercase);
-    let left = side(&["left", "start"]);
-    let right = side(&["right", "end"]);
+    let left = side(&["left", "start"], 5.4);
+    let right = side(&["right", "end"], 5.4);
+    // Text keeps 2pt of room under a border unless the table says otherwise.
+    let top = side(&["top"], 2.0);
+    let bottom = side(&["bottom"], 2.0);
+    let merge = find_tag_blocks(tc_pr, "vMerge")
+        .into_iter()
+        .next()
+        .map_or("", |block| {
+            if w_attr(split_block(block).0, "val") == Some("restart") {
+                "r"
+            } else {
+                "c"
+            }
+        });
     let v_align = attr_of(tc_pr, "vAlign", "val").unwrap_or("");
-    format!("{fill}:{left}:{right}:{v_align}")
+    format!("{fill}:{left}:{right}:{v_align}:{top}:{bottom}:{merge}")
 }
 
 /// The `w:jc`, spacing and tab stops of a cell paragraph, ahead of its runs.
@@ -164,7 +177,7 @@ pub(crate) fn table_rows(table: &str) -> String {
         .collect();
     let lines = edges(
         first_body(body, "tblBorders"),
-        &["top", "bottom", "left", "right", "insideV"],
+        &["top", "bottom", "left", "right", "insideH", "insideV"],
     );
     let margins = first_body(body, "tblCellMar");
     find_tag_blocks(body, "tr")

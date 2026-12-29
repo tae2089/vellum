@@ -1,4 +1,5 @@
 import type { DocxLayoutPage, LayoutClip, LayoutLine } from "../docx-layout-types.js";
+import { lineTextAscent } from "../docx-para/line-vertical.js";
 import { isVerticalTextDirection } from "../docx-table-borders.js";
 import type { PendingCell, PendingRow, PositionedCellMedia } from "../docx-table-emit.js";
 import { isFloatingMedia } from "./cell-float.js";
@@ -8,6 +9,12 @@ export type ClippedLine = LayoutLine & { clip?: LayoutClip };
 
 /** Below this share of a line box only empty leading would show. */
 const VISIBLE_SHARE = 0.25;
+
+/** The room a tall font leaves above its letters (#3903). */
+function emptyTop(line: LayoutLine): number {
+  const font = Math.max(1, ...line.runs.map((run) => run.style.fontSize));
+  return Math.max(0, lineTextAscent(line) - font * 0.85);
+}
 
 /** The part both areas cover. */
 function overlap(box: LayoutClip, other: LayoutClip | undefined): LayoutClip {
@@ -31,7 +38,7 @@ function clipCell(cell: PendingCell, height: number): void {
   // A line holding a drawing shows something as soon as it starts inside the row.
   cell.lines = cell.lines.filter((line) => {
     const drawn = line.runs.some((run) => run.style.inline);
-    return line.y + (drawn ? 0 : line.height * VISIBLE_SHARE) < height;
+    return line.y + (drawn ? 0 : emptyTop(line) + line.height * VISIBLE_SHARE) < height;
   });
   const box = { x: cell.startX, y: 0, width: cell.spanW, height };
   // A floating drawing may hang below its row; it is not dropped for that.

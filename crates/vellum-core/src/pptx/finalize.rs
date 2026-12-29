@@ -9,9 +9,7 @@ use crate::pptx::archive_meta::is_av_media_ext;
 use crate::pptx::effects::UNSUPPORTED_EFFECTS_WARNING;
 use crate::pptx::embedded_media::UNSUPPORTED_MEDIA_WARNING;
 use crate::pptx::types::PptxShapeLink;
-use crate::pptx::types::{
-    PptxParagraph, PptxParseOptions, PptxPresentationModel, PptxSlide, PptxSlideElement,
-};
+use crate::pptx::types::{PptxParagraph, PptxParseOptions, PptxPresentationModel, PptxSlide};
 use crate::xlsx::media::collect_unrenderable_media_warnings;
 use crate::xlsx::zip::{ZIP_MAX_ENTRY_BYTES, ZipEntryMeta, ZipReadBudget, read_zip_entry_bytes};
 
@@ -42,21 +40,6 @@ pub(crate) fn resolve_slide_jumps(slides: &mut [PptxSlide], visible_slide_paths:
         for table in &mut slide.tables {
             for cell in table.cells.iter_mut().flatten() {
                 resolve_paragraph_jumps(&mut cell.paragraphs, &resolve);
-            }
-        }
-        for el in slide.elements.iter_mut().flatten() {
-            match el {
-                PptxSlideElement::TextBox(text) => {
-                    resolve_paragraph_jumps(&mut text.paragraphs, &resolve);
-                    resolve_link(&mut text.link, &resolve);
-                }
-                PptxSlideElement::Image(image) => resolve_link(&mut image.link, &resolve),
-                PptxSlideElement::Table(table) => {
-                    for cell in table.cells.iter_mut().flatten() {
-                        resolve_paragraph_jumps(&mut cell.paragraphs, &resolve);
-                    }
-                }
-                _ => (),
             }
         }
     }

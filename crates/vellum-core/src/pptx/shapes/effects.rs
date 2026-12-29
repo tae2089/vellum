@@ -33,8 +33,13 @@ fn entry<'a>(scheme: &'a str, list: &str, index: usize, first_index: usize) -> O
     entries.get(index.checked_sub(first_index)?).map(|e| e.1)
 }
 
-/// The colour of a `p:style` reference and the theme entry its `idx` names.
-fn reference(style: &str, tag: &str, theme: &PptxThemeColors) -> (Option<String>, Option<Format>) {
+/// The colour of the reference `tag` among the children of `style` (a `p:style`, a table
+/// `tcStyle` or border) and the theme entry its `idx` names.
+pub(crate) fn reference(
+    style: &str,
+    tag: &str,
+    theme: &PptxThemeColors,
+) -> (Option<String>, Option<Format>) {
     let Some(node) = child(style, tag) else {
         return (None, None);
     };

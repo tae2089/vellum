@@ -5,13 +5,16 @@ import { getEffectiveFontSize } from "../docx-metrics.js";
 import type { DocxParagraph, DocxRunStyle } from "../docx-types.js";
 import { fontLineRatio } from "./font-line-height.js";
 
+/** Above this line height per font size, `lineTextAscent` lowers the baseline (#3903). */
+export const TALL_LINE_RATIO = 1.15;
+
 /** Baseline distance below line text top, honoring tall-metric fonts like Malgun Gothic (#3903). */
 export function lineTextAscent(line: LayoutLine): number {
   let ascent = Math.max(1, line.listMarkerStyle?.fontSize ?? 0) * 0.85;
   for (const run of line.runs) {
     if (run.style.inline) continue;
     const ratio = fontLineRatio(run.style.fontFamily, run.text);
-    const ascentRatio = ratio > 1.15 ? Math.max(0.85, ratio - 0.29) : 0.85;
+    const ascentRatio = ratio > TALL_LINE_RATIO ? Math.max(0.85, ratio - 0.29) : 0.85;
     ascent = Math.max(ascent, run.style.fontSize * ascentRatio);
   }
   return ascent;
