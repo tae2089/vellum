@@ -2,6 +2,7 @@ import type { Annotation } from "../../annotation-types.js";
 import { appendFontWarnings, documentWarnings } from "../../document-warnings.js";
 import { VellumError } from "../../errors.js";
 import { defaultWebFontLoader, type WebFontLoader } from "../../fonts/font-loader.js";
+import type { RandomAccessSource } from "../../random-access-source.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -18,20 +19,32 @@ import { parsePptxOffThread } from "../../worker/office-worker-client.js";
 import { clampDocumentPages } from "../canvas-limits.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { OfficeDocumentLoad } from "../office-document-load.js";
+import { isStreamingRandomAccessSource, OfficeMediaLoader } from "../office-media-loader.js";
 import { searchOfficePages } from "../office-search.js";
-import { isZipBuffer } from "../office-zip.js";
+import { isZipBuffer, type ZipEntryMeta } from "../office-zip.js";
+import { buildXmlOnlyOfficeArchive, indexZipCentralDirectory } from "../office-zip-stream.js";
+import { collectSlideMediaPaths } from "./pptx-geometry.js";
 import { buildPptxSlideLinks } from "./pptx-links.js";
 import { buildPptxSlideSpans, renderPptxSlideToCanvas } from "./pptx-renderer.js";
-import { readPptxEmbeddedMedia } from "./pptx-shape/embedded-media.js";
+import {
+  readPptxEmbeddedMedia,
+  readPptxEmbeddedMediaFromSource,
+} from "./pptx-shape/embedded-media.js";
 import type { PptxParsedPresentation } from "./pptx-types.js";
 
 const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+
+interface PptxMediaSourceRef {
+  bytes?: Uint8Array;
+  randomAccess?: RandomAccessSource;
+  mediaEntries?: ReadonlyMap<string, ZipEntryMeta>;
+}
 
 /** Adds to each page what it can play; nothing is read until asked (#3381). */
 function withMedia(
   pages: DocumentInfo["pages"],
   pres: PptxParsedPresentation,
-  source: { bytes?: Uint8Array },
+  source: PptxMediaSourceRef,
 ): DocumentInfo["pages"] {
   return pages.map((page) => {
     const clips = pres.slides[page.pageIndex]?.embeddedMedia;
@@ -42,7 +55,12 @@ function withMedia(
       mimeType: clip.mimeType,
       title: clip.title,
       ...(clip.rect ? { rect: clip.rect } : {}),
-      load: async () => (source.bytes ? readPptxEmbeddedMedia(source.bytes, clip) : null),
+      load: async () => {
+        if (source.randomAccess && source.mediaEntries) {
+          return readPptxEmbeddedMediaFromSource(source.randomAccess, source.mediaEntries, clip);
+        }
+        return source.bytes ? readPptxEmbeddedMedia(source.bytes, clip) : null;
+      },
     }));
     return { ...page, media };
   });
@@ -55,16 +73,18 @@ interface SlideTextState {
 
 export class PptxDocumentAdapter implements DocumentAdapter {
   readonly id = "pptx";
+  readonly supportsRandomAccess = true;
   private readonly fontLoader: WebFontLoader;
   private pres: PptxParsedPresentation | null = null;
   private slideTexts: SlideTextState[] = [];
   private slideLinks: PageLink[][] = [];
   private bitmapCache = new OfficeBitmapCache();
+  private mediaLoader?: OfficeMediaLoader;
   private mappedFont: string | undefined;
   private documentInfo?: DocumentInfo;
   private readonly loads = new OfficeDocumentLoad();
   /** The open file, for media read on demand; emptied when it closes. */
-  private source: { bytes?: Uint8Array } = {};
+  private source: PptxMediaSourceRef = {};
   private searchPolicy: EngineOptions["trustedTypesPolicy"];
 
   constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
@@ -81,7 +101,23 @@ export class PptxDocumentAdapter implements DocumentAdapter {
     const { check, commit, discard, scope } = this.loads.begin(options);
     try {
       const integrity = options.fontIntegrity && { ...options.fontIntegrity };
-      const pres = await parsePptxOffThread(source.bytes, source.fileName, options);
+      const streaming = isStreamingRandomAccessSource(source);
+      let pres: PptxParsedPresentation;
+      let nextMediaLoader: OfficeMediaLoader | undefined;
+      let nextMediaEntries: ReadonlyMap<string, ZipEntryMeta> | undefined;
+      if (streaming) {
+        const cdEntries = await indexZipCentralDirectory(source.randomAccess);
+        const archive = await buildXmlOnlyOfficeArchive(source.randomAccess, cdEntries);
+        check();
+        pres = await parsePptxOffThread(archive.xmlZipBytes, source.fileName, options, {
+          deferMedia: true,
+          mediaSizes: archive.mediaSizes,
+        });
+        nextMediaEntries = archive.mediaEntries;
+        nextMediaLoader = new OfficeMediaLoader(source.randomAccess, archive.mediaEntries);
+      } else {
+        pres = await parsePptxOffThread(source.bytes, source.fileName, options);
+      }
       check();
       let mappedFont: string | undefined;
       let fontWarnings: string[] | undefined;
@@ -127,7 +163,16 @@ export class PptxDocumentAdapter implements DocumentAdapter {
       };
       appendFontWarnings(info, fontWarnings);
       commit(() => {
-        this.source.bytes = source.bytes;
+        if (streaming) {
+          this.source.bytes = undefined;
+          this.source.randomAccess = source.randomAccess;
+          this.source.mediaEntries = nextMediaEntries;
+        } else {
+          this.source.bytes = source.bytes;
+          this.source.randomAccess = undefined;
+          this.source.mediaEntries = undefined;
+        }
+        this.mediaLoader = nextMediaLoader;
         this.searchPolicy = options.trustedTypesPolicy;
         this.bitmapCache.dispose();
         this.bitmapCache = new OfficeBitmapCache();
@@ -155,18 +200,31 @@ export class PptxDocumentAdapter implements DocumentAdapter {
         details: { pageIndex },
       });
     }
-    await renderPptxSlideToCanvas(
-      slide,
-      this.pres,
-      canvas,
-      options,
-      this.bitmapCache,
-      this.mappedFont,
-      (warning) => {
-        if (!this.documentInfo || this.documentInfo.warnings?.includes(warning)) return;
-        this.documentInfo.warnings = [...(this.documentInfo.warnings ?? []), warning];
-      },
-    );
+    const recordWarning = (warning: string) => {
+      if (!this.documentInfo || this.documentInfo.warnings?.includes(warning)) return;
+      this.documentInfo.warnings = [...(this.documentInfo.warnings ?? []), warning];
+    };
+    const draw = () =>
+      renderPptxSlideToCanvas(
+        slide,
+        this.pres as PptxParsedPresentation,
+        canvas,
+        options,
+        this.bitmapCache,
+        this.mappedFont,
+        recordWarning,
+      );
+    if (this.mediaLoader) {
+      await this.mediaLoader.withPageMedia(
+        collectSlideMediaPaths(slide),
+        this.pres.media,
+        this.bitmapCache,
+        recordWarning,
+        draw,
+      );
+    } else {
+      await draw();
+    }
   }
 
   async getPageText(pageIndex: number): Promise<PageTextContent> {
@@ -213,7 +271,10 @@ export class PptxDocumentAdapter implements DocumentAdapter {
     this.slideLinks = [];
     this.mappedFont = undefined;
     this.documentInfo = undefined;
+    this.mediaLoader = undefined;
     this.source.bytes = undefined;
+    this.source.randomAccess = undefined;
+    this.source.mediaEntries = undefined;
     this.source = {};
   }
 }

@@ -1,6 +1,8 @@
 import type { Annotation } from "../../../annotation-types.js";
+import type { RandomAccessSource } from "../../../random-access-source.js";
 import { openOfficeArchive } from "../../office-parse-limits.js";
-import { readZipEntryText } from "../../office-zip.js";
+import { createZipReadBudget, readZipEntryText, type ZipEntryMeta } from "../../office-zip.js";
+import { readZipEntryFromSource } from "../../office-zip-stream.js";
 import { getXmlAttr, matchTagBlocks } from "../docx-xml.js";
 
 /**
@@ -42,6 +44,24 @@ export async function readCommentThreads(
   const read = async (name: string) => {
     const entry = entries.find((e) => e.name.toLowerCase() === name);
     return entry ? readZipEntryText(bytes, entry, { budget }) : "";
+  };
+  const extended = await read("word/commentsextended.xml");
+  if (!extended) return annotations;
+  return threadComments(annotations, await read("word/comments.xml"), extended);
+}
+
+/** Streaming variant reading comment XML parts directly via Central Directory offsets (#3985). */
+export async function readCommentThreadsFromEntries(
+  source: RandomAccessSource,
+  entries: readonly ZipEntryMeta[],
+  annotations: Annotation[],
+): Promise<Annotation[]> {
+  if (!annotations.length) return annotations;
+  const budget = createZipReadBudget();
+  const decoder = new TextDecoder("utf-8");
+  const read = async (name: string) => {
+    const entry = entries.find((e) => e.name.toLowerCase() === name);
+    return entry ? decoder.decode(await readZipEntryFromSource(source, entry, { budget })) : "";
   };
   const extended = await read("word/commentsextended.xml");
   if (!extended) return annotations;

@@ -20,13 +20,15 @@ import { parseAndLayoutDocxOffThread } from "../../worker/office-worker-client.j
 import { clampDocumentPages } from "../canvas-limits.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { OfficeDocumentLoad } from "../office-document-load.js";
+import { isStreamingRandomAccessSource, OfficeMediaLoader } from "../office-media-loader.js";
 import { searchOfficePages } from "../office-search.js";
 import { registerSearchRects, registerSearchWidths, runOffsets } from "../office-search-widths.js";
 import { isZipBuffer } from "../office-zip.js";
+import { buildXmlOnlyOfficeArchive, indexZipCentralDirectory } from "../office-zip-stream.js";
 import { headerFooterWarnings, pageNumberFormatWarnings } from "./docx-header-footer.js";
 import type { DocxLayoutPage } from "./docx-layout.js";
 import { estimateTextWidth } from "./docx-metrics.js";
-import { readCommentThreads } from "./docx-page/comment-threads.js";
+import { readCommentThreads, readCommentThreadsFromEntries } from "./docx-page/comment-threads.js";
 import { isEastAsianBox } from "./docx-para/east-asian-layout.js";
 import { eastAsianRunSearchRects } from "./docx-para/east-asian-search.js";
 import { exportDocxLayoutToPdf } from "./docx-pdf-export.js";
@@ -69,8 +71,31 @@ function collectDocxFontFamilies(parsed: DocxParsedDocument): Set<string> {
   return families;
 }
 
+async function openDocxSource(source: LoadedDocumentSource, options: EngineOptions) {
+  if (isStreamingRandomAccessSource(source)) {
+    const cdEntries = await indexZipCentralDirectory(source.randomAccess);
+    const archive = await buildXmlOnlyOfficeArchive(source.randomAccess, cdEntries);
+    const loaded = await parseAndLayoutDocxOffThread(
+      archive.xmlZipBytes,
+      source.fileName,
+      options,
+      {
+        deferMedia: true,
+      },
+    );
+    return {
+      ...loaded,
+      cdEntries,
+      mediaLoader: new OfficeMediaLoader(source.randomAccess, archive.mediaEntries),
+    };
+  }
+  const loaded = await parseAndLayoutDocxOffThread(source.bytes, source.fileName, options);
+  return { ...loaded, cdEntries: null, mediaLoader: undefined };
+}
+
 export class DocxDocumentAdapter implements DocumentAdapter {
   readonly id = "docx";
+  readonly supportsRandomAccess = true;
   private readonly loads = new OfficeDocumentLoad();
   private searchPolicy: EngineOptions["trustedTypesPolicy"];
   private readonly fontLoader: WebFontLoader;
@@ -81,6 +106,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
   private embeddedPdfFontBytes: Uint8Array | undefined;
   private disableBrowserFontSubstitution = false;
   private bitmapCache = new OfficeBitmapCache();
+  private mediaLoader?: OfficeMediaLoader;
   private documentInfo?: DocumentInfo;
 
   constructor(fontLoader: WebFontLoader = defaultWebFontLoader) {
@@ -102,11 +128,13 @@ export class DocxDocumentAdapter implements DocumentAdapter {
     const { check, commit, discard, scope } = this.loads.begin(options);
     try {
       const integrity = options.fontIntegrity && { ...options.fontIntegrity };
-      const { parsed, pages, outline } = await parseAndLayoutDocxOffThread(
-        source.bytes,
-        source.fileName,
-        options,
-      );
+      const {
+        parsed,
+        pages,
+        outline,
+        cdEntries,
+        mediaLoader: nextMediaLoader,
+      } = await openDocxSource(source, options);
       check();
       for (const page of pages) {
         for (const span of page.spans) {
@@ -143,7 +171,11 @@ export class DocxDocumentAdapter implements DocumentAdapter {
         kind: { type: "note", contents: comment.text },
       }));
 
-      await readCommentThreads(source.bytes, comments);
+      if (cdEntries && source.randomAccess) {
+        await readCommentThreadsFromEntries(source.randomAccess, cdEntries, comments);
+      } else {
+        await readCommentThreads(source.bytes, comments);
+      }
       check();
 
       const clampedPages = clampDocumentPages(
@@ -181,6 +213,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
         this.parsed = parsed;
         this.pages = pages;
         this.commentAnnotations = comments;
+        this.mediaLoader = nextMediaLoader;
         this.documentInfo = info;
       });
       return info;
@@ -201,19 +234,31 @@ export class DocxDocumentAdapter implements DocumentAdapter {
         details: { pageIndex },
       });
     }
-    await renderDocxPageToCanvas(
-      page,
-      this.parsed,
-      this.pages.length,
-      canvas,
-      options,
-      this.bitmapCache,
-      {
-        familyMap: this.fontFamilyMap,
-        disableBrowserFallback: this.disableBrowserFontSubstitution,
-      },
-      (warning) => this.recordWarning(warning),
-    );
+    const draw = () =>
+      renderDocxPageToCanvas(
+        page,
+        this.parsed as DocxParsedDocument,
+        this.pages.length,
+        canvas,
+        options,
+        this.bitmapCache,
+        {
+          familyMap: this.fontFamilyMap,
+          disableBrowserFallback: this.disableBrowserFontSubstitution,
+        },
+        (warning) => this.recordWarning(warning),
+      );
+    if (this.mediaLoader) {
+      await this.mediaLoader.withPageMedia(
+        page.images.map((img) => img.mediaPath),
+        this.parsed.media,
+        this.bitmapCache,
+        (warning) => this.recordWarning(warning),
+        draw,
+      );
+    } else {
+      await draw();
+    }
   }
 
   async getPageText(pageIndex: number): Promise<PageTextContent> {
@@ -245,11 +290,23 @@ export class DocxDocumentAdapter implements DocumentAdapter {
     if (!this.parsed) {
       throw new VellumError("DOCUMENT_NOT_LOADED", "DOCX document is not loaded.");
     }
-    return exportDocxLayoutToPdf(
-      this.pages,
-      this.parsed,
-      this.embeddedPdfFontBytes ? { fontBytes: this.embeddedPdfFontBytes } : undefined,
-    );
+    const parsed = this.parsed;
+    const runExport = async () =>
+      exportDocxLayoutToPdf(
+        this.pages,
+        parsed,
+        this.embeddedPdfFontBytes ? { fontBytes: this.embeddedPdfFontBytes } : undefined,
+      );
+    if (this.mediaLoader) {
+      return this.mediaLoader.withPageMedia(
+        this.pages.flatMap((p) => p.images.map((img) => img.mediaPath)),
+        parsed.media,
+        this.bitmapCache,
+        undefined,
+        runExport,
+      );
+    }
+    return runExport();
   }
 
   async search(query: string, options?: SearchOptions): Promise<SearchResult> {
@@ -284,6 +341,7 @@ export class DocxDocumentAdapter implements DocumentAdapter {
     this.fontFamilyMap = new Map();
     this.embeddedPdfFontBytes = undefined;
     this.disableBrowserFontSubstitution = false;
+    this.mediaLoader = undefined;
     this.documentInfo = undefined;
   }
 }

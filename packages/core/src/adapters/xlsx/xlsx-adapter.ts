@@ -18,8 +18,10 @@ import { parseXlsxOffThread } from "../../worker/office-worker-client.js";
 import { clampDocumentPages } from "../canvas-limits.js";
 import { OfficeBitmapCache } from "../office-bitmap-cache.js";
 import { OfficeDocumentLoad } from "../office-document-load.js";
+import { isStreamingRandomAccessSource, OfficeMediaLoader } from "../office-media-loader.js";
 import { searchOfficePages } from "../office-search.js";
 import { isZipBuffer } from "../office-zip.js";
+import { buildXmlOnlyOfficeArchive, indexZipCentralDirectory } from "../office-zip-stream.js";
 import {
   createXlsxLayoutBudget,
   type XlsxLayoutLimitOptions,
@@ -42,6 +44,7 @@ import {
   summarizeXlsxSheetsFormulaReview,
   type XlsxFormulaReviewSummary,
 } from "./xlsx-share-summary.js";
+import { collectXlsxSheetMediaPaths } from "./xlsx-stream-media.js";
 import { xlsxSelectionSpans } from "./xlsx-text-search.js";
 import type { XlsxHiddenSummary, XlsxSheet } from "./xlsx-types.js";
 
@@ -49,6 +52,7 @@ const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 
 export class XlsxDocumentAdapter implements DocumentAdapter {
   readonly id = "xlsx";
+  readonly supportsRandomAccess = true;
   private readonly fontLoader: WebFontLoader;
   private readonly layoutLimits?: XlsxLayoutLimitOptions;
   private lastLayoutStats: XlsxLayoutStats = {
@@ -60,6 +64,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
   private pages: SheetPageState[] = [];
   private paperPages: XlsxPaperPage[] = [];
   private media: Map<string, Uint8Array> | undefined;
+  private mediaLoader?: OfficeMediaLoader;
   private bitmapCache = new OfficeBitmapCache();
   private mappedFont: string | undefined;
   private documentInfo?: DocumentInfo;
@@ -153,7 +158,24 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     const { check, commit, discard, scope } = this.loads.begin(options);
     try {
       const integrity = options.fontIntegrity && { ...options.fontIntegrity };
-      const wb = await parseXlsxOffThread(source.bytes, source.fileName, options);
+      const streaming = isStreamingRandomAccessSource(source);
+      const archive = streaming
+        ? await buildXmlOnlyOfficeArchive(
+            source.randomAccess,
+            await indexZipCentralDirectory(source.randomAccess),
+          )
+        : null;
+      check();
+      const wb = archive
+        ? await parseXlsxOffThread(archive.xmlZipBytes, source.fileName, options, {
+            deferMedia: true,
+          })
+        : await parseXlsxOffThread(source.bytes, source.fileName, options);
+      const nextMediaLoader =
+        streaming && archive
+          ? new OfficeMediaLoader(source.randomAccess, archive.mediaEntries)
+          : undefined;
+      if (streaming && !wb.media) wb.media = new Map();
       check();
       let nextFont: string | undefined;
       let fontWarnings: string[] | undefined;
@@ -211,6 +233,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         this.pages = nextPages;
         this.paperPages = paperPages;
         this.media = wb.media;
+        this.mediaLoader = nextMediaLoader;
         this.hiddenSummary = wb.hiddenSummary;
         this.documentInfo = info;
         this.lastLayoutStats = {
@@ -246,21 +269,35 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
       });
     }
     const layout = page.layout ?? this.ensurePageBuilt(page, pageIndex).layout;
-    await renderXlsxSheetToCanvas(
-      page.sheet,
-      layout,
-      canvas,
-      options,
-      this.mappedFont,
-      this.media,
-      this.bitmapCache,
-      (w) => {
-        if (this.documentInfo && !this.documentInfo.warnings?.includes(w)) {
-          this.documentInfo.warnings = [...(this.documentInfo.warnings ?? []), w];
-        }
-      },
-      paperPage?.paper,
-    );
+    const recordWarning = (w: string) => {
+      if (this.documentInfo && !this.documentInfo.warnings?.includes(w)) {
+        this.documentInfo.warnings = [...(this.documentInfo.warnings ?? []), w];
+      }
+    };
+    const draw = () =>
+      renderXlsxSheetToCanvas(
+        page.sheet,
+        layout,
+        canvas,
+        options,
+        this.mappedFont,
+        this.media,
+        this.bitmapCache,
+        recordWarning,
+        paperPage?.paper,
+      );
+    if (this.mediaLoader) {
+      if (!this.media) this.media = new Map();
+      await this.mediaLoader.withPageMedia(
+        collectXlsxSheetMediaPaths(page.sheet),
+        this.media,
+        this.bitmapCache,
+        recordWarning,
+        draw,
+      );
+    } else {
+      await draw();
+    }
   }
 
   async getPageText(pageIndex: number): Promise<PageTextContent> {
@@ -337,6 +374,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
     this.bitmapCache.dispose();
     this.bitmapCache = new OfficeBitmapCache();
     this.media = undefined;
+    this.mediaLoader = undefined;
     this.pages = [];
     this.paperPages = [];
     this.mappedFont = undefined;

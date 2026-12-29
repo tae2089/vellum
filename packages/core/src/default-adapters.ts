@@ -91,6 +91,7 @@ export function createDefaultAdapters(): DocumentAdapter[] {
     new PdfWasmDocumentAdapter(),
     new LazyDocumentAdapter({
       id: "hwp-wasm",
+      supportsRandomAccess: true,
       match: isHwpMatch,
       loadAdapter: bundledAdapter(
         "./adapters/hwp-adapter.js",
@@ -100,6 +101,7 @@ export function createDefaultAdapters(): DocumentAdapter[] {
     }),
     new LazyDocumentAdapter({
       id: "docx-rich",
+      supportsRandomAccess: true,
       match: (m, f, b) => isOfficeZipMatch(m, f, b, ".docx", DOCX_MIME),
       loadAdapter: bundledAdapter(
         "./adapters/docx/docx-adapter.js",
@@ -109,6 +111,7 @@ export function createDefaultAdapters(): DocumentAdapter[] {
     }),
     new LazyDocumentAdapter({
       id: "xlsx-office",
+      supportsRandomAccess: true,
       match: (m, f, b) => isOfficeZipMatch(m, f, b, ".xlsx", XLSX_MIME),
       loadAdapter: bundledAdapter(
         "./adapters/xlsx/xlsx-adapter.js",
@@ -118,6 +121,7 @@ export function createDefaultAdapters(): DocumentAdapter[] {
     }),
     new LazyDocumentAdapter({
       id: "pptx-office",
+      supportsRandomAccess: true,
       match: (m, f, b) => isOfficeZipMatch(m, f, b, ".pptx", PPTX_MIME),
       loadAdapter: bundledAdapter(
         "./adapters/pptx/pptx-adapter.js",
@@ -127,6 +131,7 @@ export function createDefaultAdapters(): DocumentAdapter[] {
     }),
     new LazyDocumentAdapter({
       id: "office-wasm",
+      supportsRandomAccess: true,
       match: (m, f, b) => {
         const lowerMime = m.toLowerCase();
         const lowerName = f.toLowerCase();
