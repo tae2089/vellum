@@ -197,11 +197,11 @@ pub struct DocxParagraph {
 #[serde(rename_all = "camelCase")]
 pub struct DocxHeaderFooterBlocks {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub default: Option<Vec<DocxParagraph>>,
+    pub default: Option<Vec<DocxBlock>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub first: Option<Vec<DocxParagraph>>,
+    pub first: Option<Vec<DocxBlock>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub even: Option<Vec<DocxParagraph>>,
+    pub even: Option<Vec<DocxBlock>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]

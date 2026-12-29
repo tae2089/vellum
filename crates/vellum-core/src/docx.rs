@@ -1,5 +1,6 @@
 //! Full Rust DOCX document parser: ZIP -> styles, numbering, revisions, paragraphs (#3890).
 
+pub mod header_table;
 pub mod media;
 pub mod notes;
 pub mod numbering;

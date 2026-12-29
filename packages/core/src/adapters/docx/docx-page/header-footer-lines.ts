@@ -8,9 +8,13 @@ import { fontLineRatio } from "../docx-para/font-line-height.js";
 import { buildTabLeader } from "../docx-para/tab-leader.js";
 import type { DocxPageSetup, DocxParsedDocument, DocxRunStyle } from "../docx-types.js";
 import { snapToGrid } from "./doc-grid.js";
-import { borderBoxes } from "./header/border-boxes.js";
 import { pushHeaderPicture } from "./header/floating.js";
 import { type CellPlace, layoutRow, placeCells } from "./header/table-layout.js";
+import {
+  applyHeaderTableMerges,
+  attachHeaderBorders,
+  type HeaderTableRowRecord,
+} from "./header/table-merge.js";
 import {
   footerTop,
   HEADER_FOOTER_LINE_HEIGHT,
@@ -333,29 +337,33 @@ function entryLines(
   const parsed = templateLines(resolvePageFields(entry.text, page), entry.tabs);
   const width = page.width - setup.marginLeft - setup.marginRight;
   let y = top();
-  return parsed.map((content) => {
+  const tableRows: HeaderTableRowRecord[] = [];
+  const extraLines: LayoutLine[] = [];
+  const result = parsed.map((content) => {
     const height = gridHeight(content, setup);
     const rowTop = y;
     y += content.gap ?? 0;
-    const line: LayoutLine = {
-      x: setup.marginLeft,
-      y,
-      width,
-      height,
-      align: "left",
-      runs: [],
-    };
+    const line: LayoutLine = { x: setup.marginLeft, y, width, height, align: "left", runs: [] };
     y += height + (content.gapAfter ?? 0);
-    const pieces = placePieces(content, width, entry.align);
-    fillLine(page, setup, line, pieces);
-    for (const spec of content.borders) {
+    fillLine(page, setup, line, placePieces(content, width, entry.align));
+    if (content.borders.length > 0) {
       page.paraBoxes ??= [];
-      const row = content.rowHeight;
-      const box = row ? { ...line, y: rowTop, height: row } : line;
-      page.paraBoxes.push(...borderBoxes(spec, box));
+      const rowBottom = rowTop + (content.rowHeight ?? y - rowTop);
+      attachHeaderBorders(
+        tableRows,
+        page.paraBoxes,
+        content.borders,
+        Boolean(content.cells),
+        rowTop,
+        rowBottom,
+        content.rowHeight,
+        line,
+      );
     }
     return line;
   });
+  applyHeaderTableMerges(tableRows, extraLines);
+  return extraLines.length > 0 ? [...result, ...extraLines] : result;
 }
 
 /** The header and footer of one page as positioned lines, for drawing, search and links. */

@@ -2,11 +2,14 @@
 
 use std::collections::HashMap;
 
+use crate::docx::direct_body_blocks;
+use crate::docx::header_table::format_hf_table_rows;
 use crate::docx::numbering::DocxNumbering;
 use crate::docx::paragraphs::parse_paragraph_xml_with_rels;
 use crate::docx::styles::{ParsedStyles, twips_pt, w_attr};
+use crate::docx::tables::parse_table_xml;
 use crate::docx::types::{
-    DocxHeaderFooterBlocks, DocxHeaderFooterSet, DocxLineNumbering, DocxPageSetup, DocxParagraph,
+    DocxBlock, DocxHeaderFooterBlocks, DocxHeaderFooterSet, DocxLineNumbering, DocxPageSetup,
 };
 use crate::pptx::ancestors::read_text_opt;
 use crate::pptx::theme::split_block;
@@ -47,7 +50,7 @@ fn header_border_mark(p_blk: &str) -> Option<String> {
     (!parts.is_empty()).then(|| format!("\u{E00A}|{}\u{E00B}", parts.join(",")))
 }
 
-fn hf_run_format_mark(
+pub(crate) fn hf_run_format_mark(
     r: &crate::docx::types::DocxRun,
     base: &crate::docx::types::DocxRunStyle,
 ) -> Option<String> {
@@ -72,24 +75,38 @@ fn parse_hf_part(
     xml: &str,
     styles: &ParsedStyles,
     rels: &HashMap<String, SheetRel>,
-) -> (String, String, Vec<DocxParagraph>) {
+) -> (String, String, Vec<DocxBlock>) {
     let mut numbering = DocxNumbering::default();
     let mut run_count = 0usize;
-    let mut paras = Vec::new();
+    let mut blocks = Vec::new();
     let mut texts = Vec::new();
     let mut default_align = "left".to_string();
     let base_style = crate::docx::types::DocxRunStyle::default();
+    let body_xml = find_tag_blocks(xml, "hdr")
+        .into_iter()
+        .next()
+        .or_else(|| find_tag_blocks(xml, "ftr").into_iter().next())
+        .map_or(xml, |b| split_block(b).1);
 
-    for p_blk in find_tag_blocks(xml, "p") {
+    for (kind, blk) in direct_body_blocks(body_xml) {
+        if kind == "tbl" {
+            let tbl = parse_table_xml(blk, styles, &mut numbering, &mut run_count, 50_000, 0);
+            blocks.push(DocxBlock::Table(Box::new(tbl)));
+            texts.extend(format_hf_table_rows(blk, styles, rels));
+            continue;
+        }
+        if kind != "p" {
+            continue;
+        }
         let p = parse_paragraph_xml_with_rels(
-            p_blk,
+            blk,
             styles,
             &mut numbering,
             rels,
             &mut run_count,
             50_000,
         );
-        if paras.is_empty() {
+        if blocks.is_empty() {
             default_align.clone_from(&p.align);
         }
         let mut line = String::new();
@@ -103,15 +120,15 @@ fn parse_hf_part(
                 line.push_str(chunk);
             }
         }
-        if let Some(bdr) = header_border_mark(p_blk) {
+        if let Some(bdr) = header_border_mark(blk) {
             line.push_str(&bdr);
         }
         if !line.is_empty() {
             texts.push(line);
         }
-        paras.push(p);
+        blocks.push(DocxBlock::Paragraph(p));
     }
-    (texts.join("\n"), default_align, paras)
+    (texts.join("\n"), default_align, blocks)
 }
 
 #[allow(clippy::too_many_arguments)]
