@@ -21,6 +21,7 @@ pub mod image_ops;
 pub mod image_url;
 mod mini_regex;
 mod mini_regex_parse;
+pub mod model3d;
 pub mod office;
 pub mod ooxml_stream;
 mod ooxml_stream_types;
