@@ -17,6 +17,40 @@ import {
   MAX_RENDER_SIDE_PX,
   resolveCanvasRenderSize,
 } from "./canvas-limits.js";
+import { checkStreamingImageHeader, computeDownsampleResize } from "./image-stream-header.js";
+import { isStreamingRandomAccessSource } from "./office-media-loader.js";
+
+export interface ImageAdapterOptions {
+  allowDownsample?: boolean;
+}
+
+function throwImageHeaderError(
+  headerCheck: Exclude<ReturnType<typeof checkImageHeaderBeforeDecode>, { ok: true }>,
+): never {
+  throw new VellumError("RENDER_FAILED", headerCheck.warning, {
+    details: {
+      ...(headerCheck.oversized ? { reason: IMAGE_TOO_LARGE } : {}),
+      ...(headerCheck.width !== undefined ? { width: headerCheck.width } : {}),
+      ...(headerCheck.height !== undefined ? { height: headerCheck.height } : {}),
+      ...(headerCheck.pixels !== undefined ? { pixels: headerCheck.pixels } : {}),
+    },
+  });
+}
+
+async function resolveImageBlob(
+  source: LoadedDocumentSource,
+  streaming: boolean,
+  mimeType: string,
+  options: EngineOptions,
+): Promise<Blob> {
+  if (!streaming || !source.randomAccess) {
+    return new Blob([new Uint8Array(source.bytes)], { type: mimeType });
+  }
+  if (source.randomAccess.blob) return source.randomAccess.blob;
+  const maxBytes = options.maxDocumentBytes ?? 100 * 1024 * 1024;
+  const bytes = await source.randomAccess.readAll({ maxBytes });
+  return new Blob([new Uint8Array(bytes)], { type: mimeType });
+}
 
 const imageTypes = new Map([
   [".png", "image/png"],
@@ -39,9 +73,15 @@ function imageMime(mimeType: string, fileName: string, bytes: Uint8Array): strin
 
 export class ImageDocumentAdapter implements DocumentAdapter {
   readonly id = "image";
+  readonly supportsRandomAccess = true;
+  private readonly allowDownsample: boolean;
   private readonly loads = new AdapterLoad();
   private bitmap: ImageBitmap | null = null;
   private documentInfo?: DocumentInfo;
+
+  constructor(options?: ImageAdapterOptions) {
+    this.allowDownsample = Boolean(options?.allowDownsample);
+  }
 
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
     return Boolean(imageMime(mimeType, fileName, bytes));
@@ -50,19 +90,25 @@ export class ImageDocumentAdapter implements DocumentAdapter {
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
     const mimeType = imageMime(source.mimeType, source.fileName, source.bytes);
-    const headerCheck = checkImageHeaderBeforeDecode(source.bytes);
-    if (!headerCheck.ok) {
-      throw new VellumError("RENDER_FAILED", headerCheck.warning, {
-        details: {
-          ...(headerCheck.oversized ? { reason: IMAGE_TOO_LARGE } : {}),
-          ...(headerCheck.width !== undefined ? { width: headerCheck.width } : {}),
-          ...(headerCheck.height !== undefined ? { height: headerCheck.height } : {}),
-          ...(headerCheck.pixels !== undefined ? { pixels: headerCheck.pixels } : {}),
-        },
-      });
-    }
-    const blob = new Blob([new Uint8Array(source.bytes)], { type: mimeType });
-    const bitmap = await createImageBitmap(blob);
+    const streaming = isStreamingRandomAccessSource(source);
+    const headerCheck = streaming
+      ? await checkStreamingImageHeader(source.randomAccess, source.bytes, mimeType)
+      : checkImageHeaderBeforeDecode(source.bytes);
+    const shouldDownsample =
+      !headerCheck.ok &&
+      this.allowDownsample &&
+      headerCheck.oversized &&
+      headerCheck.width !== undefined &&
+      headerCheck.height !== undefined;
+    if (!headerCheck.ok && !shouldDownsample) throwImageHeaderError(headerCheck);
+    const blob = await resolveImageBlob(source, streaming, mimeType, options);
+    const bitmap =
+      shouldDownsample && headerCheck.width !== undefined && headerCheck.height !== undefined
+        ? await createImageBitmap(blob, {
+            ...computeDownsampleResize(headerCheck.width, headerCheck.height),
+            resizeQuality: "medium",
+          })
+        : await createImageBitmap(blob);
     const decodedPixels = bitmap.width * bitmap.height;
     if (
       bitmap.width > MAX_RENDER_SIDE_PX ||
@@ -83,6 +129,9 @@ export class ImageDocumentAdapter implements DocumentAdapter {
         },
       );
     }
+    const warnings: string[] = [];
+    if (shouldDownsample) warnings.push("Downsampled oversized image to fit memory budget.");
+    if (hasMultipleImageFrames(source.bytes)) warnings.push(documentWarnings.imageFirstFrame);
     const info: DocumentInfo = {
       title: source.fileName || "Image Document",
       mimeType,
@@ -96,9 +145,7 @@ export class ImageDocumentAdapter implements DocumentAdapter {
         },
       ],
       outline: [],
-      ...(hasMultipleImageFrames(source.bytes)
-        ? { warnings: [documentWarnings.imageFirstFrame] }
-        : {}),
+      ...(warnings.length ? { warnings } : {}),
     };
     check.commit(
       () => {
