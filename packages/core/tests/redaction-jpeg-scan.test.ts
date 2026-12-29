@@ -5,6 +5,7 @@ import { loadPdfBytesHandle, savePdfDocument } from "../src/worker/pdfium-page-o
 import type { PdfiumRuntime } from "../src/worker/pdfium-runtime.js";
 import type { PdfiumModule, VellumCoreModule } from "../src/worker/pdfium-types.js";
 import { executeWorkerRedactionsAtomic } from "../src/worker/worker-redaction-exec.js";
+import { renderPageRgba } from "./jpeg-redaction-harness.js";
 import { HAS_WASM, loadWasm } from "./xlsx-cell/pdf-annot-helpers.js";
 
 function encodeJpegWithWasm(
@@ -205,24 +206,6 @@ function containsBytes(hay: Uint8Array, needle: Uint8Array): boolean {
     return true;
   }
   return false;
-}
-
-function renderPageRgba(
-  pdfium: PdfiumModule,
-  docHandle: number,
-  pageIndex: number,
-  w: number,
-  h: number,
-): Uint8Array {
-  const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
-  const bmp = pdfium._FPDFBitmap_Create(w, h, 0);
-  pdfium._FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff);
-  pdfium._FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, 0);
-  const ptr = pdfium._FPDFBitmap_GetBuffer(bmp);
-  const out = pdfium.HEAPU8.slice(ptr, ptr + w * h * 4);
-  pdfium._FPDFBitmap_Destroy(bmp);
-  pdfium._FPDF_ClosePage(page);
-  return out;
 }
 
 describe.skipIf(!HAS_WASM)("JPEG scan redaction re-encoding (#3990)", () => {
