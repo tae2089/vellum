@@ -102,6 +102,29 @@ pub struct PptxCustomGeom {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PptxTabStop {
+    pub pos_pt: f64,
+    pub align: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxBoxInsets {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PptxBodyText {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warp_preset: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PptxRun {
     pub text: String,
     pub font_size: f64,
@@ -113,9 +136,13 @@ pub struct PptxRun {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strike: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub font_family: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub east_asia_font: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cs_font: Option<String>,
     pub color: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hyperlink: Option<String>,
@@ -135,6 +162,26 @@ pub struct PptxParagraph {
     pub align: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runs: Option<Vec<PptxRun>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list_marker: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bullet_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margin_left: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_spacing_pct: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_spacing_pts: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_before: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space_after: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tab_stops: Option<Vec<PptxTabStop>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rtl: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -160,6 +207,20 @@ pub struct PptxTextBox {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_geom: Option<PptxCustomGeom>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub insets: Option<PptxBoxInsets>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vert: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub num_col: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_wrap: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_scale: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body_text: Option<PptxBodyText>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub is_title: Option<bool>,
 }
 
@@ -184,7 +245,7 @@ pub struct PptxConnector {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", content = "item", rename_all = "camelCase")]
 pub enum PptxSlideElement {
-    TextBox(PptxTextBox),
+    TextBox(Box<PptxTextBox>),
     Connector(PptxConnector),
     Image(Value),
     Table(Value),

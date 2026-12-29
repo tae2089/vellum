@@ -3,6 +3,7 @@
 pub mod ancestors;
 pub mod shapes;
 pub mod shapes_geom;
+pub mod text;
 pub mod theme;
 pub mod types;
 
@@ -107,6 +108,7 @@ pub fn parse_pptx_archive(
     let mut masters: HashMap<String, CachedMaster> = HashMap::new();
     let mut layouts: HashMap<String, CachedLayout> = HashMap::new();
     let mut slides = Vec::new();
+    let mut visible_slide_paths: Vec<String> = Vec::new();
     let mut hidden_count = 0usize;
 
     for (raw_idx, slide_path) in slide_paths.iter().enumerate() {
@@ -169,6 +171,7 @@ pub fn parse_pptx_archive(
                 &theme,
                 placeholders,
                 &tx_styles,
+                &slide_rels,
                 false,
                 &mut shape_count,
                 max_shapes,
@@ -183,11 +186,13 @@ pub fn parse_pptx_archive(
         let (s_bg, s_grad) = parse_slide_background(&slide_xml, &theme);
         let background_color = s_bg
             .or_else(|| layout.and_then(|l| l.bg_color.clone()))
-            .or_else(|| master.and_then(|m| m.bg_color.clone()));
+            .or_else(|| master.and_then(|m| m.bg_color.clone()))
+            .or_else(|| Some("#ffffff".to_string()));
         let background_gradient = s_grad
             .or_else(|| layout.and_then(|l| l.bg_grad.clone()))
             .or_else(|| master.and_then(|m| m.bg_grad.clone()));
 
+        visible_slide_paths.push(slide_path.clone());
         slides.push(PptxSlide {
             slide_index: slides.len(),
             title,
@@ -201,6 +206,27 @@ pub fn parse_pptx_archive(
             charts: None,
             comments: None,
         });
+    }
+
+    let path_to_index: HashMap<String, usize> = visible_slide_paths
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| (p.to_ascii_lowercase(), i))
+        .collect();
+    for slide in &mut slides {
+        for tb in &mut slide.text_boxes {
+            for p in &mut tb.paragraphs {
+                if let Some(runs) = &mut p.runs {
+                    for run in runs {
+                        if let Some(dest) = run.dest_slide_path.as_deref()
+                            && let Some(&idx) = path_to_index.get(&dest.to_ascii_lowercase())
+                        {
+                            run.dest_slide_index = Some(idx);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     let mut warnings = Vec::new();

@@ -86,26 +86,28 @@ describe("#3882 PPTX TS/Rust golden parity harness", () => {
     }
   });
 
-  it("Rust WASM parsePptxArchiveWithWasm matches master-theme-shapes baseline with 0 diffs", () => {
-    const sample = corpus.find((s) => s.id === "master-theme-shapes");
-    expect(sample).toBeDefined();
-    if (!sample) return;
-    const res = parsePptxArchiveWithWasm(sample.bytes, sample.fileName, undefined, wasm);
-    expect(res).not.toBeNull();
-    expect(res?.ok).toBe(true);
-    if (!res?.ok) return;
-    expect(res.presentation.parserPath).toBe("wasm");
-    const actual = normalizePresentationForBaseline({
-      ...res.presentation,
-      parserPath: "ts",
-    } as Parameters<typeof normalizePresentationForBaseline>[0]);
-    const baselinePath = resolve(BASELINE_DIR, `${sample.id}.json`);
-    const expected = JSON.parse(readFileSync(baselinePath, "utf8")) as Record<string, unknown>;
-    const diffs = diffJsonValues(expected, actual);
-    expect(
-      diffs,
-      `[${sample.id}] WASM vs committed baseline mismatch:\n${formatParityDiffs(diffs)}`,
-    ).toEqual([]);
+  it("Rust WASM parsePptxArchiveWithWasm matches #3883/#3884 baselines with 0 diffs", () => {
+    for (const id of ["master-theme-shapes", "text-bullets-links"]) {
+      const sample = corpus.find((s) => s.id === id);
+      expect(sample, `Missing corpus sample ${id}`).toBeDefined();
+      if (!sample) return;
+      const res = parsePptxArchiveWithWasm(sample.bytes, sample.fileName, undefined, wasm);
+      expect(res, `[${id}] null WASM result`).not.toBeNull();
+      expect(res?.ok, `[${id}] expected ok=true`).toBe(true);
+      if (!res?.ok) return;
+      expect(res.presentation.parserPath, `[${id}] parserPath`).toBe("wasm");
+      const actual = normalizePresentationForBaseline({
+        ...res.presentation,
+        parserPath: "ts",
+      } as Parameters<typeof normalizePresentationForBaseline>[0]);
+      const baselinePath = resolve(BASELINE_DIR, `${sample.id}.json`);
+      const expected = JSON.parse(readFileSync(baselinePath, "utf8")) as Record<string, unknown>;
+      const diffs = diffJsonValues(expected, actual);
+      expect(
+        diffs,
+        `[${sample.id}] WASM vs committed baseline mismatch:\n${formatParityDiffs(diffs)}`,
+      ).toEqual([]);
+    }
   });
 
   it("Rust WASM rejects all error corpus PPTX files with expected VellumError codes", () => {
