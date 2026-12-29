@@ -1,3 +1,4 @@
+import { decodePptxArchiveBinary } from "./pptx-wasm-decode.js";
 import { allocUtf8Checked, type WasmHeapModule, withWasmBuffers } from "./wasm-memory.js";
 import { decodeXlsxWorkbookBinary } from "./xlsx-wasm-decode.js";
 
@@ -21,6 +22,21 @@ export interface OoxmlWasmExports extends WasmHeapModule {
   ): number;
   // biome-ignore lint/style/useNamingConvention: Rust C ABI export
   _vellum_rs_parse_xlsx_workbook_bin?(
+    bytesPtr: number,
+    bytesLen: number,
+    fileNamePtr: number,
+    optionsJsonPtr: number,
+    outLenPtr: number,
+  ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_parse_pptx_archive?(
+    bytesPtr: number,
+    bytesLen: number,
+    fileNamePtr: number,
+    optionsJsonPtr: number,
+  ): number;
+  // biome-ignore lint/style/useNamingConvention: Rust C ABI export
+  _vellum_rs_parse_pptx_archive_bin?(
     bytesPtr: number,
     bytesLen: number,
     fileNamePtr: number,
@@ -219,6 +235,55 @@ export function parseXlsxWorkbookWithWasm(
     const optsPtr = options ? utf8(JSON.stringify(options), "xlsx-options") : 0;
     const outPtr = parse.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr);
     return readAndFreeJson<WasmXlsxWorkbookEnvelope>(mod, outPtr);
+  });
+}
+
+export interface WasmPptxArchiveOptions {
+  maxSlides?: number;
+  maxShapes?: number;
+}
+
+export type WasmPptxArchiveEnvelope =
+  | { ok: true; presentation: Record<string, unknown> }
+  | { ok: false; code: string; message: string };
+
+export function parsePptxArchiveWithWasm(
+  bytes: Uint8Array,
+  fileName: string,
+  options?: WasmPptxArchiveOptions,
+  mod: OoxmlWasmExports | null = registeredModule,
+): WasmPptxArchiveEnvelope | null {
+  if (!mod) return null;
+  const parseBin = mod._vellum_rs_parse_pptx_archive_bin;
+  const freeBytes = mod._vellum_rs_free_bytes;
+  if (parseBin && freeBytes) {
+    return withWasmBuffers(mod, ({ bytes: allocBytes, malloc, utf8 }) => {
+      const bytesPtr = bytes.byteLength > 0 ? allocBytes(bytes, "pptx-archive") : 0;
+      const namePtr = utf8(fileName, "pptx-file-name");
+      const optsPtr = options ? utf8(JSON.stringify(options), "pptx-options") : 0;
+      const outLenPtr = malloc(4, "pptx-bin-len");
+      const outPtr = parseBin.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr, outLenPtr);
+      if (!outPtr) return null;
+      const outLen = new DataView(
+        mod.HEAPU8.buffer,
+        mod.HEAPU8.byteOffset + outLenPtr,
+        4,
+      ).getUint32(0, true);
+      try {
+        return decodePptxArchiveBinary(mod.HEAPU8.subarray(outPtr, outPtr + outLen));
+      } finally {
+        freeBytes.call(mod, outPtr, outLen);
+      }
+    });
+  }
+  const parse = mod._vellum_rs_parse_pptx_archive;
+  if (!parse) return null;
+  return withWasmBuffers(mod, ({ bytes: allocBytes, utf8 }) => {
+    const bytesPtr = bytes.byteLength > 0 ? allocBytes(bytes, "pptx-archive") : 0;
+    const namePtr = utf8(fileName, "pptx-file-name");
+    const optsPtr = options ? utf8(JSON.stringify(options), "pptx-options") : 0;
+    const outPtr = parse.call(mod, bytesPtr, bytes.byteLength, namePtr, optsPtr);
+    return readAndFreeJson<WasmPptxArchiveEnvelope>(mod, outPtr);
   });
 }
 
