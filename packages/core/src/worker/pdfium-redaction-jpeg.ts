@@ -256,3 +256,61 @@ export function tryReplaceWithBlackenedJpeg(
     verifyFn,
   );
 }
+
+function boxPtIn(
+  x: number,
+  y: number,
+  b: { left: number; bottom: number; right: number; top: number },
+): boolean {
+  return x >= b.left && x <= b.right && y >= b.bottom && y <= b.top;
+}
+
+/** True when pixel `(x, y)` lies within `borderPx` pixels of an interior edge of box `b` (#3990). */
+export function isBoxBorderPixel(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  borderPx: number,
+  pt: { x: number; y: number },
+  stepX: { x: number; y: number },
+  stepY: { x: number; y: number },
+  b: { left: number; bottom: number; right: number; top: number },
+): boolean {
+  if (borderPx <= 0) return false;
+  return (
+    (x >= borderPx && !boxPtIn(pt.x - stepX.x, pt.y - stepX.y, b)) ||
+    (x + borderPx < w && !boxPtIn(pt.x + stepX.x, pt.y + stepX.y, b)) ||
+    (y >= borderPx && !boxPtIn(pt.x + stepY.x, pt.y + stepY.y, b)) ||
+    (y + borderPx < h && !boxPtIn(pt.x - stepY.x, pt.y - stepY.y, b))
+  );
+}
+
+export function meanWithinLimit(sum: number, count: number, limit: number): boolean {
+  return limit <= 0 || count === 0 || sum / count <= limit;
+}
+
+export function checkBlackBoxPixel(
+  heap: Uint8Array,
+  px: number,
+  maxCh: number,
+  tol: number,
+  border: boolean,
+  maxMeanTol: number,
+  s: { all: number; allN: number; inner: number; innerN: number },
+): boolean {
+  let chSum = 0;
+  for (let c = 0; c < maxCh; c++) {
+    const val = heap[px + c] ?? 0;
+    if (val > tol) return false;
+    chSum += val;
+  }
+  if (maxMeanTol <= 0) return true;
+  s.all += chSum;
+  s.allN += maxCh;
+  if (!border) {
+    s.inner += chSum;
+    s.innerN += maxCh;
+  }
+  return true;
+}

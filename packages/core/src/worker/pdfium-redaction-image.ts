@@ -1,5 +1,10 @@
 import type { PdfBox } from "./pdfium-redaction.js";
-import { tryReplaceWithBlackenedJpeg } from "./pdfium-redaction-jpeg.js";
+import {
+  checkBlackBoxPixel,
+  isBoxBorderPixel,
+  meanWithinLimit,
+  tryReplaceWithBlackenedJpeg,
+} from "./pdfium-redaction-jpeg.js";
 import type { PartialRedactPdfiumModule } from "./pdfium-redaction-partial.js";
 import {
   compositeMaskedImageRedaction,
@@ -152,14 +157,7 @@ function blackenPixelsWithMatrix(
   return touched;
 }
 
-function isPixelBlack(heap: Uint8Array, px: number, maxCh: number, tol = 0): boolean {
-  for (let c = 0; c < maxCh; c++) {
-    if ((heap[px + c] ?? 0) > tol) return false;
-  }
-  return true;
-}
-
-function verifyBoxPixelsBlack(
+export function verifyBoxPixelsBlack(
   heap: Uint8Array,
   buf: number,
   w: number,
@@ -171,24 +169,28 @@ function verifyBoxPixelsBlack(
   b: PdfBox,
   maxChTol = 0,
   maxMeanTol = 0,
+  borderChTol = maxChTol,
+  borderPx = 0,
 ): boolean {
   const { ix0, ix1, iy0, iy1 } = computePixelBoundsForBox(inv, b, w, h);
   const maxCh = Math.min(3, bpp);
-  let sum = 0;
-  let count = 0;
+  const stepX = { x: (m.a * borderPx) / w, y: (m.b * borderPx) / w };
+  const stepY = { x: (m.c * borderPx) / h, y: (m.d * borderPx) / h };
+  const s = { all: 0, allN: 0, inner: 0, innerN: 0 };
   for (let y = iy0; y < iy1; y++) {
     for (let x = ix0; x < ix1; x++) {
       const pt = applyMatrix(m, (x + 0.5) / w, 1 - (y + 0.5) / h);
       if (!pointInBox(pt.x, pt.y, b)) continue;
+      const border = isBoxBorderPixel(x, y, w, h, borderPx, pt, stepX, stepY, b);
       const px = buf + y * stride + x * bpp;
-      if (!isPixelBlack(heap, px, maxCh, maxChTol)) return false;
-      if (maxMeanTol > 0) {
-        for (let c = 0; c < maxCh; c++) sum += heap[px + c] ?? 0;
-        count += maxCh;
-      }
+      const tol = border ? borderChTol : maxChTol;
+      if (!checkBlackBoxPixel(heap, px, maxCh, tol, border, maxMeanTol, s)) return false;
     }
   }
-  return maxMeanTol <= 0 || count === 0 || sum / count <= maxMeanTol;
+  return (
+    meanWithinLimit(s.all, s.allN, maxMeanTol) &&
+    meanWithinLimit(s.inner, s.innerN, borderPx > 0 ? 4 : maxMeanTol)
+  );
 }
 
 function verifyBlackenedPixels(
@@ -199,6 +201,8 @@ function verifyBlackenedPixels(
   boxes: PdfBox[],
   maxChTol = 0,
   maxMeanTol = 0,
+  borderChTol = maxChTol,
+  borderPx = 0,
 ): boolean {
   const bmp = pdfium._FPDFImageObj_GetBitmap?.(obj) ?? 0;
   if (!bmp) return false;
@@ -210,7 +214,21 @@ function verifyBlackenedPixels(
     if (w <= 0 || h <= 0 || stride <= 0 || !buf) return false;
     const bpp = Math.max(1, Math.floor(stride / w));
     return boxes.every((b) =>
-      verifyBoxPixelsBlack(pdfium.HEAPU8, buf, w, h, stride, bpp, m, inv, b, maxChTol, maxMeanTol),
+      verifyBoxPixelsBlack(
+        pdfium.HEAPU8,
+        buf,
+        w,
+        h,
+        stride,
+        bpp,
+        m,
+        inv,
+        b,
+        maxChTol,
+        maxMeanTol,
+        borderChTol,
+        borderPx,
+      ),
     );
   } finally {
     pdfium._FPDFBitmap_Destroy(bmp);
@@ -268,7 +286,7 @@ function redactOpaqueBitmap(
         stride,
         bpp,
         mat,
-        (candidate) => verifyBlackenedPixels(pdfium, candidate, mat, inv, boxes, 32, 6),
+        (candidate) => verifyBlackenedPixels(pdfium, candidate, mat, inv, boxes, 32, 6, 112, 3),
       )
     ) {
       return "redacted";
