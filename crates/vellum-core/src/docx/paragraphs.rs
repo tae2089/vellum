@@ -263,6 +263,7 @@ pub(crate) fn parse_paragraph_xml_with_rels(
         style_id,
         indent_left: eff.indent_left.or(list_indent).unwrap_or(0.0),
         first_line_indent: eff.first_line_indent,
+        tabs: None,
         space_before: eff.space_before.unwrap_or(0.0),
         space_after: eff.space_after.unwrap_or(0.0),
         default_space_after: (!has_space_after).then_some(true),

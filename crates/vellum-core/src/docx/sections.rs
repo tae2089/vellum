@@ -198,6 +198,21 @@ fn load_hf_set(
     }
 }
 
+pub(crate) fn parse_page_background(doc_xml: &str, settings_xml: Option<&str>) -> Option<String> {
+    let s_xml = settings_xml?;
+    let show = find_tag_blocks(s_xml, "displayBackgroundShape")
+        .into_iter()
+        .next()
+        .is_some_and(|b| !matches!(w_attr(split_block(b).0, "val"), Some("0" | "false" | "off")));
+    if !show {
+        return None;
+    }
+    let bg = find_tag_blocks(doc_xml, "background").into_iter().next()?;
+    w_attr(split_block(bg).0, "color")
+        .filter(|c| c.len() == 6 && c.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|c| format!("#{c}"))
+}
+
 #[allow(clippy::too_many_arguments, clippy::implicit_hasher)]
 pub(crate) fn parse_sect_pr_full(
     sect_pr_xml: &str,

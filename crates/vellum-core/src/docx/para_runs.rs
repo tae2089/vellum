@@ -236,6 +236,9 @@ fn walk_inline(
         if !find_tag_blocks(r_body, "pict").is_empty() {
             continue;
         }
+        if r_body.contains("txbxContent") {
+            continue;
+        }
         if let Some(img) = parse_drawing_image(r_body, rels) {
             let mut st = base_style.clone();
             st.inline = Some(img);

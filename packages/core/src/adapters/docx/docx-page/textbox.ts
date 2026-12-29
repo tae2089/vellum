@@ -55,6 +55,22 @@ function boxLink(run: string, rels?: Rels): string | undefined {
   return rels?.get(value)?.target;
 }
 
+function paragraphIndent(pPr: string): { indentLeft: number; firstLineIndent?: number } {
+  const ind = matchTagBlocks(pPr, "w:ind")[0]?.header ?? "";
+  const indentLeft = Math.max(
+    0,
+    (Number(getXmlAttr(ind, "w:left") ?? getXmlAttr(ind, "w:start")) || 0) / 20,
+  );
+  const firstLine = getXmlAttr(ind, "w:firstLine");
+  const hanging = getXmlAttr(ind, "w:hanging");
+  const firstLineIndent = firstLine
+    ? (Number(firstLine) || 0) / 20
+    : hanging
+      ? -(Number(hanging) || 0) / 20
+      : undefined;
+  return { indentLeft, ...(firstLineIndent !== undefined ? { firstLineIndent } : {}) };
+}
+
 function paragraph(
   xml: string,
   color?: string,
@@ -78,14 +94,16 @@ function paragraph(
     ? (parseTabStops(pPr) ??
       Array.from({ length: 16 }, (_, i) => ({ posPt: (i + 1) * 36, align: "left" as const })))
     : undefined;
+  const hasNum = /<w:numPr\b/.test(pPr) && !/<w:numId\b[^>]*w:val="0"/.test(pPr);
   const offGrid = /<w:snapToGrid\b[^>]*w:val="(?:0|false|off)"/.test(pPr);
   return {
     ...(offGrid ? { offGrid } : {}),
     ...(tabs ? { tabs } : {}),
+    ...(hasNum ? { listMarker: "•" } : {}),
+    ...paragraphIndent(pPr),
     kind: "paragraph",
     headingLevel: null,
     align: parseAlign(getXmlAttr(matchTagBlocks(pPr, "w:jc")[0]?.header ?? "", "w:val")) ?? "left",
-    indentLeft: 0,
     spaceBefore: points("w:before"),
     spaceAfter: points("w:after"),
     runs,
@@ -224,9 +242,10 @@ function textboxContent(
       continue;
     }
     y += block.spaceBefore;
-    const laid = layoutParagraphIntoLines(block, x, y, width);
+    const para = block.listMarker && block.indentLeft < 14 ? { ...block, indentLeft: 14 } : block;
+    const laid = layoutParagraphIntoLines(para, x, y, width);
     lines.push(...laid.lines);
-    y += snapLines(laid.lines, laid.totalHeight, block, grid) + block.spaceAfter;
+    y += snapLines(laid.lines, laid.totalHeight, para, grid) + para.spaceAfter;
   }
   // Tables are only known now: the box still grows to show them.
   if (textbox.autoFit) shape.height = Math.max(shape.height, y + insets.bottom - shape.y);
