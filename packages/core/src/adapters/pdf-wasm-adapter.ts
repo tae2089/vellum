@@ -328,43 +328,49 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     );
   }
 
-  async getPageLinks(pageIndex: number, options?: { signal?: AbortSignal }): Promise<PageLink[]> {
+  getPageLinks = (pageIndex: number, options?: { signal?: AbortSignal }): Promise<PageLink[]> => {
     this.ensureLoaded();
     return this.workerClient.getPageLinks(pageIndex, {
       priority: "normal",
       signal: options?.signal,
       tag: `link:${pageIndex}`,
     });
-  }
-
-  async extractPages(pageIndices: number[], onWarning?: (warning: string) => void) {
+  };
+  extractPages = (
+    pageIndices: number[],
+    onWarning?: (w: string) => void,
+    options?: Pick<SaveDocumentOptions, "encryption" | "removeSecurity">,
+  ) => {
     this.ensureLoaded();
-    return this.workerClient.extractPages(pageIndices, onWarning);
-  }
-
-  setLayerVisibility(hidden: number[]) {
-    return this.edit(
+    return this.workerClient.extractPages(pageIndices, onWarning, options);
+  };
+  setRedactionSecurityState = (
+    info: import("../annotation-types.js").RedactionRemovedSecurityInfo | null,
+    hadSigs?: boolean,
+  ) => {
+    this.ensureLoaded();
+    return this.workerClient.setRedactionSecurityState(info, hadSigs);
+  };
+  setLayerVisibility = (hidden: number[]) =>
+    this.edit(
       (worker) => worker.setLayerVisibility(hidden),
       () => this.invalidateTiles(),
     );
-  }
-
-  applyRedactions(regions: RedactionRegion[], opts?: ApplyRedactionsOptions) {
-    return this.edit(
+  applyRedactions = (regions: RedactionRegion[], opts?: ApplyRedactionsOptions) =>
+    this.edit(
       (worker) => worker.applyRedactions(regions, opts),
       (result) => {
         this.invalidateTiles();
         keepWarnings(this.info, result.warnings);
       },
     );
-  }
 
-  async verifySignatures(
+  verifySignatures = (
     options?: Parameters<PdfWorkerClient["verifySignatures"]>[0],
-  ): Promise<PdfSignatureReport> {
+  ): Promise<PdfSignatureReport> => {
     this.ensureLoaded();
     return this.workerClient.verifySignatures(options);
-  }
+  };
   validateCompliance() {
     this.ensureLoaded();
     return this.workerClient.validateCompliance();
@@ -377,7 +383,6 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     this.ensureLoaded();
     return this.workerClient.convertToPdfA2b(options);
   }
-
   dispose(): void {
     this.loaded = false;
     this.pages = [];
@@ -385,10 +390,7 @@ export class PdfWasmDocumentAdapter implements DocumentAdapter {
     this.activeLoad = null;
     this.requests.dispose(this.workerClient);
   }
-
   private ensureLoaded(): void {
-    if (!this.loaded) {
-      throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
-    }
+    if (!this.loaded) throw new VellumError("DOCUMENT_NOT_LOADED", "PDF document is not loaded.");
   }
 }

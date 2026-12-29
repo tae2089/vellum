@@ -47,12 +47,7 @@ export function inspectPdfEncryption(pdfBytes: Uint8Array): OriginalEncryptionIn
     copy: (permissionFlags & 16) !== 0,
     annotate: (permissionFlags & 32) !== 0,
   };
-  const hasRestrictions = !(
-    permissions.print &&
-    permissions.modify &&
-    permissions.copy &&
-    permissions.annotate
-  );
+  const hasRestrictions = (permissionFlags & 0x0f3c) !== 0x0f3c;
   return { algorithm, permissions, permissionFlags, hasRestrictions };
 }
 

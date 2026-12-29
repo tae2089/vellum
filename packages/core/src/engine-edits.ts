@@ -1,4 +1,8 @@
-import type { RedactionRemainingLocation, RedactionResult } from "./annotation-types.js";
+import type {
+  RedactionRemainingLocation,
+  RedactionRemovedSecurityInfo,
+  RedactionResult,
+} from "./annotation-types.js";
 import { runDocumentEdit } from "./document-edit.js";
 import { VellumError } from "./errors.js";
 import type { DocumentAdapter, ImportXfdfOptions } from "./types.js";
@@ -27,6 +31,7 @@ export class EngineEdits {
   active?: number;
   private annotations = { revision: 0, saved: 0, pending: 0 };
   remainingRedactionLocations: readonly RedactionRemainingLocation[] = [];
+  removedRedactionSecurity: RedactionRemovedSecurityInfo | null = null;
   interruption: "PDF_WORKER_ABORTED_UNSAVED" | "PDF_WORKER_ABORTED" | null = null;
 
   pdfAborted() {
@@ -107,6 +112,7 @@ export class EngineEdits {
     this.documentDirty = false;
     this.annotations = { revision: 0, saved: 0, pending: 0 };
     this.remainingRedactionLocations = [];
+    this.removedRedactionSecurity = null;
     this.interruption = null;
   }
 
@@ -166,11 +172,32 @@ export class EngineEdits {
     });
   }
 
+  getRemainingRedactionLocations = () => this.remainingRedactionLocations;
+  getRemovedRedactionSecurity = () => this.removedRedactionSecurity;
+  async restoreRemovedSecurity(
+    adapter: DocumentAdapter | null,
+    info: RedactionRemovedSecurityInfo | null,
+    hadSigs?: boolean,
+  ): Promise<void> {
+    this.removedRedactionSecurity = info;
+    await (
+      adapter as {
+        setRedactionSecurityState?: (
+          s: RedactionRemovedSecurityInfo | null,
+          h?: boolean,
+        ) => Promise<void>;
+      } | null
+    )?.setRedactionSecurityState?.(info, hadSigs);
+  }
+
   async redaction(request: Promise<RedactionResult>): Promise<RedactionResult> {
     return this.track(async (current) => {
       const result = await request;
       if (current() && (result.appliedRegions > 0 || result.pagesModified > 0)) {
         this.remainingRedactionLocations = result.remainingLocations ?? [];
+        if (result.securityRemoved && result.originalEncryption) {
+          this.removedRedactionSecurity = result.originalEncryption;
+        }
         this.documentChanged();
       }
       return result;

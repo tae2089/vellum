@@ -45,6 +45,7 @@ const requirements = {
   mergeDocument: "full",
   saveDocument: "full",
   applyRedactions: "full",
+  setRedactionSecurityState: "store",
   verifySignatures: "full",
   validateCompliance: "full",
   optimizeDocument: "full",

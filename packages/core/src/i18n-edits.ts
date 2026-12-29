@@ -20,6 +20,10 @@ export interface EditUiMessages {
   remainingRedactionGoAndRedact?: string;
   remainingRedactionContinue?: string;
   remainingRedactionCancel?: string;
+  redactionSecurityRemovedTitle?: string;
+  redactionSecurityRemovedMessage?: string;
+  redactionSecuritySetNewPassword?: string;
+  redactionSecuritySaveUnprotected?: string;
 }
 
 export const editsKoUi: EditUiMessages = {
@@ -45,6 +49,11 @@ export const editsKoUi: EditUiMessages = {
   remainingRedactionGoAndRedact: "이동 후 가리기",
   remainingRedactionContinue: "그대로 진행",
   remainingRedactionCancel: "취소",
+  redactionSecurityRemovedTitle: "기존 보안 설정이 해제됐습니다",
+  redactionSecurityRemovedMessage:
+    "가리기를 적용하면서 기존 보안 설정이 해제됐습니다. 암호나 인쇄·편집 제한이 필요하면 새로 설정해 주세요.",
+  redactionSecuritySetNewPassword: "새 암호 설정",
+  redactionSecuritySaveUnprotected: "보안 없이 저장",
 };
 
 export const editsEnUi: EditUiMessages = {
@@ -70,4 +79,9 @@ export const editsEnUi: EditUiMessages = {
   remainingRedactionGoAndRedact: "Go & select Redact",
   remainingRedactionContinue: "Continue anyway",
   remainingRedactionCancel: "Cancel",
+  redactionSecurityRemovedTitle: "Existing security settings were removed",
+  redactionSecurityRemovedMessage:
+    "Applying redactions removed the document's existing security settings. Set a new password if you need password protection or print and edit restrictions.",
+  redactionSecuritySetNewPassword: "Set new password",
+  redactionSecuritySaveUnprotected: "Save without security",
 };

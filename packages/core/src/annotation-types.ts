@@ -87,6 +87,13 @@ export interface ApplyRedactionsOptions {
   blockOnRemainingLocations?: boolean;
 }
 
+export interface RedactionRemovedSecurityInfo {
+  algorithm: import("./types.js").PdfEncryptionAlgorithm;
+  permissions: import("./types.js").PdfEncryptionPermissions;
+  permissionFlags: number;
+  hasRestrictions: boolean;
+}
+
 export interface RedactionResult {
   pagesModified: number;
   removedObjects: number;
@@ -94,4 +101,8 @@ export interface RedactionResult {
   rasterizedPages?: number[];
   warnings?: string[];
   remainingLocations?: RedactionRemainingLocation[];
+  /** True when existing encryption had to be removed during redaction because passwords could not be preserved (#3977). */
+  securityRemoved?: boolean;
+  /** Original encryption algorithm and `/P` permissions to pre-populate the save-time security dialog (#3977). */
+  originalEncryption?: RedactionRemovedSecurityInfo;
 }

@@ -339,6 +339,10 @@ describe.skipIf(!HAS_WASM)("#3965 unconditional /Info & XMP /Metadata clearing",
     }
 
     // Encrypted redaction via worker atomic pipeline clears metadata and re-encrypts.
+    let reloaded: Uint8Array | null = null;
+    let h = loadPdfBytesHandle(pdfium, enc, "pw");
+    let liveBytes = enc;
+    let livePwd: string | undefined = "pw";
     const runtime = {
       requireDoc: () => ({
         pdfium,
@@ -347,9 +351,16 @@ describe.skipIf(!HAS_WASM)("#3965 unconditional /Info & XMP /Metadata clearing",
       }),
       assertNotCorrupted: () => undefined,
       getCore: () => core,
-      getPassword: () => "pw",
-      readDocBytes: () => enc,
-      reloadPdfBytesPreservingState: (next: Uint8Array) => {
+      getPassword: () => livePwd,
+      readDocBytes: () => liveBytes,
+      reloadPdfBytesPreservingState: (next: Uint8Array, nextPwd?: string | null) => {
+        const effPwd = nextPwd === null ? undefined : (nextPwd ?? livePwd);
+        const cand = loadPdfBytesHandle(pdfium, next, effPwd, true);
+        pdfium._FPDF_CloseDocument(h.docHandle);
+        pdfium._free(h.dataPtr);
+        h = cand;
+        liveBytes = next;
+        livePwd = effPwd;
         reloaded = next;
       },
       markDirty: () => undefined,
@@ -359,8 +370,6 @@ describe.skipIf(!HAS_WASM)("#3965 unconditional /Info & XMP /Metadata clearing",
       },
       replaceStoreHandle: () => undefined,
     } as unknown as PdfiumRuntime;
-    let reloaded: Uint8Array | null = null;
-    const h = loadPdfBytesHandle(pdfium, enc, "pw");
     try {
       const res = executeWorkerRedactionsAtomic(
         {

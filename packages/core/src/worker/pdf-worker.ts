@@ -1,13 +1,6 @@
 import { VellumError } from "../errors.js";
-import {
-  remapJournalForDeletePage,
-  remapJournalForMovePage,
-  remapJournalForRotatePage,
-} from "./annotation-history-scrub.js";
-import {
-  remapStoreAnnotationsForMovePage,
-  remapStoreAnnotationsForRotatePage,
-} from "./annotation-store-bridge.js";
+import * as histScrub from "./annotation-history-scrub.js";
+import * as storeBridge from "./annotation-store-bridge.js";
 import { isPreMutationEditError, withEditRollback } from "./edit-rollback.js";
 import {
   changedAnnotations,
@@ -33,6 +26,10 @@ import { renderPdfPageTile } from "./pdfium-tile.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
 import { acceptScriptPolicy } from "./script-approval.js";
 import { executeWorkerRedactionsAtomic } from "./worker-redaction-exec.js";
+import {
+  clearRuntimeRemovedSecurity,
+  handleRedactionSecurityRequest,
+} from "./worker-redaction-security.js";
 
 interface WorkerScope {
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
@@ -50,6 +47,7 @@ const clearRedactionSets = () => {
   redactedFieldNames.clear();
   redactedAnnotNames.clear();
   sessionRedactedTokens.clear();
+  clearRuntimeRemovedSecurity(runtime);
 };
 // Store edits invalidate exports without marking the original PDF bytes as modified.
 let annotationRevision = 0;
@@ -102,25 +100,10 @@ async function dispatchSubHandlers(request: WorkerRequest): Promise<WorkerRespon
     return annotation;
   }
   return (
+    handleRedactionSecurityRequest(runtime, request) ??
     handleContentEditWorkerRequest(runtime, request) ??
     runFormFieldOp(request) ??
     (await progressive.handleRequest(runtime, request, clearRedactionSets))
-  );
-}
-
-function executeWorkerRedactions(req: Extract<WorkerRequest, { type: "applyRedactions" }>) {
-  return executeWorkerRedactionsAtomic(
-    {
-      runtime,
-      redactedFieldNames,
-      redactedAnnotNames,
-      sessionRedactedTokens,
-      onAnnotationsChanged: () => {
-        annotationRevision++;
-      },
-    },
-    req.regions,
-    req.options,
   );
 }
 
@@ -247,7 +230,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           { isPreMutation: (err) => isPreMutationEditError(err, "deletePage") },
         );
         const storeHandle = runtime.requireStore().storeHandle;
-        remapJournalForDeletePage(storeHandle, request.pageIndex);
+        histScrub.remapJournalForDeletePage(storeHandle, request.pageIndex);
         markImportedAnnotPagesChanged(storeHandle);
         workerSelf.postMessage({ id: request.id, ok: true, type: "pageOp", document });
         return;
@@ -261,13 +244,17 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
             rotatePdfPage(pdfium, docHandle, request.pageIndex, request.deltaDegrees, pageCount);
             runtime.markDirty();
             const { core, storeHandle } = runtime.requireStore();
-            remapStoreAnnotationsForRotatePage(
+            storeBridge.remapStoreAnnotationsForRotatePage(
               core,
               storeHandle,
               request.pageIndex,
               request.deltaDegrees,
             );
-            remapJournalForRotatePage(storeHandle, request.pageIndex, request.deltaDegrees);
+            histScrub.remapJournalForRotatePage(
+              storeHandle,
+              request.pageIndex,
+              request.deltaDegrees,
+            );
             return runtime.refreshDocumentInfo();
           },
           { isPreMutation: (err) => isPreMutationEditError(err, "rotatePage") },
@@ -286,8 +273,8 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
             if (fromIndex !== toIndex) {
               runtime.markDirty();
               const { core, storeHandle } = runtime.requireStore();
-              remapStoreAnnotationsForMovePage(core, storeHandle, fromIndex, toIndex);
-              remapJournalForMovePage(storeHandle, fromIndex, toIndex);
+              storeBridge.remapStoreAnnotationsForMovePage(core, storeHandle, fromIndex, toIndex);
+              histScrub.remapJournalForMovePage(storeHandle, fromIndex, toIndex);
               markImportedAnnotPagesChanged(storeHandle);
               runtime.invalidateSearchIndex();
             }
@@ -340,6 +327,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           request.pageIndices,
           redactedFieldNames,
           current,
+          request.options,
         );
         workerSelf.postMessage({ id: request.id, ok: true, type: "extractPages", ...result }, [
           result.pdfBytes,
@@ -347,7 +335,19 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "applyRedactions": {
-        const result = executeWorkerRedactions(request);
+        const result = executeWorkerRedactionsAtomic(
+          {
+            runtime,
+            redactedFieldNames,
+            redactedAnnotNames,
+            sessionRedactedTokens,
+            onAnnotationsChanged: () => {
+              annotationRevision++;
+            },
+          },
+          request.regions,
+          request.options,
+        );
         workerSelf.postMessage({ id: request.id, ok: true, type: "applyRedactions", result });
         return;
       }

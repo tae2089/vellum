@@ -5,7 +5,6 @@ import type {
   RedactionResult,
 } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
-import { encryptPdfBytes } from "../pdf-encryption.js";
 import { detectPdfEncryptionState } from "../pdf-object-parser.js";
 import {
   clearStoreHistoryJournal,
@@ -22,7 +21,7 @@ import {
   sortAndDedupeRemainingLocations,
 } from "./pdf-redact-remaining-scan.js";
 import { withoutPostSaveAnnotScrub } from "./pdf-redact-save-hook.js";
-import { decryptToPlainBytes, resolveScrubReEncryptOptions } from "./pdf-worker-save.js";
+import { decryptToPlainBytes } from "./pdf-worker-save.js";
 import {
   cloneImportedPdfAnnotations,
   migrateImportedPdfAnnotations,
@@ -32,6 +31,12 @@ import { savePdfDocument } from "./pdfium-page-ops.js";
 import { applyPdfRedactions } from "./pdfium-redaction.js";
 import { withRedactedAnnotNameCollector } from "./pdfium-redaction-annot.js";
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
+import {
+  applyPostRedactSecurityReload,
+  capturePreRedactSecurityContext,
+  type PreRedactSecurityContext,
+  restoreAfterFailedRedaction,
+} from "./worker-redaction-security.js";
 
 function collectSurvivingDocText(runtime: PdfiumRuntime): string {
   const { pdfium, docHandle, pages } = runtime.requireDoc();
@@ -104,35 +109,6 @@ function runPostRedactSinglePass(
     scanRemainingLocations: redactedTokens.size > 0,
     excludeRemainingTerms,
   };
-  if (encState === "encrypted") {
-    if (preserveMetadata && !scrubAnnots && redactedTokens.size === 0) {
-      return {
-        bytes: savedBytes,
-        warnings: [
-          "Document metadata (/Info, XMP /Metadata) was preserved and may still contain redacted information.",
-        ],
-        remainingLocations: [],
-      };
-    }
-    const { pdfium, docHandle } = runtime.requireDoc();
-    const pwd = runtime.getPassword();
-    const reEncryptOpts = resolveScrubReEncryptOptions(savedBytes, pwd, undefined);
-    const plain = decryptToPlainBytes(pdfium, docHandle, savedBytes, pwd);
-    const res = scrubAndVerifyPostRedaction(
-      plain,
-      { ...baseReq, verifyIntegrity: exclusive.length > 0, verifyTerms: exclusive },
-      core,
-    );
-    const outBytes =
-      res.changed && res.bytes !== plain
-        ? encryptPdfBytes(res.bytes, reEncryptOpts).bytes
-        : savedBytes;
-    return {
-      bytes: outBytes,
-      warnings: res.warnings,
-      remainingLocations: res.remainingLocations,
-    };
-  }
   const res = scrubAndVerifyPostRedaction(
     savedBytes,
     {
@@ -235,8 +211,10 @@ function commitWorkerPostRedaction(args: {
   preserveMetadata: boolean;
   excludeRemainingTerms: readonly string[];
   blockOnRemainingLocations: boolean;
+  secCtx: PreRedactSecurityContext;
 }): void {
-  const { ctx, result, regions, removedAnnotCount, redactedTokens, beforeSessionTokens } = args;
+  const { ctx, result, regions, removedAnnotCount, redactedTokens, beforeSessionTokens, secCtx } =
+    args;
   const { runtime, redactedFieldNames, redactedAnnotNames } = ctx;
   const { pdfium, docHandle } = runtime.requireDoc();
   const scanTokens = new Set([...beforeSessionTokens, ...redactedTokens]);
@@ -280,7 +258,7 @@ function commitWorkerPostRedaction(args: {
     ]),
   ];
   if (mergedWarnings.length > 0) result.warnings = mergedWarnings;
-  if (post.bytes !== saved) runtime.reloadPdfBytesPreservingState(post.bytes);
+  applyPostRedactSecurityReload(runtime, secCtx, post.bytes, saved, result);
   for (const tok of redactedTokens) ctx.sessionRedactedTokens?.add(tok);
   runtime.markDirty();
   runtime.invalidateSearchIndex(regions.map((region) => region.pageIndex));
@@ -310,8 +288,9 @@ export function executeWorkerRedactionsAtomic(
   const preserveMetadata = options?.preserveMetadata === true;
   const { runtime, redactedFieldNames, redactedAnnotNames, onAnnotationsChanged } = ctx;
   runtime.assertNotCorrupted("apply redactions");
-  const { pdfium, docHandle, pages } = runtime.requireDoc();
+  const initialDoc = runtime.requireDoc();
   const beforeBytes = captureLiveDocSnapshot(runtime);
+  const secCtx = capturePreRedactSecurityContext(runtime, beforeBytes);
   const beforeFields = new Set(redactedFieldNames);
   const beforeAnnotNames = new Set(redactedAnnotNames);
   const beforeSessionTokens = new Set(ctx.sessionRedactedTokens);
@@ -319,6 +298,17 @@ export function executeWorkerRedactionsAtomic(
 
   let swappedStoreHandle = 0;
   try {
+    let workingBytes = beforeBytes;
+    if (secCtx.wasEncrypted) {
+      workingBytes = decryptToPlainBytes(
+        initialDoc.pdfium,
+        initialDoc.docHandle,
+        beforeBytes,
+        secCtx.beforePassword,
+      );
+      runtime.reloadPdfBytesPreservingState(workingBytes, null);
+    }
+    const { pdfium, docHandle, pages } = runtime.requireDoc();
     const redactedTokens = new Set<string>();
     const newlyRedactedAnnotNames = new Set<string>();
     const { result, removedAnnotCount } = withRedactedAnnotNameCollector(
@@ -330,7 +320,7 @@ export function executeWorkerRedactionsAtomic(
           pages,
           regions,
           redactedFieldNames,
-          beforeBytes,
+          workingBytes,
           redactedTokens,
           {
             core: runtime.getCore() ?? undefined,
@@ -382,7 +372,10 @@ export function executeWorkerRedactionsAtomic(
         preserveMetadata,
         excludeRemainingTerms: options?.excludeRemainingTerms ?? [],
         blockOnRemainingLocations: options?.blockOnRemainingLocations === true,
+        secCtx,
       });
+    } else if (secCtx.wasEncrypted) {
+      runtime.reloadPdfBytesPreservingState(beforeBytes, secCtx.beforePassword ?? null);
     }
 
     if (swappedStoreHandle && storeState.coreRef && storeState.oldStoreHandle) {
@@ -393,6 +386,9 @@ export function executeWorkerRedactionsAtomic(
   } catch (err) {
     restoreRedactionSets(ctx, beforeFields, beforeAnnotNames, beforeSessionTokens);
     rollbackStoreState(runtime, storeState, swappedStoreHandle);
-    restoreLiveDocSnapshot(runtime, beforeBytes, "Redaction", err);
+    if (!restoreAfterFailedRedaction(runtime, beforeBytes, secCtx)) {
+      restoreLiveDocSnapshot(runtime, beforeBytes, "Redaction", err);
+    }
+    throw err;
   }
 }

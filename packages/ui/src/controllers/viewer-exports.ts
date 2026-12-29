@@ -18,6 +18,10 @@ import {
 import { dispatchOperationError } from "./load-failure.js";
 import { runInteractivePrint } from "./print-interactive.js";
 import { confirmRemainingRedactionLocations } from "./redaction-remaining-review.js";
+import {
+  resolveRedactionSecurityExport,
+  runExportWithSecurityDecision,
+} from "./redaction-security-review.js";
 import { viewerPermissions } from "./viewer-permissions.js";
 
 export type ExportActions = Pick<
@@ -66,19 +70,31 @@ export class ViewerExports implements ReactiveController {
       action: PendingRedactionExportKind,
       trigger: HTMLButtonElement,
       send: (include: boolean, generic: boolean) => void,
+      skipSecurityPrompt = false,
+      extractPageIndex?: number,
     ) => {
       const generic =
         action === "print" ? this.host.genericPrintTitle : this.host.genericDownloadNames;
-      void this.check(props, action, trigger, (include) => send(include, generic)).catch((error) =>
-        dispatchOperationError(this.host, error),
-      );
+      void this.check(
+        props,
+        action,
+        trigger,
+        (include) => send(include, generic),
+        skipSecurityPrompt,
+        extractPageIndex,
+      ).catch((error) => dispatchOperationError(this.host, error));
     };
     return {
       onSavePdf: (b) => run("save", b, (include, generic) => props.onSavePdf(b, include, generic)),
       onEncryptSave: (opts, b) => {
         // Report invalid input synchronously, before offering irreversible changes.
         if (!opts.userPassword && !opts.ownerPassword) return props.onEncryptSave?.(opts, b);
-        run("save", b, (include, generic) => props.onEncryptSave?.(opts, b, include, generic));
+        run(
+          "save",
+          b,
+          (include, generic) => props.onEncryptSave?.(opts, b, include, generic),
+          true,
+        );
       },
       onFlattenPdf: (b) => run("flatten", b, (_, generic) => props.onFlattenPdf(b, generic)),
       onPrint: (b) =>
@@ -101,7 +117,7 @@ export class ViewerExports implements ReactiveController {
             });
         }),
       onExtractPage: (page, b) =>
-        run("extract", b, (_, generic) => props.onExtractPage(page, b, generic)),
+        run("extract", b, (_, generic) => props.onExtractPage(page, b, generic), false, page),
       onExportXfdf: (b) => run("xfdf", b, () => props.onExportXfdf(b)),
     };
   }
@@ -111,6 +127,8 @@ export class ViewerExports implements ReactiveController {
     action: PendingRedactionExportKind,
     trigger: HTMLButtonElement,
     send: (include: boolean) => void,
+    skipSecurityPrompt = false,
+    extractPageIndex?: number,
   ) {
     const { host } = this;
     const root = host.shadowRoot;
@@ -166,6 +184,18 @@ export class ViewerExports implements ReactiveController {
         unchanged,
       });
       if (!allowRemaining) return;
+      const include = reviewed.annotations.length > reviewed.excludedPending;
+      const handledSecurity = await this.handleRemovedSecurity({
+        props,
+        action,
+        trigger,
+        signal: controller.signal,
+        unchanged,
+        skipSecurityPrompt,
+        include,
+        extractPageIndex,
+      });
+      if (handledSecurity) return;
       if (action === "xfdf") {
         const ok = await this.confirmXfdfScope({
           props,
@@ -179,10 +209,48 @@ export class ViewerExports implements ReactiveController {
         });
         if (!ok) return;
       }
-      send(reviewed.annotations.length > reviewed.excludedPending);
+      send(include);
     } finally {
       this.pending = undefined;
     }
+  }
+
+  private async handleRemovedSecurity(args: {
+    props: ViewerShellProps;
+    action: PendingRedactionExportKind;
+    trigger: HTMLButtonElement;
+    signal: AbortSignal;
+    unchanged: () => boolean;
+    skipSecurityPrompt: boolean;
+    include: boolean;
+    extractPageIndex?: number;
+  }): Promise<boolean> {
+    const decision = await resolveRedactionSecurityExport({
+      host: this.host,
+      props: args.props,
+      action: args.action,
+      trigger: args.trigger,
+      signal: args.signal,
+      unchanged: args.unchanged,
+      skipPrompt: args.skipSecurityPrompt,
+    });
+    if (decision.kind === "cancel") return true;
+    if (
+      decision.kind === "apply" &&
+      (args.action === "save" || args.action === "flatten" || args.action === "extract")
+    ) {
+      await runExportWithSecurityDecision({
+        host: this.host,
+        messages: args.props.messages,
+        action: args.action,
+        decision: decision.options,
+        includeAnnotations: args.include,
+        generic: this.host.genericDownloadNames,
+        pageIndex: args.extractPageIndex,
+      });
+      return true;
+    }
+    return false;
   }
 
   private async maybeReviewRedactions(args: {

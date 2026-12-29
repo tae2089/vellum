@@ -52,8 +52,9 @@ export async function sendExtractPages(
   send: WorkerSendFn,
   pageIndices: number[],
   onWarning?: (warning: string) => void,
+  options?: Pick<import("../save-types.js").SaveDocumentOptions, "encryption" | "removeSecurity">,
 ) {
-  const res = await send({ type: "extractPages", pageIndices });
+  const res = await send({ type: "extractPages", pageIndices, ...(options ? { options } : {}) });
   if (res.type !== "extractPages") {
     throw new VellumError("PAGE_OPERATION_FAILED", "Unexpected worker response for extractPages.");
   }

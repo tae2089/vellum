@@ -2,6 +2,7 @@ import {
   getMessages,
   type PdfEncryptionAlgorithm,
   type PdfEncryptionOptions,
+  type RedactionRemovedSecurityInfo,
   type VellumLocale,
   type VellumUiMessages,
 } from "@vellum/core";
@@ -28,6 +29,7 @@ export class VellumEncryptionDialogElement extends LitElement {
     allowCopy: { state: true },
     allowModify: { state: true },
     allowAnnotate: { state: true },
+    initialEncryption: { attribute: false },
   };
 
   static styles = encryptionDialogStyles;
@@ -47,6 +49,27 @@ export class VellumEncryptionDialogElement extends LitElement {
   allowCopy = true;
   allowModify = false;
   allowAnnotate = false;
+  basePermissionFlags: number | undefined = undefined;
+  private _initialEncryption: RedactionRemovedSecurityInfo | null = null;
+
+  get initialEncryption(): RedactionRemovedSecurityInfo | null {
+    return this._initialEncryption;
+  }
+
+  set initialEncryption(info: RedactionRemovedSecurityInfo | null) {
+    this._initialEncryption = info;
+    if (info) this.applyInitialEncryption(info);
+  }
+
+  /** Pre-populates algorithm, visible checkboxes, and hidden `/P` bits (#3977). */
+  applyInitialEncryption(info: RedactionRemovedSecurityInfo): void {
+    this.algorithm = info.algorithm;
+    this.allowPrint = info.permissions.print !== false;
+    this.allowCopy = info.permissions.copy !== false;
+    this.allowModify = info.permissions.modify === true;
+    this.allowAnnotate = info.permissions.annotate === true;
+    this.basePermissionFlags = info.permissionFlags;
+  }
 
   get validationError(): string {
     if (!this.validation) return "";
@@ -139,6 +162,9 @@ export class VellumEncryptionDialogElement extends LitElement {
         modify: this.allowModify,
         annotate: this.allowAnnotate,
       },
+      ...(this.basePermissionFlags !== undefined
+        ? { rawPermissionFlags: this.basePermissionFlags }
+        : {}),
     };
   }
 

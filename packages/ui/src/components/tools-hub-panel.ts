@@ -268,6 +268,11 @@ export class VellumToolsHubElement extends LitElement {
     return String(viewer.getLoadEpoch());
   };
 
+  private removedSecurity() {
+    const v = (this.getRootNode() as ShadowRoot)?.host as VellumViewerElement | undefined;
+    return v?.getEngine?.()?.getRemovedRedactionSecurity?.() ?? null;
+  }
+
   private renderEncryption() {
     if (!this.encryptionAvailable) {
       return html`<div class="hub-unavailable" role="status" data-unavailable-tool="encryption">${this.messages.encryptPdfOnly}</div>`;
@@ -275,13 +280,7 @@ export class VellumToolsHubElement extends LitElement {
     return html`
       ${this.encryptStatus ? html`<div class="hub-status ok" role="status">${this.encryptStatus}</div>` : nothing}
       ${this.encryptError ? html`<div class="hub-status err" role="alert">${this.encryptError}</div>` : nothing}
-      <vellum-encryption-dialog
-        .messages=${this.messages}
-        .open=${this.encryptionOpen}
-        .returnFocus=${this.encryptionTrigger}
-        @vellum-encrypt-save=${this.onEncryptionRequest}
-        @vellum-encrypt-cancel=${this.cancelEncryption}
-      ></vellum-encryption-dialog>
+      <vellum-encryption-dialog .messages=${this.messages} .open=${this.encryptionOpen} .returnFocus=${this.encryptionTrigger} .initialEncryption=${this.removedSecurity()} @vellum-encrypt-save=${this.onEncryptionRequest} @vellum-encrypt-cancel=${this.cancelEncryption}></vellum-encryption-dialog>
     `;
   }
 

@@ -110,7 +110,18 @@ export type WorkerRequest =
       options?: ReplaceTextObjectOptions;
     }
   | { id: number; type: "getPageLinks"; pageIndex: number }
-  | { id: number; type: "extractPages"; pageIndices: number[] }
+  | {
+      id: number;
+      type: "extractPages";
+      pageIndices: number[];
+      options?: Pick<SaveDocumentOptions, "encryption" | "removeSecurity">;
+    }
+  | {
+      id: number;
+      type: "setRedactionSecurityState";
+      removedSecurity?: import("../annotation-types.js").RedactionRemovedSecurityInfo | null;
+      hadOriginalSignatures?: boolean;
+    }
   | { id: number; type: "setLayerVisibility"; hiddenObjNums: number[] }
   | { id: number; type: "verifySignatures"; options?: SignatureVerifyOptions }
   | { id: number; type: "validateCompliance" }
@@ -161,6 +172,7 @@ export type WorkerSuccessResponse =
   | { id: number; ok: true; type: "replaceTextObject"; result: ReplaceTextObjectResult }
   | { id: number; ok: true; type: "getPageLinks"; links: PageLink[] }
   | { id: number; ok: true; type: "extractPages"; pdfBytes: ArrayBuffer; omittedLinks?: boolean }
+  | { id: number; ok: true; type: "setRedactionSecurityState" }
   | { id: number; ok: true; type: "setLayerVisibility" }
   | { id: number; ok: true; type: "verifySignatures"; report: PdfSignatureReport }
   | { id: number; ok: true; type: "validateCompliance"; report: PdfComplianceReport }

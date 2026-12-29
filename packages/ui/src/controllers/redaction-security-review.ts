@@ -1,0 +1,113 @@
+import type {
+  PendingRedactionExportKind,
+  SaveDocumentOptions,
+  VellumUiMessages,
+} from "@vellum/core";
+import {
+  requestModalEncryptionOptions,
+  requestRedactionSecurityChoice,
+} from "../components/redaction-security-dialog.js";
+import type { ViewerShellProps } from "../components/viewer-shell.js";
+import type { VellumViewerElement } from "../vellum-viewer.js";
+import { runPdfSave } from "./document-io.js";
+import { dispatchOperationError } from "./load-failure.js";
+
+export type SecurityExportDecision =
+  | { kind: "none" }
+  | { kind: "cancel" }
+  | { kind: "apply"; options: Pick<SaveDocumentOptions, "encryption" | "removeSecurity"> };
+
+/**
+ * Prompts sequentially after `remaining-redaction-dialog` whenever a PDF whose existing
+ * security was removed during redaction is about to be saved, flattened, or extracted (#3977).
+ */
+export async function resolveRedactionSecurityExport(args: {
+  host: VellumViewerElement;
+  props: ViewerShellProps;
+  action: PendingRedactionExportKind;
+  trigger: HTMLButtonElement;
+  signal: AbortSignal;
+  unchanged: () => boolean;
+  skipPrompt?: boolean;
+}): Promise<SecurityExportDecision> {
+  const { host, props, action, trigger, signal, unchanged, skipPrompt } = args;
+  if (skipPrompt || (action !== "save" && action !== "flatten" && action !== "extract")) {
+    return { kind: "none" };
+  }
+  const removed = host.getEngine().getRemovedRedactionSecurity();
+  if (!removed) return { kind: "none" };
+  const root = host.shadowRoot;
+  if (!root) return { kind: "cancel" };
+  const messages: VellumUiMessages = props.messages;
+  const choice = await requestRedactionSecurityChoice(root, { messages, trigger, signal });
+  if (!unchanged() || choice === "cancel") return { kind: "cancel" };
+  if (choice === "remove-security") {
+    return { kind: "apply", options: { removeSecurity: true } };
+  }
+  const enc = await requestModalEncryptionOptions(root, removed, { messages, trigger, signal });
+  if (!unchanged() || !enc) return { kind: "cancel" };
+  return { kind: "apply", options: { encryption: enc } };
+}
+
+async function saveWithSigConfirm(
+  engine: ReturnType<VellumViewerElement["getEngine"]>,
+  saveOpts: SaveDocumentOptions,
+  confirmMsg: string,
+): Promise<Uint8Array> {
+  try {
+    return await engine.saveDocument(saveOpts);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!msg.includes("allowBreakingSignatures")) throw err;
+    const ok = typeof window !== "undefined" && window.confirm(confirmMsg);
+    if (!ok) throw err;
+    return engine.saveDocument({ ...saveOpts, allowBreakingSignatures: true });
+  }
+}
+
+/**
+ * Executes a guarded save, flatten, or page-extract export using the user's explicit
+ * security decision from `resolveRedactionSecurityExport` (#3977).
+ */
+export async function runExportWithSecurityDecision(args: {
+  host: VellumViewerElement;
+  messages: VellumUiMessages;
+  action: "save" | "flatten" | "extract";
+  decision: Pick<SaveDocumentOptions, "encryption" | "removeSecurity">;
+  includeAnnotations: boolean;
+  generic: boolean;
+  pageIndex?: number;
+}): Promise<void> {
+  const { host, messages, action, decision, includeAnnotations, generic, pageIndex } = args;
+  const engine = host.getEngine();
+  const ctx = {
+    host,
+    getEngine: () => engine,
+    getViewerState: () => engine.getState(),
+  };
+  const onError = (err: unknown) => dispatchOperationError(host, err);
+  if (action === "extract") {
+    const idx = pageIndex ?? 0;
+    await runPdfSave(
+      ctx,
+      () => engine.extractPages([idx], decision),
+      { pageIndex: idx },
+      onError,
+      generic,
+    );
+    return;
+  }
+  const saveOpts: SaveDocumentOptions = {
+    ...decision,
+    ...(action === "flatten" ? { flatten: true } : {}),
+    ...(includeAnnotations && action !== "flatten" ? { includeAnnotations: true } : {}),
+  };
+  const copy = decision.encryption ? "encrypted" : action === "flatten" ? "flattened" : "edited";
+  await runPdfSave(
+    ctx,
+    () => saveWithSigConfirm(engine, saveOpts, messages.signedSaveConfirm),
+    copy,
+    onError,
+    generic,
+  );
+}
