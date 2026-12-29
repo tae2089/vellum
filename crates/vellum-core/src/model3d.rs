@@ -1,6 +1,12 @@
 //! Pure-Rust 3D mesh store, parsers, section-plane clipping, and software Z-buffer rasterizer (#3931-#3938).
 
 pub mod clip;
+pub mod gltf;
+pub mod gltf_accessors;
+pub mod gltf_material;
+pub mod gltf_prim;
+pub mod gltf_scene;
+pub mod gltf_sparse;
 pub mod obj;
 pub mod raster;
 pub mod stl;
@@ -8,6 +14,10 @@ pub mod store;
 pub mod triangulate;
 
 pub use clip::clip_mesh_by_plane;
+pub use gltf::{
+    GLTF_GEOMETRY_WARNING, GLTF_IMAGES_WARNING, GLTF_UNSUPPORTED_MATERIAL_WARNING, is_glb_magic,
+    parse_glb_mesh, parse_gltf_json_mesh,
+};
 pub use obj::parse_obj_mesh;
 pub use raster::{RasterScratch, rasterize_mesh_into};
 pub use stl::parse_stl_mesh;
@@ -333,6 +343,40 @@ pub fn compute_raster_size(
         height: height.min(u32::MAX as usize) as u32,
         capped: true,
     }
+}
+
+/// Dispatches 3D bytes to GLB, glTF JSON, STL, or OBJ parser and rejects empty meshes.
+pub fn parse_model3d_bytes(
+    bytes: &[u8],
+    file_name: &str,
+    mime_type: &str,
+    limits: Model3dLimits,
+) -> Result<ParsedMesh3d, Model3dError> {
+    assert_3d_limits(bytes.len(), 0, 0, limits)?;
+    let ext = std::path::Path::new(file_name).extension();
+    let lower_mime = mime_type.to_ascii_lowercase();
+    let is_ext = |target: &str| ext.is_some_and(|e| e.eq_ignore_ascii_case(target));
+    let parsed = if is_ext("glb") || lower_mime == "model/gltf-binary" || is_glb_magic(bytes) {
+        parse_glb_mesh(bytes, limits)?
+    } else if is_ext("gltf") || lower_mime == "model/gltf+json" {
+        parse_gltf_json_mesh::<std::collections::hash_map::RandomState>(bytes, None, limits)?
+    } else if is_ext("stl") || lower_mime == "model/stl" {
+        ParsedMesh3d {
+            mesh: parse_stl_mesh(bytes, limits)?,
+            warnings: Vec::new(),
+        }
+    } else {
+        ParsedMesh3d {
+            mesh: parse_obj_mesh(bytes, limits)?,
+            warnings: Vec::new(),
+        }
+    };
+    if parsed.mesh.face_count() == 0 {
+        return Err(Model3dError::open_failed(format!(
+            "3D model \"{file_name}\" contains no renderable faces."
+        )));
+    }
+    Ok(parsed)
 }
 
 /// Rotates a 3D point around `center` by yaw (Y-axis) and pitch (X-axis) in radians.
