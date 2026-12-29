@@ -86,6 +86,13 @@ pub(crate) fn parse_paragraph_xml_full(p_xml: &str, env: &mut DocxParaEnv<'_>) -
     paragraph
 }
 
+/// The `w:pPr` of the paragraph itself, not one of a text box inside it.
+fn own_properties(p_body: &str) -> &str {
+    let drawing = ["<w:drawing", "<w:pict", "<w:object"];
+    let end = drawing.iter().filter_map(|tag| p_body.find(tag)).min();
+    child_body(&p_body[..end.unwrap_or(p_body.len())], "pPr")
+}
+
 /// `m:oMathPara` aligns itself, centered by default (#2652).
 fn equation_align(p_body: &str) -> Option<String> {
     let equation = find_tag_blocks(p_body, "oMathPara").into_iter().next()?;
@@ -120,10 +127,7 @@ fn paragraph_parts(
 ) -> (DocxParagraph, Content) {
     let cleaned_ac = strip_alternate_content(p_xml);
     // Detect tracked paragraph-mark deletion BEFORE stripping `<w:del>` blocks (#2828, #2837).
-    let raw_ppr = find_tag_blocks(split_block(&cleaned_ac).1, "pPr")
-        .into_iter()
-        .next()
-        .map_or("", |b| split_block(b).1);
+    let raw_ppr = own_properties(split_block(&cleaned_ac).1);
     let raw_ppr_no_chg = strip_prop_changes(raw_ppr);
     let deleted_mark = find_tag_blocks(&raw_ppr_no_chg, "rPr")
         .into_iter()
@@ -131,11 +135,7 @@ fn paragraph_parts(
         .is_some_and(|b| !find_tag_blocks(split_block(b).1, "del").is_empty());
     let cleaned = strip_deleted_revisions(&cleaned_ac);
     let p_body = split_block(&cleaned).1;
-    let ppr_raw = find_tag_blocks(p_body, "pPr")
-        .into_iter()
-        .next()
-        .map_or("", |b| split_block(b).1);
-    let ppr_no_chg = strip_prop_changes(ppr_raw);
+    let ppr_no_chg = strip_prop_changes(own_properties(p_body));
     let mark_xml = find_tag_blocks(&ppr_no_chg, "rPr")
         .into_iter()
         .next()
