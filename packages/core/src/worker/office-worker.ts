@@ -1,5 +1,5 @@
 import { layoutDocxDocument } from "../adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../adapters/docx/docx-parser.js";
+import type { DocxParsedDocument } from "../adapters/docx/docx-types.js";
 import type { PptxParsedPresentation } from "../adapters/pptx/pptx-types.js";
 import type { XlsxParsedWorkbook } from "../adapters/xlsx/xlsx-types.js";
 import {
@@ -9,6 +9,7 @@ import {
 } from "../document-diff.js";
 import { toVellumError, VellumError, type VellumErrorCode } from "../errors.js";
 import { type BinaryWasmExports, setBinaryWasmModule } from "./binary-wasm-bridge.js";
+import { parseDocxDocumentFromWasm } from "./docx-wasm-hydrate.js";
 import { getNodeParentPort, loadNodeVellumCoreModule } from "./office-node-worker.js";
 import {
   type OoxmlWasmExports,
@@ -38,7 +39,7 @@ export type OfficeWorkerRequest =
     };
 
 export interface DocxWorkerLayoutResult {
-  parsed: Awaited<ReturnType<typeof parseDocxArchive>>;
+  parsed: DocxParsedDocument;
   pages: ReturnType<typeof layoutDocxDocument>["pages"];
   outline: ReturnType<typeof layoutDocxDocument>["outline"];
 }
@@ -46,7 +47,7 @@ export interface DocxWorkerLayoutResult {
 export type OfficeWorkerResponse =
   | { kind: "ready" }
   | { id: number; ok: true; kind: "init-wasm"; loaded: boolean }
-  | { id: number; ok: true; kind: "docx"; result: Awaited<ReturnType<typeof parseDocxArchive>> }
+  | { id: number; ok: true; kind: "docx"; result: DocxParsedDocument }
   | { id: number; ok: true; kind: "docx-layout"; result: DocxWorkerLayoutResult }
   | { id: number; ok: true; kind: "pptx"; result: PptxParsedPresentation }
   | { id: number; ok: true; kind: "xlsx"; result: XlsxParsedWorkbook }
@@ -105,12 +106,14 @@ async function handleOfficeRequest(
     }
     const bytes = new Uint8Array(req.bytes);
     if (req.kind === "docx") {
-      const result = await parseDocxArchive(bytes, req.fileName);
+      await waitForOfficeWasmReady();
+      const result = parseDocxDocumentFromWasm(bytes, req.fileName);
       postMessage({ id: req.id, ok: true, kind: "docx", result });
       return;
     }
     if (req.kind === "docx-layout") {
-      const parsed = await parseDocxArchive(bytes, req.fileName);
+      await waitForOfficeWasmReady();
+      const parsed = parseDocxDocumentFromWasm(bytes, req.fileName);
       const { pages, outline } = layoutDocxDocument(parsed);
       postMessage({
         id: req.id,

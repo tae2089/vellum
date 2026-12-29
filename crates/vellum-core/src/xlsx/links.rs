@@ -38,8 +38,12 @@ pub fn parse_sheet_rels(xml: &str, sheet_dir: &str) -> HashMap<String, SheetRel>
         {
             let target_dec = decode_entities_bounded(raw_target, &mut entity_budget)
                 .unwrap_or_else(|_| raw_target.to_string());
-            let is_external =
-                find_attr(attrs, "TargetMode").is_some_and(|m| m.eq_ignore_ascii_case("external"));
+            let lower_target = target_dec.to_ascii_lowercase();
+            let is_external = find_attr(attrs, "TargetMode")
+                .is_some_and(|m| m.eq_ignore_ascii_case("external"))
+                || lower_target.starts_with("http://")
+                || lower_target.starts_with("https://")
+                || lower_target.starts_with("mailto:");
             let rel_type = find_attr(attrs, "Type").unwrap_or("").to_string();
             let target = if is_external {
                 target_dec

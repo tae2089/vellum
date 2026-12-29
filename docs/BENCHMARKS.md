@@ -34,13 +34,13 @@ Measured in Node.js (`--expose-gc`, 3 warmups + 9 rounds) on a 50-slide / 600-sh
 | ----------------------------------------------------------------------------------- | --------------: | -----------------: | --------------------------------------: | --------------------------: | ---------------------------: |
 | **PPTX 50-slide styled deck** (`roundRect`, fill, stroke, bullet, rich Korean runs) |        50 / 600 |       41.2 / 404.9 | 69.39 / 62.94 _(baseline #3882: 60.07)_ |           **41.97 / 41.73** | **1.65×** _(1.43× vs #3882)_ |
 
-### DOCX Pre-Migration TS Baseline (`2026-12-29`, `#3889`)
+### DOCX Rust WASM Cutover (`2026-12-29`, `#3889`–`#3894`)
 
-Measured in Node.js (`--expose-gc`, 3 warmups + 9 rounds, pure TS `parseDocxArchive` with WASM disabled) ahead of the Rust DOCX migration (`#3890`–`#3894`):
+Measured in Node.js (`--expose-gc`, 3 warmups + 9 rounds) on a 1,000-paragraph / 20-table DEFLATE-compressed document (`3.9 KB` ZIP, `186.2 KB` raw XML, Korean/English mix) with `vellum_core.wasm` (**`1,425,468` bytes / `1.36 MiB <= 1.5 MiB`**, built with `opt-level = "z"` + `emcc -Oz`). All legacy TS parser files remain in-repo for side-by-side comparison.
 
-| Case                                                  | Blocks | Zip / Raw XML (KB) | TS Median / Min (ms) |
-| ----------------------------------------------------- | -----: | -----------------: | -------------------: |
-| **DOCX 1,000 paras + 20 tables** (Korean/English mix) |  1,020 |        3.9 / 186.2 |    **45.28 / 44.07** |
+| Case                                                  | Blocks | Zip / Raw XML (KB) |                    TS Median / Min (ms) | Rust WASM Median / Min (ms) |                      Speedup |
+| ----------------------------------------------------- | -----: | -----------------: | --------------------------------------: | --------------------------: | ---------------------------: |
+| **DOCX 1,000 paras + 20 tables** (Korean/English mix) |  1,020 |        3.9 / 186.2 | 47.68 / 46.40 _(baseline #3889: 45.28)_ |           **19.06 / 18.63** | **2.50×** _(2.38× vs #3889)_ |
 
 ## Latest Summary (`2026-12-26`, WASM Hot Paths, 100 MB+ Streaming & Bundle Slimming)
 

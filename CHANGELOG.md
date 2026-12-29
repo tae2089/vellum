@@ -8,6 +8,7 @@ All notable changes to **Vellum** will be documented in this file.
 
 - **XLSX Rust WASM-only cutover (`#3875`)**: XLSX parsing now runs exclusively in Rust WASM (`VXW1` binary protocol inside the dedicated Office Worker across Chromium, Safari/WebKit, Firefox, and Node `worker_threads`). The legacy TypeScript XLSX parser (`xlsx-parser.ts`, `xlsx-charts.ts`, `xlsx-rows.ts`), the 64 KiB routing threshold, and the legacy streaming exports (`parseXlsxSharedStringsWithWasm`, `parseXlsxSheetWithWasm`, `WasmXlsxStreamCell`, `WasmXlsxStreamSheet`, `_vellum_rs_parse_xlsx_shared_strings_xml`, `_vellum_rs_parse_xlsx_sheet_xml`) have been removed. Deploy `vellum_core.wasm` and `vellum_core.mjs` under `assetsPath` (default `/vellum-assets`); missing WASM assets fail explicitly with `VellumError("WASM_LOAD_FAILED")`. See [docs/MIGRATION.md](docs/MIGRATION.md#xlsx-rust-wasm-only-cutover-3875).
 - **PPTX Rust WASM Worker cutover (`#3883`–`#3887`)**: Office Worker PPTX parsing (`office-worker.ts` / `parsePptxOffThread`) now runs exclusively in Rust WASM (`VPW1` binary protocol with raw media bytes outside JSON and `parseOoxmlChartXml` chart hydration). Missing WASM assets fail with `VellumError("WASM_LOAD_FAILED")`. Note: legacy TS parser files (`packages/core/src/adapters/pptx/pptx-parser.ts`, etc.) are intentionally preserved in-repo for side-by-side comparison.
+- **DOCX Rust WASM Worker cutover (`#3890`–`#3894`)**: Office Worker DOCX parsing (`office-worker.ts` / `parseDocxOffThread` / `parseAndLayoutDocxOffThread`) now runs exclusively in Rust WASM (`VDW1` binary protocol with raw media bytes outside JSON and `parseOoxmlChartXml` chart hydration). Missing WASM assets fail with `VellumError("WASM_LOAD_FAILED")`. Note: legacy TS parser, edit, template, review, and share-summary files (`packages/core/src/adapters/docx/docx-parser.ts`, etc.) are intentionally preserved in-repo for side-by-side comparison.
 
 ### Fixed
 
@@ -17,6 +18,7 @@ All notable changes to **Vellum** will be documented in this file.
 
 - **XLSX `VXW1` Rust parser (`#3872`–`#3875`)**: 20,000-cell DEFLATE XLSX median parse dropped from `83.70 ms` (pre-cutover hybrid WASM) to **`39.25 ms`** (**`2.13×` faster**, `46.9%` of baseline) with `12.7%` decode overhead and `vellum_core.wasm` at **`1.41 MiB`** (`1,480,627` bytes `<= 1.5 MiB`).
 - **PPTX `VPW1` Rust parser (`#3883`–`#3887`)**: 50-slide / 600-shape DEFLATE PPTX median parse dropped from `69.39 ms` (pure TS) to **`41.97 ms`** (**`1.65×` faster**, min `41.73 ms`), and `opt-level = "z"` + `emcc -Oz` brought `vellum_core.wasm` down to **`1.29 MiB`** (`1,355,799` bytes).
+- **DOCX `VDW1` Rust parser (`#3890`–`#3894`)**: 1,000-paragraph / 20-table DEFLATE DOCX median parse dropped from `47.68 ms` (pure TS) to **`19.06 ms`** (**`2.50×` faster**, min `18.63 ms`), with combined XLSX+PPTX+DOCX `vellum_core.wasm` at **`1.36 MiB`** (`1,425,468` bytes `<= 1.5 MiB`).
 
 ## [0.3.0] - 2026-12-27
 

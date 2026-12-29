@@ -29,10 +29,10 @@ pub(crate) fn parse_drawing_image(
     let drawing = find_tag_blocks(r_body, "drawing").into_iter().next()?;
     let d_body = split_block(drawing).1;
     let is_floating = !find_tag_blocks(d_body, "anchor").is_empty();
-    let container = find_tag_blocks(d_body, if is_floating { "anchor" } else { "inline" })
+    let c_body = find_tag_blocks(d_body, if is_floating { "anchor" } else { "inline" })
         .into_iter()
-        .next()?;
-    let c_body = split_block(container).1;
+        .next()
+        .map_or(d_body, |c| split_block(c).1);
     let blip = find_tag_blocks(c_body, "blip").into_iter().next()?;
     let (blip_attrs, blip_body) = split_block(blip);
     let rid = find_attr(blip_attrs, "r:embed").or_else(|| find_attr(blip_attrs, "embed"))?;

@@ -156,7 +156,14 @@ fn walk_inline(
             meta.hyperlink = if let Some(a) = anchor {
                 Some(format!("#{a}"))
             } else {
-                rid.and_then(|id| rels.get(id)).map(|r| r.target.clone())
+                rid.and_then(|id| rels.get(id)).and_then(|r| {
+                    let t = r.target.strip_prefix("word/").unwrap_or(&r.target);
+                    let lower = t.to_ascii_lowercase();
+                    (lower.starts_with("http://")
+                        || lower.starts_with("https://")
+                        || lower.starts_with("mailto:"))
+                    .then(|| t.to_string())
+                })
             };
             meta.tooltip = w_attr(attrs, "tooltip").map(str::to_string);
             walk_inline(

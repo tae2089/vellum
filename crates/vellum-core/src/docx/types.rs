@@ -339,6 +339,12 @@ pub struct DocxSectionBreak {
     pub page_setup: DocxPageSetup,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxPageBreak {
+    pub kind: &'static str,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum DocxBlock {
@@ -346,6 +352,7 @@ pub enum DocxBlock {
     Table(Box<DocxTable>),
     Image(DocxImageBlock),
     Chart(DocxChartRef),
+    PageBreak(DocxPageBreak),
     SectionBreak(DocxSectionBreak),
 }
 
