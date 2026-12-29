@@ -2,15 +2,6 @@ import { css } from "lit";
 
 export const viewerStyles = css`
   :host {
-    --vellum-bg: #eef1f5;
-    --vellum-surface: #ffffff;
-    --vellum-surface-alt: #f7f9fc;
-    --vellum-border: #d8dee9;
-    --vellum-text: #1f2937;
-    --vellum-text-muted: #6b7280;
-    --vellum-accent: #2563eb;
-    --vellum-shadow: 0 4px 16px rgba(15, 23, 42, 0.12);
-
     display: flex;
     flex-direction: column;
     width: 100%;
@@ -18,6 +9,7 @@ export const viewerStyles = css`
     min-height: 480px;
     background: var(--vellum-bg);
     color: var(--vellum-text);
+    accent-color: var(--vellum-accent);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     font-size: 13px;
     box-sizing: border-box;
@@ -25,25 +17,6 @@ export const viewerStyles = css`
     overflow: clip;
   }
 
-  :host([theme="dark"]) {
-    --vellum-bg: #111827;
-    --vellum-surface: #1f2937;
-    --vellum-surface-alt: #182230;
-    --vellum-border: #374151;
-    --vellum-text: #f3f4f6;
-    --vellum-text-muted: #9ca3af;
-    --vellum-accent: #60a5fa;
-    --vellum-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
-  }
-
-  .toolbar {
-    display: flex; align-items: center; justify-content: space-between; gap: 6px;
-    height: 46px; padding: 0 8px; background: var(--vellum-surface);
-    border-bottom: 1px solid var(--vellum-border); flex-shrink: 0;
-    user-select: none; overflow-x: auto; scrollbar-width: thin;
-  }
-  .toolbar-group { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-  .toolbar span { white-space: nowrap; flex-shrink: 0; }
   button {
     display: inline-flex; align-items: center; justify-content: center; gap: 4px;
     height: 28px; padding: 0 7px; border-radius: 6px;
@@ -62,17 +35,6 @@ export const viewerStyles = css`
     cursor: not-allowed;
   }
 
-  .page-input {
-    width: 48px;
-    height: 28px;
-    text-align: center;
-    border-radius: 6px;
-    border: 1px solid var(--vellum-border);
-    background: var(--vellum-surface-alt);
-    color: var(--vellum-text);
-    font-size: 12px;
-  }
-
   .badge {
     padding: 2px 8px;
     border-radius: 999px;
@@ -83,16 +45,27 @@ export const viewerStyles = css`
   }
 
   .badge.ok {
-    color: #16a34a;
-    border-color: rgba(22, 163, 74, 0.35);
+    color: var(--vellum-accent);
+    border-color: var(--vellum-accent);
   }
 
   .body {
+    container: body / inline-size;
     display: flex;
     flex: 1;
     min-height: 0;
     overflow: hidden;
     position: relative;
+  }
+
+  .stage {
+    container: stage / inline-size;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    position: relative;
+    display: flex;
+    flex-direction: column;
   }
 
   .sidebar {
@@ -144,7 +117,6 @@ export const viewerStyles = css`
     padding: 8px;
     border-radius: 8px;
     border: 2px solid transparent;
-    background: var(--vellum-surface-alt);
   }
 
   .thumb-item.active {
@@ -198,9 +170,11 @@ export const viewerStyles = css`
 
   .viewport {
     flex: 1;
+    min-width: 0;
     overflow: auto;
     overflow-anchor: none;
-    padding: 24px;
+    /* The page bar floats here, so the end of the last page can scroll clear of it. */
+    padding: 24px 24px var(--vellum-page-bar-space);
     display: flex;
     flex-direction: column;
     /* Oversized pages must start at the scroll origin, including a facing spread. */
@@ -297,23 +271,20 @@ export const viewerStyles = css`
     outline: 1px solid rgba(234, 88, 12, 0.9);
   }
 
-  .empty-state,
   .error-banner {
-    margin: auto;
     max-width: 460px;
-    padding: 28px;
-    border-radius: 12px;
+    padding: var(--vellum-space-3) var(--vellum-space-4);
+    border: 1px solid;
+    border-radius: var(--vellum-radius-lg);
     background: var(--vellum-surface);
-    border: 1px dashed var(--vellum-border);
-    text-align: center;
     line-height: 1.5;
+    text-align: center;
   }
 
   .error-banner {
     overflow-wrap: anywhere;
-    border-style: solid;
-    border-color: #ef4444;
-    color: #ef4444;
+    border-color: var(--vellum-danger);
+    color: var(--vellum-danger);
   }
 
   .load-progress {
@@ -336,16 +307,6 @@ export const viewerStyles = css`
     justify-content: safe center;
     align-content: start;
     gap: 20px;
-  }
-
-  .view-mode-select {
-    height: 30px;
-    padding: 0 6px;
-    border-radius: 6px;
-    border: 1px solid var(--vellum-border);
-    background: var(--vellum-surface);
-    color: var(--vellum-text);
-    font-size: 12px;
   }
 
   .link-layer {
@@ -375,11 +336,6 @@ export const viewerStyles = css`
   input[type="file"] {
     display: none;
   }
-  .sig-badge.neutral {
-    color: #334155;
-    border-color: rgba(100, 116, 139, 0.5);
-    background: rgba(241, 245, 249, 0.9);
-  }
 
   .page-spacer, .thumb-spacer { width: 1px; flex-shrink: 0; pointer-events: none; }
   .page-spacer { grid-column: 1 / -1; }
@@ -387,7 +343,8 @@ export const viewerStyles = css`
 
   .load-error-banner {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 8px 14px; background: #fef2f2; color: #991b1b; border-bottom: 1px solid #fecaca; font-size: 13px;
+    padding: var(--vellum-space-2) var(--vellum-space-3); background: var(--vellum-danger-soft); color: var(--vellum-danger-text);
+    border-bottom: 1px solid var(--vellum-border); font-size: var(--vellum-text-md);
   }
   .load-error-banner span { overflow-wrap: anywhere; }
 

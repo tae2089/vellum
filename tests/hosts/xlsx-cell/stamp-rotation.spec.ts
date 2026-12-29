@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { annotate } from "../../more-menu";
 import { button } from "../edit-fixture";
 import { captureSheet } from "../xlsx-style-fixture";
 import { annotationPdf } from "./pdf-annot-fixture";
@@ -11,6 +12,7 @@ test("#2568 a stamp turns as one piece with its page", async ({ page: p }, info)
     .locator("#file-picker")
     .setInputFiles({ name: "a.pdf", mimeType: "application/pdf", buffer: annotationPdf([NOTE]) });
   await expect(button(p, "Page 1")).toBeVisible();
+  await annotate(p);
   await button(p, "Stamp").click();
   await p
     .locator(".annotation-layer")

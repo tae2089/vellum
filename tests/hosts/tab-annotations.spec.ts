@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { button, comments, evidence, nameField, openFile, save, thread } from "./edit-fixture";
 
 for (const action of ["edit", "delete", "status"]) {
@@ -15,6 +16,7 @@ for (const action of ["edit", "delete", "status"]) {
       await button(p, "Note Page 1").click();
       if (action === "delete") await button(p, "Delete Annotation").click();
       else {
+        await annotate(p);
         await button(p, "Edit annotation").click();
         await p.locator("dialog textarea").fill("Changed before switch");
         await button(p, "Apply changes").click();
@@ -59,6 +61,7 @@ test("undo after mixed form and status edits preserves imported thread #2367", a
   await expect(p.locator(".empty-state")).toBeVisible();
   await p.locator(".tab-bar [role=tab]").first().click();
   await expect(status).toHaveValue("rejected");
+  await annotate(p);
   await button(p, "Undo").click();
   async function verify() {
     await expect(status).toHaveValue("accepted");
@@ -66,6 +69,7 @@ test("undo after mixed form and status edits preserves imported thread #2367", a
     await expect(p.locator(".review-reply")).toContainText("Child QA");
     await expect(nameField(p)).toHaveValue("form-edit");
     await expect(check).toBeChecked();
+    await annotate(p);
     await expect(button(p, "Undo")).toBeDisabled();
   }
   await verify();
@@ -99,6 +103,7 @@ for (const formEdit of [false, true]) {
     await p.locator(".tab-bar [role=tab]").first().click();
     await expect(status).toHaveValue("completed");
     await expect(replies).toHaveCount(2);
+    await annotate(p);
     await button(p, "Undo").click();
     await expect(status).toHaveValue("accepted");
     await expect(replies).toContainText(["Child QA", "QA Second"]);

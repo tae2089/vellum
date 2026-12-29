@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openComments } from "../more-menu";
 import { button, comments, evidence, openFile, sample } from "./edit-fixture";
 
 test("split panes remember independent reviewer masking choices #2380", async ({ page: p }) => {
@@ -20,7 +21,8 @@ test("split panes remember independent reviewer masking choices #2380", async ({
   await primary.locator(mask).check();
   async function showSide() {
     await split.click();
-    await side.getByRole("tab", { name: "Comments" }).click();
+    await expect(side.locator(".doc-title")).toBeVisible();
+    await openComments(side);
     await expect(side.locator(".review-reply")).toContainText("Response");
   }
   await showSide();

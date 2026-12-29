@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Locator, type TestInfo, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { pressFlatten } from "../more-menu";
 import { flattenTextPdf, sheet } from "./flatten-text-fixture";
 import { replaceDocument } from "./replace-document";
 
@@ -17,7 +18,7 @@ type Sample = (typeof samples)[number];
 
 async function open(viewer: Locator, name: string, buffer: Buffer) {
   await replaceDocument(viewer, { name, mimeType: "application/pdf", buffer });
-  await viewer.getByRole("combobox", { name: "View mode" }).selectOption("single");
+  await viewer.locator('[data-view-mode="single"]').click();
   const pages = await viewer.evaluate(async (element) => {
     const host = element as VellumViewerElement;
     const engine = host.getEngine();
@@ -172,7 +173,7 @@ for (const sample of samples) {
     const before = await inspect(viewer, info, sample, "editing");
 
     const downloading = page.waitForEvent("download");
-    await viewer.locator('button[data-action="flatten-pdf"]').click();
+    await pressFlatten(viewer);
     const download = await downloading;
     await open(viewer, "flattened.pdf", await readFile(await download.path()));
     const after = await inspect(viewer, info, sample, "flattened");

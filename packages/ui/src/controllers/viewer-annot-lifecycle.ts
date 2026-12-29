@@ -6,8 +6,10 @@ import {
   type VellumLocale,
   type ViewerState,
 } from "@vellum/core";
+import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import { clearActiveViewerHost } from "./keyboard-controller.js";
+import { fitLoadedPane } from "./workspace-layout.js";
 
 const pendingText = new WeakMap<AnnotationController, string>();
 
@@ -133,6 +135,9 @@ export function closeViewerSignatureModal(
   requestUpdate();
 }
 
+/** A narrow screen shows the page first, as wide as it fits, with the page list closed. */
+const onDocumentLoad = (event: Event) => fitLoadedPane(event.currentTarget as VellumViewerElement);
+
 export function bindViewerHostListeners(
   host: HTMLElement,
   onActivate: () => void,
@@ -140,6 +145,7 @@ export function bindViewerHostListeners(
 ): void {
   host.addEventListener("pointerdown", onActivate);
   host.addEventListener("focusin", onActivate);
+  host.addEventListener("document-load", onDocumentLoad);
   if (typeof window !== "undefined") window.addEventListener("keydown", onKeyDown);
 }
 
@@ -150,6 +156,7 @@ export function unbindViewerHostListeners(
 ): void {
   host.removeEventListener("pointerdown", onActivate);
   host.removeEventListener("focusin", onActivate);
+  host.removeEventListener("document-load", onDocumentLoad);
   clearActiveViewerHost(host);
   if (typeof window !== "undefined") window.removeEventListener("keydown", onKeyDown);
 }

@@ -28,6 +28,7 @@ export function renderWorkspaceViewer(
       .hideAddressHeaders=${host.hideAddressHeaders}
       .genericDownloadNames=${host.genericDownloadNames}
       .genericPrintTitle=${host.genericPrintTitle}
+      .hideTitle=${host.maskTitles}
       .disabledElements=${host.disabledElements}
       .disableForms=${host.disableForms}
       .disableTextSelection=${host.disableTextSelection}

@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { evidence, openSample } from "./issue-viewer";
 
 async function edit(page: import("@playwright/test").Page) {
   const v = await openSample(page);
+  await annotate(v);
   await v.locator("button[data-tool=freeText]").click();
   await v.locator(".note-input").fill("Original");
   await v.locator('.annotation-layer[data-page="0"]').click({ position: { x: 140, y: 220 } });
@@ -19,6 +21,7 @@ test("multiline edits expand the saved rectangle in one undo step #2258", async 
   await expect(mark).toHaveText(text);
   expect(await mark.evaluate((e) => e.scrollHeight <= e.clientHeight)).toBe(true);
   await evidence(page, 2258);
+  await annotate(v);
   await v.locator("[data-action=undo]").click();
   await expect(mark).toHaveText("Original");
   await v.locator("[data-action=redo]").click();

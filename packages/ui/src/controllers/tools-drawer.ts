@@ -5,7 +5,7 @@ export class ToolsDrawer implements ReactiveController {
   private body?: HTMLElement;
   private observer?: ResizeObserver;
 
-  constructor(private host: LitElement & { open: boolean }) {
+  constructor(private host: LitElement & { open: boolean; docked: boolean }) {
     host.addController(this);
   }
 
@@ -14,7 +14,7 @@ export class ToolsDrawer implements ReactiveController {
   }
 
   hostUpdated() {
-    if (!this.host.open) {
+    if (!this.host.open || this.host.docked) {
       this.hostDisconnected();
       return;
     }

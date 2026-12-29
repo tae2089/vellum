@@ -135,7 +135,6 @@ describe("Permission status badge & 3-state UI rendering (#1331)", () => {
     const baseActions = {
       sidebarOpen: false,
       searchOpen: false,
-      viewMode: "continuous" as const,
       theme: "light" as const,
       signatureReport: null,
       signaturePanelOpen: false,
@@ -148,14 +147,8 @@ describe("Permission status badge & 3-state UI rendering (#1331)", () => {
       onMergePdfFile: vi.fn(),
       onSavePdf: vi.fn(),
       onFlattenPdf: vi.fn(),
-      onGoToPage: vi.fn(),
-      onZoomChange: vi.fn(),
-      onFitWidth: vi.fn(),
-      onFitPage: vi.fn(),
-      onViewModeChange: vi.fn(),
-      onRotate: vi.fn(),
       onPrint: vi.fn(),
-      onToggleTheme: vi.fn(),
+      onThemeChange: vi.fn(),
     };
 
     for (const [level, expectedDisabled] of [

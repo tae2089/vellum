@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { pressFlatten } from "../more-menu";
 import { box, flattenTextPdf, labels, sheet } from "./flatten-text-fixture";
 import { replaceDocument } from "./replace-document";
 
@@ -9,7 +10,7 @@ const fixture = `/@fs/${path.resolve("tests/e2e/flatten-text-fixture.ts").replac
 test.use({ viewport: { width: 1640, height: 1080 }, deviceScaleFactor: 1 });
 
 async function checkPages(viewer: Locator) {
-  await expect(viewer.locator(".toolbar").getByText("100%", { exact: true })).toBeVisible();
+  await expect(viewer.locator(".viewer-dock").getByText("100%", { exact: true })).toBeVisible();
   const pages = await viewer.evaluate((el) => {
     const state = (el as VellumViewerElement).getEngine().getState();
     return state.document?.pages.map(({ width, height, rotation }) => ({
@@ -31,7 +32,7 @@ async function openSheet(page: Page) {
     mimeType: "application/pdf",
     buffer: Buffer.from(flattenTextPdf()),
   });
-  await viewer.getByRole("combobox", { name: "View mode" }).selectOption("single");
+  await viewer.locator('[data-view-mode="single"]').click();
   await checkPages(viewer);
   return viewer;
 }
@@ -47,14 +48,14 @@ async function openLayout(page: Page) {
 
 async function flattenAndReopen(page: Page, viewer: Locator) {
   const saved = page.waitForEvent("download");
-  await viewer.locator('button[data-action="flatten-pdf"]').click();
+  await pressFlatten(viewer);
   const file = await saved;
   await replaceDocument(viewer, {
     name: "layout-copy.pdf",
     mimeType: "application/pdf",
     buffer: await readFile(await file.path()),
   });
-  await viewer.getByRole("combobox", { name: "View mode" }).selectOption("single");
+  await viewer.locator('[data-view-mode="single"]').click();
   await checkPages(viewer);
   const count = await viewer.evaluate(async (el) => {
     const engine = (el as VellumViewerElement).getEngine();

@@ -3,6 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { Annotation } from "../../packages/core/src/types.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { openComments, pressMore } from "../more-menu";
 import { replaceDocument } from "./replace-document";
 
 const FIXTURES_DIR = path.resolve(process.cwd(), "tests/fixtures");
@@ -122,7 +123,7 @@ test("#1172 isolates unsent reply drafts across filter/reorder and doc switches 
   ];
   await seedAnnotations(viewer, sharedIdAnnots);
 
-  await viewer.getByRole("tab", { name: "Comments" }).click();
+  await openComments(viewer);
   const firstItem = viewer.locator(".review-item").first();
   await expect(firstItem).toHaveAttribute("data-review-id", "shared-id-1");
 
@@ -175,6 +176,7 @@ test("#1172 isolates unsent reply drafts across filter/reorder and doc switches 
       kind: { type: "note", contents: "SYNTH_DOC2_A" },
     },
   ]);
+  await openComments(viewer);
   await expect(viewer.locator('[data-review-id="shared-id-1"] .reply-input')).toHaveValue("");
 
   // Confirm raw drafts/replies were neither logged nor persisted to Web Storage
@@ -211,12 +213,11 @@ test("#1173 confirms filtered XFDF export scope, respects cancel/stale target, a
     });
   });
 
-  await viewer.getByRole("tab", { name: "Comments" }).click();
+  await openComments(viewer);
 
   // Case 1: Partial filter (note -> 1 annotation + 1 reply visible, actual export all 3 + 2 replies)
   await viewer.locator('select[data-filter="type"]').selectOption("note");
-  const exportBtn = viewer.locator('button[data-action="export-xfdf"]');
-  await exportBtn.click();
+  await pressMore(viewer, "export-xfdf");
   const dialog = viewer.locator('dialog[data-action="confirm-dialog"]');
   await expect(dialog).toBeVisible();
   const partialMsg = (await dialog.textContent()) ?? "";
@@ -240,7 +241,7 @@ test("#1173 confirms filtered XFDF export scope, respects cancel/stale target, a
   await viewer.locator('select[data-filter="type"]').selectOption("all");
   await viewer.locator('input[data-filter="author"]').fill("NO_SUCH_SYNTH_AUTHOR");
   await expect(viewer.locator(".review-empty")).toBeVisible();
-  await exportBtn.click();
+  await pressMore(viewer, "export-xfdf");
   await expect(dialog).toBeVisible();
   const emptyMsg = (await dialog.textContent()) ?? "";
   expect(emptyMsg).toContain("0 annotations (0 replies)");
@@ -260,13 +261,15 @@ test("#1173 confirms filtered XFDF export scope, respects cancel/stale target, a
   ).toBe(0);
 });
 
-test("#1575 disables Export XFDF on PPTX/XLSX/DOCX Office documents", async ({ page }) => {
+test("#1575 offers no XFDF export for PPTX/XLSX/DOCX Office documents", async ({ page }) => {
   await page.goto("/");
   const viewer = page.locator("vellum-viewer");
-  for (const name of ["korean-sample.pptx", "korean-sample.xlsx", "rich-korean-sample.docx"]) {
+  for (const name of ["korean-sample.pptx", "rich-korean-sample.docx", "korean-sample.xlsx"]) {
     await viewer.locator("#file-picker").setInputFiles(path.join(FIXTURES_DIR, name));
-    const exportBtn = viewer.locator('button[data-action="export-xfdf"]');
-    await expect(exportBtn).toBeDisabled({ timeout: 15_000 });
+    await expect(viewer.locator(".doc-title")).toContainText(name.replace(/\.\w+$/, ""), {
+      timeout: 15_000,
+    });
+    await expect(viewer.locator('[data-action="export-xfdf"]')).toHaveCount(0);
   }
 });
 
@@ -283,7 +286,7 @@ test("#1632 preserves synced type filter select value after tab switch and panel
   await expect(viewer.locator(".text-layer").first()).toContainText("token-1");
   await seedAnnotations(viewer, makeSyntheticAnnotations());
 
-  await viewer.getByRole("tab", { name: "Comments" }).click();
+  await openComments(viewer);
   await expect(viewer.locator(".review-item")).toHaveCount(3);
 
   await viewer.locator('select[data-filter="type"]').selectOption("ink");
@@ -295,7 +298,7 @@ test("#1632 preserves synced type filter select value after tab switch and panel
 
   // Switch to Pages tab and back to Comments
   await viewer.getByRole("tab", { name: "Pages" }).click();
-  await viewer.getByRole("tab", { name: "Comments" }).click();
+  await openComments(viewer);
   await expect(viewer.locator('select[data-filter="type"]')).toHaveValue("ink");
   await expect(viewer.locator(".review-item")).toHaveCount(1);
 

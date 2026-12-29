@@ -93,7 +93,7 @@ async function mount(page: Page, url: string, options: Options) {
   return { ws, primary, secondary, update, close };
 }
 
-async function expectOptions(pane: Locator, policy: Partial<typeof restricted>) {
+async function expectOptions(pane: Locator, policy: Partial<typeof restricted>, isPdf = true) {
   const actual = await pane.evaluate(async (el) => {
     const viewer = el as VellumViewerElement;
     await viewer.updateComplete;
@@ -154,12 +154,16 @@ async function expectOptions(pane: Locator, policy: Partial<typeof restricted>) 
   });
   const hidden = policy.disabledElements ?? [];
   for (const [action, absent] of [
-    ["merge-pdf", policy.readOnly],
-    ["save-pdf", hidden.includes("save")],
+    ["merge-pdf", !isPdf || policy.readOnly],
+    ["save-pdf", !isPdf || hidden.includes("save")],
     ["toggle-search", hidden.includes("search")],
-    ["view-mode", hidden.includes("viewMode")],
   ] as const) {
-    await expect(pane.locator(`.toolbar [data-action="${action}"]`)).toHaveCount(absent ? 0 : 1);
+    await expect(pane.locator(`[data-action="${action}"]`)).toHaveCount(absent ? 0 : 1);
+  }
+  // The page bar is there only while a document is open.
+  if (await pane.locator(".viewer-dock").count()) {
+    const modes = pane.locator('[data-action="view-mode"]');
+    await expect(modes).toHaveCount(hidden.includes("viewMode") ? 0 : 1);
   }
 }
 
@@ -298,22 +302,22 @@ for (const [framework, url] of [
       const tabs = ws.locator('.tab-bar [role="tab"]');
       await tabs.first().click();
       await expectMail(primary, "First", true);
-      for (const pane of panes) await expectOptions(pane, restricted);
+      for (const pane of panes) await expectOptions(pane, restricted, false);
 
       await update({ ...updated, splitMode: true });
-      for (const pane of panes) await expectOptions(pane, updated);
+      for (const pane of panes) await expectOptions(pane, updated, false);
       // Header visibility is decided on open. Live UI permissions update immediately.
       await expectMail(primary, "First", true);
       await expectMail(secondary, "Second", true);
       await update({ ...updated, splitMode: false });
-      await expectOptions(primary, updated);
+      await expectOptions(primary, updated, false);
       await update({ ...updated, splitMode: true });
       await expectMail(secondary, "Second", false);
       await expectMail(primary, "First", true);
       await tabs.last().click();
       for (const pane of panes) {
         await expectMail(pane, "Second", false);
-        await expectOptions(pane, updated);
+        await expectOptions(pane, updated, false);
       }
     } finally {
       await close();

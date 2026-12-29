@@ -8,23 +8,25 @@ export const workspaceStyles = css`
     height: 100%;
     min-height: 480px;
     font-family: system-ui, -apple-system, sans-serif;
-    background: var(--vellum-workspace-bg, #f1f5f9);
-    color: var(--vellum-workspace-fg, #0f172a);
+    background: var(--vellum-workspace-bg, #e2e8e5);
+    color: var(--vellum-workspace-fg, #16211d);
   }
   :host([theme="dark"]) {
-    --vellum-workspace-bg: #0f172a;
-    --vellum-workspace-fg: #f1f5f9;
-    --vellum-tab-bg: #1e293b;
-    --vellum-tab-active-bg: #0f172a;
-    --vellum-tab-border: #334155;
+    --vellum-accent: #62cda8;
+    --vellum-on-accent: #08241b;
+    --vellum-workspace-bg: #0e1412;
+    --vellum-workspace-fg: #e7eeeb;
+    --vellum-tab-bg: #0e1412;
+    --vellum-tab-active-bg: #19211e;
+    --vellum-tab-border: #2d3834;
   }
   .tab-bar {
     display: flex;
     align-items: center;
     gap: 4px;
     padding: 6px 8px;
-    background: var(--vellum-tab-bg, #e2e8f0);
-    border-bottom: 1px solid var(--vellum-tab-border, #cbd5e1);
+    background: var(--vellum-tab-bg, #cfd9d4);
+    border-bottom: 1px solid var(--vellum-tab-border, #d3dbd7);
     overflow-x: auto;
     flex-shrink: 0;
   }
@@ -56,7 +58,7 @@ export const workspaceStyles = css`
   }
   .tab.active {
     background: var(--vellum-tab-active-bg, #ffffff);
-    border-color: var(--vellum-tab-border, #cbd5e1);
+    border-color: var(--vellum-tab-border, #d3dbd7);
     font-weight: 600;
   }
   .tab-close {
@@ -74,7 +76,7 @@ export const workspaceStyles = css`
   }
   .ws-btn {
     padding: 5px 10px;
-    border: 1px solid var(--vellum-tab-border, #cbd5e1);
+    border: 1px solid var(--vellum-tab-border, #d3dbd7);
     border-radius: 6px;
     background: var(--vellum-tab-active-bg, #ffffff);
     color: inherit;
@@ -83,9 +85,9 @@ export const workspaceStyles = css`
     white-space: nowrap;
   }
   .ws-btn.active {
-    background: #2563eb;
-    border-color: #2563eb;
-    color: #ffffff;
+    background: var(--vellum-accent, #0e6b52);
+    border-color: var(--vellum-accent, #0e6b52);
+    color: var(--vellum-on-accent, #ffffff);
   }
   .workspace-notice {
     display: flex;
@@ -128,17 +130,19 @@ export const workspaceStyles = css`
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    border: 1px solid var(--vellum-tab-border, #cbd5e1);
+    border: 1px solid var(--vellum-tab-border, #d3dbd7);
     background: var(--vellum-tab-active-bg, #ffffff);
   }
   .pane-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 4px 8px;
-    font-size: 11px;
-    border-bottom: 1px solid var(--vellum-tab-border, #cbd5e1);
-    background: var(--vellum-tab-bg, #e2e8f0);
+    box-sizing: border-box;
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+    border-bottom: 1px solid var(--vellum-tab-border, #d3dbd7);
+    background: var(--vellum-tab-bg, #cfd9d4);
   }
   .pane vellum-viewer {
     flex: 1;
@@ -148,7 +152,7 @@ export const workspaceStyles = css`
     font-size: 11px;
     padding: 2px 6px;
     border-radius: 4px;
-    border: 1px solid var(--vellum-tab-border, #cbd5e1);
+    border: 1px solid var(--vellum-tab-border, #d3dbd7);
     background: var(--vellum-tab-active-bg, #ffffff);
     color: inherit;
   }

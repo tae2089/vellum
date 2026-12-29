@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { replaceDocument } from "./replace-document";
 
 const FIXTURE_PDF = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
@@ -36,6 +37,7 @@ test("applies permanent PDF redaction, blocks text recovery on reload, and handl
   await expect(searchBar).toBeHidden();
 
   // Stage 1: Mark a redaction rectangle over Page 1 content
+  await annotate(viewer);
   const redactBtn = viewer.locator('button[data-tool="redact"]');
   await redactBtn.click();
   await expect(redactBtn).toHaveAttribute("aria-pressed", "true");
@@ -66,7 +68,7 @@ test("applies permanent PDF redaction, blocks text recovery on reload, and handl
   await expect(viewer.locator('.annot-item[data-annot-type="redact"]')).toHaveCount(0, {
     timeout: 15_000,
   });
-  await expect(applyBtn).toBeDisabled();
+  await expect(applyBtn).toHaveCount(0);
 
   // Verify redacted text is no longer searchable via UI
   await page.keyboard.press("ControlOrMeta+f");

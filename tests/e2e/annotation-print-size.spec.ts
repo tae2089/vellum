@@ -15,7 +15,7 @@ const color = { r: 210, g: 0, b: 210, a: 255 };
 test.use({ viewport: { width: 1600, height: 1050 }, deviceScaleFactor: 1 });
 
 async function addFreeText(viewer: Locator) {
-  await viewer.getByRole("combobox", { name: "View mode" }).selectOption("single");
+  await viewer.locator('[data-view-mode="single"]').click();
   await viewer.evaluate(
     async (el, { count, rect, text, color }) => {
       const host = el as VellumViewerElement;
@@ -56,7 +56,7 @@ async function captureScreen(viewer: Locator) {
     if (index) await viewer.getByRole("button", { name: "Next", exact: true }).click();
     const slot = viewer.locator(`.page-slot[data-page="${index}"]`);
     await expect(slot.locator("canvas")).toBeVisible();
-    await expect(viewer.locator(".toolbar").getByText("100%", { exact: true })).toBeVisible();
+    await expect(viewer.locator(".viewer-dock").getByText("100%", { exact: true })).toBeVisible();
     const mark = slot.locator(`.annot-freetext[data-annot-id="size-${index}"]`);
     await expect(mark).toBeVisible();
     await expect(mark).toHaveCSS("font-size", "14px");

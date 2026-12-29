@@ -196,7 +196,7 @@ test("underline and strikeout keep their orientation and placement in print (#13
 }) => {
   await mockPrinting(page);
   const viewer = await openTextSample(page, "korean-sample.pdf");
-  await expect(viewer.locator(".toolbar").getByText("100%", { exact: true })).toBeVisible();
+  await expect(viewer.locator(".viewer-dock").getByText("100%", { exact: true })).toBeVisible();
   const original = await annotate(viewer);
   for (const angle of [0, 90, 180, 270] as const) {
     await test.step(`Compare the screen and 2× print at ${angle}°`, async () => {

@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
+import { annotate } from "../../more-menu";
 import { button, form, openFile, save } from "../edit-fixture";
 import { captureSheet } from "../xlsx-style-fixture";
 
 test("#3754 a saved stamp keeps its tilt, uncut, and its place", async ({ page: p }, info) => {
   await openFile(p, form);
+  await annotate(p);
   await button(p, "Stamp").click();
   await p
     .locator(".annotation-layer")
@@ -13,6 +15,7 @@ test("#3754 a saved stamp keeps its tilt, uncut, and its place", async ({ page: 
   const before = await p.locator(".annot-stamp").boundingBox();
   const path = await save(p, info, "s.pdf");
   await openFile(p, path);
+  await annotate(p);
   await expect(p.locator(".annot-stamp")).toBeVisible();
   // The widened rectangle does not move or grow the stamp on reopening.
   const after = await p.locator(".annot-stamp").boundingBox();

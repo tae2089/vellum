@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { button, comments, evidence, form, openFile, save, thread } from "./edit-fixture";
 
 test("merge exposes editable threads before reopening and retains prior undo #2356", async ({
@@ -6,6 +7,7 @@ test("merge exposes editable threads before reopening and retains prior undo #23
 }, info) => {
   const file = await thread(p, info);
   await openFile(p, form);
+  await annotate(p);
   await button(p, "Note").click();
   await p.locator(".note-input").fill("Local");
   await p
@@ -18,6 +20,7 @@ test("merge exposes editable threads before reopening and retains prior undo #23
   await comments(p);
   await expect(p.locator(".review-item")).toHaveCount(2);
   await expect(p.locator(".review-reply")).toContainText("Child QA");
+  await annotate(p);
   await button(p, "Undo").click();
   await expect(p.locator(".review-item")).toHaveCount(1);
   await expect(button(p, "Undo")).toBeDisabled();

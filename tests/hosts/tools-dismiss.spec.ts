@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openTool } from "../more-menu";
 import { button, evidence } from "./edit-fixture";
 
 for (const route of ["/", "/workspace.html"]) {
@@ -8,16 +9,15 @@ for (const route of ["/", "/workspace.html"]) {
     await p.goto(route);
     await p.locator("#file-picker").setInputFiles("tests/fixtures/korean-sample.pptx");
     await expect(button(p, "Page 1")).toBeVisible();
-    const trigger = button(p, "Tools");
+    const trigger = button(p, "More");
     const drawer = p.locator(".hub-drawer");
-    await trigger.click();
+    await openTool(p, "diff");
     await expect(drawer).toBeVisible();
     await p.keyboard.press("Escape");
     await expect(drawer).toHaveCount(0);
     await expect(trigger).toBeFocused();
     await button(p, "Search").click();
-    await trigger.click();
-    await p.locator('[data-tool-tab="attachments"]').click();
+    await openTool(p, "measurements");
     for (const width of [1280, 1000]) {
       await p.setViewportSize({ width, height: 900 });
       await expect

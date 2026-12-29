@@ -1,6 +1,7 @@
 import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { PdfAttachment } from "../../packages/core/src/index.js";
+import { openTool } from "../more-menu";
 import { replaceDocument } from "./replace-document";
 
 const apiUrl = `/@fs/${path.resolve("packages/core/dist/index.js").replaceAll(path.sep, "/")}`;
@@ -147,8 +148,7 @@ async function selectInPanel(page: Page, source: string, result: Result) {
     buffer: Buffer.from(source, "ascii"),
   });
   const tools = viewer.locator("vellum-tools-hub");
-  await tools.locator('[data-action="toggle-tools-hub"]').click();
-  await tools.locator('[data-tool-tab="attachments"]').click();
+  await openTool(viewer, "attachments");
   const panel = tools.locator("vellum-attachment-panel");
   await expect(panel.getByRole("listitem")).toHaveCount(2);
   const selected = await panel.evaluateHandle((host) => {

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { loadDemoComponents } from "./load-demo-components";
 
 const FIXTURE_PDF = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
@@ -59,6 +60,7 @@ test.describe("Phase 93-4: Signature modal & signer workflow E2E", () => {
     await viewer.locator("#file-picker").setInputFiles(FIXTURE_PDF);
     await expect(viewer.locator("text=/ 2")).toBeVisible({ timeout: 15_000 });
 
+    await annotate(viewer);
     const sigTool = viewer.locator('button[data-tool="signature"]');
     const undoBtn = viewer.locator('button[data-action="undo"]');
     const modal = viewer.locator("vellum-signature-modal");

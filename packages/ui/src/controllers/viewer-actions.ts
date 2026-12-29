@@ -60,7 +60,6 @@ export interface ViewerActionContext {
   getUi: () => {
     sidebarOpen: boolean;
     searchOpen: boolean;
-    theme: "light" | "dark" | "high-contrast";
   };
   patch: (next: ViewerUiPatch) => void;
   renderer: ViewportRenderController;
@@ -267,7 +266,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
         true,
       );
     },
-    toggleTheme: () => ctx.patch({ theme: ctx.getUi().theme === "light" ? "dark" : "light" }),
+    setTheme: (theme) => ctx.patch({ theme }),
     pickFile: (s) => pickViewerFile(ctx.renderRoot(), s, ctx.getEngine()),
     loadDocument: (s) => ctx.loadDocument(s),
     mergeDocument: (s) => runToolbarMutation(() => ctx.mergeDocument(s)),

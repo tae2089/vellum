@@ -20,8 +20,8 @@ import { copyPageSelection } from "../controllers/selection-copy.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-customization.js";
 import { shellAccess } from "../controllers/viewer-permissions.js";
 import { elementStyle } from "../styles/element-style.js";
+import { annotationChrome } from "./annotation-chrome.js";
 import { buildShellReviewPanelProps } from "./annotation-review-panel.js";
-import { annotationToolbarState, renderAnnotationToolbar } from "./annotation-toolbar.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
 import {
   renderFormMaskNotice,
@@ -30,7 +30,10 @@ import {
 } from "./form-layer-options.js";
 import type { LinkLayerOptions } from "./link-layer.js";
 import { renderSearchBar, searchBarState } from "./search-bar.js";
+import { renderSheetTabs } from "./sheet-tabs.js";
+import { documentTools, renderToolsPanel } from "./side-panels.js";
 import { renderSignaturePopover } from "./signature-status.js";
+import { pageViewItems, renderViewerDock } from "./viewer-dock.js";
 import { type ViewerModuleOptions, viewerModule } from "./viewer-module.js";
 import { computeLiveStatus, renderLoadErrorBanner, resolveEmptyHint } from "./viewer-notices.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
@@ -75,8 +78,9 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState,
   onToggleWarnings?: () => void;
   onDismissWarnings?: () => void;
   redacting: boolean;
+  hideTitle?: boolean;
   viewMode: ViewMode;
-  theme: "light" | "dark" | "high-contrast";
+  theme: ViewerToolbarProps["theme"];
   fileAccept?: string;
   disabledElements?: string[];
   customHeaderItems?: CustomHeaderItem[];
@@ -116,7 +120,7 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState,
   onViewModeChange: (mode: ViewMode) => void;
   onRotate: () => void;
   onPrint: (trigger: HTMLButtonElement, genericPrintTitle?: boolean) => void;
-  onToggleTheme: () => void;
+  onThemeChange: ViewerToolbarProps["onThemeChange"];
   onSearchQueryChange: (query: string) => void;
   onToggleWholeWord: () => void;
   onToggleRegex: () => void;
@@ -132,6 +136,7 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState,
   onUndo: () => void;
   onRedo: () => void;
   onDeleteAnnotation: () => void;
+  onCommentsOpenChange: (open: boolean) => void;
   onApplyRedactions: () => void;
   onExportXfdf: (trigger: HTMLButtonElement) => void;
   onImportXfdfClick: () => void;
@@ -158,8 +163,11 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
   const { viewerState: st, messages, sidebarOpen, sidebarTab, searchOpen, theme } = props;
   const doc = st?.document ?? null;
   const disabledSet = new Set(props.disabledElements ?? []);
-  const { readOnly, annotationsSupported, redactDisabled } = shellAccess(props);
+  const { readOnly, redactDisabled } = shellAccess(props);
+  const chrome = annotationChrome(props);
+  const isPdf = doc?.mimeType === "application/pdf";
 
+  const dock = { ...props, show: (id: string) => !disabledSet.has(id) };
   const formLayerOpts = resolveFormLayerOptions(props);
   return html`
     <div
@@ -170,14 +178,18 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       aria-label=${messages.a11yStatusRegion}
     >${computeLiveStatus(st, messages)}</div>
     ${renderViewerToolbar({
-      trustedTypesPolicy: props.trustedTypesPolicy,
-      onModuleError: props.onModuleError,
+      pageView: pageViewItems(dock),
       viewerState: st,
       messages,
       sidebarOpen,
       searchOpen,
-      viewMode: props.viewMode,
       theme,
+      hideTitle: props.hideTitle,
+      mode: chrome.available
+        ? { annotating: chrome.active, onChange: chrome.setActive }
+        : undefined,
+      annotationMenu: chrome.menu,
+      tools: documentTools(props),
       readOnly,
       permissions: props.permissions,
       locale: props.locale,
@@ -186,15 +198,6 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       customHeaderItems: props.customHeaderItems,
       signatureReport: props.signatureReport,
       signaturePanelOpen: props.signaturePanelOpen,
-      pdfLayers: props.pdfLayers,
-      pdfLayerLimitExceeded: props.pdfLayerLimitExceeded,
-      pdfAttachments: props.pdfAttachments,
-      encryptStatus: props.encryptStatus,
-      encryptError: props.encryptError,
-      onLayerToggle: props.onLayerToggle,
-      onLayerShowAll: props.onLayerShowAll,
-      onLayerHideAll: props.onLayerHideAll,
-      onEncryptSave: props.onEncryptSave,
       onToggleSignaturePanel: props.onToggleSignaturePanel,
       onToggleSidebar: props.onToggleSidebar,
       onToggleSearch: props.onToggleSearch,
@@ -204,16 +207,9 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       onMergePdfFile: props.onMergePdfFile,
       onSavePdf: props.onSavePdf,
       onFlattenPdf: props.onFlattenPdf,
-      onGoToPage: props.onGoToPage,
-      onZoomChange: props.onZoomChange,
-      onFitWidth: props.onFitWidth,
-      onFitPage: props.onFitPage,
-      onViewModeChange: props.onViewModeChange,
-      onRotate: props.onRotate,
       onPrint: props.onPrint,
-      onToggleTheme: props.onToggleTheme,
+      onThemeChange: props.onThemeChange,
     })}
-    ${renderSignaturePopover(props.signatureReport, props.signaturePanelOpen, messages, props.onCloseSignaturePanel, props.locale)}
     ${
       st?.loading && st.loadProgress
         ? html`
@@ -243,30 +239,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
         onToggleExpand: () => props.onToggleWarnings?.(),
         onDismiss: () => props.onDismissWarnings?.(),
       })}
-    ${
-      doc && !disabledSet.has("annotations")
-        ? renderAnnotationToolbar({
-            ...annotationToolbarState(props.annotations),
-            edits: props.edits,
-            permissions: props.permissions,
-            redacting: props.redacting,
-            annotationsSupported,
-            xfdfExportSupported: doc.mimeType === "application/pdf",
-            messages,
-            onSelectTool: props.onSelectTool,
-            onStampPresetChange: props.onStampPresetChange,
-            onAddWatermark: props.onAddWatermark,
-            onNoteTextChange: props.onNoteTextChange,
-            onUndo: props.onUndo,
-            onRedo: props.onRedo,
-            onDelete: props.onDeleteAnnotation,
-            onApplyRedactions: props.onApplyRedactions,
-            onExportXfdf: props.onExportXfdf,
-            onImportXfdfClick: props.onImportXfdfClick,
-            onImportXfdfFile: props.onImportXfdfFile,
-          })
-        : nothing
-    }
+    ${chrome.strip}
     ${
       searchOpen
         ? renderSearchBar({
@@ -292,6 +265,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
         if (e.dataTransfer?.files?.[0]) props.onDropFile(e.dataTransfer.files[0]);
       }}
     >
+      ${chrome.rail}
       ${
         sidebarOpen && !disabledSet.has("sidebar")
           ? renderViewerSidebar({
@@ -306,7 +280,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
               thumbWindowCenterPage: props.thumbWindowCenterPage,
               onThumbScroll: props.onThumbScroll,
               onThumbFocus: props.onThumbFocus,
-              reviewPanel: buildShellReviewPanelProps(props),
+              // The comments of a PDF are beside the page in annotate mode.
+              reviewPanel: isPdf ? undefined : buildShellReviewPanelProps(props),
               onSelectTab: props.onSelectSidebarTab,
               onGoToPage: props.onGoToPage,
               onRotatePage: props.onRotatePage,
@@ -316,6 +291,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
             })
           : nothing
       }
+      <div class="stage">
+      ${chrome.options}
       <main class="viewport view-${props.viewMode}" part="viewport" tabindex="-1"
         @copy=${(event: ClipboardEvent) => copyPageSelection(event, props)}>
         ${renderWithFormLayerOptions(formLayerOpts, () =>
@@ -331,6 +308,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
             pageLinks: props.pageLinks,
             linkOptions: props.linkOptions,
             viewMode: props.viewMode,
+            onOpenFileClick: disabledSet.has("openFile") ? undefined : props.onOpenFileClick,
             onGoToPage: props.onGoToPage,
             onFormFieldChange: props.onFormFieldChange,
             search: props.search,
@@ -341,10 +319,17 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
               onPointerStart: props.onAnnotPointerStart,
               onPointerMove: props.onAnnotPointerMove,
               onPointerEnd: props.onAnnotPointerEnd,
+              actions: chrome.actions,
             },
           }),
         )}
       </main>
+      ${renderViewerDock(dock)}
+      ${renderSheetTabs(st, messages, props.onGoToPage)}
+      </div>
+      ${chrome.comments}
+      ${renderToolsPanel(props)}
+      ${renderSignaturePopover(props.signatureReport, props.signaturePanelOpen, messages, props.onCloseSignaturePanel, props.locale)}
       ${
         props.activeCustomPanel
           ? html`
@@ -364,6 +349,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           : nothing
       }
     </div>
+    ${chrome.phoneBar}
     ${
       props.signatureModalOpen
         ? viewerModule(

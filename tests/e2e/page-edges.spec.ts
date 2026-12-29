@@ -1,5 +1,7 @@
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { VellumViewerElement } from "../../packages/ui/src/vellum-viewer.js";
+import { pressMore } from "../more-menu";
 import { replaceDocument } from "./replace-document";
 
 const PDF = path.resolve("tests/fixtures/korean-sample.pdf");
@@ -16,7 +18,7 @@ async function openPdf(page: Page, width: number) {
 }
 
 async function checkEdges(viewer: Locator, mode: Mode, zoom: number, centered: boolean) {
-  await expect(viewer.locator(".toolbar").getByText(`${zoom}%`, { exact: true })).toBeVisible();
+  await expect(viewer.locator(".viewer-dock").getByText(`${zoom}%`, { exact: true })).toBeVisible();
   const viewport = viewer.locator(`.viewport.view-${mode}`);
   await expect(viewport.locator(".page-slot")).toHaveCount(mode === "single" ? 1 : 2);
   const bounds = await viewport.evaluate((el, facing) => {
@@ -54,7 +56,7 @@ test("centers small pages and keeps both edges reachable through 400% zoom (#137
   page,
 }) => {
   const viewer = await openPdf(page, 1280);
-  const mode = viewer.locator('[data-action="view-mode"]');
+  const mode = (name: string) => viewer.locator(`[data-view-mode="${name}"]`);
   const zoomIn = viewer.getByRole("button", { name: "Zoom in", exact: true });
   const zoomOut = viewer.getByRole("button", { name: "Zoom out", exact: true });
   await checkEdges(viewer, "continuous", 100, true);
@@ -67,19 +69,21 @@ test("centers small pages and keeps both edges reachable through 400% zoom (#137
     await checkEdges(viewer, "continuous", zoom, zoom <= 150);
     if (zoom === 75 || zoom === 400) {
       for (const layout of ["single", "facing"] as const) {
-        await mode.selectOption(layout);
+        await mode(layout).click();
         await checkEdges(viewer, layout, zoom, zoom === 75);
       }
-      await mode.selectOption("continuous");
+      await mode("continuous").click();
     }
   }
 });
 
 test("reaches both edges at 100% in all layouts on a 390px screen (#1374)", async ({ page }) => {
   const viewer = await openPdf(page, 390);
-  await viewer.getByRole("button", { name: "Hide Panel" }).click();
+  await expect(viewer.locator(".sidebar")).toBeHidden();
+  // The document opens at the width of the screen.
+  await viewer.evaluate((el) => (el as VellumViewerElement).getEngine().setZoom(1));
   for (const mode of ["continuous", "single", "facing"] as const) {
-    await viewer.locator('[data-action="view-mode"]').selectOption(mode);
+    await pressMore(viewer, `menu-view-${mode}`);
     await checkEdges(viewer, mode, 100, false);
   }
 });

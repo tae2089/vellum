@@ -30,7 +30,9 @@ import { buildViewerPropsFromState } from "./viewer-shell-props.js";
 import { restoreSearchFocus } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 
-export interface ViewerRenderSnapshot extends LoadErrorText {
+export interface ViewerRenderSnapshot
+  extends LoadErrorText,
+    Pick<VellumViewerElement, "hideTitle" | "redacting" | "viewMode" | "theme"> {
   viewerState: ViewerState;
   locale: VellumLocale;
   sidebarOpen: boolean;
@@ -50,9 +52,6 @@ export interface ViewerRenderSnapshot extends LoadErrorText {
   replyDrafts: Map<string, string>;
   warningsExpanded: boolean;
   warningsDismissed: boolean;
-  redacting: boolean;
-  viewMode: ViewMode;
-  theme: "light" | "dark" | "high-contrast";
   fileAccept?: string;
   disabledElements: string[];
   uiCustomization: UiCustomizationRegistry;
@@ -98,6 +97,7 @@ export function buildViewerSnapshotFromElement(
     warningsExpanded: v.warningsExpanded as boolean,
     warningsDismissed: v.warningsDismissed as boolean,
     redacting: v.redacting as boolean,
+    hideTitle: Boolean(v.hideTitle),
     viewMode: v.viewMode as ViewMode,
     theme: v.theme as "light" | "dark" | "high-contrast",
     fileAccept: v.fileAccept as string | undefined,
@@ -212,6 +212,7 @@ export function buildHostShellProps(s: ViewerRenderSnapshot, actions: ViewerShel
       warningsExpanded: s.warningsExpanded,
       warningsDismissed: s.warningsDismissed,
       redacting: s.redacting,
+      hideTitle: s.hideTitle,
       viewMode: s.viewMode,
       theme: s.theme,
       fileAccept: s.fileAccept,
@@ -242,7 +243,7 @@ export function wireViewerElement(
     annotations: AnnotationController;
     engine(): VellumEngine;
     viewerState(): ViewerState;
-    ui(): { sidebarOpen: boolean; searchOpen: boolean; theme: "light" | "dark" | "high-contrast" };
+    ui(): { sidebarOpen: boolean; searchOpen: boolean };
     signaturePanelOpen(): boolean;
     pdfLayers(): PdfLayer[];
     pendingPasswordSource(): { source: DocumentSource; options?: LoadDocumentOptions } | null;
@@ -294,7 +295,7 @@ export interface ViewerHostDelegates {
   el: EventTarget & { renderRoot: DocumentFragment | HTMLElement; locale: VellumLocale };
   getEngine(): VellumEngine;
   getViewerState(): ViewerState;
-  getUi(): { sidebarOpen: boolean; searchOpen: boolean; theme: "light" | "dark" | "high-contrast" };
+  getUi(): { sidebarOpen: boolean; searchOpen: boolean };
   getSignaturePanelOpen(): boolean;
   getWarningsExpanded(): boolean;
   getPdfLayers(): PdfLayer[];

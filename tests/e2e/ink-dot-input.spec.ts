@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { annotate } from "../more-menu";
 import { flattenTextPdf, sheet } from "./flatten-text-fixture";
 import { replaceDocument } from "./replace-document";
 
@@ -15,7 +16,8 @@ test("a stationary ink click previews, commits and redoes one round dot (#1424)"
     mimeType: "application/pdf",
     buffer: Buffer.from(flattenTextPdf()),
   });
-  await viewer.locator('[data-action="view-mode"]').selectOption("single");
+  await viewer.locator('[data-view-mode="single"]').click();
+  await annotate(viewer);
   await viewer.locator('button[data-tool="ink"]').click();
   const layer = viewer.locator('.page-slot[data-page="0"] .annotation-layer');
   const preview = layer.locator(".annot-svg:not([data-annot-id]) circle");
@@ -52,6 +54,7 @@ test("a stationary ink click previews, commits and redoes one round dot (#1424)"
   };
   const diameter = info.width * sheet.width;
   await check(x, y, diameter);
+  await annotate(viewer);
   await viewer.locator('button[data-action="undo"]').click();
   await expect(dot).toHaveCount(0);
   await viewer.locator('button[data-action="redo"]').click();
@@ -93,8 +96,9 @@ for (const [initial, moved, expected] of [
       initial,
     );
     await expect(
-      viewer.locator(".toolbar").getByText(`${initial * 100}%`, { exact: true }),
+      viewer.locator(".viewer-dock").getByText(`${initial * 100}%`, { exact: true }),
     ).toBeVisible();
+    await annotate(viewer);
     await viewer.locator('button[data-tool="ink"]').click();
     const layer = viewer.locator('.page-slot[data-page="0"] .annotation-layer');
     const touch = (type: string, pointerId: number) =>
@@ -127,7 +131,7 @@ for (const [initial, moved, expected] of [
       gesture("touchmove", moved);
     }, moved);
     await expect(
-      viewer.locator(".toolbar").getByText(`${expected * 100}%`, { exact: true }),
+      viewer.locator(".viewer-dock").getByText(`${expected * 100}%`, { exact: true }),
     ).toBeVisible();
     await touch("pointerup", 2);
     await touch("pointerup", 1);

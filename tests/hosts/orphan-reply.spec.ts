@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { pressMore } from "../more-menu";
 import { button, comments, evidence, openFile, sample, save } from "./edit-fixture";
 
 test("orphan reply retains its reference across PDF and XFDF saves #2378", async ({
@@ -29,7 +30,7 @@ test("orphan reply retains its reference across PDF and XFDF saves #2378", async
   await verify();
   await evidence(p, 2378);
   const download = p.waitForEvent("download");
-  await button(p, "Export XFDF").click();
+  await pressMore(p, "export-xfdf");
   const path = info.outputPath("saved.xfdf");
   await (await download).saveAs(path);
 

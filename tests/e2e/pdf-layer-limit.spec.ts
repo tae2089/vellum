@@ -2,6 +2,7 @@ import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { getMessages } from "../../packages/core/src/i18n.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { openTool } from "../more-menu";
 import { layerArrayPdf, layerLimitPdf } from "./pdf-layer-limit-fixture";
 import { replaceDocument } from "./replace-document";
 
@@ -37,8 +38,7 @@ async function loadPlan(viewer: Locator, count: number, buffer = layerLimitPdf(c
 
 async function openPanel(viewer: Locator) {
   const tools = viewer.locator("vellum-tools-hub");
-  await tools.locator('[data-action="toggle-tools-hub"]').click();
-  await tools.locator('[data-tool-tab="layers"]').click();
+  await openTool(viewer, "layers");
   return tools.locator("vellum-layer-panel");
 }
 

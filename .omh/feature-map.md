@@ -3,10 +3,10 @@
 <!-- omh:feature pdf-viewing -->
 ## PDF 보기와 쪽 이동
 
-PDF를 열어 쪽을 그리고, 확대·회전·쪽 이동을 하며 잘못된 파일은 오류로 알린다
+PDF를 열어 쪽을 그리고, 문서 아래 막대로 확대·회전·쪽 이동을, 위쪽 막대와 더보기 메뉴로 저장·테마 변경을 하며 잘못된 파일은 오류로 알린다
 
-- Files: ["packages/core/src/engine.ts","packages/core/src/adapters/pdf-wasm-adapter.ts","packages/ui/src/components/viewer-viewport.ts"]
-- Evidence: ["tests/hosts/viewer-journey.spec.ts","tests/hosts/smoke.spec.ts"]
+- Files: ["packages/core/src/engine.ts","packages/core/src/adapters/pdf-wasm-adapter.ts","packages/ui/src/components/viewer-viewport.ts","packages/ui/src/components/viewer-toolbar.ts","packages/ui/src/components/viewer-dock.ts","packages/ui/src/components/viewer-more-menu.ts"]
+- Evidence: ["tests/hosts/viewer-journey.spec.ts","tests/hosts/smoke.spec.ts","tests/hosts/viewer-bar.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->
 
@@ -172,5 +172,16 @@ React·Vue·Angular·Svelte에서 같은 뷰어를 컴포넌트로 쓴다
 
 - Files: ["tools/wrapper-generator/index.mjs","packages/react/src/index.ts","packages/vue/src/index.ts"]
 - Evidence: ["tests/hosts/viewer.spec.ts","tests/hosts/targets.mjs","tests/contract/consumer.ts"]
+- Removed: false
+<!-- /omh:feature -->
+
+
+<!-- omh:feature document-tools-panel -->
+## 문서 도구 패널과 좁은 화면 배치
+
+더보기 메뉴에서 레이어·첨부파일·측정·비교·보안을 문서 옆 패널로 열고, 분할 창·태블릿·휴대폰에서는 패널과 막대가 화면에 맞게 바뀐다
+
+- Files: ["packages/ui/src/components/tools-hub-panel.ts","packages/ui/src/components/side-panels.ts","packages/ui/src/components/sheet-tabs.ts","packages/ui/src/components/phone-bar.ts","packages/ui/src/styles/panel-styles.ts","packages/ui/src/styles/small-view-styles.ts"]
+- Evidence: ["tests/hosts/panels-and-phone.spec.ts","tests/hosts/tools-dismiss.spec.ts"]
 - Removed: false
 <!-- /omh:feature -->

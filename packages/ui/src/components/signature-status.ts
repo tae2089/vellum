@@ -263,7 +263,7 @@ export function renderSignaturePopover(
   const failed = isReportFailed(view);
   return html`
     <div
-      class="sig-panel ${failed ? "sig-panel-failed" : ""}"
+      class="side-panel sig-panel ${failed ? "sig-panel-failed" : ""}"
       role="region"
       data-sig-state=${failed ? "verification_failed" : "populated"}
       aria-label=${messages.signatureDetails}

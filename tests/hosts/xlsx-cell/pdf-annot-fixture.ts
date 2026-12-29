@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, type TestInfo } from "@playwright/test";
+import { pressMore } from "../../more-menu";
 import { button } from "../edit-fixture";
 
 /** A one-page 500×600 PDF with "Reference" at (60, 438) and the given annotations. */
@@ -48,9 +49,7 @@ export const savePdf = (p: Page, info: TestInfo) =>
   downloaded(p, info, "saved.pdf", () => button(p, "Save PDF").click());
 
 export const exportXfdf = async (p: Page, info: TestInfo) =>
-  (
-    await downloaded(p, info, "annots.xfdf", () => p.locator('[data-action="export-xfdf"]').click())
-  ).toString("utf8");
+  (await downloaded(p, info, "annots.xfdf", () => pressMore(p, "export-xfdf"))).toString("utf8");
 
 /** Share of near-black pixels of what the page shows inside an element's box. */
 export async function darkShare(p: Page, selector: string) {

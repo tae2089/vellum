@@ -1,4 +1,5 @@
 import type { VellumErrorCode } from "./errors.js";
+import { type ControlUiMessages, controlEnUi, controlKoUi } from "./i18n-controls.js";
 import { type EditUiMessages, editsEnUi, editsKoUi } from "./i18n-edits.js";
 import { enMessages as baseEnMessages } from "./i18n-en.js";
 import type { FormBuilderUiMessages } from "./i18n-form-builder.js";
@@ -14,7 +15,6 @@ import {
   measurementEnUi,
   measurementKoUi,
 } from "./i18n-measurement.js";
-import { type MediaUiMessages, mediaEnUi, mediaKoUi } from "./i18n-media.js";
 import { type MergeUiMessages, mergeEnUi, mergeKoUi } from "./i18n-merge.js";
 import type { SignerWorkflowUiMessages } from "./i18n-signer-workflow.js";
 
@@ -29,7 +29,7 @@ export const enMessages: VellumMessages = {
     ...imageEnUi,
     ...measurementEnUi,
     ...mergeEnUi,
-    ...mediaEnUi,
+    ...controlEnUi,
     ...editsEnUi,
   },
 };
@@ -41,7 +41,7 @@ export const koMessages: VellumMessages = {
     ...imageKoUi,
     ...measurementKoUi,
     ...mergeKoUi,
-    ...mediaKoUi,
+    ...controlKoUi,
     ...editsKoUi,
     documentWarningMessages: {
       ...baseKoMessages.ui.documentWarningMessages,
@@ -58,7 +58,7 @@ export interface VellumUiMessages
     ImageUiMessages,
     MeasurementUiMessages,
     MergeUiMessages,
-    MediaUiMessages,
+    ControlUiMessages,
     EditUiMessages {
   hwpEditorTitle?: string;
   hwpBold?: string;

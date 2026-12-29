@@ -5,44 +5,7 @@ export const responsiveStyles = css`
   .viewport.view-facing > :nth-child(odd of .page-slot) {
     justify-self: end;
   }
-  /* Each split pane has its own available width. Let the groups move
-     together first, then wrap their controls if a group alone is wider. */
-  @media (min-width: 769px) {
-    .toolbar {
-      flex-wrap: wrap;
-      height: auto;
-      min-height: 46px;
-      box-sizing: border-box;
-      padding-block: 6px;
-    }
-    .toolbar > .toolbar-group,
-    .annotation-toolbar > .toolbar-group {
-      min-width: 0;
-      max-width: 100%;
-      flex-wrap: wrap;
-    }
-  }
   @media (max-width: 768px) {
-    .toolbar {
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      -webkit-overflow-scrolling: touch;
-      height: auto;
-      min-height: 48px;
-      padding: 6px 8px;
-      gap: 6px;
-    }
-
-    .toolbar button {
-      min-height: 36px;
-      padding: 0 8px;
-      white-space: nowrap;
-    }
-
-    .annotation-toolbar button {
-      min-height: 36px;
-    }
-
     .sidebar {
       position: absolute;
       inset: 0 auto 0 0;
@@ -50,10 +13,22 @@ export const responsiveStyles = css`
       z-index: 20;
       box-shadow: 0 8px 28px rgba(15, 23, 42, 0.28);
     }
+    .annotation-toolbar + .sidebar { inset-inline-start: var(--vellum-rail-width); }
+    /* The page bar stays in reach while the panel lies over the page. */
+    .body:has(.viewer-dock) .sidebar { bottom: var(--vellum-page-bar-space); }
 
     .viewport {
-      padding: 12px;
+      /* The room for the page bar below is set by the width of the view. */
+      padding-top: 12px;
+      padding-inline: 12px;
       touch-action: pan-x pan-y;
+    }
+  }
+
+  /* Here the page bar takes two rows, see viewer-bar-styles. */
+  @media (max-width: 768px) {
+    @container body (max-width: 570px) {
+      .body:has(.viewer-dock) .sidebar { bottom: var(--vellum-page-bar-space-2); }
     }
   }
 
@@ -114,18 +89,12 @@ export const responsiveStyles = css`
   }
 
   .doc-warnings-banner {
-    background: #fef3c7;
-    color: #92400e;
-    border-bottom: 1px solid #f59e0b;
+    background: var(--vellum-warn-soft);
+    color: var(--vellum-warn-text);
+    border-bottom: 1px solid var(--vellum-border);
     padding: 6px 12px;
     font-size: 12px;
     flex-shrink: 0;
-  }
-
-  :host([theme="dark"]) .doc-warnings-banner {
-    background: #451a03;
-    color: #fde68a;
-    border-bottom-color: #b45309;
   }
 
   .doc-warnings-row {

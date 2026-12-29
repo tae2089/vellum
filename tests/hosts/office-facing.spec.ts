@@ -11,7 +11,7 @@ for (const ext of ["docx", "xlsx", "pptx"] as const) {
     await p.locator("#file-picker").setInputFiles(officeSpread(ext));
     const target = ext === "pptx" ? 5 : 3;
     await expect(button(p, `Page ${target}`)).toBeVisible();
-    await p.getByRole("combobox", { name: "View mode" }).selectOption({ label: "Facing" });
+    await p.locator('[data-view-mode="facing"]').click();
     await button(p, "Zoom in").click();
     await button(p, "Zoom in").click();
     const viewport = p.locator("main.viewport");

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 
 const PDF_FIXTURE = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
 
@@ -87,6 +88,7 @@ test("Phase 28: enterprise UX, modular customization, WCAG 2.1 AA, and mobile la
   }
 
   // 5. Signature modal focus trap + Escape close
+  await annotate(viewer);
   await viewer.locator('[data-tool="signature"]').click();
   const sigDialog = viewer.locator("vellum-signature-modal .signature-dialog");
   await expect(sigDialog).toBeVisible();

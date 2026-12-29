@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { getMessages } from "../../packages/core/src/i18n.js";
 import type { VellumAttachmentPanelElement } from "../../packages/ui/src/components/attachment-panel.js";
+import { openTool } from "../more-menu";
 import { loadDemoComponents } from "./load-demo-components";
 import { replaceDocument } from "./replace-document";
 
@@ -70,8 +71,7 @@ async function openAttachments(page: Page, locale: "ko" | "en") {
   await viewer.evaluate((el, language) => el.setAttribute("locale", language), locale);
   await replaceDocument(viewer, withAttachments("Selected text"));
   const tools = viewer.locator("vellum-tools-hub");
-  await tools.locator('[data-action="toggle-tools-hub"]').click();
-  await tools.locator('[data-tool-tab="attachments"]').click();
+  await openTool(viewer, "attachments");
   const panel = tools.locator("vellum-attachment-panel");
   await expect(panel.locator(".att-item")).toHaveCount(2);
   const button = panel.locator('[data-attachment-id="att-7"] button[data-action="download"]');
@@ -158,7 +158,7 @@ test("attachment approval expires on document replacement, detachment and list c
   await detachedButton?.evaluate((el) => el.click());
   expect(await downloads.events()).toEqual([request, request]);
 
-  await tools.locator('[data-action="toggle-tools-hub"]').click();
+  await openTool(viewer, "attachments");
   await button.click();
   await approve.evaluate((el: HTMLButtonElement) => {
     const host = (el.getRootNode() as ShadowRoot).host as VellumAttachmentPanelElement;

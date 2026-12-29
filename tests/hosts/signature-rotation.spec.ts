@@ -1,8 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { button, comments, form, openFile, save } from "./edit-fixture";
 
 async function drawSignature(p: Page) {
+  await annotate(p);
   await button(p, "Signature").click();
   const pad = p.locator(".signature-canvas");
   await expect(pad).toBeVisible();

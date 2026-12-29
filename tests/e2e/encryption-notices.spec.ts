@@ -1,5 +1,6 @@
 import path from "node:path";
 import { type Download, expect, type Locator, test } from "@playwright/test";
+import { openTool } from "../more-menu";
 
 const PDF_FIXTURE = path.resolve("tests/fixtures/korean-sample.pdf");
 
@@ -45,8 +46,7 @@ for (const locale of ["ko", "en"] as const) {
     });
 
     const hub = viewer.locator("vellum-tools-hub");
-    await hub.locator('button[data-action="toggle-tools-hub"]').click();
-    await hub.locator('button[data-tool-tab="security"]').click();
+    await openTool(viewer, "security");
     const dialog = hub.locator("vellum-encryption-dialog");
     const submit = dialog.getByRole("button", {
       name: ko ? "암호화 저장" : "Encrypt & Save",

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { openTool } from "../more-menu";
 
 const KOREAN_PDF = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
 
@@ -19,19 +20,11 @@ test("opens integrated Tools Hub inside <vellum-viewer> and switches across all 
     { timeout: 15_000 },
   );
 
-  // Open integrated Tools Hub directly from toolbar
-  const hub = viewer.locator("vellum-tools-hub");
-  const trigger = hub.locator('button[data-action="toggle-tools-hub"]');
-  await expect(trigger).toBeVisible();
-  await trigger.click();
-
-  const drawer = hub.locator(".hub-drawer");
-  await expect(drawer).toBeVisible();
-  await expect(drawer).toHaveAttribute("data-active-tool", "layers");
-
-  for (const tab of ["attachments", "measurements", "diff", "security"] as const) {
-    await drawer.locator(`button[data-tool-tab="${tab}"]`).click();
-    await expect(drawer).toHaveAttribute("data-active-tool", tab);
+  // Each document tool opens from the More menu as a panel beside the page.
+  const drawer = viewer.locator("vellum-tools-hub .hub-drawer");
+  for (const tool of ["layers", "attachments", "measurements", "diff", "security"] as const) {
+    await openTool(viewer, tool);
+    await expect(drawer).toHaveAttribute("data-active-tool", tool);
   }
 
   await expect(drawer.locator("vellum-encryption-dialog")).toBeVisible();

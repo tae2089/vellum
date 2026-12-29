@@ -4,46 +4,6 @@ import { formLayerStyles } from "./form-layer-styles.js";
 export const annotationStyles = css`
   ${annotationEditStyles}
   ${formLayerStyles}
-  .annotation-toolbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 6px 12px;
-    background: var(--vellum-surface-alt);
-    border-bottom: 1px solid var(--vellum-border);
-    flex-shrink: 0;
-  }
-  .annotation-toolbar > .toolbar-group {
-    max-width: 100%;
-    min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: thin;
-    padding-block: 3px;
-  }
-  .annotation-toolbar > .toolbar-group > * {
-    flex-shrink: 0;
-    white-space: nowrap;
-  }
-  .tool-btn.active {
-    border-color: var(--vellum-accent);
-    background: rgba(37, 99, 235, 0.12);
-    color: var(--vellum-accent);
-    font-weight: 600;
-  }
-
-  .note-input {
-    width: 180px;
-    height: 28px;
-    padding: 0 8px;
-    border-radius: 6px;
-    border: 1px solid var(--vellum-border);
-    background: var(--vellum-surface);
-    color: var(--vellum-text);
-    font-size: 12px;
-  }
-
   .annotation-layer {
     position: absolute;
     inset: 0;
@@ -176,99 +136,6 @@ export const annotationStyles = css`
     background: currentColor;
   }
 
-  .review-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 8px;
-  }
-
-  .review-filters {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .review-select,
-  .review-filter-input,
-  .reply-input {
-    height: 26px;
-    padding: 0 6px;
-    border-radius: 6px;
-    border: 1px solid var(--vellum-border);
-    background: var(--vellum-surface);
-    color: var(--vellum-text);
-    font-size: 12px;
-    min-width: 0;
-  }
-
-  .review-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .review-item {
-    border: 1px solid var(--vellum-border);
-    border-radius: 8px;
-    padding: 8px;
-    background: var(--vellum-surface);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: 12px;
-  }
-
-  .review-item.active {
-    border-color: var(--vellum-accent);
-  }
-
-  .review-item-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    background: transparent;
-    border: 0;
-    padding: 0;
-    cursor: pointer;
-    color: var(--vellum-text);
-    font-size: 11px;
-    font-weight: 600;
-  }
-
-  .review-type-badge {
-    text-transform: uppercase;
-    color: var(--vellum-accent);
-  }
-
-  .review-page-badge,
-  .review-author,
-  .review-empty {
-    color: var(--vellum-text-muted);
-    font-size: 11px;
-  }
-
-  .review-preview {
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-
-  .review-replies {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding-left: 8px;
-    border-left: 2px solid var(--vellum-border);
-  }
-
-  .review-reply-form {
-    display: flex;
-    gap: 4px;
-  }
-
-  .review-reply-form .reply-input {
-    flex: 1;
-  }
 
   .annot-stamp {
     display: flex;
@@ -315,80 +182,8 @@ export const annotationStyles = css`
 
   .active-toggle {
     border-color: var(--vellum-accent);
-    background: rgba(37, 99, 235, 0.14);
+    background: var(--vellum-accent-soft);
     color: var(--vellum-accent);
     font-weight: 600;
-  }
-
-  .sig-badge {
-    height: 24px;
-    padding: 0 8px;
-    font-size: 11px;
-    font-weight: 600;
-  }
-
-  .sig-badge.ok {
-    color: #15803d;
-    border-color: rgba(22, 163, 74, 0.45);
-    background: rgba(220, 252, 231, 0.7);
-  }
-
-  .sig-badge.warn {
-    color: #b45309;
-    border-color: rgba(217, 119, 6, 0.5);
-    background: rgba(254, 243, 199, 0.85);
-  }
-
-  .sig-panel {
-    position: relative;
-    padding: 10px 12px;
-    background: var(--vellum-surface);
-    border-bottom: 1px solid var(--vellum-border);
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    flex-shrink: 0;
-  }
-
-  .sig-panel-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  .sig-panel-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .sig-item {
-    padding: 8px 10px;
-    border-radius: 6px;
-    border: 1px solid var(--vellum-border);
-    background: var(--vellum-surface-alt);
-    font-size: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .sig-item-title {
-    font-weight: 600;
-  }
-
-  .sig-item-meta {
-    display: flex;
-    gap: 12px;
-    color: var(--vellum-text-muted);
-    font-size: 11px;
-  }
-
-  .sig-digest {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    word-break: break-all;
   }
 `;

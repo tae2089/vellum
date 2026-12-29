@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openTool } from "../../more-menu";
 import { button } from "../edit-fixture";
 import { captureSheet } from "../xlsx-style-fixture";
 
@@ -31,8 +32,7 @@ test("#2502 the Attachments panel lists the files of a mail", async ({ page: p }
     .locator("#file-picker")
     .setInputFiles({ name: "review.eml", mimeType: "message/rfc822", buffer: Buffer.from(EML) });
   await expect(button(p, "Page 1")).toBeVisible();
-  await button(p, "Tools").click();
-  await p.locator('[data-tool-tab="attachments"]').click();
+  await openTool(p, "attachments");
   const panel = p.locator("vellum-attachment-panel");
   await expect(panel.locator(".count")).toHaveText("2");
   await expect(panel.getByRole("listitem")).toHaveCount(2);
@@ -50,8 +50,7 @@ test("#3482 a file of a mail downloads with its own bytes after confirming", asy
     .locator("#file-picker")
     .setInputFiles({ name: "review.eml", mimeType: "message/rfc822", buffer: Buffer.from(EML) });
   await expect(button(p, "Page 1")).toBeVisible();
-  await button(p, "Tools").click();
-  await p.locator('[data-tool-tab="attachments"]').click();
+  await openTool(p, "attachments");
   const panel = p.locator("vellum-attachment-panel");
   await panel.getByRole("button", { name: "Download review.txt" }).click();
   const download = p.waitForEvent("download");

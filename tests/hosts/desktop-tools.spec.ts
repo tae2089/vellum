@@ -1,24 +1,18 @@
 import { expect, type Locator, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { button, evidence, openFile, sample } from "./edit-fixture";
 
 async function checkRows(viewer: Locator) {
   const clipped = await viewer
-    .locator(".toolbar, .toolbar-group, .annotation-toolbar")
+    .locator(".toolbar, .toolbar-group")
     .evaluateAll((rows) =>
       rows
         .filter((r) => r.scrollWidth > r.clientWidth + 1)
         .map((r) => [r.className, r.clientWidth, r.scrollWidth]),
     );
   expect(clipped).toEqual([]);
-  for (const label of [
-    "Hide Panel",
-    "Next",
-    "Zoom in",
-    "Search",
-    "Tools",
-    "Watermark",
-    "Import XFDF",
-  ]) {
+  await annotate(viewer);
+  for (const label of ["Hide Panel", "Next", "Zoom in", "Search", "Highlight", "More"]) {
     await expect(viewer.getByRole("button", { name: label, exact: true })).toBeInViewport({
       ratio: 0.98,
     });
@@ -30,7 +24,6 @@ test("desktop and split toolbars expose controls without horizontal clipping #23
   await p.setViewportSize({ width: 1142, height: 900 });
   await openFile(p, sample, true);
   const primary = p.locator('[data-pane="primary"]');
-  await button(p, "Dark").focus();
   await checkRows(primary);
   await p.setViewportSize({ width: 1280, height: 900 });
   await button(p, "Split View").click();

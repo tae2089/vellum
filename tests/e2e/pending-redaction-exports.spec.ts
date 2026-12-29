@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { PendingRedactionExportKind } from "../../packages/core/src/pending-redactions.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { annotate, openTool } from "../more-menu";
 import { addMarks, buttons, openViewer, outputs, pendingState } from "./pending-redaction-fixture";
 import { replaceDocument } from "./replace-document";
 
@@ -12,6 +13,7 @@ for (const action of Object.keys(buttons) as PendingRedactionExportKind[]) {
     const {
       viewer,
       trigger,
+      press,
       dialog,
       cancel,
       confirm,
@@ -23,7 +25,7 @@ for (const action of Object.keys(buttons) as PendingRedactionExportKind[]) {
     } = await openViewer(page, action);
     const output = outputs[action];
     // A non-redaction annotation does not require a decision.
-    await trigger.click();
+    await press();
     await expectLog(...output);
     await expect(dialog).toBeHidden();
     await addMarks(viewer);
@@ -33,7 +35,7 @@ for (const action of Object.keys(buttons) as PendingRedactionExportKind[]) {
     await probe.evaluate((state) => {
       state.cancelNext = true;
     });
-    await trigger.click();
+    await press();
     await expectLog(warning(true));
     await expect(dialog).toBeHidden();
     expect(await pendingState(viewer)).toEqual(pending);
@@ -140,8 +142,7 @@ test("the encrypted save control also asks before saving with pending marks (#11
     "save",
   );
   await addMarks(viewer);
-  await viewer.locator('[data-action="toggle-tools-hub"]').click();
-  await viewer.locator('[data-tool-tab="security"]').click();
+  await openTool(viewer, "security");
   const card = viewer.locator("vellum-encryption-dialog");
   const submit = card.locator('button[type="submit"]');
   await expect(submit).toBeVisible();
@@ -305,6 +306,7 @@ test("enabling modification restrictions during the first sync leaves all origin
   await expect(dialog).toBeHidden();
   await expectLog("viewer-error");
   await expect(viewer).toHaveJSProperty("respectPermissions", true);
+  await annotate(viewer);
   await expect(viewer.locator('[data-tool="rectangle"]')).toBeEnabled();
   await expect(viewer.locator('[data-action="apply-redactions"]')).toBeDisabled();
   expect(await pendingState(viewer)).toEqual({ marks: 2, matches: 2 });

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type Locator, type Page, type TestInfo, test } from "@playwright/test";
+import { annotate, openMore, pressFlatten } from "../more-menu";
 
 const pdf = path.resolve("tests/fixtures/korean-sample.pdf");
 const stamps = [
@@ -20,7 +21,8 @@ async function openPdf(page: Page, viewer: Locator, source: string | Buffer) {
     }),
   }));
   const opening = page.waitForEvent("filechooser");
-  await viewer.getByRole("button", { name: "Open File", exact: true }).click();
+  await openMore(viewer);
+  await viewer.locator('[data-action="open-file"]').click();
   const picker = await opening;
   await picker.setFiles(
     typeof source === "string"
@@ -35,7 +37,7 @@ async function openPdf(page: Page, viewer: Locator, source: string | Buffer) {
     await viewer.getByRole("button", { name: "Discard and open" }).click();
   await ready.evaluate(({ loaded }) => loaded);
   await ready.dispose();
-  await expect(viewer.locator(".toolbar").getByText("100%", { exact: true })).toBeVisible();
+  await expect(viewer.locator(".viewer-dock").getByText("100%", { exact: true })).toBeVisible();
   const first = viewer.locator('.page-slot[data-page="0"]');
   await expect(first.locator(".text-layer")).toContainText("Vellum 한글 PDF");
   await expect(first.locator("canvas")).toBeVisible();
@@ -48,8 +50,9 @@ async function layerBox(viewer: Locator) {
 }
 
 async function place(page: Page, viewer: Locator, stamp: Stamp) {
+  await annotate(viewer);
   await viewer.locator('button[data-tool="stamp"]').click();
-  await viewer.locator('select[data-action="select-stamp-preset"]').selectOption(stamp.label);
+  await viewer.locator(`[data-stamp="${stamp.label}"]`).click();
   const box = await layerBox(viewer);
   await page.mouse.click(box.x + box.width * stamp.x, box.y + box.height * stamp.y);
   await expect(viewer.locator(`.annot-stamp[data-stamp-label="${stamp.label}"]`)).toBeVisible();
@@ -209,7 +212,7 @@ test("Flatten PDF preserves the frame and centered label of both stamp presets a
   }
 
   const download = page.waitForEvent("download");
-  await viewer.locator('button[data-action="flatten-pdf"]').click();
+  await pressFlatten(viewer);
   const copy = await download;
   const bytes = await readFile(await copy.path());
   await openPdf(page, viewer, bytes);

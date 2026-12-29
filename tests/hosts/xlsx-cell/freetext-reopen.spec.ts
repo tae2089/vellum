@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
+import { annotate } from "../../more-menu";
 import { button, form, openFile, save } from "../edit-fixture";
 import { captureSheet } from "../xlsx-style-fixture";
 
 test("#2537 a saved text box is drawn once after reopening", async ({ page: p }, info) => {
   await openFile(p, form);
+  await annotate(p);
   await button(p, "Free Text").click();
   await p.locator(".note-input").fill("자유 텍스트 FREETEXT_1");
   await p

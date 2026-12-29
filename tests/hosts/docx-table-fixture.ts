@@ -29,6 +29,10 @@ export async function openTable(p: Page, body: string) {
       ),
     )
     .toBe(255);
+  // The page bar floats over the page. Its rounded corners differ by a pixel between runs.
+  await p.locator(".viewer-dock").evaluate((bar: HTMLElement) => {
+    bar.style.visibility = "hidden";
+  });
   return canvas;
 }
 export async function captureTable(p: Page, info: TestInfo, n: number) {

@@ -115,8 +115,8 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
       gap: 8px;
     }
     .signer-card[data-status="active"] {
-      border-color: #2563eb;
-      background: var(--vellum-tool-info-bg, #eff6ff);
+      border-color: var(--vellum-accent, #0e6b52);
+      background: var(--vellum-tool-info-bg, var(--vellum-accent-soft, #dcefe7));
     }
     .signer-card[data-status="done"] {
       border-color: #16a34a;
@@ -137,8 +137,8 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
       color: var(--vellum-tool-muted, #334155);
     }
     .badge.active {
-      background: #2563eb;
-      color: #ffffff;
+      background: var(--vellum-accent, #0e6b52);
+      color: var(--vellum-on-accent, #ffffff);
     }
     .badge.done {
       background: #16a34a;
@@ -158,9 +158,9 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
     button.sign-btn {
       padding: 4px 10px;
       border-radius: 6px;
-      border: 1px solid #2563eb;
-      background: #2563eb;
-      color: #ffffff;
+      border: 1px solid var(--vellum-accent, #0e6b52);
+      background: var(--vellum-accent, #0e6b52);
+      color: var(--vellum-on-accent, #ffffff);
       font-size: 12px;
       cursor: pointer;
     }

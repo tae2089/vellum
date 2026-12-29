@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { openTool } from "../../more-menu";
 import { button } from "../edit-fixture";
 import { captureSheet } from "../xlsx-style-fixture";
 import { msgWithAttachedMessage } from "./msg-embedded-fixture";
@@ -14,8 +15,7 @@ test("#3755 a message attached to an MSG downloads and opens as its own mail", a
     buffer: msgWithAttachedMessage(),
   });
   await expect(button(p, "Page 1")).toBeVisible();
-  await button(p, "Tools").click();
-  await p.locator('[data-tool-tab="attachments"]').click();
+  await openTool(p, "attachments");
   const panel = p.locator("vellum-attachment-panel");
   await panel.getByRole("button", { name: /Download/ }).click();
   const download = p.waitForEvent("download");

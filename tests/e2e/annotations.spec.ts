@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 
 const FIXTURE_PDF = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
 
@@ -28,6 +29,7 @@ test("creates, undoes/redoes, deletes, and round-trips XFDF annotations with mer
   if (!box) return;
 
   // Highlight
+  await annotate(viewer);
   await viewer.locator('button[data-tool="highlight"]').click();
   await page.mouse.move(box.x + box.width * 0.12, box.y + box.height * 0.12);
   await page.mouse.down();

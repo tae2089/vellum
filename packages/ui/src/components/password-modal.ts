@@ -21,7 +21,7 @@ export class VellumPasswordModalElement extends LitElement {
       display: flex;
       align-items: center;
       justify-content: center;
-      background: rgba(15, 23, 42, 0.48);
+      background: rgba(14, 24, 20, 0.48);
     }
 
     .password-dialog {
@@ -29,9 +29,9 @@ export class VellumPasswordModalElement extends LitElement {
       max-width: calc(100vw - 32px);
       padding: 20px;
       border-radius: 12px;
-      border: 1px solid var(--vellum-border, #d8dee9);
+      border: 1px solid var(--vellum-border, #d3dbd7);
       background: var(--vellum-surface, #ffffff);
-      color: var(--vellum-text, #1f2937);
+      color: var(--vellum-text, #16211d);
       box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
       display: flex;
       flex-direction: column;
@@ -41,31 +41,31 @@ export class VellumPasswordModalElement extends LitElement {
 
     .password-title {
       margin: 0;
-      font-size: 15px;
+      font-size: calc(var(--vellum-text-lg, 14px) * 1.3);
       font-weight: 600;
     }
 
     .password-hint {
       margin: 0;
-      font-size: 12px;
-      color: var(--vellum-text-muted, #6b7280);
+      font-size: var(--vellum-text-md, 13px);
+      color: var(--vellum-text-muted, #586760);
       line-height: 1.4;
     }
 
     .password-input {
-      height: 36px;
-      padding: 0 10px;
+      height: calc(var(--vellum-control-md, 36px) + 6px);
+      padding: 0 var(--vellum-space-3, 12px);
       border-radius: 6px;
-      border: 1px solid var(--vellum-border, #d8dee9);
+      border: 1px solid var(--vellum-border, #d3dbd7);
       background: var(--vellum-surface, #ffffff);
-      color: var(--vellum-text, #1f2937);
+      color: var(--vellum-text, #16211d);
       font-size: 13px;
     }
 
     .password-error {
       margin: 0;
-      font-size: 12px;
-      color: #dc2626;
+      font-size: var(--vellum-text-md, 13px);
+      color: var(--vellum-danger, #b3372f);
     }
 
     .password-actions {
@@ -75,20 +75,20 @@ export class VellumPasswordModalElement extends LitElement {
     }
 
     button {
-      height: 32px;
-      padding: 0 12px;
-      border-radius: 6px;
-      border: 1px solid var(--vellum-border, #d8dee9);
+      height: var(--vellum-control-md, 36px);
+      padding: 0 var(--vellum-space-3, 12px);
+      border-radius: var(--vellum-radius-md, 8px);
+      border: 1px solid var(--vellum-border, #d3dbd7);
       background: var(--vellum-surface, #ffffff);
-      color: var(--vellum-text, #1f2937);
-      font-size: 12px;
+      color: var(--vellum-text, #16211d);
+      font-size: var(--vellum-text-md, 13px);
       cursor: pointer;
     }
 
     button.primary {
-      border-color: var(--vellum-accent, #2563eb);
-      background: var(--vellum-accent, #2563eb);
-      color: #ffffff;
+      border-color: var(--vellum-accent, #0e6b52);
+      background: var(--vellum-accent, #0e6b52);
+      color: var(--vellum-on-accent, #ffffff);
       font-weight: 600;
     }
   `;

@@ -10,8 +10,41 @@ export const a11yThemeStyles = css`
     --vellum-text: #ffffff;
     --vellum-text-muted: #ffff00;
     --vellum-accent: #00ffff;
+    --vellum-accent-soft: #003b3b;
+    --vellum-on-accent: #000000;
+    --vellum-danger: #ffffff;
+    --vellum-danger-fill: #000000;
+    --vellum-danger-soft: #000000;
+    --vellum-danger-text: #ffffff;
+    --vellum-warn-soft: #000000;
+    --vellum-warn-text: #ffff00;
     --vellum-shadow: none;
+    --vellum-tool-surface: #000000;
+    --vellum-tool-raised: #000000;
+    --vellum-tool-chip: #000000;
+    --vellum-tool-border: #ffffff;
+    --vellum-tool-divider: #ffffff;
+    --vellum-tool-text: #ffffff;
+    --vellum-tool-muted: #ffff00;
+    --vellum-tool-accent: #00ffff;
+    --vellum-tool-info-bg: #003b3b;
+    --vellum-tool-ok-bg: #000000;
+    --vellum-tool-ok-border: #00ffff;
+    --vellum-tool-ok-text: #00ffff;
+    --vellum-tool-warn-bg: #000000;
+    --vellum-tool-warn-border: #ffff00;
+    --vellum-tool-warn-text: #ffff00;
+    --vellum-tool-err-bg: #000000;
+    --vellum-tool-err-border: #ffffff;
+    --vellum-tool-err-text: #ffffff;
   }
+
+  :host([theme="high-contrast"]) :is(.icon-btn, .segmented button)[aria-pressed="true"] {
+    border-color: var(--vellum-accent);
+  }
+
+  /* Fields without a colour of their own are light otherwise, with the white text on them. */
+  :host([theme="high-contrast"]) vellum-tools-hub { color-scheme: dark; }
 
   :host([theme="high-contrast"]) button {
     border-width: 2px;

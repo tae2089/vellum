@@ -1,10 +1,12 @@
 import { expect, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { evidence, openSample } from "./issue-viewer";
 
 test("extract preserves unsaved rectangles without changing history #2263", async ({
   page,
 }, info) => {
   const v = await openSample(page);
+  await annotate(v);
   await v.locator("button[data-tool=rectangle]").click();
   const layer = v.locator('.annotation-layer[data-page="0"]');
   await layer.dragTo(layer, {

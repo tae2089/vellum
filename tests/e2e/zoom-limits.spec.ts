@@ -8,11 +8,11 @@ test("only the blocked zoom direction is disabled at the limits #2270", async ({
   for (let i = 0; i < 3; i++) await minus.click();
   await expect(minus).toBeDisabled();
   await expect(plus).toBeEnabled();
-  await expect(v.locator(".toolbar")).toContainText("25%");
+  await expect(v.locator(".viewer-dock")).toContainText("25%");
   for (let i = 0; i < 15; i++) await plus.click();
   await expect(plus).toBeDisabled();
   await expect(minus).toBeEnabled();
-  await expect(v.locator(".toolbar")).toContainText("400%");
+  await expect(v.locator(".viewer-dock")).toContainText("400%");
   await evidence(page, 2270);
   await minus.click();
   await expect(plus).toBeEnabled();

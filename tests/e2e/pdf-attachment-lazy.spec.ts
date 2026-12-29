@@ -3,6 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { getMessages } from "../../packages/core/src/i18n.js";
 import type { PdfAttachment, PdfAttachmentMeta } from "../../packages/core/src/pdf-attachments.js";
 import type { MetadataReply } from "../../packages/core/src/worker/pdf-metadata-worker.js";
+import { openTool } from "../more-menu";
 import { attachmentSamples, lazyAttachmentPdf } from "./pdf-attachment-lazy-fixture";
 import { objectStreamPdf } from "./pdf-metadata-fixture";
 import { replaceDocument } from "./replace-document";
@@ -117,8 +118,7 @@ async function open(page: Page, locale: "ko" | "en", count = 3, delayFirst = fal
   const probe = await observeAttachments(page, delayFirst);
   await replaceDocument(viewer, pdf(lazyAttachmentPdf(count)));
   const tools = viewer.locator("vellum-tools-hub");
-  await tools.locator('[data-action="toggle-tools-hub"]').click();
-  await tools.locator('[data-tool-tab="attachments"]').click();
+  await openTool(viewer, "attachments");
   const panel = tools.locator("vellum-attachment-panel");
   await expect(panel.locator(".att-item")).toHaveCount(count);
   return { viewer, panel, ...probe };

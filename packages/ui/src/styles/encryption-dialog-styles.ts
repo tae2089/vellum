@@ -59,7 +59,7 @@ export const encryptionDialogStyles = css`
     font-size: 13px;
   }
   :focus-visible {
-    outline: 3px solid #1d4ed8;
+    outline: 3px solid var(--vellum-accent, #0e6b52);
     outline-offset: 2px;
   }
   input[aria-invalid="true"] {
@@ -81,8 +81,8 @@ export const encryptionDialogStyles = css`
     }
   }
   button.primary {
-    background: #2563eb;
-    border-color: #2563eb;
-    color: #ffffff;
+    background: var(--vellum-accent, #0e6b52);
+    border-color: var(--vellum-accent, #0e6b52);
+    color: var(--vellum-on-accent, #ffffff);
   }
 `;

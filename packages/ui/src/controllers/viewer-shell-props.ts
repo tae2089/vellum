@@ -17,6 +17,7 @@ import type { FormFieldChangeHandler } from "../components/form-layer.js";
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { ViewerToolsState, ViewMode } from "../components/viewer-toolbar.js";
+import type { ViewerTheme } from "../vellum-viewer.js";
 import { canDeleteSelected, canEditAllAnnotations } from "./annotation-access.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import { annotationEdits } from "./annotation-edits.js";
@@ -55,6 +56,7 @@ export interface ViewerShellHost extends ViewerToolsState {
   onToggleWarnings?: () => void;
   onDismissWarnings?: () => void;
   redacting: boolean;
+  hideTitle?: boolean;
   viewMode: ViewMode;
   theme: "light" | "dark" | "high-contrast";
   fileAccept?: string;
@@ -75,7 +77,7 @@ export interface ViewerShellHost extends ViewerToolsState {
   onThumbScroll?: (scrollTop: number, clientHeight: number) => void;
   onThumbFocus?: (pageNumber: number) => void;
   toggleSearch: () => void;
-  toggleTheme: () => void;
+  setTheme: (theme: ViewerTheme) => void;
   pickFile: (selector: string) => void;
   loadDocument: (source: DocumentSource) => Promise<void>;
   mergeDocument: (source: DocumentSource) => Promise<void>;
@@ -151,6 +153,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
     onToggleWarnings: host.onToggleWarnings,
     onDismissWarnings: host.onDismissWarnings,
     redacting: host.redacting,
+    hideTitle: host.hideTitle,
     viewMode: host.viewMode,
     theme: host.theme,
     fileAccept: host.fileAccept,
@@ -200,7 +203,7 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
         genericPrintTitle,
         locale: host.locale,
       }).catch((err) => host.emitError(err)),
-    onToggleTheme: host.toggleTheme,
+    onThemeChange: host.setTheme,
     onSearchQueryChange: (q) => {
       host.search.setQuery(q);
       host.requestUpdate();
@@ -236,6 +239,10 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
       host.requestUpdate();
     },
     onAddWatermark: host.onAddWatermark,
+    onCommentsOpenChange: (open) => {
+      host.annotations.commentsOpen = open;
+      host.requestUpdate();
+    },
     onSignatureApply: host.applySignature,
     onSignatureClose: host.closeSignatureModal,
     onToggleSignaturePanel: host.toggleSignaturePanel,
@@ -338,6 +345,7 @@ export function buildViewerPropsFromState(
     warningsExpanded?: boolean;
     warningsDismissed?: boolean;
     redacting: boolean;
+    hideTitle?: boolean;
     viewMode: ViewMode;
     theme: "light" | "dark" | "high-contrast";
     fileAccept?: string;
@@ -369,6 +377,7 @@ export function buildViewerPropsFromState(
     | "warningsExpanded"
     | "warningsDismissed"
     | "redacting"
+    | "hideTitle"
     | "viewMode"
     | "theme"
     | "fileAccept"

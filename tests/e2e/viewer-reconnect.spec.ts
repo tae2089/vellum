@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { annotate } from "../more-menu";
 import { confirmViewerAction } from "./confirm-viewer-action";
 import { replaceDocument } from "./replace-document";
 
@@ -131,7 +132,7 @@ test("a delayed reconnect restores page three and paints it at 150% (#1264)", as
   await viewer.locator('[data-thumb-page="2"] .thumb-select').click();
   await expectPage(viewer, 3, 3, 1.5);
   await reconnect(viewer, 3);
-  await expect(viewer.locator(".toolbar").getByText("150%", { exact: true })).toBeVisible();
+  await expect(viewer.locator(".viewer-dock").getByText("150%", { exact: true })).toBeVisible();
   await expectPage(viewer, 3, 3, 1.5);
 });
 
@@ -267,6 +268,7 @@ for (const order of ["before", "after"] as const) {
 test("an unsaved annotation is restored once after reconnecting (#1264)", async ({ page }) => {
   const viewer = await openPdf(page);
   const layer = viewer.locator('.page-slot[data-page="0"] .annotation-layer');
+  await annotate(viewer);
   await viewer.locator('[data-tool="rectangle"]').click();
   const bounds = await layer.boundingBox();
   if (!bounds) throw new Error("Annotation layer is missing");

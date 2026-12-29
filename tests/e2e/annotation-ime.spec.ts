@@ -1,6 +1,7 @@
 import path from "node:path";
 import { expect, type Locator, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { annotate, openComments } from "../more-menu";
 import { replaceDocument } from "./replace-document";
 
 const PDF = path.resolve("tests/fixtures/acroform-sample.pdf");
@@ -108,7 +109,7 @@ for (const target of ["annotation reply", "AcroForm field"]) {
     const snapshot = () => probe.evaluate((state) => state.snapshot());
     const notes = viewer.locator(".annot-note");
     try {
-      await viewer.getByRole("tab", { name: "Comments" }).click();
+      await openComments(viewer);
       await viewer.locator('[data-action="jump-annotation"]').click();
       for (const action of ["delete", "undo", "redo"]) {
         await expect(viewer.locator(`button[data-action="${action}"]`)).toBeEnabled();
@@ -125,6 +126,7 @@ for (const target of ["annotation reply", "AcroForm field"]) {
       expect(await snapshot()).toEqual(initial);
       await expect(viewer.locator(".annot-note.selected")).toHaveCount(1);
 
+      await annotate(viewer);
       const toolbar = viewer.locator('button[data-tool="select"]');
       await toolbar.focus();
       await expect(toolbar).toBeFocused();

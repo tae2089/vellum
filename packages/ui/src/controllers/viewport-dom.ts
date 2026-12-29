@@ -72,6 +72,9 @@ export function computeFitWidthZoom(
   return Math.max(200, viewport.clientWidth - 64 - gap) / base;
 }
 
+/** Gap between a page that fits the view and the page bar floating below it. */
+const PAGE_BAR_GAP_PX = 8;
+
 export function computeFitPageZoom(
   root: ParentNode,
   page: { width: number; height: number },
@@ -84,7 +87,10 @@ export function computeFitPageZoom(
   const w = swapped ? page.height : page.width;
   const h = swapped ? page.width : page.height;
   const zx = Math.max(200, viewport.clientWidth - 64 - gap) / w;
-  const zy = Math.max(200, viewport.clientHeight - 64) / h;
+  // Measured, because the bar wraps in a narrow view and follows --vellum-scale.
+  const bar = root.querySelector<HTMLElement>(".viewer-dock")?.offsetHeight;
+  const below = bar ? bar + PAGE_BAR_GAP_PX : 0;
+  const zy = Math.max(200, viewport.clientHeight - 64 - below) / h;
   return Math.min(zx, zy);
 }
 

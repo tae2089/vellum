@@ -7,15 +7,15 @@ import { css } from "lit";
 export const toolPanelTheme = css`
   :host([theme="dark"]) vellum-tools-hub {
     color-scheme: dark;
-    --vellum-tool-surface: #1f2937;
-    --vellum-tool-raised: #182230;
-    --vellum-tool-chip: #374151;
-    --vellum-tool-border: #4b5563;
-    --vellum-tool-divider: #374151;
+    --vellum-tool-surface: #19211e;
+    --vellum-tool-raised: #222c28;
+    --vellum-tool-chip: #2d3834;
+    --vellum-tool-border: #46544e;
+    --vellum-tool-divider: #2d3834;
     --vellum-tool-text: #f3f4f6;
     --vellum-tool-muted: #cbd5e1;
-    --vellum-tool-accent: #93c5fd;
-    --vellum-tool-info-bg: #172554;
+    --vellum-tool-accent: #62cda8;
+    --vellum-tool-info-bg: #1f3a31;
     --vellum-tool-ok-bg: #052e16;
     --vellum-tool-ok-border: #166534;
     --vellum-tool-ok-text: #bbf7d0;

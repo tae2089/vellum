@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { annotate } from "../../more-menu";
 import { button, form, openFile, save } from "../edit-fixture";
 import { captureSheet } from "../xlsx-style-fixture";
 
@@ -6,6 +7,7 @@ test("#3556 a saved stamp has its thick border and centred label, uncut", async 
   page: p,
 }, info) => {
   await openFile(p, form);
+  await annotate(p);
   await button(p, "Stamp").click();
   await p
     .locator(".annotation-layer")

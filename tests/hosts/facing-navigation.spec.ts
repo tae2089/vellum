@@ -4,7 +4,7 @@ import { button, evidence, openFile, sample } from "./edit-fixture";
 test("facing navigation reveals the requested page on both axes #2359", async ({ page: p }) => {
   await p.setViewportSize({ width: 1082, height: 900 });
   await openFile(p, sample);
-  await p.getByRole("combobox", { name: "View mode" }).selectOption({ label: "Facing" });
+  await p.locator('[data-view-mode="facing"]').click();
   await button(p, "Fit Width").click();
   const viewport = p.locator("main.viewport");
   const input = p.locator(".page-input");

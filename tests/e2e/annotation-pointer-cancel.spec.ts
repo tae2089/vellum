@@ -1,6 +1,7 @@
 import { expect, type Locator, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { annotate } from "../more-menu";
 import { replaceDocument } from "./replace-document";
 
 type PointerKind = "pen" | "touch";
@@ -68,6 +69,7 @@ for (const input of ["pen", "touch"] as const) {
         buffer: buildTextPdf(1),
       });
       const layer = viewer.locator('.page-slot[data-page="0"] .annotation-layer');
+      await annotate(viewer);
       const control = viewer.locator(`button[data-tool="${tool}"]`);
       const undo = viewer.locator('button[data-action="undo"]');
       const redo = viewer.locator('button[data-action="redo"]');
@@ -159,7 +161,8 @@ test("a replaced single-page layer and lost capture discard the draft and keep h
     mimeType: "application/pdf",
     buffer: buildTextPdf(2),
   });
-  await viewer.locator('[data-action="view-mode"]').selectOption("single");
+  await viewer.locator('[data-view-mode="single"]').click();
+  await annotate(viewer);
   await viewer.locator('button[data-tool="rectangle"]').click();
   const layer = viewer.locator(".annotation-layer");
   const draft = layer.locator(".annot-draft");

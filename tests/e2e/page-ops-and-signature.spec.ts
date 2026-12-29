@@ -1,6 +1,7 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { annotate } from "../more-menu";
 import { confirmViewerAction } from "./confirm-viewer-action";
 import { replaceDocument } from "./replace-document";
 
@@ -61,6 +62,7 @@ test("manipulates PDF pages, reloads saved binary, and round-trips signature pad
   );
 
   // Open Signature Pad modal, draw signature, apply and stamp on Page 1
+  await annotate(viewer);
   await viewer.locator('button[data-tool="signature"]').click();
   const modal = viewer.locator("vellum-signature-modal");
   const sigCanvas = modal.locator(".signature-canvas");

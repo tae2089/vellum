@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { annotate } from "../more-menu";
 import { mountWorkspace } from "./mount-workspace";
 import { replaceDocument } from "./replace-document";
 
@@ -57,6 +58,7 @@ async function fill(pane: Locator, value: string) {
 }
 
 async function addNote(pane: Locator) {
+  await annotate(pane);
   await pane.locator('button[data-tool="note"]').click();
   await pane.locator('.page-slot[data-page="0"]').click({ position: { x: 40, y: 40 } });
   await expect(pane.locator(".annot-item")).toHaveCount(1);

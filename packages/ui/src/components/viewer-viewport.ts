@@ -16,8 +16,10 @@ import type { AnnotationEdits } from "../controllers/annotation-edits.js";
 import { bindDraftPointer } from "../controllers/annotation-pointer.js";
 import type { SearchController } from "../controllers/search-controller.js";
 import { elementStyle } from "../styles/element-style.js";
+import { type AnnotationActionsProps, renderAnnotationActions } from "./annotation-actions.js";
 import { renderAnnotationLayer } from "./annotation-layer.js";
 import { type FormFieldChangeHandler, renderFormLayer } from "./form-layer.js";
+import { icon } from "./icons.js";
 import { type LinkLayerOptions, renderLinkLayer } from "./link-layer.js";
 import { markupClick, markupPress } from "./markup-selection.js";
 import { renderMediaLayer } from "./media-layer.js";
@@ -31,6 +33,7 @@ export interface ViewportAnnotationHandlers {
   onPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
   onPointerMove: (point: AnnotationPoint, pressure?: number) => void;
   onPointerEnd: (cancelled?: boolean) => void;
+  actions?: Pick<AnnotationActionsProps, "onDelete" | "onReply">;
 }
 
 export interface ViewerViewportProps {
@@ -39,6 +42,7 @@ export interface ViewerViewportProps {
   loadErrorNotice?: string | null;
   loadingLabel: string;
   emptyHint: string;
+  onOpenFileClick?: () => void;
   pageTexts: Map<number, PageTextContent>;
   pageFormFields: Map<number, FormField[]>;
   disableForms?: boolean;
@@ -267,13 +271,19 @@ export function renderViewerViewport(
   const doc = st?.document;
 
   if (st?.loading) {
-    return html`<div class="empty-state">${loadingLabel}</div>`;
+    return renderLoading(loadingLabel, st);
   }
   if (st?.error) {
     const prefix = getMessages(props.locale).ui.errorPrefix;
     const reason =
       props.loadErrorNotice ?? formatErrorMessage(st.errorCode ?? "UNKNOWN", props.locale);
-    return html`<div class="error-banner" role="alert"><strong>${prefix}</strong> ${reason}</div>`;
+    return html`
+      <div class="start-state">
+        <div class="start-paper failed" aria-hidden="true">${icon("warning")}</div>
+        <div class="error-banner" role="alert"><strong>${prefix}</strong> ${reason}</div>
+        ${openButton(props)}
+      </div>
+    `;
   }
   if (doc) {
     const { startIdx, endIdx, topSpacerPx, bottomSpacerPx } = computeViewportWindow(
@@ -281,6 +291,7 @@ export function renderViewerViewport(
       st,
       viewMode,
     );
+    const isPdf = doc.mimeType === "application/pdf";
     // A removed or reused page layer may never receive lostpointercapture.
     const draftPage = annotations.draft?.pageIndex;
     if (draftPage !== undefined && (draftPage < startIdx || draftPage >= endIdx))
@@ -324,6 +335,18 @@ export function renderViewerViewport(
             onSelectAnnotation: props.annotationHandlers.onSelectAnnotation,
             ...bindDraftPointer(annotations, page.pageIndex, props.annotationHandlers),
           })}
+          ${
+            isPdf
+              ? renderAnnotationActions({
+                  page,
+                  rotation: st.rotation,
+                  annotations,
+                  edits: props.edits,
+                  messages: getMessages(props.locale).ui,
+                  ...props.annotationHandlers.actions,
+                })
+              : nothing
+          }
         </div>
       `;
     if (topSpacerPx === 0 && bottomSpacerPx === 0) {
@@ -337,9 +360,32 @@ export function renderViewerViewport(
     `;
   }
   return html`
-    <div class="empty-state">
-      <strong>Vellum WebViewer</strong><br />
-      ${emptyHint}
+    <div class="empty-state start-state">
+      <div class="start-papers" aria-hidden="true"><i></i><i></i><i></i></div>
+      <strong>${getMessages(props.locale).ui.emptyTitle}</strong>
+      <p>${emptyHint}</p>
+      ${openButton(props)}
+    </div>
+  `;
+}
+
+function openButton({ onOpenFileClick, locale }: ViewerViewportProps) {
+  if (!onOpenFileClick) return nothing;
+  return html`<button type="button" class="text-btn primary-btn" @click=${onOpenFileClick}>
+    ${getMessages(locale).ui.openFile}
+  </button>`;
+}
+
+/** The outline of a page, so that the view does not jump when the document arrives. */
+function renderLoading(label: string, state: ViewerState) {
+  const ratio = state.loadProgress?.ratio;
+  return html`
+    <div class="loading-page" aria-hidden="true">${[40, 100, 96, 72, 100, 88].map((width) => html`<i ${elementStyle({ width: `${width}%` })}></i>`)}</div>
+    <div class="empty-state loading-state">
+      ${label}
+      <div class="loading-track ${ratio === null || ratio === undefined ? "unknown" : ""}" aria-hidden="true">
+        <i ${elementStyle({ width: `${Math.round((ratio ?? 0.35) * 100)}%` })}></i>
+      </div>
     </div>
   `;
 }

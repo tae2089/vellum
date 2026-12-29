@@ -1,4 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
+import { chooseTheme, openTool } from "../more-menu";
+import { lowContrast } from "./contrast";
 import { button, comments, form } from "./edit-fixture";
 
 const shots = process.env.VELLUM_EVIDENCE;
@@ -80,7 +82,7 @@ test("Fit Width shows both pages of a facing spread #2588", async ({ page: p }) 
     { size: [792, 612], labels: [["Page 3", 80, 500]] },
     { size: [612, 792], labels: [["Page 4", 80, 700]] },
   ]);
-  await p.getByRole("combobox", { name: "View mode" }).selectOption({ label: "Facing" });
+  await p.locator('[data-view-mode="facing"]').click();
   for (const [left, right] of [
     [1, 2],
     [3, 4],
@@ -174,70 +176,19 @@ test("a failed merge is explained and keeps the document #2606", async ({ page: 
   await expect(banner).toHaveCount(0);
 });
 
-/** Text contrast against the nearest painted background, across shadow roots. */
-const lowContrast = (p: Page, selector: string) =>
-  p
-    .locator(selector)
-    .first()
-    .evaluate((root) => {
-      type Rgba = [number, number, number, number];
-      const parse = (value: string): Rgba => {
-        const [r = 0, g = 0, b = 0, a = 1] = (value.match(/[\d.]+/g) ?? []).map(Number);
-        return [r, g, b, a];
-      };
-      const luminance = (color: Rgba) => {
-        const [r, g, b] = color.slice(0, 3).map((v) => {
-          const c = v / 255;
-          return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-        });
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      };
-      const parent = (el: Element) =>
-        el.assignedSlot ?? el.parentElement ?? (el.getRootNode() as ShadowRoot).host ?? null;
-      const background = (el: Element | null): Rgba => {
-        for (let at = el; at; at = parent(at)) {
-          const color = parse(getComputedStyle(at).backgroundColor);
-          if (color[3] > 0.5) return color;
-        }
-        return [255, 255, 255, 1];
-      };
-      const problems: string[] = [];
-      const visit = (el: Element) => {
-        const style = getComputedStyle(el);
-        const box = el.getBoundingClientRect();
-        const painted = box.width > 0 && box.height > 0 && style.visibility !== "hidden";
-        const hasText =
-          el.matches("input:not([type=checkbox]):not([type=radio]), select, textarea") ||
-          [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
-        if (painted && hasText && !el.matches(":disabled, style, option")) {
-          const back = luminance(background(el));
-          const text = luminance(parse(style.color));
-          const ratio = (Math.max(back, text) + 0.05) / (Math.min(back, text) + 0.05);
-          const name = `${el.localName}.${el.className} "${el.textContent?.trim().slice(0, 30)}"`;
-          if (back > 0.5) problems.push(`light background: ${name}`);
-          else if (ratio < 4.5) problems.push(`contrast ${ratio.toFixed(2)}: ${name}`);
-        }
-        for (const child of [...(el.shadowRoot?.children ?? []), ...el.children]) visit(child);
-      };
-      visit(root);
-      return problems;
-    });
-
 test("Tools Hub follows the dark theme on every tab #2617", async ({ page: p }) => {
   await p.setViewportSize({ width: 1440, height: 900 });
   await p.goto("/");
   await p.locator("#file-picker").setInputFiles(form);
   await expect(button(p, "Page 1")).toBeVisible();
-  await button(p, "Dark").click();
+  await chooseTheme(p, "dark");
   await shot(p, "2617-closed");
   expect.soft(await lowContrast(p, "vellum-tools-hub")).toEqual([]);
-  await button(p, "Tools").click();
-  for (const tab of await p.locator("vellum-tools-hub").getByRole("tab").all()) {
-    const name = ((await tab.textContent()) ?? "").trim();
-    await tab.click();
+  for (const tool of ["layers", "attachments", "measurements", "diff", "security"] as const) {
+    await openTool(p, tool);
     await p.waitForTimeout(250);
-    await shot(p, `2617-${name.toLowerCase().replace(/\W+/g, "-")}`);
-    expect.soft(await lowContrast(p, "vellum-tools-hub"), name).toEqual([]);
+    await shot(p, `2617-${tool}`);
+    expect.soft(await lowContrast(p, "vellum-tools-hub"), tool).toEqual([]);
   }
 });
 
@@ -247,7 +198,7 @@ test("read-only review notice follows the dark theme #2586", async ({ page: p })
   await p.locator("#file-picker").setInputFiles("tests/fixtures/rich-korean-sample.docx");
   await expect(button(p, "Page 1")).toBeVisible();
   await comments(p);
-  await button(p, "Dark").click();
+  await chooseTheme(p, "dark");
   const notice = p.locator("#review-readonly-notice");
   await expect(notice).toBeVisible();
   await p.waitForTimeout(250);

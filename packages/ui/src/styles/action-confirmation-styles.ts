@@ -2,10 +2,10 @@ import { css } from "lit";
 
 export const actionConfirmationStyles = css`
   dialog.action-confirmation {
-    --confirm-danger: #b42318;
+    --confirm-danger: var(--vellum-danger-fill, #b3372f);
     --confirm-on-danger: #ffffff;
-    --confirm-hint: #4b5563;
-    --confirm-focus: var(--vellum-accent, #2563eb);
+    --confirm-hint: var(--vellum-text-muted, #586760);
+    --confirm-focus: var(--vellum-accent, #0e6b52);
     box-sizing: border-box;
     inline-size: min(440px, calc(100vw - 32px));
     max-block-size: calc(100vh - 32px);
@@ -13,10 +13,10 @@ export const actionConfirmationStyles = css`
     overflow: auto;
     margin: auto;
     padding: clamp(16px, 5vw, 24px);
-    border: 1px solid var(--vellum-border, #d8dee9);
+    border: 1px solid var(--vellum-border, #d3dbd7);
     border-radius: 14px;
     background: var(--vellum-surface, #fff);
-    color: var(--vellum-text, #1f2937);
+    color: var(--vellum-text, #16211d);
     box-shadow: 0 22px 60px rgba(0, 0, 0, 0.26);
     font-family: inherit;
     font-size: 14px;
@@ -27,7 +27,7 @@ export const actionConfirmationStyles = css`
   }
 
   dialog.action-confirmation::backdrop {
-    background: rgba(15, 23, 42, 0.52);
+    background: rgba(14, 24, 20, 0.52);
   }
 
   .action-confirmation h2 {
@@ -92,7 +92,7 @@ export const actionConfirmationStyles = css`
     font: inherit;
     font-weight: 600;
     white-space: normal;
-    color: var(--vellum-text, #1f2937);
+    color: var(--vellum-text, #16211d);
     background: var(--vellum-surface, #fff);
     border: 1px solid var(--confirm-hint);
     border-radius: 6px;

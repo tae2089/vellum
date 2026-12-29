@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { replaceDocument } from "./replace-document";
 
 const ACROFORM_PDF = path.resolve(process.cwd(), "tests/fixtures/acroform-sample.pdf");
@@ -29,6 +30,7 @@ test("edits AcroForm fields, persists on save/reload, and exports flattened PDF 
   await page.waitForTimeout(250);
 
   // Add expanded annotations: underline & freeText
+  await annotate(viewer);
   await viewer.locator('button[data-tool="underline"]').click();
   const layer = viewer.locator('.page-slot[data-page="0"] .annotation-layer');
   const box = await layer.boundingBox();

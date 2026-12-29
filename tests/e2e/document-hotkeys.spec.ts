@@ -13,7 +13,9 @@ async function expectPage(viewer: Locator, number: number) {
 }
 
 async function expectZoom(viewer: Locator, percent: number) {
-  await expect(viewer.locator(".toolbar").getByText(`${percent}%`, { exact: true })).toBeVisible();
+  await expect(
+    viewer.locator(".viewer-dock").getByText(`${percent}%`, { exact: true }),
+  ).toBeVisible();
 }
 
 async function openSinglePage(page: Page) {
@@ -21,7 +23,7 @@ async function openSinglePage(page: Page) {
   const viewer = page.locator("vellum-viewer");
   await expect(viewer).toBeVisible();
   await replaceDocument(viewer, PDF);
-  await viewer.getByRole("combobox", { name: "View mode" }).selectOption("single");
+  await viewer.locator('[data-view-mode="single"]').click();
   await expectPage(viewer, 1);
   await expectZoom(viewer, 100);
   return viewer;

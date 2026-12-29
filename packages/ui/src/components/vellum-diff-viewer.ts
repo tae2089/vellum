@@ -156,8 +156,8 @@ export class VellumDiffViewerElement extends LitElement {
       border-radius: 4px;
     }
     .badge-px {
-      color: var(--vellum-tool-accent, #1d4ed8);
-      background: var(--vellum-tool-info-bg, #dbeafe);
+      color: var(--vellum-tool-accent, var(--vellum-accent, #0e6b52));
+      background: var(--vellum-tool-info-bg, var(--vellum-accent-soft, #dcefe7));
       padding: 2px 6px;
       border-radius: 4px;
     }
@@ -175,9 +175,9 @@ export class VellumDiffViewerElement extends LitElement {
       cursor: pointer;
     }
     button.active {
-      background: #2563eb;
-      border-color: #2563eb;
-      color: #ffffff;
+      background: var(--vellum-accent, #0e6b52);
+      border-color: var(--vellum-accent, #0e6b52);
+      color: var(--vellum-on-accent, #ffffff);
     }
     .side-by-side {
       display: grid;

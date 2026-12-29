@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openComments } from "../more-menu";
 import { evidence, openSample } from "./issue-viewer";
 
 test("nested and detached XFDF replies remain readable #2262", async ({ page }) => {
@@ -14,7 +15,7 @@ test("nested and detached XFDF replies remain readable #2262", async ({ page }) 
 </annots></xfdf>
 `),
   });
-  await v.locator(".sidebar-tabs [role=tab]").last().click();
+  await openComments(v);
   await expect(v.locator(".review-item")).toHaveCount(2);
   await expect(v.locator(".review-reply-body")).toHaveText(["Child 222", "Nested 333"]);
   await expect(v.locator("[data-review-id=solo]")).toContainText("Orphan 444");

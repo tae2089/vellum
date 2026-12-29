@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { pressFlatten } from "../more-menu";
 import { evidence, openSample } from "./issue-viewer";
 
 async function flatten(page: Page, path: string, checked: boolean, text: string) {
@@ -7,10 +8,7 @@ async function flatten(page: Page, path: string, checked: boolean, text: string)
   await name.fill(text);
   await name.press("Tab");
   await v.locator("[data-field-name=agree_terms]").setChecked(checked);
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    v.locator("[data-action=flatten-pdf]").click(),
-  ]);
+  const [download] = await Promise.all([page.waitForEvent("download"), pressFlatten(v)]);
   await download.saveAs(path);
   await page.reload();
   await v.locator("#file-picker").setInputFiles(path);

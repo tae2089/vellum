@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { button, comments, openFile, sample } from "./edit-fixture";
+import { pressMore } from "../more-menu";
+import { comments, openFile, sample } from "./edit-fixture";
 
 for (const mixed of [false, true]) {
   test(`XFDF counts detached replies consistently (mixed: ${mixed}) #2379`, async ({
@@ -25,7 +26,7 @@ for (const mixed of [false, true]) {
     await expect(card).toContainText("Orphan 444");
     await p.locator("[data-filter=status]").selectOption("none");
     await expect(card).toBeVisible();
-    await button(p, "Export XFDF").click();
+    await pressMore(p, "export-xfdf");
     const dialog = p.locator("dialog[open]");
     const expected = mixed ? "1 annotations (3 replies)" : "0 annotations (1 replies)";
     await expect(dialog).toContainText(

@@ -25,6 +25,8 @@ const SAMPLE_LOCATIONS: RedactionRemainingLocation[] = [
 
 describe("#3966 remaining redaction review dialog", () => {
   it("formats Korean and English location labels with zero PII", () => {
+    // The button only chooses the tool; nothing is deleted yet (#4029).
+    expect(koMessages.ui.remainingRedactionGoAndRedact).toBe("이동 후 영구 삭제 도구 선택");
     expect(formatRemainingLocationItem({ kind: "note", pageIndex: 2 }, koMessages.ui)).toBe(
       "메모 (3쪽)",
     );

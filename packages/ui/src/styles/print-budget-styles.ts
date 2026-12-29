@@ -3,7 +3,7 @@ import { css } from "lit";
 export const printBudgetStyles = css`
   dialog.print-budget-dialog,
   dialog.print-progress-dialog {
-    --print-accent: var(--vellum-accent, #2563eb);
+    --print-accent: var(--vellum-accent, #0e6b52);
     --print-warn: #b45309;
     --print-warn-bg: #fffbeb;
     --print-warn-border: #fcd34d;
@@ -156,7 +156,7 @@ export const printBudgetStyles = css`
   .print-dialog-actions button[data-action="confirm-print"] {
     background: var(--print-accent);
     border-color: var(--print-accent);
-    color: #ffffff;
+    color: var(--vellum-on-accent, #ffffff);
   }
 
   .print-dialog-actions button:disabled {
@@ -199,9 +199,9 @@ export const printBudgetStyles = css`
   }
 
   .print-status-notice[data-kind="info"] {
-    border-color: #93c5fd;
-    background: #eff6ff;
-    color: #1e3a8a;
+    border-color: var(--vellum-accent, #0e6b52);
+    background: var(--vellum-accent-soft, #dcefe7);
+    color: var(--vellum-text, #16211d);
   }
 
   .print-status-notice button {
@@ -234,9 +234,9 @@ export const printBudgetStyles = css`
   }
 
   :host([theme="dark"]) .print-status-notice[data-kind="info"] {
-    border-color: #1d4ed8;
-    background: #172554;
-    color: #dbeafe;
+    border-color: var(--vellum-accent, #0e6b52);
+    background: var(--vellum-accent-soft, #1f3a31);
+    color: var(--vellum-text, #e7eeeb);
   }
 
   :host([theme="high-contrast"]) dialog.print-budget-dialog,

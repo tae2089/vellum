@@ -114,7 +114,7 @@ describe("tiling pattern redaction cleanup and reporting (#3991)", () => {
       "Redacted information may remain in a pattern on page 1.",
       koMessages.ui,
     );
-    expect(ko).toBe("1쪽 무늬에 가린 정보가 남아 있을 수 있습니다.");
+    expect(ko).toBe("1쪽 무늬에 삭제한 정보가 남아 있을 수 있습니다.");
     expect(ko).not.toContain("SECRETPAT");
   });
 

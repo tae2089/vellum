@@ -1,9 +1,11 @@
 import { expect, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { evidence, openSample } from "./issue-viewer";
 
 test("imported annotations are the undo baseline #2264", async ({ page }, info) => {
   const v = await openSample(page);
   const add = async (x: number) => {
+    await annotate(v);
     await v.locator("button[data-tool=note]").click();
     await v.locator('.annotation-layer[data-page="0"]').click({ position: { x, y: 220 } });
   };
@@ -17,6 +19,7 @@ test("imported annotations are the undo baseline #2264", async ({ page }, info) 
   await file.saveAs(path);
   await page.reload();
   await v.locator("#file-picker").setInputFiles(path);
+  await annotate(v);
   const undo = v.locator("[data-action=undo]");
   await expect(v.locator(".annot-item")).toHaveCount(1);
   await expect(undo).toBeDisabled();
