@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parseDocxArchive } from "../../src/adapters/docx/docx-parser.js";
 import { VellumError } from "../../src/errors.js";
+import { parseDocxDocumentFromWasm } from "../../src/worker/docx-wasm-hydrate.js";
 import {
   type OoxmlWasmExports,
   parseDocxArchiveWithWasm,
@@ -115,5 +116,19 @@ describe("#3889 DOCX TS/Rust golden parity harness", () => {
         expect(res.code, `[${sample.id}] error code`).toBe(sample.expectedCode);
       }
     }
+  });
+
+  it("parseDocxDocumentFromWasm throws WASM_LOAD_FAILED when WASM module is unavailable", () => {
+    setOfficeWasmModule(null);
+    const sample = corpus[0];
+    if (!sample) return;
+    let caught: unknown;
+    try {
+      parseDocxDocumentFromWasm(sample.bytes, sample.fileName, undefined, null);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(VellumError);
+    expect((caught as VellumError).code).toBe("WASM_LOAD_FAILED");
   });
 });

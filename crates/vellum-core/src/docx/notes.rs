@@ -47,6 +47,8 @@ pub fn parse_notes_xml(xml: &str, item_tag: &str) -> Vec<DocxFootnote> {
     out
 }
 
+use crate::xml_stream::decode_entities_bounded;
+
 #[must_use]
 pub fn parse_comments_xml(xml: &str) -> Vec<DocxComment> {
     let mut out = Vec::new();
@@ -54,7 +56,9 @@ pub fn parse_comments_xml(xml: &str) -> Vec<DocxComment> {
     for blk in find_tag_blocks(xml, "comment") {
         let (attrs, body) = split_block(blk);
         let id = w_attr(attrs, "id").unwrap_or("0").to_string();
-        let author = w_attr(attrs, "author").unwrap_or("").to_string();
+        let author_raw = w_attr(attrs, "author").unwrap_or("");
+        let author = decode_entities_bounded(author_raw, &mut budget)
+            .unwrap_or_else(|_| author_raw.to_string());
         let text = collect_note_text(body, &mut budget);
         if text.is_empty() {
             continue;

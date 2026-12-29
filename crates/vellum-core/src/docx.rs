@@ -19,10 +19,11 @@ use crate::docx::notes::{parse_comments_xml, parse_notes_xml};
 use crate::docx::numbering::parse_numbering_xml;
 use crate::docx::paragraphs::{DOCX_MAX_RUNS, parse_paragraph_xml_with_rels};
 use crate::docx::sections::parse_sect_pr_full;
-use crate::docx::styles::parse_styles_xml;
+use crate::docx::styles::{parse_styles_xml, w_attr};
 use crate::docx::tables::parse_table_xml;
 use crate::docx::types::{
-    DocxBlock, DocxDocumentModel, DocxPageSetup, DocxParseError, DocxParseOptions, DocxSectionBreak,
+    DocxBlock, DocxDocumentModel, DocxPageBreak, DocxPageSetup, DocxParseError, DocxParseOptions,
+    DocxSectionBreak,
 };
 use crate::pptx::ancestors::{find_entry, read_text_opt};
 use crate::pptx::theme::split_block;
@@ -169,7 +170,21 @@ pub fn parse_docx_archive(
                 max_runs,
             );
             collect_media_paths_from_runs(&p.runs, &mut media_paths);
-            blocks.push(DocxBlock::Paragraph(p));
+            let has_page_break = find_tag_blocks(split_block(blk).1, "br")
+                .into_iter()
+                .any(|b| w_attr(split_block(b).0, "type") == Some("page"));
+            if !has_page_break
+                && p.runs.len() == 1
+                && p.runs[0].text.is_empty()
+                && let Some(img) = p.runs[0].style.inline.clone()
+            {
+                blocks.push(DocxBlock::Image(img));
+            } else if !p.runs.is_empty() || !has_page_break {
+                blocks.push(DocxBlock::Paragraph(p));
+            }
+            if has_page_break {
+                blocks.push(DocxBlock::PageBreak(DocxPageBreak { kind: "pageBreak" }));
+            }
             if let Some(ppr) = find_tag_blocks(split_block(blk).1, "pPr")
                 .into_iter()
                 .next()

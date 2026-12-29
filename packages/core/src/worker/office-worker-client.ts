@@ -1,5 +1,4 @@
 import { layoutDocxDocument } from "../adapters/docx/docx-layout.js";
-import { parseDocxArchive } from "../adapters/docx/docx-parser.js";
 import type { DocxParsedDocument } from "../adapters/docx/docx-types.js";
 import type { PptxParsedPresentation } from "../adapters/pptx/pptx-types.js";
 import type { XlsxParsedWorkbook } from "../adapters/xlsx/xlsx-types.js";
@@ -12,6 +11,7 @@ import {
 import { VellumError } from "../errors.js";
 import type { EngineOptions } from "../types.js";
 import { resolveSafeWasmBaseUrl } from "../url-policy.js";
+import { parseDocxDocumentFromWasm } from "./docx-wasm-hydrate.js";
 import { canUseNodeOfficeWorker, resolveNodeWasmBaseUrl } from "./office-node-worker.js";
 import { getOfficeWasmModule } from "./office-wasm-bridge.js";
 import type { DocxWorkerLayoutResult } from "./office-worker.js";
@@ -94,7 +94,15 @@ export function parseDocxOffThread(
   fileName: string,
   options: OfficeAssets = {},
 ): Promise<DocxParsedDocument> {
-  const fallback = (input: Uint8Array) => parseDocxArchive(input, fileName, true);
+  const fallback = async (input: Uint8Array): Promise<DocxParsedDocument> => {
+    if (getOfficeWasmModule() !== null) {
+      return parseDocxDocumentFromWasm(input, fileName);
+    }
+    throw new VellumError(
+      "WASM_LOAD_FAILED",
+      "Failed to load Vellum WASM engine. Verify that vellum_core.wasm and vellum_core.mjs are served under assetsPath (default: /vellum-assets).",
+    );
+  };
   return runInWorker<DocxParsedDocument>("docx", bytes, fileName, options, fallback);
 }
 
@@ -104,9 +112,15 @@ export function parseAndLayoutDocxOffThread(
   options: OfficeAssets = {},
 ): Promise<DocxWorkerLayoutResult> {
   const fallback = async (input: Uint8Array): Promise<DocxWorkerLayoutResult> => {
-    const parsed = await parseDocxArchive(input, fileName, true);
-    const { pages, outline } = layoutDocxDocument(parsed);
-    return { parsed, pages, outline };
+    if (getOfficeWasmModule() !== null) {
+      const parsed = parseDocxDocumentFromWasm(input, fileName);
+      const { pages, outline } = layoutDocxDocument(parsed);
+      return { parsed, pages, outline };
+    }
+    throw new VellumError(
+      "WASM_LOAD_FAILED",
+      "Failed to load Vellum WASM engine. Verify that vellum_core.wasm and vellum_core.mjs are served under assetsPath (default: /vellum-assets).",
+    );
   };
   return runInWorker<DocxWorkerLayoutResult>("docx-layout", bytes, fileName, options, fallback);
 }
