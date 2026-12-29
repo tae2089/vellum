@@ -1,0 +1,290 @@
+{
+  "media": {},
+  "parserPath": "ts",
+  "slideHeightPt": 405,
+  "slideWidthPt": 720,
+  "slides": [
+    {
+      "backgroundColor": "#ffffff",
+      "elements": [
+        {
+          "item": {
+            "height": 300,
+            "insets": {
+              "bottom": 3.6,
+              "left": 7.2,
+              "right": 7.2,
+              "top": 3.6
+            },
+            "paragraphs": [
+              {
+                "align": "center",
+                "bold": true,
+                "color": "#1e40af",
+                "fontSize": 24,
+                "indent": -5,
+                "lineSpacingPct": 1.2,
+                "marginLeft": 10,
+                "runs": [
+                  {
+                    "bold": true,
+                    "color": "#1e40af",
+                    "eastAsiaFont": "Malgun Gothic",
+                    "fontFamily": "Calibri",
+                    "fontSize": 24,
+                    "italic": true,
+                    "strike": true,
+                    "text": "한글 Rich ",
+                    "underline": true
+                  },
+                  {
+                    "bold": false,
+                    "color": "#2563eb",
+                    "fontSize": 18,
+                    "hyperlink": "https://example.com/docs",
+                    "text": "External Link",
+                    "underline": true
+                  }
+                ],
+                "tabStops": [
+                  {
+                    "align": "r",
+                    "posPt": 72
+                  }
+                ],
+                "text": "한글 Rich External Link"
+              },
+              {
+                "align": "left",
+                "bold": false,
+                "bulletColor": "#dc2626",
+                "color": "#0f172a",
+                "fontSize": 16,
+                "listMarker": "•",
+                "runs": [
+                  {
+                    "bold": false,
+                    "color": "#0f172a",
+                    "fontSize": 16,
+                    "text": "불릿 항목"
+                  }
+                ],
+                "text": "불릿 항목"
+              },
+              {
+                "align": "left",
+                "bold": false,
+                "color": "#2563eb",
+                "fontSize": 16,
+                "listMarker": "1.",
+                "runs": [
+                  {
+                    "bold": false,
+                    "color": "#2563eb",
+                    "destSlidePath": "ppt/slides/slide2.xml",
+                    "fontSize": 16,
+                    "text": "2번 슬라이드 이동",
+                    "underline": true
+                  }
+                ],
+                "text": "2번 슬라이드 이동"
+              },
+              {
+                "align": "left",
+                "bold": false,
+                "color": "#0f172a",
+                "fontSize": 16,
+                "listMarker": "2.",
+                "runs": [
+                  {
+                    "bold": false,
+                    "color": "#0f172a",
+                    "fontSize": 16,
+                    "text": "두 번째 번호 항목"
+                  }
+                ],
+                "text": "두 번째 번호 항목"
+              }
+            ],
+            "shapeType": "rect",
+            "width": 600,
+            "x": 36,
+            "y": 36
+          },
+          "kind": "textBox"
+        }
+      ],
+      "images": [],
+      "slideIndex": 0,
+      "tables": [],
+      "textBoxes": [
+        {
+          "height": 300,
+          "insets": {
+            "bottom": 3.6,
+            "left": 7.2,
+            "right": 7.2,
+            "top": 3.6
+          },
+          "paragraphs": [
+            {
+              "align": "center",
+              "bold": true,
+              "color": "#1e40af",
+              "fontSize": 24,
+              "indent": -5,
+              "lineSpacingPct": 1.2,
+              "marginLeft": 10,
+              "runs": [
+                {
+                  "bold": true,
+                  "color": "#1e40af",
+                  "eastAsiaFont": "Malgun Gothic",
+                  "fontFamily": "Calibri",
+                  "fontSize": 24,
+                  "italic": true,
+                  "strike": true,
+                  "text": "한글 Rich ",
+                  "underline": true
+                },
+                {
+                  "bold": false,
+                  "color": "#2563eb",
+                  "fontSize": 18,
+                  "hyperlink": "https://example.com/docs",
+                  "text": "External Link",
+                  "underline": true
+                }
+              ],
+              "tabStops": [
+                {
+                  "align": "r",
+                  "posPt": 72
+                }
+              ],
+              "text": "한글 Rich External Link"
+            },
+            {
+              "align": "left",
+              "bold": false,
+              "bulletColor": "#dc2626",
+              "color": "#0f172a",
+              "fontSize": 16,
+              "listMarker": "•",
+              "runs": [
+                {
+                  "bold": false,
+                  "color": "#0f172a",
+                  "fontSize": 16,
+                  "text": "불릿 항목"
+                }
+              ],
+              "text": "불릿 항목"
+            },
+            {
+              "align": "left",
+              "bold": false,
+              "color": "#2563eb",
+              "fontSize": 16,
+              "listMarker": "1.",
+              "runs": [
+                {
+                  "bold": false,
+                  "color": "#2563eb",
+                  "destSlideIndex": 1,
+                  "destSlidePath": "ppt/slides/slide2.xml",
+                  "fontSize": 16,
+                  "text": "2번 슬라이드 이동",
+                  "underline": true
+                }
+              ],
+              "text": "2번 슬라이드 이동"
+            },
+            {
+              "align": "left",
+              "bold": false,
+              "color": "#0f172a",
+              "fontSize": 16,
+              "listMarker": "2.",
+              "runs": [
+                {
+                  "bold": false,
+                  "color": "#0f172a",
+                  "fontSize": 16,
+                  "text": "두 번째 번호 항목"
+                }
+              ],
+              "text": "두 번째 번호 항목"
+            }
+          ],
+          "shapeType": "rect",
+          "width": 600,
+          "x": 36,
+          "y": 36
+        }
+      ],
+      "title": "한글 Rich External Link"
+    },
+    {
+      "backgroundColor": "#ffffff",
+      "elements": [
+        {
+          "item": {
+            "height": 47.24409448818898,
+            "paragraphs": [
+              {
+                "align": "left",
+                "bold": false,
+                "color": "#0f172a",
+                "fontSize": 16,
+                "runs": [
+                  {
+                    "bold": false,
+                    "color": "#0f172a",
+                    "fontSize": 16,
+                    "text": "목적지 슬라이드"
+                  }
+                ],
+                "text": "목적지 슬라이드"
+              }
+            ],
+            "width": 236.2204724409449,
+            "x": 36,
+            "y": 36
+          },
+          "kind": "textBox"
+        }
+      ],
+      "images": [],
+      "slideIndex": 1,
+      "tables": [],
+      "textBoxes": [
+        {
+          "height": 47.24409448818898,
+          "paragraphs": [
+            {
+              "align": "left",
+              "bold": false,
+              "color": "#0f172a",
+              "fontSize": 16,
+              "runs": [
+                {
+                  "bold": false,
+                  "color": "#0f172a",
+                  "fontSize": 16,
+                  "text": "목적지 슬라이드"
+                }
+              ],
+              "text": "목적지 슬라이드"
+            }
+          ],
+          "width": 236.2204724409449,
+          "x": 36,
+          "y": 36
+        }
+      ],
+      "title": "목적지 슬라이드"
+    }
+  ],
+  "title": "text-bullets-links"
+}

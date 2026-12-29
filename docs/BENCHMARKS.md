@@ -26,6 +26,14 @@ Follow-up optimization targeting `120k`–`200k` cell sheets (`format_general_nu
 
 > On `200k` cells, bare V8 `Map.set(key, { row, col })` accounts for `47.8 ms` of the `75–83 ms` JS decode time. Going meaningfully below `200 ms` total on `200k` cells requires replacing eager `Map<string, XlsxCell>` with a lazy/virtual backing (future architectural slice).
 
+### PPTX Pre-Migration TS Baseline (`2026-12-29`, `#3882`)
+
+Measured in Node.js (3 warmups + 9 rounds, pure TS `parsePptxArchive` with WASM disabled) for golden parity reference ahead of the Rust PPTX migration (`#3883`–`#3887`):
+
+| Case                                                                                | Slides / Shapes | Zip / Raw XML (KB) | TS Median / Min (ms) |
+| ----------------------------------------------------------------------------------- | --------------: | -----------------: | -------------------: |
+| **PPTX 50-slide styled deck** (`roundRect`, fill, stroke, bullet, rich Korean runs) |        50 / 600 |       41.2 / 401.9 |    **60.07 / 58.11** |
+
 ## Latest Summary (`2026-12-26`, WASM Hot Paths, 100 MB+ Streaming & Bundle Slimming)
 
 1. **Bundle Slimming** (`@vellum/ui/viewer` subpath export, lazy modals/Tools Hub sub-panels, lazy `pdf-signing.js`, lazy `@vellum/core/layers` & `@vellum/core/attachments`):

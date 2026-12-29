@@ -7,7 +7,7 @@ export interface ParityDiff {
   actual: unknown;
 }
 
-function normalizeValue(value: unknown): unknown {
+export function normalizeValue(value: unknown): unknown {
   if (value === null || value === undefined) return value;
   if (typeof value === "number") {
     if (Number.isNaN(value)) return "__NaN__";

@@ -1,0 +1,469 @@
+{
+  "media": {
+    "ppt/media/image1.png": {
+      "__bytes": 69,
+      "sha256": "3220fc7838ccdab0"
+    }
+  },
+  "parserPath": "ts",
+  "slideHeightPt": 405,
+  "slideWidthPt": 720,
+  "slides": [
+    {
+      "backgroundColor": "#ffffff",
+      "charts": [
+        {
+          "chart": {
+            "series": [
+              {
+                "categories": ["Q1", "Q2"],
+                "index": 0,
+                "name": "2026",
+                "values": [120, 180]
+              }
+            ],
+            "showLegend": false,
+            "title": "매출 추이",
+            "type": "bar"
+          },
+          "height": 200,
+          "width": 400,
+          "x": 36,
+          "y": 170
+        }
+      ],
+      "comments": [
+        {
+          "author": "Reviewer",
+          "color": {
+            "a": 255,
+            "b": 11,
+            "g": 158,
+            "r": 245
+          },
+          "createdAt": "2026-12-29T00:00:00",
+          "id": "pptx-comment-0-0",
+          "kind": {
+            "contents": "검토 메모",
+            "type": "note"
+          },
+          "pageIndex": 0,
+          "rect": {
+            "height": 0.045,
+            "width": 0.035,
+            "x": 0.20833333333333334,
+            "y": 0.24691358024691357
+          }
+        }
+      ],
+      "elements": [
+        {
+          "item": {
+            "cells": [
+              [
+                {
+                  "borderColor": "#1e3a8a",
+                  "borderWidth": 1,
+                  "borders": {
+                    "bottom": {
+                      "color": "#1e3a8a",
+                      "width": 1
+                    }
+                  },
+                  "colSpan": 2,
+                  "fillColor": "#dbeafe",
+                  "paragraphs": [
+                    {
+                      "align": "left",
+                      "bold": false,
+                      "color": "#0f172a",
+                      "fontSize": 11,
+                      "runs": [
+                        {
+                          "bold": false,
+                          "color": "#0f172a",
+                          "fontSize": 11,
+                          "text": "병합 헤더"
+                        }
+                      ],
+                      "text": "병합 헤더"
+                    }
+                  ],
+                  "runOverrides": [
+                    [
+                      {
+                        "hasBold": false,
+                        "hasColor": false,
+                        "hasFontSize": false
+                      }
+                    ]
+                  ],
+                  "text": "병합 헤더"
+                },
+                {
+                  "hMerge": true,
+                  "paragraphs": [
+                    {
+                      "align": "left",
+                      "bold": false,
+                      "color": "#0f172a",
+                      "fontSize": 11,
+                      "runs": [],
+                      "text": ""
+                    }
+                  ],
+                  "runOverrides": [[]],
+                  "text": ""
+                },
+                {
+                  "paragraphs": [
+                    {
+                      "align": "left",
+                      "bold": false,
+                      "color": "#0f172a",
+                      "fontSize": 11,
+                      "runs": [
+                        {
+                          "bold": false,
+                          "color": "#0f172a",
+                          "fontSize": 11,
+                          "text": "세로병합"
+                        }
+                      ],
+                      "text": "세로병합"
+                    }
+                  ],
+                  "rowSpan": 2,
+                  "runOverrides": [
+                    [
+                      {
+                        "hasBold": false,
+                        "hasColor": false,
+                        "hasFontSize": false
+                      }
+                    ]
+                  ],
+                  "text": "세로병합"
+                }
+              ],
+              [
+                {
+                  "paragraphs": [
+                    {
+                      "align": "left",
+                      "bold": false,
+                      "color": "#0f172a",
+                      "fontSize": 11,
+                      "runs": [
+                        {
+                          "bold": false,
+                          "color": "#0f172a",
+                          "fontSize": 11,
+                          "text": "A2"
+                        }
+                      ],
+                      "text": "A2"
+                    }
+                  ],
+                  "runOverrides": [
+                    [
+                      {
+                        "hasBold": false,
+                        "hasColor": false,
+                        "hasFontSize": false
+                      }
+                    ]
+                  ],
+                  "text": "A2"
+                },
+                {
+                  "paragraphs": [
+                    {
+                      "align": "left",
+                      "bold": false,
+                      "color": "#0f172a",
+                      "fontSize": 11,
+                      "runs": [
+                        {
+                          "bold": false,
+                          "color": "#0f172a",
+                          "fontSize": 11,
+                          "text": "B2"
+                        }
+                      ],
+                      "text": "B2"
+                    }
+                  ],
+                  "runOverrides": [
+                    [
+                      {
+                        "hasBold": false,
+                        "hasColor": false,
+                        "hasFontSize": false
+                      }
+                    ]
+                  ],
+                  "text": "B2"
+                },
+                {
+                  "paragraphs": [
+                    {
+                      "align": "left",
+                      "bold": false,
+                      "color": "#0f172a",
+                      "fontSize": 11,
+                      "runs": [],
+                      "text": ""
+                    }
+                  ],
+                  "runOverrides": [[]],
+                  "text": "",
+                  "vMerge": true
+                }
+              ]
+            ],
+            "colWidths": [120, 120, 120],
+            "height": 120,
+            "rowHeights": [40, 40],
+            "rows": [["병합 헤더", "", "세로병합"], ["A2", "B2", ""]],
+            "width": 360,
+            "x": 36,
+            "y": 30
+          },
+          "kind": "table"
+        },
+        {
+          "item": {
+            "height": 100,
+            "mediaPath": "ppt/media/image1.png",
+            "srcRect": {
+              "b": 0,
+              "l": 0.1,
+              "r": 0.1,
+              "t": 0
+            },
+            "width": 100,
+            "x": 420,
+            "y": 30
+          },
+          "kind": "image"
+        },
+        {
+          "item": {
+            "chart": {
+              "series": [
+                {
+                  "categories": ["Q1", "Q2"],
+                  "index": 0,
+                  "name": "2026",
+                  "values": [120, 180]
+                }
+              ],
+              "showLegend": false,
+              "title": "매출 추이",
+              "type": "bar"
+            },
+            "height": 200,
+            "width": 400,
+            "x": 36,
+            "y": 170
+          },
+          "kind": "chart"
+        }
+      ],
+      "images": [
+        {
+          "height": 100,
+          "mediaPath": "ppt/media/image1.png",
+          "srcRect": {
+            "b": 0,
+            "l": 0.1,
+            "r": 0.1,
+            "t": 0
+          },
+          "width": 100,
+          "x": 420,
+          "y": 30
+        }
+      ],
+      "slideIndex": 0,
+      "tables": [
+        {
+          "cells": [
+            [
+              {
+                "borderColor": "#1e3a8a",
+                "borderWidth": 1,
+                "borders": {
+                  "bottom": {
+                    "color": "#1e3a8a",
+                    "width": 1
+                  }
+                },
+                "colSpan": 2,
+                "fillColor": "#dbeafe",
+                "paragraphs": [
+                  {
+                    "align": "left",
+                    "bold": false,
+                    "color": "#0f172a",
+                    "fontSize": 11,
+                    "runs": [
+                      {
+                        "bold": false,
+                        "color": "#0f172a",
+                        "fontSize": 11,
+                        "text": "병합 헤더"
+                      }
+                    ],
+                    "text": "병합 헤더"
+                  }
+                ],
+                "runOverrides": [
+                  [
+                    {
+                      "hasBold": false,
+                      "hasColor": false,
+                      "hasFontSize": false
+                    }
+                  ]
+                ],
+                "text": "병합 헤더"
+              },
+              {
+                "hMerge": true,
+                "paragraphs": [
+                  {
+                    "align": "left",
+                    "bold": false,
+                    "color": "#0f172a",
+                    "fontSize": 11,
+                    "runs": [],
+                    "text": ""
+                  }
+                ],
+                "runOverrides": [[]],
+                "text": ""
+              },
+              {
+                "paragraphs": [
+                  {
+                    "align": "left",
+                    "bold": false,
+                    "color": "#0f172a",
+                    "fontSize": 11,
+                    "runs": [
+                      {
+                        "bold": false,
+                        "color": "#0f172a",
+                        "fontSize": 11,
+                        "text": "세로병합"
+                      }
+                    ],
+                    "text": "세로병합"
+                  }
+                ],
+                "rowSpan": 2,
+                "runOverrides": [
+                  [
+                    {
+                      "hasBold": false,
+                      "hasColor": false,
+                      "hasFontSize": false
+                    }
+                  ]
+                ],
+                "text": "세로병합"
+              }
+            ],
+            [
+              {
+                "paragraphs": [
+                  {
+                    "align": "left",
+                    "bold": false,
+                    "color": "#0f172a",
+                    "fontSize": 11,
+                    "runs": [
+                      {
+                        "bold": false,
+                        "color": "#0f172a",
+                        "fontSize": 11,
+                        "text": "A2"
+                      }
+                    ],
+                    "text": "A2"
+                  }
+                ],
+                "runOverrides": [
+                  [
+                    {
+                      "hasBold": false,
+                      "hasColor": false,
+                      "hasFontSize": false
+                    }
+                  ]
+                ],
+                "text": "A2"
+              },
+              {
+                "paragraphs": [
+                  {
+                    "align": "left",
+                    "bold": false,
+                    "color": "#0f172a",
+                    "fontSize": 11,
+                    "runs": [
+                      {
+                        "bold": false,
+                        "color": "#0f172a",
+                        "fontSize": 11,
+                        "text": "B2"
+                      }
+                    ],
+                    "text": "B2"
+                  }
+                ],
+                "runOverrides": [
+                  [
+                    {
+                      "hasBold": false,
+                      "hasColor": false,
+                      "hasFontSize": false
+                    }
+                  ]
+                ],
+                "text": "B2"
+              },
+              {
+                "paragraphs": [
+                  {
+                    "align": "left",
+                    "bold": false,
+                    "color": "#0f172a",
+                    "fontSize": 11,
+                    "runs": [],
+                    "text": ""
+                  }
+                ],
+                "runOverrides": [[]],
+                "text": "",
+                "vMerge": true
+              }
+            ]
+          ],
+          "colWidths": [120, 120, 120],
+          "height": 120,
+          "rowHeights": [40, 40],
+          "rows": [["병합 헤더", "", "세로병합"], ["A2", "B2", ""]],
+          "width": 360,
+          "x": 36,
+          "y": 30
+        }
+      ],
+      "textBoxes": [],
+      "title": "Slide 1"
+    }
+  ],
+  "title": "tables-media-charts-comments"
+}
