@@ -1,19 +1,118 @@
-//! Pure-Rust 3D mesh store, section-plane clipping, and software Z-buffer rasterizer (#3931, #3933).
+//! Pure-Rust 3D mesh store, parsers, section-plane clipping, and software Z-buffer rasterizer (#3931-#3938).
 
 pub mod clip;
+pub mod obj;
 pub mod raster;
+pub mod stl;
 pub mod store;
+pub mod triangulate;
 
 pub use clip::clip_mesh_by_plane;
+pub use obj::parse_obj_mesh;
 pub use raster::{RasterScratch, rasterize_mesh_into};
+pub use stl::parse_stl_mesh;
 pub use store::Model3dStore;
+pub use triangulate::triangulate_polygon_3d;
 
 pub const MAX_RASTER_PIXELS: usize = 5_000_000;
 pub const HARD_MAX_RASTER_PIXELS: usize = 16_777_216;
 pub const DEFAULT_MAX_FACES: usize = 50_000;
 pub const DEFAULT_MAX_PIXEL_STEPS: u64 = 12_000_000;
+pub const MAX_3D_BYTES: usize = 50 * 1024 * 1024;
 pub const MAX_3D_VERTICES: usize = 2_000_000;
 pub const MAX_3D_FACES: usize = 4_000_000;
+pub const MAX_OBJ_FACE_VERTICES: usize = 1_024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Model3dLimits {
+    pub max_bytes: usize,
+    pub max_vertices: usize,
+    pub max_faces: usize,
+    pub max_obj_face_vertices: usize,
+}
+
+impl Default for Model3dLimits {
+    fn default() -> Self {
+        Self {
+            max_bytes: MAX_3D_BYTES,
+            max_vertices: MAX_3D_VERTICES,
+            max_faces: MAX_3D_FACES,
+            max_obj_face_vertices: MAX_OBJ_FACE_VERTICES,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Model3dErrorKind {
+    DocumentOpenFailed,
+    GltfResourceMissing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Model3dError {
+    pub kind: Model3dErrorKind,
+    pub message: String,
+}
+
+impl Model3dError {
+    #[must_use]
+    pub fn open_failed(message: impl Into<String>) -> Self {
+        Self {
+            kind: Model3dErrorKind::DocumentOpenFailed,
+            message: message.into(),
+        }
+    }
+
+    #[must_use]
+    pub fn resource_missing(message: impl Into<String>) -> Self {
+        Self {
+            kind: Model3dErrorKind::GltfResourceMissing,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for Model3dError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Model3dError {}
+
+#[derive(Debug, Clone)]
+pub struct ParsedMesh3d {
+    pub mesh: Mesh3dData,
+    pub warnings: Vec<String>,
+}
+
+/// Validates 3D mesh byte size, vertex count, and face count bounds (#907, #1301).
+pub fn assert_3d_limits(
+    byte_len: usize,
+    vert_count: usize,
+    face_count: usize,
+    limits: Model3dLimits,
+) -> Result<(), Model3dError> {
+    if byte_len > limits.max_bytes {
+        return Err(Model3dError::open_failed(format!(
+            "3D model size ({byte_len} bytes) exceeds limit ({}).",
+            limits.max_bytes
+        )));
+    }
+    if vert_count > limits.max_vertices {
+        return Err(Model3dError::open_failed(format!(
+            "3D model vertex count ({vert_count}) exceeds limit ({}).",
+            limits.max_vertices
+        )));
+    }
+    if face_count > limits.max_faces {
+        return Err(Model3dError::open_failed(format!(
+            "3D model face count ({face_count}) exceeds limit ({}).",
+            limits.max_faces
+        )));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipAxis {
