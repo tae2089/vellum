@@ -120,9 +120,13 @@ pub(super) struct ShapeColors {
     pub text: Option<String>,
 }
 
-fn paint(xml: &str, fallback: impl FnOnce() -> Option<String>) -> Option<String> {
+fn paint(
+    xml: &str,
+    theme: &PptxThemeColors,
+    fallback: impl FnOnce() -> Option<String>,
+) -> Option<String> {
     first_tag(xml, "solidFill")
-        .and_then(|tag| resolve_drawing_color(tag, office_theme()))
+        .and_then(|tag| resolve_drawing_color(tag, theme))
         .or_else(|| {
             if first_tag(xml, "noFill").is_some() {
                 None
@@ -132,7 +136,15 @@ fn paint(xml: &str, fallback: impl FnOnce() -> Option<String>) -> Option<String>
         })
 }
 
-pub(super) fn shape_colors(props: &str, body: &str) -> ShapeColors {
+pub(super) fn shape_colors(
+    props: &str,
+    body: &str,
+    theme: Option<&PptxThemeColors>,
+) -> ShapeColors {
+    let theme = match theme {
+        Some(theme) => theme,
+        None => office_theme(),
+    };
     let line = first_tag(props, "ln");
     let area = line.map(|line| props.replacen(line, "", 1));
     let area = area.as_deref().unwrap_or(props);
@@ -140,19 +152,20 @@ pub(super) fn shape_colors(props: &str, body: &str) -> ShapeColors {
     let reference = |name| {
         let (attrs, body) = split_block(first_tag(style, name)?);
         (find_attr(attrs, "idx") != Some("0"))
-            .then(|| resolve_drawing_color(body, office_theme()))
+            .then(|| resolve_drawing_color(body, theme))
             .flatten()
     };
     let gradient = ["gradFill", "blipFill", "pattFill"]
         .iter()
         .any(|tag| first_tag(props, tag).is_some());
     ShapeColors {
-        fill: paint(area, || (!gradient).then(|| reference("fillRef")).flatten()),
-        stroke: paint(line.map_or("", |tag| split_block(tag).1), || {
+        fill: paint(area, theme, || {
+            (!gradient).then(|| reference("fillRef")).flatten()
+        }),
+        stroke: paint(line.map_or("", |tag| split_block(tag).1), theme, || {
             reference("lnRef")
         }),
-        text: first_tag(style, "fontRef")
-            .and_then(|tag| resolve_drawing_color(tag, office_theme())),
+        text: first_tag(style, "fontRef").and_then(|tag| resolve_drawing_color(tag, theme)),
     }
 }
 

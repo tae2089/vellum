@@ -94,3 +94,30 @@ fn resolves_table_regions_and_keeps_line_colors_out_of_cell_fills() {
     assert_eq!(table.cells[1][0].no_fill, Some(true));
     assert_eq!(table.cells[1][1].fill_color.as_deref(), Some("#999999"));
 }
+
+#[test]
+fn distinguishes_builtin_fallback_palette_and_resolves_table_run_defaults() {
+    let slide = br#"<p:sld><p:cSld><p:spTree><p:graphicFrame>
+      <p:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="1270000"/></p:xfrm>
+      <a:graphic><a:graphicData><a:tbl>
+        <a:tblPr firstRow="1"><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId></a:tblPr>
+        <a:tr><a:tc><a:txBody><a:p><a:pPr algn="r"><a:defRPr sz="2000" b="1"/></a:pPr><a:r><a:t>Styled</a:t></a:r><a:r><a:rPr b="0"/><a:t> override</a:t></a:r></a:p></a:txBody></a:tc></a:tr>
+      </a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld>"#;
+    for (theme, expected) in [
+        (b"<a:theme/>".as_slice(), "#eff6ff"),
+        (br#"<a:theme><a:themeElements><a:clrScheme><a:accent1><a:srgbClr val="2563EB"/></a:accent1></a:clrScheme></a:themeElements></a:theme>"#.as_slice(), "#d3e0fb"),
+    ] {
+        let zip = build_stored_zip(&[("ppt/presentation.xml", b"<p:presentation/>"), ("ppt/slides/slide1.xml", slide), ("ppt/theme/theme1.xml", theme)]);
+        let parsed = parse_pptx_archive(&zip, "test.pptx", &PptxParseOptions::default()).expect("parse");
+        let table = &parsed.slides[0].tables[0];
+        assert_eq!(table.table_style_palette.as_ref().and_then(|p| p.default_fill.as_deref()), Some(expected));
+        let cell = &table.cells[0][0];
+        let paragraph = &cell.paragraphs[0];
+        let runs = paragraph.runs.as_ref().expect("styled runs");
+        assert_eq!(paragraph.align, "right");
+        assert!((runs[0].font_size - 20.0).abs() < f64::EPSILON);
+        assert!(runs[0].bold);
+        assert!(!runs[1].bold);
+        assert!(cell.run_overrides[0][1].has_font_size);
+    }
+}

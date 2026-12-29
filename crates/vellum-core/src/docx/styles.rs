@@ -3,6 +3,7 @@
 pub(crate) mod box_props;
 pub(crate) mod measure;
 pub(crate) mod run_props;
+mod tabs;
 pub(crate) mod text_paint;
 
 use std::collections::HashMap;
@@ -12,7 +13,7 @@ pub use crate::docx::style_props::{
     DocxStyleDef, DocxStyleTab, resolve_style, resolve_style_with_table, resolve_table_style,
 };
 pub(crate) use crate::docx::style_props::{
-    compute_line_height, finalize_tabs, relative_pts, strip_prop_changes, strip_tag_block,
+    compute_line_height, relative_pts, strip_prop_changes, strip_tag_block,
 };
 use crate::docx::table_borders::{RawTableBorders, parse_raw_borders};
 use crate::pptx::theme::split_block;
@@ -51,6 +52,7 @@ pub(crate) fn normalize_hex(raw: &str) -> Option<String> {
 pub(crate) use box_props::{BorderPatch, parse_border_edge, parse_ppr_style};
 pub(crate) use measure::{parse_measure, twips_pt};
 pub(crate) use run_props::{fit_width, merge_char_style, parse_rpr_style, run_style};
+pub(crate) use tabs::{finalize_tabs, merge_style_tabs};
 
 #[derive(Debug, Clone, Default)]
 pub struct TableStyleExtra {

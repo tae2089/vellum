@@ -3,7 +3,8 @@
 use crate::docx::run_effects::{
     DocxDropCap, DocxLineSpacing, DocxParagraphFrame, parse_shading_fill_and_pattern,
 };
-use crate::docx::style_props::{parse_int_attr, parse_tabs};
+use crate::docx::style_props::parse_int_attr;
+use crate::docx::styles::tabs::parse_tabs;
 use crate::docx::styles::{
     DocxStyleDef, normalize_hex, parse_measure, parse_toggle, parse_toggle_attr,
     strip_prop_changes, strip_tag_block, twips_pt, w_attr,

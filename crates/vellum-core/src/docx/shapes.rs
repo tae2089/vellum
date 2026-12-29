@@ -158,7 +158,7 @@ pub(crate) fn parse_single_wsp(
         .to_string();
     let props = own_shape_properties(sp_pr);
     let (width_pt, height_pt) = shape_extent(&props, outer_body);
-    let colors = shape_colors(&props, wsp_body);
+    let colors = shape_colors(&props, wsp_body, styles.shape_theme.as_ref());
     let anchor = parse_anchor(outer_body);
     let mut textbox = parse_textbox_content(
         wsp_body,

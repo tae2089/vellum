@@ -1,6 +1,8 @@
 //! PPTX table and table-style parser (`p:graphicFrame` -> `a:tbl`) (#3885).
 
+mod cell_text;
 mod paint;
+mod palette;
 mod styles;
 
 use std::collections::HashMap;
@@ -14,13 +16,15 @@ pub use crate::pptx::table_types::{
 use crate::pptx::text::xml::{body, child, flag};
 use crate::pptx::text_types::PptxBoxInsets;
 use crate::pptx::theme::{PptxThemeColors, resolve_drawing_color, split_block};
-use crate::pptx::types::{PptxParagraph, PptxRun};
 use crate::xlsx::links::SheetRel;
 
 use crate::xlsx::drawing_anchor::find_tag_blocks;
-use crate::xml_stream::{decode_entities_bounded, find_attr};
+use crate::xml_stream::find_attr;
+
+use cell_text::parse_cell_paragraphs;
+pub(crate) use cell_text::table_run_overrides;
 use paint::direct_cell_paint;
-use styles::{apply_table_style, default_palette};
+use styles::apply_table_style;
 
 pub(crate) fn read_table_styles(
     bytes: &[u8],
@@ -93,121 +97,6 @@ fn cell_text_meta(cell: &mut PptxTableCell, xml: &str, properties: &str, theme: 
     }
 }
 
-#[allow(clippy::similar_names, clippy::too_many_lines)]
-fn parse_cell_paragraphs(
-    tc_body: &str,
-    theme: &PptxThemeColors,
-) -> (String, Vec<PptxParagraph>, Vec<Vec<PptxRunOverride>>) {
-    let mut paragraphs = Vec::new();
-    let mut run_overrides = Vec::new();
-    let mut cell_texts = Vec::new();
-    let mut budget = 0usize;
-    let tx_body = find_tag_blocks(tc_body, "txBody")
-        .into_iter()
-        .next()
-        .map_or("", |b| split_block(b).1);
-
-    for p_blk in find_tag_blocks(tx_body, "p") {
-        let p_body = split_block(p_blk).1;
-        let ppr_attrs = find_tag_blocks(p_body, "pPr")
-            .into_iter()
-            .next()
-            .map_or("", |b| split_block(b).0);
-        let align = match find_attr(ppr_attrs, "algn") {
-            Some("ctr") => "center",
-            Some("r") => "right",
-            _ => "left",
-        }
-        .to_string();
-        let mut runs = Vec::new();
-        let mut overrides = Vec::new();
-        let mut p_text = String::new();
-        for (tag, r_blk) in crate::docx::paragraphs::direct_inline_children(p_body) {
-            if tag != "r" && tag != "fld" {
-                continue;
-            }
-            let r_body = split_block(r_blk).1;
-            let t_raw = find_tag_blocks(r_body, "t")
-                .into_iter()
-                .next()
-                .map_or("", |b| split_block(b).1);
-            let text =
-                decode_entities_bounded(t_raw, &mut budget).unwrap_or_else(|_| t_raw.to_string());
-            if text.is_empty() {
-                continue;
-            }
-            let (rpr_attrs, rpr_body) = find_tag_blocks(r_body, "rPr")
-                .into_iter()
-                .next()
-                .map_or(("", ""), split_block);
-            let sz_raw = find_attr(rpr_attrs, "sz").and_then(|s| s.parse::<f64>().ok());
-            let b_raw = find_attr(rpr_attrs, "b");
-            let col_raw = resolve_drawing_color(rpr_body, theme);
-            let has_font_size = sz_raw.is_some();
-            let has_bold = b_raw.is_some();
-            let has_color = col_raw.is_some();
-            let font_size = sz_raw.map_or(11.0, |v| v / 100.0);
-            let bold = b_raw.is_some_and(|v| v == "1" || v == "true");
-            let color = col_raw.unwrap_or_else(|| "#0f172a".to_string());
-            p_text.push_str(&text);
-            overrides.push(PptxRunOverride {
-                has_bold,
-                has_color,
-                has_font_size,
-            });
-            runs.push(PptxRun {
-                text,
-                font_size,
-                bold,
-                italic: find_attr(rpr_attrs, "i")
-                    .is_some_and(|v| v == "1" || v == "true")
-                    .then_some(true),
-                underline: None,
-                strike: None,
-                baseline: None,
-                font_family: None,
-                east_asia_font: None,
-                cs_font: None,
-                color,
-                hyperlink: None,
-                dest_slide_path: None,
-                dest_slide_index: None,
-                ..PptxRun::default()
-            });
-        }
-        let first_fs = runs.first().map_or(11.0, |r| r.font_size);
-        let first_b = runs.first().is_some_and(|r| r.bold);
-        let first_c = runs
-            .first()
-            .map_or_else(|| "#0f172a".to_string(), |r| r.color.clone());
-        cell_texts.push(p_text.clone());
-        paragraphs.push(PptxParagraph {
-            text: p_text,
-            font_size: first_fs,
-            bold: first_b,
-            color: first_c,
-            align,
-            runs: Some(runs),
-            list_marker: None,
-            bullet_color: None,
-            bullet_font_size: None,
-            bullet_image_path: None,
-            margin_left: None,
-            indent: None,
-            line_spacing_pct: None,
-            line_spacing_pts: None,
-            space_before: None,
-            space_after: None,
-            tab_stops: None,
-            rtl: None,
-            warning: None,
-            ..PptxParagraph::default()
-        });
-        run_overrides.push(overrides);
-    }
-    (cell_texts.join("\n"), paragraphs, run_overrides)
-}
-
 #[allow(clippy::too_many_lines, clippy::similar_names)]
 pub(crate) fn parse_graphic_frame_table(
     gf_body: &str,
@@ -232,7 +121,11 @@ pub(crate) fn parse_graphic_frame_table(
         .next()
         .map(|b| split_block(b).1.trim().to_string())
         .filter(|s| !s.is_empty());
-    let table_style_palette = table_style_id.as_ref().map(|_| default_palette());
+    let (table_style_accent, table_style_palette) =
+        table_style_id.as_deref().map_or((None, None), |id| {
+            let (accent, palette) = palette::preset_palette(id, theme);
+            (accent, Some(palette))
+        });
 
     let col_widths: Vec<f64> = find_tag_blocks(tbl_body, "tblGrid")
         .into_iter()
@@ -278,7 +171,7 @@ pub(crate) fn parse_graphic_frame_table(
             let vert = find_attr(tc_pr_attrs, "vert")
                 .filter(|v| *v != "horz")
                 .map(str::to_string);
-            let (text, paragraphs, run_overrides) = parse_cell_paragraphs(tc_body, theme);
+            let (text, paragraphs, run_overrides) = parse_cell_paragraphs(tc_body, theme, rels);
             row_texts.push(text.clone());
             let mut cell = PptxTableCell {
                 text,
@@ -318,6 +211,7 @@ pub(crate) fn parse_graphic_frame_table(
         band_col: bool_flag("bandCol").filter(|b| *b),
         table_style_id,
         table_style_palette,
+        table_style_accent,
         ..PptxTable::default()
     };
     apply_table_style(&mut table, tbl_pr_body, theme, table_styles, rels);

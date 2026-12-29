@@ -1,7 +1,8 @@
-//! Parity of DOCX tables with the TypeScript parser (#3930).
+//! Parity of DOCX tables and PPTX shapes with the TypeScript parser (#3930).
 
 use vellum_core::docx::parse_docx_archive;
 use vellum_core::docx::types::{DocxBlock, DocxDocumentModel, DocxParseOptions};
+use vellum_core::pptx::parse_pptx_archive;
 
 fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -118,4 +119,49 @@ fn merges_cells_and_ignores_tracked_properties() {
     assert_eq!(table["rows"][0][0]["colSpan"], 2);
     assert_eq!(table["rows"][0][1]["colSpan"], 1);
     assert!(table["rows"][0][1].get("vMerge").is_none());
+}
+
+/// The one slide of a presentation holding `shapes`.
+fn slide(shapes: &str) -> serde_json::Value {
+    let slide = format!(r#"<p:sld><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>"#);
+    let presentation =
+        r#"<p:presentation><p:sldIdLst><p:sldId id="256" r:id="s"/></p:sldIdLst></p:presentation>"#;
+    let rels = r#"<Relationships><Relationship Id="s" Type="x/slide" Target="slides/slide1.xml"/></Relationships>"#;
+    let zip = build_stored_zip(&[
+        ("ppt/presentation.xml", presentation.as_bytes()),
+        ("ppt/_rels/presentation.xml.rels", rels.as_bytes()),
+        ("ppt/slides/slide1.xml", slide.as_bytes()),
+    ]);
+    let model = parse_pptx_archive(&zip, "a.pptx", &Default::default()).expect("parses");
+    serde_json::to_value(&model.slides[0]).expect("json")
+}
+
+const XFRM: &str =
+    r#"<a:xfrm><a:off x="127000" y="127000"/><a:ext cx="254000" cy="127000"/></a:xfrm>"#;
+
+#[test]
+fn draws_a_line_shape_as_a_connector() {
+    let slide = slide(&format!(
+        r#"<p:sp><p:spPr>{XFRM}<a:prstGeom prst="line"/><a:ln w="50800"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:tailEnd type="arrow" len="lg"/></a:ln></p:spPr></p:sp>"#
+    ));
+    assert_eq!(slide["connectors"][0]["strokeColor"], "#ff0000");
+    assert_eq!(slide["connectors"][0]["strokeWidth"], 4.0);
+    assert_eq!(slide["connectors"][0]["tailEndSize"]["length"], "lg");
+    assert!(slide["textBoxes"].as_array().is_some_and(Vec::is_empty));
+}
+
+#[test]
+fn keeps_the_line_colour_out_of_the_fill_and_mirrors_group_members() {
+    let shape = format!(
+        r#"<p:sp><p:spPr>{XFRM}<a:prstGeom prst="rect"/><a:noFill/><a:ln><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:ln></p:spPr></p:sp>"#
+    );
+    let slide = slide(&format!(
+        r#"<p:grpSp><p:grpSpPr><a:xfrm flipH="1"><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/><a:chOff x="0" y="0"/><a:chExt cx="1270000" cy="1270000"/></a:xfrm></p:grpSpPr>{shape}</p:grpSp>"#
+    ));
+    let found = &slide["textBoxes"][0];
+    assert!(found.get("fillColor").is_none());
+    assert_eq!(found["strokeColor"], "#00ff00");
+    assert_eq!(found["strokeWidth"], 1.0);
+    assert_eq!(found["flipH"], true);
+    assert_eq!(found["x"], 70.0);
 }

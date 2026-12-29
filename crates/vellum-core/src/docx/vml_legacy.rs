@@ -134,18 +134,14 @@ pub(crate) fn expand_alt_chunks_xml<'a>(
             .and_then(std::ffi::OsStr::to_str);
         let html = matches!(extension, Some("html" | "htm" | "xhtml"));
         let text = extension == Some("txt");
+        // The declared path (root of the package) comes before the one next to document.xml.
+        let declared = name.strip_prefix("word/").unwrap_or(name);
         let entry = rel
             .filter(|r| !r.is_external && (html || text))
-            .and_then(|_| {
-                // Legacy packages sometimes put a chunk at the root instead of next to document.xml.
-                find_entry(entries, name).or_else(|| {
-                    name.strip_prefix("word/")
-                        .and_then(|root| find_entry(entries, root))
-                })
-            });
+            .and_then(|_| find_entry(entries, declared).or_else(|| find_entry(entries, name)));
         let Some(entry) = entry else {
-            let label = if !target.is_empty() {
-                target
+            let label = if !declared.is_empty() {
+                declared
             } else if !id.is_empty() {
                 id
             } else {

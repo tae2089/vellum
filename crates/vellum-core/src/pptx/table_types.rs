@@ -41,7 +41,7 @@ pub struct PptxTableBorders {
     pub diagonal_up: Option<Option<PptxTableBorderSide>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PptxRunOverride {
     pub has_bold: bool,
@@ -114,6 +114,26 @@ pub struct PptxTablePalette {
     pub body_fill: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_fill: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header_rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footer_rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column_rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header_bold: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table_fill: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footer_fill: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column_fill: Option<String>,
     #[serde(skip)]
     pub(crate) style_xml: Option<String>,
     #[serde(skip)]
@@ -158,6 +178,8 @@ pub struct PptxTable {
     pub table_style_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub table_style_palette: Option<PptxTablePalette>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table_style_accent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_style: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

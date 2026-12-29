@@ -11,7 +11,6 @@ mod walk;
 use std::collections::HashMap;
 
 use crate::docx::numbering::DocxNumbering;
-pub(crate) use crate::docx::para_text::direct_inline_children;
 pub use crate::docx::para_text::{strip_alternate_content, strip_deleted_revisions};
 use crate::docx::paragraphs::blocks::Content;
 pub(crate) use crate::docx::paragraphs::blocks::parse_paragraph_blocks;

@@ -6,6 +6,8 @@ use crate::pptx::bullets::{
     Bullet, PptxLevelStyle, UNRESOLVED_BLIP_WARNING, alignment, apply_levels, emu, parse_lst_style,
 };
 use crate::pptx::shapes::MasterTxStyles;
+use crate::pptx::table_types::PptxRunOverride;
+use crate::pptx::tables::table_run_overrides;
 use crate::pptx::text::autonum::{Counters, UNSUPPORTED_WARNING, supported};
 use crate::pptx::text::run::{RunContext, Runs, collect};
 use crate::pptx::text::style::Spacing;
@@ -213,6 +215,53 @@ pub(crate) fn parse_rich_paragraphs(
     rels: &HashMap<String, SheetRel>,
     slide_number: usize,
 ) -> Vec<PptxParagraph> {
+    parse_paragraphs(
+        sp_body,
+        theme,
+        ph_type,
+        ph_idx,
+        tx_styles,
+        font_ref_color,
+        rels,
+        slide_number,
+        None,
+    )
+}
+
+pub(crate) fn parse_table_paragraphs(
+    cell_body: &str,
+    theme: &PptxThemeColors,
+    rels: &HashMap<String, SheetRel>,
+) -> (Vec<PptxParagraph>, Vec<Vec<PptxRunOverride>>) {
+    let mut overrides = Vec::new();
+    let paragraphs = parse_paragraphs(
+        cell_body,
+        theme,
+        None,
+        None,
+        &MasterTxStyles::default(),
+        None,
+        rels,
+        1,
+        Some(&mut overrides),
+    );
+    (paragraphs, overrides)
+}
+
+// Keep the rich paragraph walk shared by shape and table text in the WASM build.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn parse_paragraphs(
+    sp_body: &str,
+    theme: &PptxThemeColors,
+    ph_type: Option<&str>,
+    ph_idx: Option<&str>,
+    tx_styles: &MasterTxStyles,
+    font_ref_color: Option<&str>,
+    rels: &HashMap<String, SheetRel>,
+    slide_number: usize,
+    mut table_overrides: Option<&mut Vec<Vec<PptxRunOverride>>>,
+) -> Vec<PptxParagraph> {
     let Some(tx_body) = find_tag_blocks(sp_body, "txBody").into_iter().next() else {
         return Vec::new();
     };
@@ -232,7 +281,11 @@ pub(crate) fn parse_rich_paragraphs(
     let text_body = Body {
         theme,
         rels,
-        scale: parse_body_props(sp_body).font_scale.unwrap_or(1.0),
+        scale: if table_overrides.is_some() {
+            1.0
+        } else {
+            parse_body_props(sp_body).font_scale.unwrap_or(1.0)
+        },
         slide_number,
     };
     let mut counters = Counters::default();
@@ -255,6 +308,16 @@ pub(crate) fn parse_rich_paragraphs(
             apply_levels(&mut inherited, &[layout], key);
         }
         apply_levels(&mut inherited, &[&shape_levels], key);
+        if let Some(overrides) = table_overrides.as_deref_mut() {
+            if let Some(ppr) = child(content, "pPr") {
+                inherited.merge_from(&PptxLevelStyle::read(ppr, theme, rels));
+            }
+            overrides.push(table_run_overrides(content, &inherited, theme));
+            inherited.font_size.get_or_insert(11.0);
+            inherited.font_family = inherited.font_family.or_else(|| theme.minor_font.clone());
+            inherited.east_asia_font = inherited.east_asia_font.or_else(|| theme.minor_ea.clone());
+            inherited.cs_font = inherited.cs_font.or_else(|| theme.minor_cs.clone());
+        }
         if inherited.color.is_none() {
             inherited.color = font_ref_color.map(str::to_string);
         }

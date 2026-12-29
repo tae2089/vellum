@@ -164,6 +164,16 @@ fn nested_group_members_inherit_mirrored_position_and_turn() {
 }
 
 #[test]
+fn shape_style_references_use_the_document_theme() {
+    let theme = br#"<a:theme><a:themeElements><a:clrScheme><a:accent1><a:srgbClr val="00aa00"/></a:accent1><a:accent2><a:srgbClr val="aa0055"/></a:accent2></a:clrScheme></a:themeElements></a:theme>"#;
+    let body = r#"<w:p><w:r><w:drawing><wp:inline><wps:wsp><wps:spPr><a:prstGeom prst="rect"/></wps:spPr><wps:style><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:lnRef idx="1"><a:schemeClr val="accent2"/></a:lnRef></wps:style></wps:wsp></wp:inline></w:drawing></w:r></w:p>"#;
+    let doc = model(body, &[("word/theme/theme1.xml", theme)]);
+    let shape = find_kind(&doc["blocks"], "shape").expect("themed shape");
+    assert_eq!(shape["fill"], "#00aa00");
+    assert_eq!(shape["stroke"], "#aa0055");
+}
+
+#[test]
 fn vml_dimensions_allow_spaced_declarations_and_default_missing_side() {
     let rels = br#"<Relationships><Relationship Id="data" Type="image" Target="media/legacy.png"/></Relationships>"#;
     let body = r#"<w:p><w:r><w:pict><v:shape style=" WiDth : 2in "><v:imagedata o:relid="data"/></v:shape></w:pict></w:r></w:p>"#;
@@ -193,6 +203,7 @@ fn alt_chunk_uses_normal_body_parsing_and_only_imports_internal_parts() {
         &[
             ("word/_rels/document.xml.rels", rels),
             ("fragment.xhtml", html),
+            ("word/fragment.xhtml", b"<p>shadowed</p>".as_slice()),
             ("word/plain.txt", b"A < B & C"),
         ],
     );
