@@ -103,6 +103,8 @@ pub struct DocxRunStyle {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub east_asia_font_family: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_field: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub inline: Option<DocxImageBlock>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ruby: Option<DocxRuby>,
@@ -120,6 +122,7 @@ impl Default for DocxRunStyle {
             highlight: None,
             font_family: "sans-serif".to_string(),
             east_asia_font_family: None,
+            page_field: None,
             inline: None,
             ruby: None,
         }
@@ -255,14 +258,29 @@ pub struct DocxTable {
     pub borders: Option<DocxTableBorders>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocxHeaderFooterBlocks {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<Vec<DocxParagraph>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first: Option<Vec<DocxParagraph>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub even: Option<Vec<DocxParagraph>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocxHeaderFooterSet {
     pub default_text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_align: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub first_text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub even_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocks: Option<DocxHeaderFooterBlocks>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

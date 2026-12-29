@@ -1,0 +1,214 @@
+//! DOCX section properties (`w:sectPr`), columns, page/line numbering, and headers/footers (#3892).
+
+use std::collections::HashMap;
+
+use crate::docx::numbering::DocxNumbering;
+use crate::docx::paragraphs::parse_paragraph_xml_with_rels;
+use crate::docx::styles::{ParsedStyles, twips_pt, w_attr};
+use crate::docx::types::{
+    DocxHeaderFooterBlocks, DocxHeaderFooterSet, DocxLineNumbering, DocxPageSetup, DocxParagraph,
+};
+use crate::pptx::ancestors::read_text_opt;
+use crate::pptx::theme::split_block;
+use crate::xlsx::drawing_anchor::find_tag_blocks;
+use crate::xlsx::links::SheetRel;
+use crate::xlsx::zip::{ZipEntryMeta, ZipReadBudget};
+use crate::xml_stream::find_attr;
+
+pub(crate) const PAGE_FIELD_TOKEN: &str = "\u{E000}PAGE\u{E001}";
+
+fn parse_hf_part(
+    xml: &str,
+    styles: &ParsedStyles,
+    rels: &HashMap<String, SheetRel>,
+) -> (String, String, Vec<DocxParagraph>) {
+    let mut numbering = DocxNumbering::default();
+    let mut run_count = 0usize;
+    let mut paras = Vec::new();
+    let mut texts = Vec::new();
+    let mut default_align = "left".to_string();
+
+    for p_blk in find_tag_blocks(xml, "p") {
+        let p = parse_paragraph_xml_with_rels(
+            p_blk,
+            styles,
+            &mut numbering,
+            rels,
+            &mut run_count,
+            50_000,
+        );
+        if paras.is_empty() {
+            default_align.clone_from(&p.align);
+        }
+        let mut line = String::new();
+        for r in &p.runs {
+            if let Some(pf) = r.style.page_field.as_deref() {
+                line.push_str(pf);
+            } else {
+                line.push_str(&r.text);
+            }
+        }
+        if !line.is_empty() {
+            texts.push(line);
+        }
+        paras.push(p);
+    }
+    (texts.join("\n"), default_align, paras)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn load_hf_set(
+    sect_pr_xml: &str,
+    ref_tag: &str,
+    bytes: &[u8],
+    entries: &[ZipEntryMeta],
+    doc_rels: &HashMap<String, SheetRel>,
+    styles: &ParsedStyles,
+    budget: &mut ZipReadBudget,
+    inherited: Option<&DocxHeaderFooterSet>,
+) -> DocxHeaderFooterSet {
+    let refs = find_tag_blocks(sect_pr_xml, ref_tag);
+    if refs.is_empty() {
+        return inherited.cloned().unwrap_or_default();
+    }
+    let mut set = DocxHeaderFooterSet::default();
+    let mut blocks = DocxHeaderFooterBlocks::default();
+    let mut loaded_any = false;
+
+    for r_blk in refs {
+        let attrs = split_block(r_blk).0;
+        let kind = w_attr(attrs, "type").unwrap_or("default");
+        let Some(rid) = find_attr(attrs, "r:id").or_else(|| find_attr(attrs, "id")) else {
+            continue;
+        };
+        let Some(rel) = doc_rels.get(rid).filter(|r| !r.is_external) else {
+            continue;
+        };
+        let Some(part_xml) = read_text_opt(bytes, entries, &rel.target, budget) else {
+            continue;
+        };
+        let (text, align, paras) = parse_hf_part(&part_xml, styles, doc_rels);
+        loaded_any = true;
+        match kind {
+            "first" => {
+                set.first_text = Some(text);
+                if !paras.is_empty() {
+                    blocks.first = Some(paras);
+                }
+            }
+            "even" => {
+                set.even_text = Some(text);
+                if !paras.is_empty() {
+                    blocks.even = Some(paras);
+                }
+            }
+            _ => {
+                set.default_text = text;
+                set.default_align = Some(align);
+                if !paras.is_empty() {
+                    blocks.default = Some(paras);
+                }
+            }
+        }
+    }
+    if loaded_any {
+        let has_blocks =
+            blocks.default.is_some() || blocks.first.is_some() || blocks.even.is_some();
+        if has_blocks {
+            set.blocks = Some(blocks);
+        }
+        set
+    } else {
+        inherited.cloned().unwrap_or_default()
+    }
+}
+
+#[allow(clippy::too_many_arguments, clippy::implicit_hasher)]
+pub(crate) fn parse_sect_pr_full(
+    sect_pr_xml: &str,
+    bytes: &[u8],
+    entries: &[ZipEntryMeta],
+    doc_rels: &HashMap<String, SheetRel>,
+    styles: &ParsedStyles,
+    budget: &mut ZipReadBudget,
+    inherited: Option<&DocxPageSetup>,
+) -> DocxPageSetup {
+    let mut ps = DocxPageSetup::default();
+    if let Some(pg_sz) = find_tag_blocks(sect_pr_xml, "pgSz").into_iter().next() {
+        let a = split_block(pg_sz).0;
+        if let Some(w) = twips_pt(a, "w") {
+            ps.width_pt = w;
+        }
+        if let Some(h) = twips_pt(a, "h") {
+            ps.height_pt = h;
+        }
+    }
+    if let Some(pg_mar) = find_tag_blocks(sect_pr_xml, "pgMar").into_iter().next() {
+        let a = split_block(pg_mar).0;
+        if let Some(v) = twips_pt(a, "top") {
+            ps.margin_top = v;
+        }
+        if let Some(v) = twips_pt(a, "right") {
+            ps.margin_right = v;
+        }
+        if let Some(v) = twips_pt(a, "bottom") {
+            ps.margin_bottom = v;
+        }
+        if let Some(v) = twips_pt(a, "left") {
+            ps.margin_left = v;
+        }
+    }
+    if let Some(cols) = find_tag_blocks(sect_pr_xml, "cols").into_iter().next() {
+        let a = split_block(cols).0;
+        let num = w_attr(a, "num")
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|n| *n > 1);
+        ps.column_count = num;
+        if num.is_some() {
+            ps.column_gap = twips_pt(a, "space");
+        }
+    }
+    if let Some(pn) = find_tag_blocks(sect_pr_xml, "pgNumType").into_iter().next() {
+        ps.page_number_start =
+            w_attr(split_block(pn).0, "start").and_then(|v| v.parse::<usize>().ok());
+    }
+    if let Some(ln) = find_tag_blocks(sect_pr_xml, "lnNumType").into_iter().next() {
+        let a = split_block(ln).0;
+        let count_by = w_attr(a, "countBy")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1)
+            .max(1);
+        let start = w_attr(a, "start")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1);
+        let distance = twips_pt(a, "distance").unwrap_or(9.0);
+        let restart = w_attr(a, "restart").unwrap_or("newPage").to_string();
+        ps.line_numbering = Some(DocxLineNumbering {
+            count_by,
+            start,
+            distance,
+            restart,
+        });
+    }
+    ps.headers = load_hf_set(
+        sect_pr_xml,
+        "headerReference",
+        bytes,
+        entries,
+        doc_rels,
+        styles,
+        budget,
+        inherited.map(|p| &p.headers),
+    );
+    ps.footers = load_hf_set(
+        sect_pr_xml,
+        "footerReference",
+        bytes,
+        entries,
+        doc_rels,
+        styles,
+        budget,
+        inherited.map(|p| &p.footers),
+    );
+    ps
+}
