@@ -49,7 +49,7 @@ pub fn parse_numbering_xml(xml: &str) -> DocxNumbering {
                 .into_iter()
                 .next()
                 .and_then(|b| w_attr(split_block(b).0, "val"))
-                .unwrap_or("%1.")
+                .unwrap_or(if fmt == "bullet" { "•" } else { "%1." })
                 .to_string();
             levels.insert(
                 ilvl,
@@ -160,5 +160,20 @@ impl DocxNumbering {
             .lvl_text
             .replace(&needle, &format_num(&level_def.fmt, current));
         Some((text, indent_pt))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_numbering_xml;
+
+    #[test]
+    fn omitted_bullet_lvl_text_defaults_to_bullet_glyph() {
+        let xml = r#"<w:numbering>
+            <w:abstractNum w:abstractNumId="1"><w:lvl><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>
+            <w:num w:numId="10"><w:abstractNumId w:val="1"/></w:num>
+        </w:numbering>"#;
+        let mut num = parse_numbering_xml(xml);
+        assert_eq!(num.next_marker("10", 0), Some(("•".to_string(), 0.0)));
     }
 }
