@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 
-use crate::docx::paragraphs::extract_run_text;
+use crate::docx::media::{parse_drawing_image, parse_omml_run, parse_ruby_run};
+use crate::docx::paragraphs::{direct_inline_children, extract_run_text};
 use crate::docx::sections::PAGE_FIELD_TOKEN;
 use crate::docx::styles::{DocxStyleDef, parse_rpr_style, w_attr};
 use crate::docx::types::{DocxRun, DocxRunStyle};
@@ -99,89 +100,6 @@ fn push_split_runs(
     }
 }
 
-fn direct_inline_children(xml: &str) -> Vec<(&'static str, &str)> {
-    let mut out = Vec::new();
-    let mut cursor = 0usize;
-    while cursor < xml.len() {
-        let Some(rel) = xml[cursor..].find('<') else {
-            break;
-        };
-        let start = cursor + rel;
-        if xml[start..].starts_with("</") || xml[start..].starts_with("<?") {
-            cursor = xml[start..].find('>').map_or(xml.len(), |g| start + g + 1);
-            continue;
-        }
-        if xml[start..].starts_with("<!--") {
-            cursor = xml[start..]
-                .find("-->")
-                .map_or(xml.len(), |g| start + g + 3);
-            continue;
-        }
-        let Some(gt) = xml[start..].find('>') else {
-            break;
-        };
-        let head = &xml[start + 1..start + gt];
-        let full = head
-            .split(|c: char| c.is_ascii_whitespace() || c == '/')
-            .next()
-            .unwrap_or("");
-        let local = full.rsplit(':').next().unwrap_or(full);
-        let kind = match local {
-            "r" => Some("r"),
-            "hyperlink" => Some("hyperlink"),
-            "bookmarkStart" => Some("bookmarkStart"),
-            "ins" => Some("ins"),
-            "oMath" => Some("oMath"),
-            "ruby" => Some("ruby"),
-            _ => None,
-        };
-        if head.ends_with('/') {
-            if let Some(k) = kind {
-                out.push((k, &xml[start..=start + gt]));
-            }
-            cursor = start + gt + 1;
-            continue;
-        }
-        let open_pat = format!("<{full}");
-        let close_pat = format!("</{full}>");
-        let mut depth = 1usize;
-        let mut scan = start + gt + 1;
-        let mut end = xml.len();
-        while depth > 0 && scan < xml.len() {
-            let next_o = xml[scan..].find(&open_pat).map(|i| scan + i);
-            let next_c = xml[scan..].find(&close_pat).map(|i| scan + i);
-            match (next_o, next_c) {
-                (Some(o), Some(c)) if o < c => {
-                    let after = xml.as_bytes().get(o + open_pat.len()).copied();
-                    if matches!(after, Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')) {
-                        let o_gt = xml[o..].find('>').map_or(xml.len(), |g| o + g);
-                        if !xml[o..o_gt].ends_with('/') {
-                            depth += 1;
-                        }
-                        scan = o_gt + 1;
-                    } else {
-                        scan = o + open_pat.len();
-                    }
-                }
-                (_, Some(c)) => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = c + close_pat.len();
-                        break;
-                    }
-                    scan = c + close_pat.len();
-                }
-                _ => break,
-            }
-        }
-        if let Some(k) = kind {
-            out.push((k, &xml[start..end]));
-        }
-        cursor = end;
-    }
-    out
-}
-
 #[derive(Default)]
 struct FieldState {
     in_field: bool,
@@ -257,10 +175,39 @@ fn walk_inline(
             meta.tooltip = prev_tip;
             continue;
         }
+        if kind == "oMath" {
+            if let Some(run) = parse_omml_run(blk, base_style, decode_budget) {
+                out.push(run);
+            }
+            continue;
+        }
+        if kind == "ruby" {
+            if let Some(run) = parse_ruby_run(blk, base_style, decode_budget) {
+                out.push(run);
+            }
+            continue;
+        }
         if kind != "r" {
             continue;
         }
         let r_body = split_block(blk).1;
+        if !find_tag_blocks(r_body, "pict").is_empty() {
+            continue;
+        }
+        if let Some(img) = parse_drawing_image(r_body, rels) {
+            let mut st = base_style.clone();
+            st.inline = Some(img);
+            out.push(DocxRun {
+                text: String::new(),
+                style: st,
+                hyperlink: None,
+                tooltip: None,
+                bookmarks: None,
+                footnote_ref_id: None,
+                endnote_ref_id: None,
+            });
+            continue;
+        }
         if let Some(fc) = find_tag_blocks(r_body, "fldChar").into_iter().next() {
             match w_attr(split_block(fc).0, "fldCharType") {
                 Some("begin") => {

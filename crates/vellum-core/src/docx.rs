@@ -1,5 +1,6 @@
 //! Full Rust DOCX document parser: ZIP -> styles, numbering, revisions, paragraphs (#3890).
 
+pub mod media;
 pub mod notes;
 pub mod numbering;
 pub mod para_runs;
@@ -13,6 +14,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::docx::media::{collect_media_paths_from_runs, extract_para_chart};
 use crate::docx::notes::{parse_comments_xml, parse_notes_xml};
 use crate::docx::numbering::parse_numbering_xml;
 use crate::docx::paragraphs::{DOCX_MAX_RUNS, parse_paragraph_xml_with_rels};
@@ -22,11 +24,13 @@ use crate::docx::tables::parse_table_xml;
 use crate::docx::types::{
     DocxBlock, DocxDocumentModel, DocxPageSetup, DocxParseError, DocxParseOptions, DocxSectionBreak,
 };
-use crate::pptx::ancestors::read_text_opt;
+use crate::pptx::ancestors::{find_entry, read_text_opt};
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::parse_sheet_rels;
-use crate::xlsx::zip::{ZIP_MAX_TOTAL_BYTES, ZipReadBudget, list_zip_entries};
+use crate::xlsx::zip::{
+    ZIP_MAX_TOTAL_BYTES, ZipReadBudget, list_zip_entries, read_zip_entry_bytes,
+};
 
 const MAGIC_VDW1: [u8; 4] = *b"VDW1";
 
@@ -146,11 +150,16 @@ pub fn parse_docx_archive(
     let max_runs = options.max_runs.unwrap_or(DOCX_MAX_RUNS);
     let mut run_count = 0usize;
     let mut blocks = Vec::new();
+    let mut media_paths = Vec::new();
     let mut first_page_setup: Option<DocxPageSetup> = None;
     let mut last_page_setup: Option<DocxPageSetup> = None;
 
     for (kind, blk) in direct_body_blocks(body_xml) {
         if kind == "p" {
+            if let Some(chart) = extract_para_chart(blk, &doc_rels, bytes, &entries, &mut budget) {
+                blocks.push(DocxBlock::Chart(chart));
+                continue;
+            }
             let p = parse_paragraph_xml_with_rels(
                 blk,
                 &styles,
@@ -159,6 +168,7 @@ pub fn parse_docx_archive(
                 &mut run_count,
                 max_runs,
             );
+            collect_media_paths_from_runs(&p.runs, &mut media_paths);
             blocks.push(DocxBlock::Paragraph(p));
             if let Some(ppr) = find_tag_blocks(split_block(blk).1, "pPr")
                 .into_iter()
@@ -229,6 +239,16 @@ pub fn parse_docx_archive(
     let comments = read_text_opt(bytes, &entries, "word/comments.xml", &mut budget)
         .map_or_else(Vec::new, |xml| parse_comments_xml(&xml));
 
+    let mut media = BTreeMap::new();
+    for path in &media_paths {
+        if let Some(entry) = find_entry(&entries, path)
+            && !media.contains_key(&entry.name)
+            && let Ok(data) = read_zip_entry_bytes(bytes, entry, &mut budget)
+        {
+            media.insert(entry.name.clone(), data);
+        }
+    }
+
     let title = file_name
         .rsplit(['/', '\\'])
         .next()
@@ -244,7 +264,7 @@ pub fn parse_docx_archive(
         footer_text,
         headers,
         footers,
-        media: BTreeMap::new(),
+        media,
         comments,
         footnotes,
         endnotes,

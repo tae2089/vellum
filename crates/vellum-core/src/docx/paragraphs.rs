@@ -69,6 +69,89 @@ pub fn strip_deleted_revisions(xml: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+pub(crate) fn direct_inline_children(xml: &str) -> Vec<(&'static str, &str)> {
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    while cursor < xml.len() {
+        let Some(rel) = xml[cursor..].find('<') else {
+            break;
+        };
+        let start = cursor + rel;
+        if xml[start..].starts_with("</") || xml[start..].starts_with("<?") {
+            cursor = xml[start..].find('>').map_or(xml.len(), |g| start + g + 1);
+            continue;
+        }
+        if xml[start..].starts_with("<!--") {
+            cursor = xml[start..]
+                .find("-->")
+                .map_or(xml.len(), |g| start + g + 3);
+            continue;
+        }
+        let Some(gt) = xml[start..].find('>') else {
+            break;
+        };
+        let head = &xml[start + 1..start + gt];
+        let full = head
+            .split(|c: char| c.is_ascii_whitespace() || c == '/')
+            .next()
+            .unwrap_or("");
+        let local = full.rsplit(':').next().unwrap_or(full);
+        let kind = match local {
+            "r" => Some("r"),
+            "hyperlink" => Some("hyperlink"),
+            "bookmarkStart" => Some("bookmarkStart"),
+            "ins" => Some("ins"),
+            "oMath" => Some("oMath"),
+            "ruby" => Some("ruby"),
+            _ => None,
+        };
+        if head.ends_with('/') {
+            if let Some(k) = kind {
+                out.push((k, &xml[start..=start + gt]));
+            }
+            cursor = start + gt + 1;
+            continue;
+        }
+        let open_pat = format!("<{full}");
+        let close_pat = format!("</{full}>");
+        let mut depth = 1usize;
+        let mut scan = start + gt + 1;
+        let mut end = xml.len();
+        while depth > 0 && scan < xml.len() {
+            let next_o = xml[scan..].find(&open_pat).map(|i| scan + i);
+            let next_c = xml[scan..].find(&close_pat).map(|i| scan + i);
+            match (next_o, next_c) {
+                (Some(o), Some(c)) if o < c => {
+                    let after = xml.as_bytes().get(o + open_pat.len()).copied();
+                    if matches!(after, Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')) {
+                        let o_gt = xml[o..].find('>').map_or(xml.len(), |g| o + g);
+                        if !xml[o..o_gt].ends_with('/') {
+                            depth += 1;
+                        }
+                        scan = o_gt + 1;
+                    } else {
+                        scan = o + open_pat.len();
+                    }
+                }
+                (_, Some(c)) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = c + close_pat.len();
+                        break;
+                    }
+                    scan = c + close_pat.len();
+                }
+                _ => break,
+            }
+        }
+        if let Some(k) = kind {
+            out.push((k, &xml[start..end]));
+        }
+        cursor = end;
+    }
+    out
+}
+
 pub(crate) fn extract_run_text(r_body: &str, budget: &mut usize) -> String {
     let mut text = String::new();
     for t_blk in find_tag_blocks(r_body, "t") {

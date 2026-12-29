@@ -84,11 +84,9 @@ describe("#3889 DOCX TS/Rust golden parity harness", () => {
     }
   });
 
-  it("Rust WASM parseDocxArchiveWithWasm matches #3890-#3892 baselines with 0 diffs", () => {
-    for (const id of ["styles-numbering-revisions", "tables", "sections-headers-notes-links"]) {
-      const sample = corpus.find((s) => s.id === id);
-      expect(sample, `Missing corpus sample ${id}`).toBeDefined();
-      if (!sample) return;
+  it("Rust WASM parseDocxArchiveWithWasm matches all 4 committed DOCX baselines with 0 diffs", () => {
+    for (const sample of corpus) {
+      const id = sample.id;
       const res = parseDocxArchiveWithWasm(sample.bytes, sample.fileName, undefined, wasm);
       expect(res, `[${id}] null WASM result`).not.toBeNull();
       expect(res?.ok, `[${id}] expected ok=true`).toBe(true);
