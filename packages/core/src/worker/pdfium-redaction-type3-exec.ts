@@ -1,6 +1,9 @@
 import type { AnnotationRect } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
+import { detectPdfEncryptionState } from "../pdf-object-parser.js";
 import type { PageInfo } from "../types.js";
+import { scrubRedactedAnnotDisplayData } from "./pdf-annot-redact-scrub.js";
+import { markDocNeedsPostSaveAnnotScrub } from "./pdf-redact-save-hook.js";
 import { tryRedactType3PagesBatchViaStream } from "./pdf-type3-page-redact.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfBox } from "./pdfium-redaction.js";
@@ -89,6 +92,7 @@ export function runPhaseABatch(
     removedObjects,
     appliedRegions,
     needsFreshSnapshot: nonType3Modified || anyType3AnnotsRemoved,
+    anyAnnotsRemoved: anyType3AnnotsRemoved,
     warnings,
     expectations,
     type3Targets,
@@ -211,6 +215,26 @@ export interface Type3BatchExecResult {
   expectations: SavedPageRedactionExpectation[];
 }
 
+function applyAnnotPreScrubIfNeeded(
+  pdfium: PdfiumModule,
+  docHandle: number,
+  sourceBytes: Uint8Array,
+  annotScrub?: {
+    redactedFieldNames: ReadonlySet<string>;
+    redactedAnnotNames: ReadonlySet<string>;
+    pruneUnreachable: boolean;
+  },
+): Uint8Array {
+  const active =
+    annotScrub &&
+    (annotScrub.pruneUnreachable ||
+      annotScrub.redactedFieldNames.size > 0 ||
+      annotScrub.redactedAnnotNames.size > 0);
+  if (!active || detectPdfEncryptionState(sourceBytes) !== "unencrypted") return sourceBytes;
+  markDocNeedsPostSaveAnnotScrub(pdfium, docHandle, annotScrub);
+  return scrubRedactedAnnotDisplayData(sourceBytes, annotScrub).bytes;
+}
+
 /**
  * Executes all Type 3 pages collected in Phase A as a single-pass content-stream batch
  * (parsing, pruning, rebuilding, verifying, and importing once), falling back to raster
@@ -225,6 +249,11 @@ export function executeType3BatchRedactions(
   needsFreshSnapshot: boolean,
   password?: string,
   core?: VellumCoreModule,
+  annotScrub?: {
+    redactedFieldNames: ReadonlySet<string>;
+    redactedAnnotNames: ReadonlySet<string>;
+    pruneUnreachable: boolean;
+  },
 ): Type3BatchExecResult {
   const result: Type3BatchExecResult = {
     removedObjects: 0,
@@ -236,10 +265,11 @@ export function executeType3BatchRedactions(
 
   let fallbackTargets: readonly Type3PageBatchTarget[] = targets;
   if (canVerifySavedBytes(pdfium)) {
-    const sourceBytes =
+    const rawSource =
       needsFreshSnapshot || !sourceDocBytes
         ? new Uint8Array(savePdfDocument(pdfium, docHandle))
         : sourceDocBytes;
+    const sourceBytes = applyAnnotPreScrubIfNeeded(pdfium, docHandle, rawSource, annotScrub);
     const batch = tryRedactType3PagesBatchViaStream(
       pdfium,
       docHandle,

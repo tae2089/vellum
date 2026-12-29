@@ -10,6 +10,10 @@ import {
 } from "./pdf-merge-meta.js";
 import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
 import { restorePageInfo } from "./pdf-page-info.js";
+import {
+  clearDocPendingPostSaveScrub,
+  maybeScrubSavedRedactedAnnots,
+} from "./pdf-redact-save-hook.js";
 import { maybeScrubSavedPagesResources } from "./pdf-type3-classic-rebuild.js";
 import { collectOutline } from "./pdfium-outline.js";
 import type { PdfiumModule } from "./pdfium-types.js";
@@ -259,7 +263,8 @@ export function savePdfDocument(
     pdfium.removeFunction(cbPtr);
   }
 
-  return maybeScrubSavedPagesResources(pdfium, docHandle, buf.slice(0, offset).buffer);
+  const afterPages = maybeScrubSavedPagesResources(pdfium, docHandle, buf.slice(0, offset).buffer);
+  return maybeScrubSavedRedactedAnnots(pdfium, docHandle, afterPages);
 }
 
 /** Allocates and loads PDF bytes into PDFium, mapping error code 4 to `INVALID_PASSWORD` (#471). */
@@ -294,6 +299,7 @@ export function loadPdfBytesHandle(
       );
     }
     markUserUnits(pdfium, docHandle, bytes);
+    clearDocPendingPostSaveScrub(pdfium, docHandle);
     return { docHandle, dataPtr };
   } finally {
     if (passPtr) pdfium._free(passPtr);

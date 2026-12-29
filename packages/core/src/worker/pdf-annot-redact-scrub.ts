@@ -19,6 +19,11 @@ import {
   verifyCleanedAnnotPdf,
 } from "./pdf-annot-redact-parse.js";
 
+import {
+  collectDetachedAnnotAndObjrTargets,
+  type StructScrubOwners,
+  scrubStructElemAndParentTreeRefs,
+} from "./pdf-annot-struct-scrub.js";
 import { unpackPdfForRedactionScrub } from "./pdf-redact-unpack.js";
 
 export type { AnnotRedactScrubTarget };
@@ -162,6 +167,7 @@ function stripRemovedReferences(
   objectNumber: number,
   removedObjNums: ReadonlySet<number>,
   indirectArrayOwners: ReadonlySet<number>,
+  structOwners: StructScrubOwners,
 ): string {
   let out = dict;
   for (const arrayKey of ["/Annots", "/Fields", "/Kids"]) {
@@ -171,6 +177,7 @@ function stripRemovedReferences(
     out = removeRefsFromStandaloneArray(out, removedObjNums);
   }
   out = stripDanglingObjrRefs(out, removedObjNums);
+  out = scrubStructElemAndParentTreeRefs(out, objectNumber, removedObjNums, structOwners);
   for (const linkKey of ["/Popup", "/IRT"]) {
     const linkRef = extractRefObjNum(out, linkKey);
     if (linkRef !== null && removedObjNums.has(linkRef)) {
@@ -185,6 +192,7 @@ function scrubNodeDict(
   removedObjNums: ReadonlySet<number>,
   scrubbedFieldObjNums: ReadonlySet<number>,
   indirectArrayOwners: ReadonlySet<number>,
+  structOwners: StructScrubOwners,
 ): { entry: SanitizedObjectEntry; changed: boolean } {
   if (removedObjNums.has(node.objectNumber)) {
     return {
@@ -205,6 +213,7 @@ function scrubNodeDict(
     node.objectNumber,
     removedObjNums,
     indirectArrayOwners,
+    structOwners,
   );
   return {
     entry: {
@@ -280,6 +289,12 @@ export function scrubRedactedAnnotDisplayData(
 
   const nodeMap = parseAnnotNodeMap(unpacked.objects);
   const { removedObjNums, scrubbedFieldObjNums } = collectTargets(nodeMap, target);
+  const structOwners = collectDetachedAnnotAndObjrTargets(
+    nodeMap,
+    removedObjNums,
+    Boolean(target.pruneUnreachable),
+    expandLinkedTargets,
+  );
   if (
     removedObjNums.size === 0 &&
     scrubbedFieldObjNums.size === 0 &&
@@ -293,7 +308,13 @@ export function scrubRedactedAnnotDisplayData(
   let scrubbedObjects = 0;
   const processed: SanitizedObjectEntry[] = [];
   for (const node of nodeMap.values()) {
-    const res = scrubNodeDict(node, removedObjNums, scrubbedFieldObjNums, indirectArrayOwners);
+    const res = scrubNodeDict(
+      node,
+      removedObjNums,
+      scrubbedFieldObjNums,
+      indirectArrayOwners,
+      structOwners,
+    );
     if (res.changed) scrubbedObjects += 1;
     processed.push(res.entry);
   }
