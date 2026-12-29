@@ -177,6 +177,35 @@ fn finalize_rebuilt_pdf(
     Ok((bytes, removed_orphans))
 }
 
+fn should_rebuild_after_scrub(
+    unpacked: &mut unpack::UnpackedPdf,
+    req: &PostRedactRequest,
+    side_changed: bool,
+    annot_res: &AnnotScrubResult,
+) -> bool {
+    let pruned_resources = req.scrub_side_copies
+        && resource_prune::prune_unused_resources_in_place(
+            &mut unpacked.entries,
+            unpacked.root_obj_num,
+            req.preserve_metadata,
+        );
+    let has_orphans = req.scrub_side_copies
+        && filter_reachable(
+            &unpacked.entries,
+            &[unpacked.root_obj_num, unpacked.info_obj_num],
+        )
+        .len()
+            < unpacked.entries.len();
+    side_changed
+        || annot_res.changed
+        || pruned_resources
+        || has_orphans
+        || (unpacked.was_compressed
+            && (req.scrub_side_copies
+                || req.prune_unreachable_annots
+                || !annot_res.removed_obj_nums.is_empty()))
+}
+
 fn run_unencrypted_scrub(
     pdf_bytes: &[u8],
     enc_state: EncryptionState,
@@ -219,19 +248,8 @@ fn run_unencrypted_scrub(
             removed_obj_nums: BTreeSet::new(),
         }
     };
-    let pruned_resources = req.scrub_side_copies
-        && resource_prune::prune_unused_resources_in_place(
-            &mut unpacked.entries,
-            unpacked.root_obj_num,
-            req.preserve_metadata,
-        );
-    let should_rebuild = side_stats.changed
-        || annot_res.changed
-        || pruned_resources
-        || (unpacked.was_compressed
-            && (req.scrub_side_copies
-                || req.prune_unreachable_annots
-                || !annot_res.removed_obj_nums.is_empty()));
+    let should_rebuild =
+        should_rebuild_after_scrub(&mut unpacked, req, side_stats.changed, &annot_res);
     let (final_bytes, removed_orphans) = if should_rebuild {
         match finalize_rebuilt_pdf(
             &mut unpacked,

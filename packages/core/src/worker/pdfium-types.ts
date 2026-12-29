@@ -261,6 +261,17 @@ export interface VellumCoreModule {
   _vellum_rs_version(): number;
   _vellum_rs_free_string(ptr: number): void;
   _vellum_rs_free_bytes?(ptr: number, len: number): void;
+  _vellum_rs_encode_jpeg?(
+    pixelsPtr: number,
+    pixelsLen: number,
+    width: number,
+    height: number,
+    stride: number,
+    bpp: number,
+    grayscale: number,
+    quality: number,
+    outLenPtr: number,
+  ): number;
   _vellum_rs_redact_type3_pages_batch?(
     pdfPtr: number,
     pdfLen: number,

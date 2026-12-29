@@ -19,6 +19,8 @@ mod dxf_types;
 pub mod history;
 pub mod image_ops;
 pub mod image_url;
+pub mod jpeg_encode;
+mod jpeg_tables;
 mod mini_regex;
 mod mini_regex_parse;
 pub mod model3d;
