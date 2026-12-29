@@ -3,6 +3,7 @@ import { VellumError } from "../errors.js";
 import type { PageInfo, Rotation } from "../types.js";
 import { markDocNeedsPostSaveAnnotScrub } from "./pdf-redact-save-hook.js";
 import { withRedactedAnnotNameCollector } from "./pdfium-redaction-annot.js";
+import { withRedactionWasmCore } from "./pdfium-redaction-jpeg.js";
 import { createWorkBudget, type PageTextWorkBudget } from "./pdfium-redaction-partial.js";
 import { executeType3BatchRedactions, runPhaseABatch } from "./pdfium-redaction-type3-exec.js";
 import {
@@ -214,9 +215,8 @@ export function applyPdfRedactions(
   const effectiveFieldNames = redactedFieldNames ?? new Set<string>();
   const effectiveTokens = redactedTokens ?? new Set<string>();
   const removedAnnotNames = new Set<string>();
-  const { result: phaseA, removedAnnotCount } = withRedactedAnnotNameCollector(
-    removedAnnotNames,
-    () =>
+  const { result: phaseA, removedAnnotCount } = withRedactionWasmCore(options?.core, () =>
+    withRedactedAnnotNameCollector(removedAnnotNames, () =>
       runPhaseABatch(
         extPdfium,
         docHandle,
@@ -234,6 +234,7 @@ export function applyPdfRedactions(
           ),
         (p, idx, b) => commitMasksAndVerify(extPdfium, p, idx, b),
       ),
+    ),
   );
   const annotScrub =
     removedAnnotCount > 0 || effectiveFieldNames.size > 0 || removedAnnotNames.size > 0

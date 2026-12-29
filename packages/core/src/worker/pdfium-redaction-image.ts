@@ -1,4 +1,5 @@
 import type { PdfBox } from "./pdfium-redaction.js";
+import { tryReplaceWithBlackenedJpeg } from "./pdfium-redaction-jpeg.js";
 import type { PartialRedactPdfiumModule } from "./pdfium-redaction-partial.js";
 import {
   compositeMaskedImageRedaction,
@@ -151,9 +152,9 @@ function blackenPixelsWithMatrix(
   return touched;
 }
 
-function isPixelBlack(heap: Uint8Array, px: number, maxCh: number): boolean {
+function isPixelBlack(heap: Uint8Array, px: number, maxCh: number, tol = 0): boolean {
   for (let c = 0; c < maxCh; c++) {
-    if ((heap[px + c] ?? 0) !== 0) return false;
+    if ((heap[px + c] ?? 0) > tol) return false;
   }
   return true;
 }
@@ -168,17 +169,26 @@ function verifyBoxPixelsBlack(
   m: AffineMatrix,
   inv: (x: number, y: number) => { u: number; v: number },
   b: PdfBox,
+  maxChTol = 0,
+  maxMeanTol = 0,
 ): boolean {
   const { ix0, ix1, iy0, iy1 } = computePixelBoundsForBox(inv, b, w, h);
   const maxCh = Math.min(3, bpp);
+  let sum = 0;
+  let count = 0;
   for (let y = iy0; y < iy1; y++) {
     for (let x = ix0; x < ix1; x++) {
       const pt = applyMatrix(m, (x + 0.5) / w, 1 - (y + 0.5) / h);
       if (!pointInBox(pt.x, pt.y, b)) continue;
-      if (!isPixelBlack(heap, buf + y * stride + x * bpp, maxCh)) return false;
+      const px = buf + y * stride + x * bpp;
+      if (!isPixelBlack(heap, px, maxCh, maxChTol)) return false;
+      if (maxMeanTol > 0) {
+        for (let c = 0; c < maxCh; c++) sum += heap[px + c] ?? 0;
+        count += maxCh;
+      }
     }
   }
-  return true;
+  return maxMeanTol <= 0 || count === 0 || sum / count <= maxMeanTol;
 }
 
 function verifyBlackenedPixels(
@@ -187,6 +197,8 @@ function verifyBlackenedPixels(
   m: AffineMatrix,
   inv: (x: number, y: number) => { u: number; v: number },
   boxes: PdfBox[],
+  maxChTol = 0,
+  maxMeanTol = 0,
 ): boolean {
   const bmp = pdfium._FPDFImageObj_GetBitmap?.(obj) ?? 0;
   if (!bmp) return false;
@@ -198,7 +210,7 @@ function verifyBlackenedPixels(
     if (w <= 0 || h <= 0 || stride <= 0 || !buf) return false;
     const bpp = Math.max(1, Math.floor(stride / w));
     return boxes.every((b) =>
-      verifyBoxPixelsBlack(pdfium.HEAPU8, buf, w, h, stride, bpp, m, inv, b),
+      verifyBoxPixelsBlack(pdfium.HEAPU8, buf, w, h, stride, bpp, m, inv, b, maxChTol, maxMeanTol),
     );
   } finally {
     pdfium._FPDFBitmap_Destroy(bmp);
@@ -218,7 +230,9 @@ function hasImageBitmapApis(pdfium: PartialRedactPdfiumModule): boolean {
 
 function redactOpaqueBitmap(
   pdfium: PartialRedactPdfiumModule,
+  docHandle: number,
   obj: number,
+  page: number,
   srcBuf: number,
   w: number,
   h: number,
@@ -235,6 +249,29 @@ function redactOpaqueBitmap(
     pdfium.HEAPU8.set(pdfium.HEAPU8.subarray(srcBuf, srcBuf + totalBytes), copyPtr);
     if (blackenPixelsWithMatrix(pdfium.HEAPU8, copyPtr, w, h, stride, mat, inv, boxes) === 0) {
       return "untouched";
+    }
+    const bpp = Math.max(1, Math.floor(stride / w));
+    // Verify exact zeros in the uncompressed buffer BEFORE any lossy JPEG re-encoding (#3990).
+    const preOk = boxes.every((b) =>
+      verifyBoxPixelsBlack(pdfium.HEAPU8, copyPtr, w, h, stride, bpp, mat, inv, b),
+    );
+    if (!preOk) return "fallback-remove";
+    if (
+      tryReplaceWithBlackenedJpeg(
+        pdfium,
+        docHandle,
+        obj,
+        page,
+        copyPtr,
+        w,
+        h,
+        stride,
+        bpp,
+        mat,
+        (candidate) => verifyBlackenedPixels(pdfium, candidate, mat, inv, boxes, 32, 6),
+      )
+    ) {
+      return "redacted";
     }
     newBmp = pdfium._FPDFBitmap_CreateEx(w, h, format, copyPtr, stride);
     if (!newBmp || pdfium._FPDFImageObj_SetBitmap?.(0, 0, obj, newBmp) !== 1) {
@@ -288,7 +325,20 @@ export function redactImageObjectWithMatrix(
         },
       );
     }
-    return redactOpaqueBitmap(pdfium, obj, srcBuf, w, h, stride, format, mat, inv, boxes);
+    return redactOpaqueBitmap(
+      pdfium,
+      docHandle,
+      obj,
+      page,
+      srcBuf,
+      w,
+      h,
+      stride,
+      format,
+      mat,
+      inv,
+      boxes,
+    );
   } finally {
     pdfium._FPDFBitmap_Destroy(srcBmp);
   }
