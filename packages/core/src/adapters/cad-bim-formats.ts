@@ -25,6 +25,8 @@ export {
 
 import type { IfcDocument } from "./ifc-parser.js";
 import { parseIfcStepDocument } from "./ifc-parser.js";
+import { streamIfcStepDocument } from "./ifc-stream.js";
+import { isStreamingRandomAccessSource } from "./office-media-loader.js";
 
 function entityColor(type: string): string {
   if (type.includes("WALL")) return "#38bdf8";
@@ -147,6 +149,7 @@ const VIEW_H = 440;
 /** Zero-dependency IFC BIM STEP viewer adapter rendering 2D schematic floorplans (#768). */
 export class IfcBimDocumentAdapter implements DocumentAdapter {
   readonly id = "ifc-bim";
+  readonly supportsRandomAccess = true;
   private doc: IfcDocument | null = null;
 
   canHandle(mimeType: string, fileName: string): boolean {
@@ -160,7 +163,9 @@ export class IfcBimDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, _options: EngineOptions): Promise<DocumentInfo> {
-    this.doc = parseIfcStepDocument(UTF8_DEC.decode(source.bytes));
+    this.doc = isStreamingRandomAccessSource(source)
+      ? await streamIfcStepDocument(source.randomAccess)
+      : parseIfcStepDocument(UTF8_DEC.decode(source.bytes));
     return {
       title: source.fileName || this.doc.fileName || "IFC Model",
       mimeType: source.mimeType || "model/ifc",

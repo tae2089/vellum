@@ -16,6 +16,7 @@ mod binary_ffi;
 mod compute_ffi;
 mod docx_ffi;
 mod model3d_ffi;
+mod model3d_stream_ffi;
 mod office_ffi;
 mod pptx_ffi;
 mod search_ffi;
@@ -26,10 +27,8 @@ mod xlsx_ffi;
 pub use binary_ffi::*;
 pub use compute_ffi::*;
 pub use docx_ffi::{vellum_rs_parse_docx_archive, vellum_rs_parse_docx_archive_bin};
-pub use model3d_ffi::{
-    vellum_rs_model3d_free, vellum_rs_model3d_free_frame, vellum_rs_model3d_parse_handle,
-    vellum_rs_model3d_render_rgba, vellum_rs_model3d_upload,
-};
+pub use model3d_ffi::*;
+pub use model3d_stream_ffi::*;
 pub use office_ffi::vellum_rs_parse_office_xml;
 pub use pptx_ffi::{vellum_rs_parse_pptx_archive, vellum_rs_parse_pptx_archive_bin};
 pub use search_ffi::{
