@@ -298,8 +298,18 @@ export class PdfWorkerClient {
     return res.type === "getPageLinks" ? res.links : [];
   }
 
-  extractPages(pageIndices: number[], onWarning?: (warning: string) => void): Promise<Uint8Array> {
-    return ops.sendExtractPages((p) => this.send(p), pageIndices, onWarning);
+  extractPages(
+    pageIndices: number[],
+    onWarning?: (warning: string) => void,
+    options?: Pick<import("../save-types.js").SaveDocumentOptions, "encryption" | "removeSecurity">,
+  ): Promise<Uint8Array> {
+    return ops.sendExtractPages((p) => this.send(p), pageIndices, onWarning, options);
+  }
+  async setRedactionSecurityState(
+    removedSecurity: import("../annotation-types.js").RedactionRemovedSecurityInfo | null,
+    hadOriginalSignatures?: boolean,
+  ): Promise<void> {
+    await this.send({ type: "setRedactionSecurityState", removedSecurity, hadOriginalSignatures });
   }
   async setLayerVisibility(hiddenObjNums: number[]): Promise<void> {
     await this.send({ type: "setLayerVisibility", hiddenObjNums });

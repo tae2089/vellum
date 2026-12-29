@@ -30,6 +30,10 @@ import {
 import { scrubRedactedFieldValues } from "./pdfium-redaction-scrub.js";
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
 import { withWasmBuffers } from "./wasm-memory.js";
+import {
+  assertRedactionSecuritySaveDecision,
+  hadRuntimeOriginalSignatures,
+} from "./worker-redaction-security.js";
 
 /**
  * Deletes a page and prunes orphaned AcroForm fields (decrypting and re-encrypting
@@ -132,12 +136,14 @@ export function executeWorkerExtractPages(
   runtime: PdfiumRuntime,
   indices: number[],
   redactedFieldNames?: ReadonlySet<string>,
+  options?: Pick<import("../save-types.js").SaveDocumentOptions, "encryption" | "removeSecurity">,
 ) {
   runtime.assertNotCorrupted("extract pages");
+  assertRedactionSecuritySaveDecision(runtime, options);
   const { pdfium, docHandle, pageCount } = runtime.requireDoc();
   const outcome = { omittedLinks: false };
   const rawBuffer = extractPdfPages(pdfium, docHandle, indices, pageCount, undefined, outcome);
-  if (!redactedFieldNames || redactedFieldNames.size === 0) {
+  if ((!redactedFieldNames || redactedFieldNames.size === 0) && !options?.encryption) {
     return { pdfBytes: rawBuffer, ...outcome };
   }
   const rawBytes = new Uint8Array(rawBuffer);
@@ -152,11 +158,21 @@ export function executeWorkerExtractPages(
   if (encState === "encrypted") {
     const pwd = runtime.getPassword();
     const plain = decryptToPlainBytes(pdfium, docHandle, rawBytes, pwd);
-    const scrubbed = scrubRedactedFieldValues(plain, redactedFieldNames);
-    const reEncryptOpts = resolveScrubReEncryptOptions(rawBytes, pwd, undefined);
+    const scrubbed =
+      redactedFieldNames && redactedFieldNames.size > 0
+        ? scrubRedactedFieldValues(plain, redactedFieldNames)
+        : plain;
+    const reEncryptOpts =
+      options?.encryption ?? resolveScrubReEncryptOptions(rawBytes, pwd, undefined);
     finalBytes = encryptPdfBytes(scrubbed, reEncryptOpts).bytes;
   } else {
-    finalBytes = scrubRedactedFieldValues(rawBytes, redactedFieldNames);
+    const scrubbed =
+      redactedFieldNames && redactedFieldNames.size > 0
+        ? scrubRedactedFieldValues(rawBytes, redactedFieldNames)
+        : rawBytes;
+    finalBytes = options?.encryption
+      ? encryptPdfBytes(scrubbed, options.encryption).bytes
+      : scrubbed;
   }
   const pdfBytes = finalBytes.buffer.slice(
     finalBytes.byteOffset,
@@ -172,7 +188,9 @@ export async function extractCurrentPages(
   indices: number[],
   redacted: Set<string>,
   current: () => void,
+  options?: Pick<import("../save-types.js").SaveDocumentOptions, "encryption" | "removeSecurity">,
 ) {
+  assertRedactionSecuritySaveDecision(runtime, options);
   const { core, storeHandle } = runtime.requireStore();
   const selected = new Set(indices);
   const tracker = getImportedPdfAnnotations(storeHandle);
@@ -180,16 +198,21 @@ export async function extractCurrentPages(
     listStoreAnnotations(core, storeHandle).some((a) => selected.has(a.pageIndex)) ||
     tracker?.pagesChanged ||
     (tracker && [...tracker.entries.values()].some((a) => selected.has(a.pageIndex)));
-  if (!changed) return executeWorkerExtractPages(runtime, indices, redacted);
+  if (!changed) return executeWorkerExtractPages(runtime, indices, redacted, options);
   const data = await executeWorkerSaveDocument(
     runtime,
-    { includeAnnotations: true },
+    {
+      includeAnnotations: true,
+      ...(options?.encryption ? { encryption: options.encryption } : {}),
+      ...(options?.removeSecurity ? { removeSecurity: true } : {}),
+      ...(hadRuntimeOriginalSignatures(runtime) ? { allowBreakingSignatures: true } : {}),
+    },
     redacted,
     current,
   );
   current();
   const { pdfium, pageCount } = runtime.requireDoc();
-  const password = runtime.getPassword();
+  const password = options?.encryption?.userPassword ?? runtime.getPassword();
   return withWasmBuffers(pdfium, ({ bytes, utf8 }) => {
     const src = new Uint8Array(data);
     const doc = pdfium._FPDF_LoadMemDocument(
@@ -200,8 +223,16 @@ export async function extractCurrentPages(
     if (!doc) throw new VellumError("PAGE_OPERATION_FAILED", "Cannot open extraction snapshot.");
     try {
       const outcome = { omittedLinks: false };
-      const pdfBytes = extractPdfPages(pdfium, doc, indices, pageCount, src, outcome);
-      return { pdfBytes, ...outcome };
+      const rawBuf = extractPdfPages(pdfium, doc, indices, pageCount, src, outcome);
+      if (!options?.encryption) return { pdfBytes: rawBuf, ...outcome };
+      const encBytes = encryptPdfBytes(new Uint8Array(rawBuf), options.encryption).bytes;
+      return {
+        pdfBytes: encBytes.buffer.slice(
+          encBytes.byteOffset,
+          encBytes.byteOffset + encBytes.byteLength,
+        ) as ArrayBuffer,
+        ...outcome,
+      };
     } finally {
       pdfium._FPDF_CloseDocument(doc);
     }

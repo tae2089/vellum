@@ -329,10 +329,13 @@ export class VellumEngine {
     this.edits.form(this.requireAdapter().setFormFieldValue?.(p, a, v));
   getPageLinks = async (p: number, opts?: { signal?: AbortSignal }) =>
     (await this.requireAdapter().getPageLinks?.(p, opts)) ?? [];
-  async extractPages(i: number[]): Promise<Uint8Array> {
+  async extractPages(
+    i: number[],
+    opts?: Pick<SaveDocumentOptions, "encryption" | "removeSecurity">,
+  ) {
     const { adapter, fn } = this.requirePageOp("extractPages", "page extraction");
     const doc = this.state.document;
-    const { bytes, warnings } = await pdfOps.extractWithWarnings(fn.bind(adapter), i);
+    const { bytes, warnings } = await pdfOps.extractWithWarnings(fn.bind(adapter), i, opts);
     if (doc && doc === this.state.document && pdfOps.applyExtractionWarnings(doc, warnings))
       this.setState({ document: doc });
     return bytes;
@@ -355,11 +358,15 @@ export class VellumEngine {
     return this.edits.redaction(req);
   }
   getRemainingRedactionLocations = () => this.edits.remainingRedactionLocations;
-  async applyRedactions(regions: RedactionRegion[], options?: ApplyRedactionsOptions) {
-    return this.edits.redaction(
+  getRemovedRedactionSecurity = () => this.edits.removedRedactionSecurity;
+  restoreRemovedRedactionSecurity = (
+    info: typeof this.edits.removedRedactionSecurity,
+    hadSigs?: boolean,
+  ) => this.edits.restoreRemovedSecurity(this.activeAdapter, info, hadSigs);
+  applyRedactions = (regions: RedactionRegion[], options?: ApplyRedactionsOptions) =>
+    this.edits.redaction(
       pdfOps.runEngineApplyRedactions(this.requireAdapter(), regions, options, this.options),
     );
-  }
 
   setZoom = (zoom: number): void => {
     const clamped = Math.min(4, Math.max(0.25, Math.round(zoom * 100) / 100));

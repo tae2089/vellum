@@ -14,6 +14,8 @@ export interface WorkspaceTabSnapshot {
   download?: DownloadState;
   /** The original source and edited page indices may disagree. Never display a failed capture. */
   incomplete?: boolean;
+  /** Original encryption info removed during redaction so restored tabs still prompt on save (#3977). */
+  removedRedactionSecurity?: import("@vellum/core").RedactionRemovedSecurityInfo | null;
   password?: string;
   view?: ReturnType<typeof captureView>;
   currentPage?: number;
@@ -80,7 +82,7 @@ async function saveTabBytesIfDirty(
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   const file = new File([copy], fallbackName, { type: "application/pdf" });
-  if (internal) recoveryFiles.add(file);
+  if (internal || engine?.getRemovedRedactionSecurity?.()) recoveryFiles.add(file);
   return inheritRecoveryFlag(file, fallback);
 }
 
@@ -134,7 +136,15 @@ export async function captureTabSnapshot(
   const source = saved ?? (await cloneFallbackSource(fallback));
   if (!source && state?.loaded) report?.("source");
   const incomplete = !source || file.status === "rejected" || list.status === "rejected";
-  return { source, annotations, password, ...viewport, ...(incomplete && { incomplete }) };
+  const removedRedactionSecurity = engine?.getRemovedRedactionSecurity?.() ?? null;
+  return {
+    source,
+    annotations,
+    password,
+    ...viewport,
+    ...(removedRedactionSecurity ? { removedRedactionSecurity } : {}),
+    ...(incomplete && { incomplete }),
+  };
 }
 
 export function captureStableSnapshot(
@@ -283,6 +293,9 @@ async function loadPaneSource(
   if (!saved?.source) return true;
   if (!mirrored) restoreView(viewer, saved.view);
   restoreTabViewport(viewer, saved);
+  if (saved.removedRedactionSecurity) {
+    await viewer.getEngine().restoreRemovedRedactionSecurity?.(saved.removedRedactionSecurity);
+  }
   // A snapshot without a captured edit state (e.g. a source-only tab)
   // cannot authoritatively delete annotations from the loaded document.
   if (!saved.annotations.length && saved.download === undefined) return true;

@@ -320,9 +320,10 @@ export class PdfiumRuntime {
   }
 
   /** Reloads PDF bytes in PDFium while keeping annotation store, undo history, title & password (#471). */
-  reloadPdfBytesPreservingState(bytes: Uint8Array): DocumentInfo {
+  reloadPdfBytesPreservingState(bytes: Uint8Array, nextPassword?: string | null): DocumentInfo {
     const { pdfium } = this.requireModules();
-    const candidate = loadPdfBytesHandle(pdfium, bytes, this.docPassword, true);
+    const pwd = nextPassword === null ? undefined : (nextPassword ?? this.docPassword);
+    const candidate = loadPdfBytesHandle(pdfium, bytes, pwd, true);
     const { info } = preparePdfDocument(pdfium, candidate, this.title, this.permissionInfo);
     this.destroyFormHandle();
     releaseCachedSecurityBytes(this.core);
@@ -332,6 +333,7 @@ export class PdfiumRuntime {
     this.docHandle = candidate.docHandle;
     this.docBytesPtr = candidate.dataPtr;
     this.docBytesLength = bytes.byteLength;
+    this.docPassword = pwd;
     this.corrupted = false;
     this.indexedPages.clear();
     this.rotationLoaded.clear();
@@ -341,9 +343,7 @@ export class PdfiumRuntime {
   markCorrupted(): void {
     this.corrupted = true;
   }
-  isCorrupted(): boolean {
-    return this.corrupted;
-  }
+  isCorrupted = (): boolean => this.corrupted;
   assertNotCorrupted(operation: string): void {
     if (this.corrupted)
       throw new VellumError(
@@ -367,14 +367,13 @@ export class PdfiumRuntime {
     return pdfium.HEAPU8.subarray(this.docBytesPtr, this.docBytesPtr + this.docBytesLength);
   }
   getContentRevision = (): number => this.contentRevision;
-  markDirty(): void {
+  markDirty = (): void => {
     this.contentRevision++;
     this.dirty = true;
-  }
+  };
   isDirty = (): boolean => this.dirty;
-  verifySignatures(options?: import("../types.js").SignatureVerifyOptions): PdfSignatureReport {
-    return verifyPdfSignaturesViaRust(this.requireModules().core, this.readDocBytes(), options);
-  }
+  verifySignatures = (o?: import("../types.js").SignatureVerifyOptions): PdfSignatureReport =>
+    verifyPdfSignaturesViaRust(this.requireModules().core, this.readDocBytes(), o);
   requireStore(): { core: VellumCoreModule; storeHandle: number } {
     const { core } = this.requireModules();
     if (!this.storeHandle)

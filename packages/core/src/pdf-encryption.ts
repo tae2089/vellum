@@ -14,11 +14,12 @@ import {
   bytesToHex,
   computeFileEncryptionKey,
   computeOwnerEntry,
-  computePdfPermissionFlags,
   computeUserEntry,
   concatBytes,
   deriveObjectKey,
+  hasAnyRestrictedPermissionFlag,
   rc4Transform,
+  resolvePdfPermissionFlags,
   zeroizeBytes,
 } from "./pdf-crypto.js";
 import {
@@ -168,7 +169,8 @@ function buildSecurityPlan(
   // When permissions are restricted and ownerPassword is empty or equals userPassword,
   // generate a random owner password so opening as user cannot bypass restrictions (#606).
   const needsDistinctOwner =
-    hasRestrictedPermissions(options.permissions) &&
+    (hasAnyRestrictedPermissionFlag(permissionFlags) ||
+      hasRestrictedPermissions(options.permissions)) &&
     (!options.ownerPassword || options.ownerPassword === options.userPassword);
   let ownerRand: Uint8Array | undefined;
   let effectiveOwnerPassword = options.ownerPassword;
@@ -288,7 +290,7 @@ export function encryptPdfBytes(
   const documentId =
     options.documentId && options.documentId.length === 16 ? options.documentId : randomBytes(16);
   const documentIdHex = bytesToHex(documentId).toUpperCase();
-  const permissionFlags = computePdfPermissionFlags(options.permissions);
+  const permissionFlags = resolvePdfPermissionFlags(options);
   const plan = buildSecurityPlan(algorithm, options, permissionFlags, documentId);
 
   const objectsById = new Map<number, ParsedIndirectObject>();

@@ -9,6 +9,10 @@ import { collectOutline } from "./pdfium-outline.js";
 import { FPDF_REMOVE_SECURITY, savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { allocUtf8Checked, checkedMalloc } from "./wasm-memory.js";
+import {
+  assertRedactionSecuritySaveDecision,
+  hadRuntimeOriginalSignatures,
+} from "./worker-redaction-security.js";
 
 const LOSSY_METADATA_KEYS = ["/OCProperties", "/EmbeddedFiles", "/AcroForm", "/PageLabels"];
 
@@ -101,6 +105,7 @@ export function resolveScrubReEncryptOptions(
     userPassword: pwd,
     algorithm: origEnc?.algorithm ?? "rc4-128",
     permissions: origEnc?.permissions,
+    rawPermissionFlags: origEnc?.permissionFlags,
   };
 }
 
@@ -156,6 +161,22 @@ export function runWorkerSaveDocument(
   runtime.assertNotCorrupted?.("save document");
   validateSaveOptionCompatibility(options);
   const { pdfium, docHandle } = runtime.requireDoc();
+  if (
+    hadRuntimeOriginalSignatures(
+      runtime as unknown as import("./pdfium-runtime.js").PdfiumRuntime,
+    ) &&
+    !options?.allowBreakingSignatures &&
+    !options?.workspaceBaseline
+  ) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Document has existing digital signatures; saving modifications will invalidate them. Pass allowBreakingSignatures: true to proceed.",
+    );
+  }
+  assertRedactionSecuritySaveDecision(
+    runtime as unknown as import("./pdfium-runtime.js").PdfiumRuntime,
+    options,
+  );
   const passthrough = resolveSignedPdfSaveBytes(runtime.readDocBytes(), runtime.isDirty(), options);
   if (passthrough) return passthrough;
   const rawBytes = new Uint8Array(bakeFn());
@@ -290,6 +311,7 @@ export function finalizeEncryptedMergeBytes(
     userPassword: pwd,
     algorithm: origEnc?.algorithm ?? "rc4-128",
     permissions: origEnc?.permissions,
+    rawPermissionFlags: origEnc?.permissionFlags,
   }).bytes;
 }
 

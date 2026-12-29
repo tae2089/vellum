@@ -207,11 +207,12 @@ describe("PDF permission summary 3-state access level (#1331)", () => {
         () => resolveScrubReEncryptOptions(brokenU, "user-pass", undefined),
         `${algorithm} save guard`,
       ).toThrow(/Cannot preserve existing user\/owner passwords/);
-      // Verified user password still re-encrypts preserving algorithm & restrictions.
+      // Verified user password still re-encrypts preserving algorithm & exact /P flags.
       expect(resolveScrubReEncryptOptions(enc, "user-pass", undefined)).toEqual({
         userPassword: "user-pass",
         algorithm,
         permissions: RESTRICTED,
+        rawPermissionFlags: expect.any(Number),
       });
     }
   });

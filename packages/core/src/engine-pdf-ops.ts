@@ -203,9 +203,10 @@ export async function runEngineVerifySignatures(
 export async function extractWithWarnings(
   extract: NonNullable<DocumentAdapter["extractPages"]>,
   indices: number[],
+  options?: Pick<import("./save-types.js").SaveDocumentOptions, "encryption" | "removeSecurity">,
 ) {
   const warnings: string[] = [];
-  const bytes = await extract(indices, (warning) => warnings.push(warning));
+  const bytes = await extract(indices, (warning) => warnings.push(warning), options);
   return { bytes, warnings };
 }
 

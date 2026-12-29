@@ -1,5 +1,5 @@
 import { rc4TransformWithWasmFallback } from "./adapters/binary-wasm-helpers.js";
-import type { PdfEncryptionPermissions } from "./types.js";
+import type { PdfEncryptionOptions, PdfEncryptionPermissions } from "./types.js";
 
 /** Standard 32-byte PDF password padding string (PDF 1.7 Section 7.6.3.3). */
 export const PDF_PASSWORD_PADDING = new Uint8Array([
@@ -172,6 +172,42 @@ export function padPdfPassword(password: string): Uint8Array {
   } finally {
     zeroizeBytes(raw);
   }
+}
+
+/** Bitmask covering all 8 PDF 1.7 Table 22 user permission bits (bits 3-6 and 9-12). */
+export const ALL_PDF_PERMISSION_BITS = 0x0f3c;
+
+/** Returns `true` when any standard PDF permission bit (incl. fill-forms/accessibility/assembly/HQ-print) is denied (#3977). */
+export function hasAnyRestrictedPermissionFlag(permissionFlags: number): boolean {
+  return (permissionFlags & ALL_PDF_PERMISSION_BITS) !== ALL_PDF_PERMISSION_BITS;
+}
+
+/**
+ * Resolves the signed 32-bit PDF `/P` bitmask, preserving non-dialog bits verbatim when
+ * `rawPermissionFlags` is supplied and only mutating flags toggled via `permissions` (#3977).
+ */
+export function resolvePdfPermissionFlags(
+  options: Pick<PdfEncryptionOptions, "permissions" | "rawPermissionFlags">,
+): number {
+  if (options.rawPermissionFlags === undefined) {
+    return computePdfPermissionFlags(options.permissions);
+  }
+  let flags = options.rawPermissionFlags | 0xfffff0c0 | 0;
+  const p = options.permissions;
+  if (!p) return flags;
+  if (p.print !== undefined && p.print !== ((flags & 0x0004) !== 0)) {
+    flags = p.print ? flags | 0x0004 | 0x0800 : flags & ~(0x0004 | 0x0800);
+  }
+  if (p.modify !== undefined && p.modify !== ((flags & 0x0008) !== 0)) {
+    flags = p.modify ? flags | 0x0008 : flags & ~0x0008;
+  }
+  if (p.copy !== undefined && p.copy !== ((flags & 0x0010) !== 0)) {
+    flags = p.copy ? flags | 0x0010 : flags & ~0x0010;
+  }
+  if (p.annotate !== undefined && p.annotate !== ((flags & 0x0020) !== 0)) {
+    flags = p.annotate ? flags | 0x0020 : flags & ~0x0020;
+  }
+  return flags | 0;
 }
 
 /**

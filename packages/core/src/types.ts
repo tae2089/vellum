@@ -165,6 +165,8 @@ export interface PdfEncryptionOptions {
   algorithm?: PdfEncryptionAlgorithm;
   /** Optional deterministic 16-byte PDF `/ID` (defaults to random 16-byte value). */
   documentId?: Uint8Array;
+  /** Optional raw signed 32-bit PDF `/P` permission bitmask to preserve non-dialog flags (#3977). */
+  rawPermissionFlags?: number;
 }
 
 export interface PdfOptimizeOptions {
@@ -237,7 +239,11 @@ export interface DocumentAdapter {
   getFormFields?(pageIndex: number, options?: { signal?: AbortSignal }): Promise<FormField[]>;
   setFormFieldValue?(p: number, a: number, v: string | boolean): Promise<boolean>;
   getPageLinks?(pageIndex: number, options?: { signal?: AbortSignal }): Promise<PageLink[]>;
-  extractPages?(pageIndices: number[], onWarning?: (warning: string) => void): Promise<Uint8Array>;
+  extractPages?(
+    pageIndices: number[],
+    onWarning?: (warning: string) => void,
+    options?: Pick<SaveDocumentOptions, "encryption" | "removeSecurity">,
+  ): Promise<Uint8Array>;
   setLayerVisibility?(hiddenObjNums: number[]): Promise<void>;
   verifySignatures?(options?: SignatureVerifyOptions): Promise<PdfSignatureReport>;
   validateCompliance?(): Promise<PdfComplianceReport>;
