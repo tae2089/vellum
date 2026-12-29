@@ -13,7 +13,8 @@ const VISIBLE_SHARE = 0.25;
 /** The room a tall font leaves above its letters (#3903). */
 function emptyTop(line: LayoutLine): number {
   const font = Math.max(1, ...line.runs.map((run) => run.style.fontSize));
-  return Math.max(0, lineTextAscent(line) - font * 0.85);
+  const ascent = line.baseline ?? lineTextAscent(line);
+  return Math.max(0, ascent - font * 0.85);
 }
 
 /** The part both areas cover. */
