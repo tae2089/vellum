@@ -5,11 +5,11 @@ import { parseDocxArchive } from "../src/adapters/docx/docx-parser.js";
 import { renderDocxPageToCanvas } from "../src/adapters/docx/docx-renderer.js";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
 import { PptxDocumentAdapter } from "../src/adapters/pptx/pptx-adapter.js";
-import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
 import { drawPptxTable, resolvePptxTablePalette } from "../src/adapters/pptx/pptx-table-render.js";
 import { drawPptxBoxTextLines } from "../src/adapters/pptx/pptx-text-render.js";
 import { XlsxDocumentAdapter } from "../src/adapters/xlsx/xlsx-adapter.js";
-import { type OoxmlWasmExports, setOfficeWasmModule } from "../src/worker/office-wasm-bridge.js";
+import { setOfficeWasmModule } from "../src/worker/office-wasm-bridge.js";
+import { parsePptxArchive } from "./pptx-test-parse.js";
 import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const enc = new TextEncoder();
@@ -142,26 +142,7 @@ afterEach(() => {
 });
 
 describe("Phase 50-4 — PPTX/DOCX/XLSX tables, links, baseline & WASM parity", () => {
-  it("#1179 routes large PPTX slides with rotated title, fill, prstGeom, and textless rect to TS parser", async () => {
-    let wasmCalls = 0;
-    const mod = {
-      // biome-ignore lint/style/useNamingConvention: Emscripten WASM C ABI export
-      HEAPU8: new Uint8Array(256 * 1024),
-      _malloc: () => 16,
-      _free: () => {},
-      // biome-ignore lint/style/useNamingConvention: Emscripten WASM C ABI export
-      _vellum_rs_free_string: () => {},
-      stringToUTF8: () => {},
-      lengthBytesUTF8: (s: string) => s.length,
-      // biome-ignore lint/style/useNamingConvention: Emscripten WASM C ABI export
-      UTF8ToString: () => "",
-      // biome-ignore lint/style/useNamingConvention: Emscripten WASM C ABI export
-      _vellum_rs_parse_pptx_slide_xml: () => {
-        wasmCalls += 1;
-        return 16;
-      },
-    } as unknown as OoxmlWasmExports;
-    setOfficeWasmModule(mod);
+  it("#1179 parses PPTX slides with rotated title, fill, prstGeom, and textless rect via Rust WASM", async () => {
     const body = `
       <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
         <p:spPr><a:xfrm rot="5400000"><a:off x="609600" y="609600"/><a:ext cx="2540000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="EE0000"/></a:solidFill></p:spPr>
@@ -178,7 +159,6 @@ describe("Phase 50-4 — PPTX/DOCX/XLSX tables, links, baseline & WASM parity", 
       ),
       "l.pptx",
     );
-    expect(wasmCalls).toBe(0);
     expect(large.slides[0]).toEqual(small.slides[0]);
     expect(large.slides[0]?.textBoxes).toHaveLength(2);
     expect(large.slides[0]?.textBoxes[0]?.rot).toBe(90);

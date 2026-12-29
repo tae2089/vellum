@@ -45,6 +45,8 @@ pub struct PptxImage {
     pub stroke_color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rot: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -55,6 +57,14 @@ pub struct PptxChartRef {
     pub width: f64,
     pub height: f64,
     pub chart_xml: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chart_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_shapes_xml: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_shapes_images: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub omitted_user_shapes: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -111,11 +121,11 @@ fn parse_src_rect(blip_fill_body: &str) -> Option<PptxSrcRect> {
         .into_iter()
         .next()?;
     let attrs = split_block(sr).0;
-    let l = parse_pct_clamped(attrs, "l", 0.0, 1.0);
-    let t = parse_pct_clamped(attrs, "t", 0.0, 1.0);
-    let r = parse_pct_clamped(attrs, "r", 0.0, 1.0);
-    let b = parse_pct_clamped(attrs, "b", 0.0, 1.0);
-    (l > 0.0 || t > 0.0 || r > 0.0 || b > 0.0).then_some(PptxSrcRect { l, t, r, b })
+    let l = parse_pct_clamped(attrs, "l", -10.0, 10.0);
+    let t = parse_pct_clamped(attrs, "t", -10.0, 10.0);
+    let r = parse_pct_clamped(attrs, "r", -10.0, 10.0);
+    let b = parse_pct_clamped(attrs, "b", -10.0, 10.0);
+    (l != 0.0 || t != 0.0 || r != 0.0 || b != 0.0).then_some(PptxSrcRect { l, t, r, b })
 }
 
 fn parse_pic_effects(blip_body: &str) -> (Option<f64>, Option<Vec<PptxPictureEffect>>) {
@@ -146,9 +156,9 @@ pub(crate) fn parse_pic(
         .into_iter()
         .next()
         .map_or("", |sp_pr| split_block(sp_pr).1);
-    let raw_box = find_tag_blocks(sp_pr_body, "xfrm")
-        .into_iter()
-        .next()
+    let xfrm_blk = find_tag_blocks(sp_pr_body, "xfrm").into_iter().next();
+    let rot = xfrm_blk.and_then(|x| crate::pptx::shapes_geom::parse_xfrm_rot_deg(split_block(x).0));
+    let raw_box = xfrm_blk
         .and_then(|xfrm| read_box_from_xfrm(split_block(xfrm).1))
         .unwrap_or(DEFAULT_BOX);
     let blip_fill = find_tag_blocks(pic_body, "blipFill").into_iter().next()?;
@@ -182,6 +192,7 @@ pub(crate) fn parse_pic(
             corrections,
             stroke_color,
             stroke_width,
+            rot,
         },
     ))
 }
@@ -192,14 +203,38 @@ pub(crate) fn parse_graphic_frame_chart(
     bytes: &[u8],
     entries: &[ZipEntryMeta],
     budget: &mut ZipReadBudget,
-) -> Option<(BoxPt, PptxChartRef)> {
-    let chart_blk = find_tag_blocks(gf_body, "chart").into_iter().next()?;
-    let rid = find_attr(split_block(chart_blk).0, "r:id")?;
-    let rel = rels.get(rid).filter(|r| !r.is_external)?;
-    let xfrm = find_tag_blocks(gf_body, "xfrm").into_iter().next()?;
-    let raw_box = read_box_from_xfrm(split_block(xfrm).1)?;
-    let chart_xml = read_text_opt(bytes, entries, &rel.target, budget)?;
-    Some((
+    extra_media: &mut Vec<String>,
+) -> Result<Option<(BoxPt, PptxChartRef)>, crate::pptx::types::PptxParseError> {
+    let Some(chart_blk) = find_tag_blocks(gf_body, "chart").into_iter().next() else {
+        return Ok(None);
+    };
+    let Some(rid) = find_attr(split_block(chart_blk).0, "r:id") else {
+        return Ok(None);
+    };
+    let Some(rel) = rels.get(rid).filter(|r| !r.is_external) else {
+        return Ok(None);
+    };
+    let Some(xfrm) = find_tag_blocks(gf_body, "xfrm").into_iter().next() else {
+        return Ok(None);
+    };
+    let Some(raw_box) = read_box_from_xfrm(split_block(xfrm).1) else {
+        return Ok(None);
+    };
+    let Some(chart_xml) =
+        crate::pptx::ancestors::read_text_checked(bytes, entries, &rel.target, budget)?
+    else {
+        return Ok(None);
+    };
+    let (user_shapes_xml, user_shapes_images, omitted_user_shapes) =
+        crate::pptx::chart_extras::resolve_chart_user_shapes(
+            &chart_xml,
+            &rel.target,
+            bytes,
+            entries,
+            budget,
+            extra_media,
+        );
+    Ok(Some((
         raw_box,
         PptxChartRef {
             x: raw_box.x,
@@ -207,8 +242,12 @@ pub(crate) fn parse_graphic_frame_chart(
             width: raw_box.w,
             height: raw_box.h,
             chart_xml,
+            chart_path: Some(rel.target.clone()),
+            user_shapes_xml,
+            user_shapes_images,
+            omitted_user_shapes,
         },
-    ))
+    )))
 }
 
 pub(crate) fn parse_comment_authors(

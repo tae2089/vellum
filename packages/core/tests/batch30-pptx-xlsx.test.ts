@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { parseConditionalFormatting } from "../src/adapters/office-charts-omml.js";
-import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
 import { layoutPptxTextBoxLines } from "../src/adapters/pptx/pptx-wrap.js";
 import { wrapXlsxCellLines } from "../src/adapters/xlsx/xlsx-cell-draw.js";
 import { formatXlsxNumber, parseXlsxStyles } from "../src/adapters/xlsx/xlsx-format.js";
 import { buildConditionalFillMap } from "../src/adapters/xlsx/xlsx-overlays.js";
 import { computeXlsxGridLayout } from "../src/adapters/xlsx/xlsx-renderer.js";
+import { parsePptxArchive } from "./pptx-test-parse.js";
 import { parseXlsxArchive } from "./xlsx-test-parse.js";
 
 const enc = new TextEncoder();

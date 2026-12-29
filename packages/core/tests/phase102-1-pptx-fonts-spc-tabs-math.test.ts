@@ -4,13 +4,13 @@ import {
   buildPptxFontStack,
   resolvePptxGenericFamily,
 } from "../src/adapters/pptx/pptx-font-utils.js";
-import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
 import { renderPptxSlideToCanvas } from "../src/adapters/pptx/pptx-renderer.js";
 import { parsePptxParagraph } from "../src/adapters/pptx/pptx-text-parse.js";
 import { buildPptxTextStyleCascade } from "../src/adapters/pptx/pptx-text-styles.js";
 import { getThemeFontScheme, parseThemeColors } from "../src/adapters/pptx/pptx-theme.js";
 import type { PptxTextBox } from "../src/adapters/pptx/pptx-types.js";
 import { layoutPptxTextBoxLines } from "../src/adapters/pptx/pptx-wrap.js";
+import { parsePptxArchive } from "./pptx-test-parse.js";
 
 const enc = new TextEncoder();
 

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { buildStoredZip } from "../../src/adapters/docx/docx-serializer.js";
-import { parsePptxArchive } from "../../src/adapters/pptx/pptx-parser.js";
 import { documentWarnings } from "../../src/document-warnings.js";
+import { parsePptxArchive } from "../pptx-test-parse.js";
 
 it("#2831 reports unsupported media once even with video and audio declarations", async () => {
   const files = {

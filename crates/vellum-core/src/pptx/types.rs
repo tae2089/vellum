@@ -166,6 +166,10 @@ pub struct PptxParagraph {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bullet_color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub bullet_font_size: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bullet_image_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub margin_left: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indent: Option<f64>,
@@ -181,6 +185,8 @@ pub struct PptxParagraph {
     pub tab_stops: Option<Vec<PptxTabStop>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rtl: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -198,9 +204,15 @@ pub struct PptxTextBox {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill_pattern: Option<PptxPatternFill>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_image_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke_color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stroke_width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dash_style: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rot: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shape_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -264,6 +276,8 @@ pub struct PptxSlide {
     pub background_color: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_gradient: Option<PptxGradientFill>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_image_path: Option<String>,
     pub text_boxes: Vec<PptxTextBox>,
     pub images: Vec<PptxImage>,
     pub tables: Vec<PptxTable>,
@@ -277,6 +291,8 @@ pub struct PptxSlide {
     pub comments: Option<Vec<PptxComment>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub embedded_media: Option<Vec<PptxEmbeddedMedia>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_unsupported_media: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]

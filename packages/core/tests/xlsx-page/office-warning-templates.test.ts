@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 import { createDocxRunBudget } from "../../src/adapters/docx/docx-run-limits.js";
-import { parsePptxArchive } from "../../src/adapters/pptx/pptx-parser.js";
 import { getMessages } from "../../src/i18n.js";
 import * as warningsKo from "../../src/i18n-warnings-ko.js";
+import { parsePptxArchive } from "../pptx-test-parse.js";
 import { parseXlsxArchive } from ".././xlsx-test-parse.js";
 import {
   dynamicWarningWorkbook,

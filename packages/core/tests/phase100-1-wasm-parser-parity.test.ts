@@ -12,11 +12,8 @@ import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
 import {
   hasRichDocxTableContent,
   hasUnsupportedDocxWasmFeatures,
-  hasUnsupportedPptxWasmFeatures,
   tryParseDocxStreamWithWasm,
-  tryParsePptxSlideWithWasm,
 } from "../src/adapters/office-wasm-helpers.js";
-import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
 import type { TiffPageDescriptor } from "../src/adapters/tiff-ifd.js";
 import {
   type BinaryWasmExports,
@@ -146,29 +143,6 @@ function makeBinaryMock() {
 function buildDocx(bodyInner: string): Uint8Array {
   const xml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${bodyInner}</w:body></w:document>`;
   return buildStoredZip([{ name: "word/document.xml", data: enc.encode(xml) }]);
-}
-
-function buildPptx(slideInner: string): Uint8Array {
-  return buildStoredZip([
-    {
-      name: "ppt/presentation.xml",
-      data: enc.encode(
-        `<p:presentation><p:sldSz cx="9144000" cy="5143500"/><p:sldIdLst><p:sldId id="1" r:id="r1"/></p:sldIdLst></p:presentation>`,
-      ),
-    },
-    {
-      name: "ppt/_rels/presentation.xml.rels",
-      data: enc.encode(
-        `<Relationships><Relationship Id="r1" Target="slides/slide1.xml"/></Relationships>`,
-      ),
-    },
-    {
-      name: "ppt/slides/slide1.xml",
-      data: enc.encode(
-        `<p:sld showMasterSp="0"><p:cSld><p:spTree>${slideInner}</p:spTree></p:cSld></p:sld>`,
-      ),
-    },
-  ]);
 }
 
 function buildMiniTiff(newSubfileType?: number): Uint8Array {
@@ -357,38 +331,10 @@ describe("Phase 100-1 (#1181): DOCX TS/WASM differential parity & gating", () =>
     setOfficeWasmModule(null);
     lockOfficeParserPath("ts");
     expect(tryParseDocxStreamWithWasm("t", `<w:body>${PAD}</w:body>`)).toBeNull();
-    expect(tryParsePptxSlideWithWasm(0, `<p:sld>${PAD}</p:sld>`, "#ffffff")).toBeNull();
   });
 });
 
-describe("Phase 100-1 (#1181): PPTX, DXF, and TIFF parity gating & parserPath recording", () => {
-  it("PPTX gates tabs, fields, hyperlinks, pPr, bodyPr, and dash styles while recording parserPath", async () => {
-    const { mod, pptxSpy } = makeOfficeMock();
-    setOfficeWasmModule(mod);
-
-    for (const frag of [
-      `<p:sp><p:txBody><a:p><a:r><a:t>A</a:t></a:r><a:tab/><a:r><a:t>B</a:t></a:r></a:p></p:txBody></p:sp>`,
-      `<p:sp><p:txBody><a:p><a:fld id="1"><a:t>1</a:t></a:fld></a:p></p:txBody></p:sp>`,
-      `<p:sp><p:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:t>Hi</a:t></a:r></a:p></p:txBody></p:sp>`,
-      `<p:sp><p:txBody><a:p><a:pPr marL="127000"/><a:r><a:t>Indent</a:t></a:r></a:p></p:txBody></p:sp>`,
-    ]) {
-      expect(hasUnsupportedPptxWasmFeatures(frag)).toBe(true);
-      const small = await parsePptxArchive(buildPptx(frag), "s.pptx");
-      const large = await parsePptxArchive(buildPptx(`${frag}${PAD}`), "l.pptx");
-      expect(small.parserPath).toBe("ts");
-      expect(large.parserPath).toBe("ts");
-      expect(large.slides[0]).toEqual(small.slides[0]);
-    }
-    expect(pptxSpy).not.toHaveBeenCalled();
-
-    const plainLarge = await parsePptxArchive(
-      buildPptx(`<p:sp><p:txBody><a:p><a:r><a:t>Plain</a:t></a:r></a:p></p:txBody></p:sp>${PAD}`),
-      "plain.pptx",
-    );
-    expect(plainLarge.parserPath).toBe("wasm");
-    expect(pptxSpy).toHaveBeenCalledTimes(1);
-  });
-
+describe("Phase 100-1 (#1181): DXF and TIFF parity gating & parserPath recording", () => {
   it("DXF gates invisible, paper space, MTEXT chunks, bulge, rotation, align, escapes, BYBLOCK, and case-insensitive INSERT", () => {
     const { mod, dxfSpy } = makeBinaryMock();
     setBinaryWasmModule(mod);

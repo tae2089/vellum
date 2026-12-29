@@ -15,13 +15,13 @@ pub struct PptxTableBorderSide {
 #[serde(rename_all = "camelCase")]
 pub struct PptxTableBorders {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub left: Option<PptxTableBorderSide>,
+    pub left: Option<Option<PptxTableBorderSide>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub right: Option<PptxTableBorderSide>,
+    pub right: Option<Option<PptxTableBorderSide>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub top: Option<PptxTableBorderSide>,
+    pub top: Option<Option<PptxTableBorderSide>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub bottom: Option<PptxTableBorderSide>,
+    pub bottom: Option<Option<PptxTableBorderSide>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

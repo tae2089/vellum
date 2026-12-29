@@ -65,19 +65,20 @@ pub fn parse_table_styles_xml(
     map
 }
 
+#[allow(clippy::option_option)]
 fn parse_border_side(
     tc_pr_body: &str,
     tag: &str,
     theme: &PptxThemeColors,
-) -> Option<PptxTableBorderSide> {
+) -> Option<Option<PptxTableBorderSide>> {
     let ln = find_tag_blocks(tc_pr_body, tag).into_iter().next()?;
     let (attrs, body) = split_block(ln);
     if !find_tag_blocks(body, "noFill").is_empty() {
-        return None;
+        return Some(None);
     }
     let width = parse_emu_pt(attrs, "w").unwrap_or(1.0);
     let color = resolve_drawing_color(body, theme)?;
-    Some(PptxTableBorderSide { color, width })
+    Some(Some(PptxTableBorderSide { color, width }))
 }
 
 #[allow(clippy::similar_names, clippy::too_many_lines)]
@@ -176,6 +177,8 @@ fn parse_cell_paragraphs(
             runs: Some(runs),
             list_marker: None,
             bullet_color: None,
+            bullet_font_size: None,
+            bullet_image_path: None,
             margin_left: None,
             indent: None,
             line_spacing_pct: None,
@@ -184,6 +187,7 @@ fn parse_cell_paragraphs(
             space_after: None,
             tab_stops: None,
             rtl: None,
+            warning: None,
         });
         run_overrides.push(overrides);
     }
@@ -265,9 +269,10 @@ pub(crate) fn parse_graphic_frame_table(
             let bottom = parse_border_side(tc_pr_body, "lnB", theme);
             let first_side = left
                 .as_ref()
-                .or(right.as_ref())
-                .or(top.as_ref())
-                .or(bottom.as_ref());
+                .and_then(Option::as_ref)
+                .or_else(|| right.as_ref().and_then(Option::as_ref))
+                .or_else(|| top.as_ref().and_then(Option::as_ref))
+                .or_else(|| bottom.as_ref().and_then(Option::as_ref));
             let border_color = first_side.map(|s| s.color.clone());
             let border_width = first_side.map(|s| s.width);
             let has_borders =

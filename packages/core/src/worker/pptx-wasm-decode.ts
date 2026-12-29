@@ -1,3 +1,4 @@
+import { attachChartUserShapes } from "../adapters/office-chart/extras/index.js";
 import { parseOoxmlChartXml } from "../adapters/office-charts-omml.js";
 
 const textDecoder = new TextDecoder();
@@ -12,17 +13,33 @@ interface RawChartRef {
   width: number;
   height: number;
   chartXml?: string;
+  chartPath?: string;
+  userShapesXml?: string;
+  userShapesImages?: Record<string, string>;
+  omittedUserShapes?: boolean;
   chart?: unknown;
 }
 
-function hydrateChartRef(raw: RawChartRef): Record<string, unknown> {
+function hydrateChartRef(raw: RawChartRef, warnings: Set<string>): Record<string, unknown> {
   if (raw.chartXml === undefined) return raw as unknown as Record<string, unknown>;
+  let chart = parseOoxmlChartXml(raw.chartXml);
+  if (chart.unsupportedType === "limitExceeded" && raw.chartPath) {
+    warnings.add(`Skipped oversized chart (${raw.chartPath}): exceeds limit.`);
+  }
+  if (raw.userShapesXml) {
+    const imgs = raw.userShapesImages ? new Map(Object.entries(raw.userShapesImages)) : undefined;
+    chart = attachChartUserShapes(chart, raw.userShapesXml, imgs);
+  } else if (raw.omittedUserShapes) {
+    const omitted = [...(chart.omittedFeatures ?? [])];
+    if (!omitted.includes("user shapes")) omitted.push("user shapes");
+    chart = { ...chart, omittedFeatures: omitted };
+  }
   return {
     x: raw.x,
     y: raw.y,
     width: raw.width,
     height: raw.height,
-    chart: parseOoxmlChartXml(raw.chartXml),
+    chart,
   };
 }
 
@@ -52,16 +69,24 @@ function hydrateSlideCharts(presentation: Record<string, unknown>): void {
     elements?: Array<{ kind: string; item: RawChartRef }>;
   }>;
   if (!Array.isArray(slides)) return;
+  const warnings = new Set<string>(
+    Array.isArray(presentation.warnings) ? (presentation.warnings as string[]) : [],
+  );
   for (const slide of slides) {
     if (Array.isArray(slide.charts)) {
-      slide.charts = slide.charts.map(hydrateChartRef) as unknown as RawChartRef[];
+      slide.charts = slide.charts.map((c) =>
+        hydrateChartRef(c, warnings),
+      ) as unknown as RawChartRef[];
     }
     if (!Array.isArray(slide.elements)) continue;
     for (const el of slide.elements) {
       if (el.kind === "chart" && el.item?.chartXml !== undefined) {
-        el.item = hydrateChartRef(el.item) as unknown as RawChartRef;
+        el.item = hydrateChartRef(el.item, warnings) as unknown as RawChartRef;
       }
     }
+  }
+  if (warnings.size > 0) {
+    presentation.warnings = [...warnings];
   }
 }
 

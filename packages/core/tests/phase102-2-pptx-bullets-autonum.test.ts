@@ -9,7 +9,6 @@ import {
 } from "../src/adapters/pptx/pptx-autonum.js";
 import { mapSymbolBulletChar } from "../src/adapters/pptx/pptx-bullet-utils.js";
 import { collectSlideMediaPaths } from "../src/adapters/pptx/pptx-geometry.js";
-import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
 import { drawPptxTableCellText } from "../src/adapters/pptx/pptx-table-cell.js";
 import { parsePptxParagraph } from "../src/adapters/pptx/pptx-text-parse.js";
 import {
@@ -19,6 +18,7 @@ import {
 import type { PptxThemeColors } from "../src/adapters/pptx/pptx-theme.js";
 import type { PptxSlide, PptxTextBox } from "../src/adapters/pptx/pptx-types.js";
 import { layoutPptxTextBoxLines } from "../src/adapters/pptx/pptx-wrap.js";
+import { parsePptxArchive } from "./pptx-test-parse.js";
 
 const enc = new TextEncoder();
 

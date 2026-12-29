@@ -112,6 +112,22 @@ pub(crate) fn read_box_from_xfrm(xfrm_body: &str) -> Option<BoxPt> {
     })
 }
 
+pub(crate) fn parse_xfrm_rot_deg(xfrm_attrs: &str) -> Option<f64> {
+    find_attr(xfrm_attrs, "rot")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v != 0.0)
+        .map(|v| v / 60_000.0)
+}
+
+pub(crate) fn parse_dash_style(sp_pr_body: &str) -> Option<String> {
+    let ln_blk = find_tag_blocks(sp_pr_body, "ln").into_iter().next()?;
+    let dash = find_tag_blocks(split_block(ln_blk).1, "prstDash")
+        .into_iter()
+        .next()?;
+    let val = find_attr(split_block(dash).0, "val")?;
+    (!val.is_empty() && val != "solid").then(|| val.to_string())
+}
+
 pub(crate) fn parse_stroke(
     sp_pr_body: &str,
     theme: &PptxThemeColors,
@@ -313,6 +329,7 @@ pub(crate) fn direct_child_blocks(xml: &str) -> Vec<(&'static str, &str)> {
             "cxnSp" => Some("cxnSp"),
             "graphicFrame" => Some("graphicFrame"),
             "pic" => Some("pic"),
+            "AlternateContent" => Some("AlternateContent"),
             _ => None,
         };
         if let Some(k) = kind {
@@ -321,4 +338,20 @@ pub(crate) fn direct_child_blocks(xml: &str) -> Vec<(&'static str, &str)> {
         cursor = end;
     }
     out
+}
+
+/// Unwraps `<mc:AlternateContent>` to `<mc:Choice>` (if non-empty) or `<mc:Fallback>`, avoiding duplicates (#510).
+#[must_use]
+pub(crate) fn unwrap_alternate_content_body(ac_xml: &str) -> &str {
+    let inner = split_block(ac_xml).1;
+    if let Some(choice) = find_tag_blocks(inner, "Choice").into_iter().next() {
+        let cb = split_block(choice).1;
+        if !cb.trim().is_empty() {
+            return cb;
+        }
+    }
+    if let Some(fb) = find_tag_blocks(inner, "Fallback").into_iter().next() {
+        return split_block(fb).1;
+    }
+    ""
 }

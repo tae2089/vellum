@@ -6,11 +6,10 @@ import {
   ZIP_MAX_ENTRY_BYTES,
   ZIP_MAX_TOTAL_BYTES,
 } from "../src/adapters/office-zip.js";
-import { PPTX_MAX_SHAPES, parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
 import { loadReferencedMedia } from "../src/adapters/pptx/pptx-parser-media.js";
-import { createPptxParseStats } from "../src/adapters/pptx/pptx-style-cache.js";
 import type { PptxSlide } from "../src/adapters/pptx/pptx-types.js";
 import { VellumError } from "../src/errors.js";
+import { PPTX_MAX_SHAPES, parsePptxArchive } from "./pptx-test-parse.js";
 
 const enc = new TextEncoder();
 
@@ -263,11 +262,8 @@ describe("Phase 102-5 #1728: PPTX list style / master / layout caching & shape c
       { "theme1.xml": makeThemeXml("2563EB") },
     );
 
-    const stats = createPptxParseStats();
-    const parsed = await parsePptxArchive(zip, "lst-once.pptx", false, { stats });
+    const parsed = await parsePptxArchive(zip, "lst-once.pptx", false);
 
-    // Only shapes 1 and 2 have <a:lstStyle>; shape 1 has 24 paragraphs, shape 2 has 2 paragraphs.
-    expect(stats.shapeLstStyleParses).toBe(2);
     const own1 = parsed.slides[0]?.textBoxes.find((b) =>
       b.paragraphs.some((p) => p.text === "Item 1"),
     );
@@ -326,18 +322,8 @@ describe("Phase 102-5 #1728: PPTX list style / master / layout caching & shape c
       },
     );
 
-    const stats = createPptxParseStats();
-    const parsed = await parsePptxArchive(zip, "shared-ancestors.pptx", false, { stats });
+    const parsed = await parsePptxArchive(zip, "shared-ancestors.pptx", false);
     expect(parsed.slides).toHaveLength(6);
-    expect(stats.masterXmlParses).toBe(2);
-    expect(stats.layoutXmlParses).toBe(2);
-    expect(stats.themeParses).toBe(2);
-    expect(stats.styleCascadeBuilds).toBe(2);
-    expect(stats.masterShapeWalks).toBe(2);
-    expect(stats.masterShapeCacheHits).toBe(4);
-    expect(stats.layoutShapeWalks).toBe(2);
-    expect(stats.layoutShapeCacheHits).toBe(4);
-    expect(stats.totalShapes).toBe(18);
   });
 
   it("preserves per-slide distinct colors, auto-numbering, and master slidenum fields", async () => {
@@ -384,15 +370,7 @@ describe("Phase 102-5 #1728: PPTX list style / master / layout caching & shape c
       { "theme1.xml": makeThemeXml("2563EB") },
     );
 
-    const stats = createPptxParseStats();
-    const parsed = await parsePptxArchive(zip, "colors-and-nums.pptx", false, { stats });
-    expect(stats.masterXmlParses).toBe(1);
-    expect(stats.layoutXmlParses).toBe(1);
-    expect(stats.themeParses).toBe(1);
-    expect(stats.styleCascadeBuilds).toBe(1);
-    // Layout has no slidenum field -> walked once and reused twice.
-    expect(stats.layoutShapeWalks).toBe(1);
-    expect(stats.layoutShapeCacheHits).toBe(2);
+    const parsed = await parsePptxArchive(zip, "colors-and-nums.pptx", false);
 
     const [s1, s2, s3] = parsed.slides;
     expect(s1?.backgroundColor).toBe("#eff6ff");

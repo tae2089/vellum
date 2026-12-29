@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
 import { VellumEngine } from "../src/engine.js";
+import { parsePptxArchive } from "./pptx-test-parse.js";
 
 const encoder = new TextEncoder();
 

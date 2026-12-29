@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { buildStoredZip } from "../src/adapters/docx/docx-serializer.js";
 import { applyGroupMeta } from "../src/adapters/pptx/pptx-group.js";
-import { parsePptxArchive } from "../src/adapters/pptx/pptx-parser.js";
 import { renderPptxSlideToCanvas } from "../src/adapters/pptx/pptx-renderer.js";
 import {
   parseGradientFill,
   parseThemeColors,
   resolveDrawingColor,
 } from "../src/adapters/pptx/pptx-theme.js";
+import { parsePptxArchive } from "./pptx-test-parse.js";
 
 const enc = new TextEncoder();
 
