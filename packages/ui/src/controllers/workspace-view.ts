@@ -13,6 +13,8 @@ export function captureView(viewer: VellumViewerElement) {
   return {
     sidebarTab: viewer.sidebarTab,
     sidebarOpen: viewer.sidebarOpen,
+    annotating: viewer.annotations.annotating,
+    commentsOpen: viewer.annotations.commentsOpen,
     searchOpen: viewer.searchOpen,
     theme: viewer.theme,
     mode: viewer.viewMode,
@@ -34,6 +36,9 @@ export function resetView(viewer: VellumViewerElement, theme: ViewerTheme) {
   viewer.sidebarTab = "thumbnails";
   viewer.searchOpen = viewer.search.regex = viewer.search.wholeWord = false;
   viewer.viewMode = "continuous";
+  viewer.annotations.setAnnotating(false);
+  viewer.annotations.commentsOpen = true;
+  viewer.requestUpdate();
   const tools = hub(viewer);
   if (tools) {
     tools.open = false;
@@ -47,6 +52,9 @@ export function restoreView(viewer: VellumViewerElement, state: ReturnType<typeo
   viewer.sidebarOpen = state.sidebarOpen;
   viewer.sidebarTab = state.sidebarTab;
   viewer.viewMode = state.mode;
+  viewer.annotations.setAnnotating(state.annotating);
+  viewer.annotations.commentsOpen = state.commentsOpen;
+  viewer.requestUpdate();
   viewer.searchOpen = state.searchOpen;
   const tools = hub(viewer);
   if (tools && state.toolsTab) {

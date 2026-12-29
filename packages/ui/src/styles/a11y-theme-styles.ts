@@ -12,6 +12,10 @@ export const a11yThemeStyles = css`
     --vellum-accent: #00ffff;
     --vellum-accent-soft: #003b3b;
     --vellum-on-accent: #000000;
+    --vellum-danger: #ffffff;
+    --vellum-danger-fill: #000000;
+    --vellum-danger-soft: #000000;
+    --vellum-danger-text: #ffffff;
     --vellum-shadow: none;
   }
 

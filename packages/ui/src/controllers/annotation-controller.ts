@@ -41,35 +41,16 @@ import {
   createWatermarkAnnotation,
   type StampPreset,
 } from "./annotation-presets.js";
+import type { AnnotationTool, DraftAnnotation } from "./annotation-tool.js";
 
+export type { AnnotationTool, DraftAnnotation };
 export { rectFromPoints, toDisplayPoint, toDisplayRect, toUnrotatedPoint };
-
-export type AnnotationTool =
-  | "select"
-  | "highlight"
-  | "underline"
-  | "strikeOut"
-  | "rectangle"
-  | "ink"
-  | "freeText"
-  | "note"
-  | "stamp"
-  | "signature"
-  | "redact";
-
-export interface DraftAnnotation {
-  pointerId?: number;
-  touchInk?: boolean;
-  pageIndex: number;
-  tool: Exclude<AnnotationTool, "select" | "note" | "freeText" | "stamp" | "signature">;
-  start: AnnotationPoint;
-  current: AnnotationPoint;
-  points: AnnotationPoint[];
-  pressures?: number[];
-}
 
 export class AnnotationController {
   tool: AnnotationTool = "select";
+  /** Annotate mode: the tools and comments of a PDF are shown. Reading starts without them. */
+  annotating = false;
+  commentsOpen = true;
   keepSelectedTool = false;
   annotations: Annotation[] = [];
   selectedId: string | null = null;
@@ -92,7 +73,14 @@ export class AnnotationController {
   setTool(tool: AnnotationTool): void {
     this.tool = tool;
     this.draft = null;
-    if (tool !== "select") this.selectedId = null;
+    if (tool === "select") return;
+    this.selectedId = null;
+    this.annotating = true;
+  }
+  setAnnotating(annotating: boolean): void {
+    this.setTool("select");
+    this.annotating = annotating;
+    if (!annotating) this.selectedId = null;
   }
   setSignatureDataUrl(dataUrl: string | null): void {
     this.pendingSignatureDataUrl = dataUrl;
@@ -100,6 +88,7 @@ export class AnnotationController {
   }
   selectAnnotation(id: string | null): void {
     this.selectedId = id;
+    if (id) this.annotating = true;
   }
   getForPage(pageIndex: number): Annotation[] {
     if (this.cachedAnnotRef !== this.annotations) {
@@ -384,6 +373,7 @@ export class AnnotationController {
   reset(): void {
     this.syncEpoch += 1;
     this.tool = "select";
+    this.annotating = false;
     this.annotations = [];
     this.selectedId = null;
     this.history = { canUndo: false, canRedo: false };

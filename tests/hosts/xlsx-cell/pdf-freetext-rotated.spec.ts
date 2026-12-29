@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Page, test } from "@playwright/test";
+import { annotate } from "../../more-menu";
 import { button, save } from "../edit-fixture";
 import { captureSheet } from "../xlsx-style-fixture";
 
@@ -52,6 +53,7 @@ for (const [rotate, text] of [
       .locator("#file-picker")
       .setInputFiles({ name: "a.pdf", mimeType: "application/pdf", buffer: pdf(rotate) });
     await expect(button(p, "Page 1")).toBeVisible();
+    await annotate(p);
     await button(p, "Free Text").click();
     await p.locator(".note-input").fill(text);
     await p

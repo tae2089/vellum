@@ -5,6 +5,11 @@ export interface ControlUiMessages extends MediaUiMessages {
   moreActions?: string;
   themeLabel?: string;
   pageBarLabel?: string;
+  modeLabel?: string;
+  modeView?: string;
+  modeAnnotate?: string;
+  annotationTools?: string;
+  xfdfFile?: string;
 }
 
 export const controlEnUi: ControlUiMessages = {
@@ -12,6 +17,11 @@ export const controlEnUi: ControlUiMessages = {
   moreActions: "More",
   themeLabel: "Theme",
   pageBarLabel: "Page and zoom",
+  modeLabel: "Mode",
+  modeView: "View",
+  modeAnnotate: "Annotate",
+  annotationTools: "Annotation tools",
+  xfdfFile: "Annotation file",
 };
 
 export const controlKoUi: ControlUiMessages = {
@@ -19,4 +29,9 @@ export const controlKoUi: ControlUiMessages = {
   moreActions: "더보기",
   themeLabel: "화면 테마",
   pageBarLabel: "쪽 이동과 확대",
+  modeLabel: "모드",
+  modeView: "보기",
+  modeAnnotate: "주석",
+  annotationTools: "주석 도구",
+  xfdfFile: "주석 파일",
 };

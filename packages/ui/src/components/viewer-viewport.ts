@@ -16,6 +16,7 @@ import type { AnnotationEdits } from "../controllers/annotation-edits.js";
 import { bindDraftPointer } from "../controllers/annotation-pointer.js";
 import type { SearchController } from "../controllers/search-controller.js";
 import { elementStyle } from "../styles/element-style.js";
+import { renderAnnotationActions } from "./annotation-actions.js";
 import { renderAnnotationLayer } from "./annotation-layer.js";
 import { type FormFieldChangeHandler, renderFormLayer } from "./form-layer.js";
 import { type LinkLayerOptions, renderLinkLayer } from "./link-layer.js";
@@ -31,6 +32,7 @@ export interface ViewportAnnotationHandlers {
   onPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
   onPointerMove: (point: AnnotationPoint, pressure?: number) => void;
   onPointerEnd: (cancelled?: boolean) => void;
+  onDelete?: () => void;
 }
 
 export interface ViewerViewportProps {
@@ -281,6 +283,7 @@ export function renderViewerViewport(
       st,
       viewMode,
     );
+    const isPdf = doc.mimeType === "application/pdf";
     // A removed or reused page layer may never receive lostpointercapture.
     const draftPage = annotations.draft?.pageIndex;
     if (draftPage !== undefined && (draftPage < startIdx || draftPage >= endIdx))
@@ -324,6 +327,18 @@ export function renderViewerViewport(
             onSelectAnnotation: props.annotationHandlers.onSelectAnnotation,
             ...bindDraftPointer(annotations, page.pageIndex, props.annotationHandlers),
           })}
+          ${
+            isPdf
+              ? renderAnnotationActions({
+                  page,
+                  rotation: st.rotation,
+                  annotations,
+                  edits: props.edits,
+                  messages: getMessages(props.locale).ui,
+                  onDelete: props.annotationHandlers.onDelete,
+                })
+              : nothing
+          }
         </div>
       `;
     if (topSpacerPx === 0 && bottomSpacerPx === 0) {

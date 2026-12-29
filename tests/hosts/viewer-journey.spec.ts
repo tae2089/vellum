@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { verifyRemoval } from "./verify-removal";
 
 test("Viewer journey recovers, searches, annotates and reopens a downloaded PDF", async ({
@@ -34,6 +35,7 @@ test("Viewer journey recovers, searches, annotates and reopens a downloaded PDF"
   await input.press("Enter");
   const first = viewer.locator('.page-slot[data-page="0"]');
   await expect(first.locator(".text-layer")).toBeInViewport();
+  await annotate(viewer);
   await viewer.locator('[data-tool="rectangle"]').click();
   const layer = first.locator(".annotation-layer");
   // Wait for page navigation to settle before resolving drag coordinates.

@@ -13,7 +13,11 @@ import { icon } from "./icons.js";
 import { renderPermissionBadge } from "./permission-status.js";
 import { renderSignatureBadge } from "./signature-status.js";
 import type { ViewerModuleOptions } from "./viewer-module.js";
-import { renderViewerMoreMenu } from "./viewer-more-menu.js";
+import {
+  type AnnotationMenu,
+  type OverflowItem,
+  renderViewerMoreMenu,
+} from "./viewer-more-menu.js";
 import "./tools-hub-panel.js";
 
 export type ViewMode = "continuous" | "single" | "facing";
@@ -53,6 +57,9 @@ export interface ViewerToolbarProps extends ViewerModuleOptions, ViewerToolsStat
   theme: ViewerTheme;
   readOnly?: boolean;
   hideTitle?: boolean;
+  /** Reading or annotating. Left out when the open document cannot be annotated. */
+  mode?: { annotating: boolean; onChange: (annotating: boolean, barWidth: number) => void };
+  annotationMenu?: AnnotationMenu;
   fileAccept?: string;
   disabledElements?: ReadonlySet<string> | ((id: string) => boolean);
   customHeaderItems?: CustomHeaderItem[];
@@ -116,6 +123,22 @@ function renderLeftGroup(props: ViewerToolbarProps, show: Show) {
   `;
 }
 
+function renderModes({ mode, messages }: ViewerToolbarProps) {
+  if (!mode) return nothing;
+  const button = (annotating: boolean, name: string, label: string | undefined) => html`
+    <button type="button" data-mode=${name} aria-pressed=${mode.annotating === annotating ? "true" : "false"}
+      @click=${(event: Event) => {
+        const bar = (event.currentTarget as HTMLElement).closest(".toolbar");
+        if (mode.annotating !== annotating) mode.onChange(annotating, bar?.clientWidth ?? 0);
+      }}>${label}</button>
+  `;
+  return html`
+    <div class="segmented mode-switch" role="group" aria-label=${messages.modeLabel ?? nothing}>
+      ${button(false, "view", messages.modeView)} ${button(true, "annotate", messages.modeAnnotate)}
+    </div>
+  `;
+}
+
 function renderSearchToggle(props: ViewerToolbarProps) {
   const expanded = props.searchOpen ? "true" : "false";
   return html`<button
@@ -132,10 +155,38 @@ function renderSearchToggle(props: ViewerToolbarProps) {
   >${icon("search")}</button>`;
 }
 
+function printDisabled({ viewerState, permissions }: ViewerToolbarProps): boolean {
+  return !viewerState?.document?.pageCount || permissions?.canPrint === false;
+}
+
+function overflowItems(props: ViewerToolbarProps, show: Show, editDisabled: boolean) {
+  const { messages, readOnly } = props;
+  const items: OverflowItem[] = [];
+  if (show("print")) {
+    const disabled = printDisabled(props);
+    items.push({
+      action: "print",
+      icon: "print",
+      label: messages.print,
+      disabled,
+      run: props.onPrint,
+    });
+  }
+  if (show("merge") && !readOnly) {
+    items.push({
+      action: "merge-pdf",
+      icon: "merge",
+      label: messages.mergePdf,
+      disabled: editDisabled,
+      run: props.onMergePdfClick,
+    });
+  }
+  return items;
+}
+
 function renderPrintButton(props: ViewerToolbarProps) {
-  const { messages, viewerState } = props;
-  const doc = viewerState?.document;
-  return html`<button data-action="print" ?disabled=${!doc || doc.pageCount === 0 || props.permissions?.canPrint === false}
+  const { messages } = props;
+  return html`<button data-action="print" ?disabled=${printDisabled(props)}
     type="button"
     class="icon-btn"
     title=${messages.print}
@@ -213,7 +264,7 @@ function renderRightGroup(props: ViewerToolbarProps, show: Show) {
   const isPdf = viewerState?.document?.mimeType === "application/pdf";
   const editDisabled = !isPdf || props.permissions?.canModify === false;
   return html`
-    <div class="toolbar-group">
+    <div class="toolbar-group toolbar-end">
       ${show("search") ? renderSearchToggle(props) : nothing}
       ${show("print") ? renderPrintButton(props) : nothing}
       ${renderFileActions(props, show, editDisabled)}
@@ -236,6 +287,8 @@ function renderRightGroup(props: ViewerToolbarProps, show: Show) {
         theme: props.theme,
         readOnly: props.readOnly,
         flattenDisabled: editDisabled,
+        annotations: props.annotationMenu,
+        overflow: overflowItems(props, show, editDisabled),
         crossOriginIsolated: Boolean(viewerState?.crossOriginIsolated),
         onOpenFileClick: props.onOpenFileClick,
         onFlattenPdf: props.onFlattenPdf,
@@ -250,7 +303,7 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
   const show = makeShowCheck(props.disabledElements);
   return html`
     <div class="toolbar" part="toolbar" role="toolbar" aria-label=${props.messages.documentToolbar}>
-      ${renderLeftGroup(props, show)} ${renderRightGroup(props, show)}
+      ${renderLeftGroup(props, show)} ${renderModes(props)} ${renderRightGroup(props, show)}
     </div>
   `;
 }

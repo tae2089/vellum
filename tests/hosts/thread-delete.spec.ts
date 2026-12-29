@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { button, comments, evidence, openFile, save, thread } from "./edit-fixture";
 
 test("deleted PDF threads stay deleted after undo, redo and reopen #2353", async ({
@@ -10,6 +11,7 @@ test("deleted PDF threads stay deleted after undo, redo and reopen #2353", async
   const replies = p.locator(".review-reply");
   await expect(replies).toHaveCount(1);
   await p.locator("[data-action=jump-annotation]").click();
+  await annotate(p);
   await button(p, "Delete Annotation").click();
   await expect(p.locator(".review-empty")).toBeVisible();
   await button(p, "Undo").click();

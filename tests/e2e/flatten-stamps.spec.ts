@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type Locator, type Page, type TestInfo, test } from "@playwright/test";
-import { openMore, pressFlatten } from "../more-menu";
+import { annotate, openMore, pressFlatten } from "../more-menu";
 
 const pdf = path.resolve("tests/fixtures/korean-sample.pdf");
 const stamps = [
@@ -50,8 +50,9 @@ async function layerBox(viewer: Locator) {
 }
 
 async function place(page: Page, viewer: Locator, stamp: Stamp) {
+  await annotate(viewer);
   await viewer.locator('button[data-tool="stamp"]').click();
-  await viewer.locator('select[data-action="select-stamp-preset"]').selectOption(stamp.label);
+  await viewer.locator(`[data-stamp="${stamp.label}"]`).click();
   const box = await layerBox(viewer);
   await page.mouse.click(box.x + box.width * stamp.x, box.y + box.height * stamp.y);
   await expect(viewer.locator(`.annot-stamp[data-stamp-label="${stamp.label}"]`)).toBeVisible();

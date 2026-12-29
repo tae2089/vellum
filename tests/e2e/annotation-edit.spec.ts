@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { annotate, openComments } from "../more-menu";
 import { replaceDocument } from "./replace-document";
 
 type TextTool = "note" | "freeText";
@@ -56,6 +57,7 @@ async function expectText(mark: Locator, tool: TextTool, value: string) {
 }
 
 async function create(viewer: Locator, tool: TextTool, text: string, x: number, y: number) {
+  await annotate(viewer);
   await click(viewer.locator(`button[data-tool="${tool}"]`));
   const input = viewer.locator(".note-input");
   await expect(input).toHaveValue("");
@@ -91,7 +93,7 @@ async function open(page: Page, tool: TextTool) {
 }
 
 async function addReview({ viewer, id }: Target) {
-  await click(viewer.getByRole("tab", { name: "Comments" }));
+  await openComments(viewer);
   const row = viewer.locator(`[data-review-id="${id}"]`);
   await row.locator(".reply-input").fill("Please check");
   await click(row.locator('[data-action="submit-reply"]'));
@@ -102,6 +104,7 @@ async function addReview({ viewer, id }: Target) {
 }
 
 async function undoRedo(viewer: Locator, before: Marks, after: Marks) {
+  await annotate(viewer);
   await click(viewer.locator('button[data-action="undo"]'));
   await expect.poll(() => annotations(viewer)).toEqual(before);
   await click(viewer.locator('button[data-action="redo"]'));
@@ -188,6 +191,7 @@ for (const tool of ["note", "freeText"] as const) {
     const { viewer, mark, id } = target;
     // Re-enter the same tool, then switch to the other text tool. Neither
     // input should contain the text that was already placed on the page.
+    await annotate(viewer);
     await click(viewer.locator(`button[data-tool="${tool}"]`));
     await expect(viewer.locator(".note-input")).toHaveValue("");
     const second = await create(
@@ -281,6 +285,7 @@ test("keeping the creation tool clears used text, canceled moves and unchanged t
     host.keepSelectedTool = true;
     await host.updateComplete;
   });
+  await annotate(viewer);
   await viewer.locator('button[data-tool="freeText"]').click();
   const input = viewer.locator(".note-input");
   await input.fill("New label");

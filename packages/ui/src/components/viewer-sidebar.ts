@@ -145,7 +145,7 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
   const tabs = [
     { id: "thumbnails", label: messages.pages },
     { id: "outline", label: messages.outline },
-    { id: "comments", label: messages.comments },
+    ...(props.reviewPanel ? [{ id: "comments", label: messages.comments } as const] : []),
   ] as const;
   const onTabKeyDown = (event: KeyboardEvent) => {
     const bar = event.currentTarget as HTMLElement;

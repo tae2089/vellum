@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { annotate, openMore } from "../more-menu";
 import { confirmViewerAction } from "./confirm-viewer-action";
 import { addMarks } from "./pending-redaction-fixture";
 import { replaceDocument } from "./replace-document";
@@ -64,7 +65,7 @@ async function pauseRead(viewer: Locator, operation: "replace" | "merge") {
 
 async function expectControls(viewer: Locator, locked: boolean) {
   const controls = [
-    ...["merge-pdf", "undo", "redo", "import-xfdf", "add-watermark", "apply-redactions"].map(
+    ...["merge-pdf", "undo", "redo", "apply-redactions"].map(
       (action) => `button[data-action="${action}"]`,
     ),
     ...["note", "rectangle", "redact"].map((tool) => `button[data-tool="${tool}"]`),
@@ -72,10 +73,13 @@ async function expectControls(viewer: Locator, locked: boolean) {
       (action) => `[data-thumb-page="0"] button[data-page-action="${action}"]`,
     ),
   ];
-  // Flattening is in the closed More menu, so only its state can be read.
-  const flatten = viewer.locator('button[data-action="flatten-pdf"]');
-  if (locked) await expect(flatten).toBeDisabled();
-  else await expect(flatten).toBeEnabled();
+  await annotate(viewer);
+  // These are in the closed More menu, so only their state can be read.
+  for (const action of ["flatten-pdf", "import-xfdf", "add-watermark"]) {
+    const item = viewer.locator(`button[data-action="${action}"]`);
+    if (locked) await expect(item).toBeDisabled();
+    else await expect(item).toBeEnabled();
+  }
   for (const selector of controls) {
     const button = viewer.locator(selector);
     await expect(button).toBeVisible();
@@ -99,6 +103,7 @@ async function openMarkedPdf(page: Page) {
   await expect(viewer.locator(".text-layer").first()).toContainText(title);
   await addMarks(viewer);
   // Leave one pending mark and one redo entry, so every control starts enabled.
+  await annotate(viewer);
   await viewer.locator('[data-action="undo"]').click();
   await expectControls(viewer, false);
   expect(await annotationIds(viewer)).toEqual(["mask-0"]);
@@ -141,7 +146,7 @@ async function expectPristineForm(viewer: Locator) {
   expect(await formValues(viewer)).toEqual({ name: "", agreed: false });
   expect(await annotationIds(viewer)).toEqual([]);
   await expect(viewer.locator("[data-annot-id], .annot-redact")).toHaveCount(0);
-  await expect(viewer.locator('[data-action="apply-redactions"]')).toBeDisabled();
+  await expect(viewer.locator('[data-action="apply-redactions"]')).toHaveCount(0);
   const state = await viewer.evaluate(async (el) => {
     const engine = (el as VellumViewerElement).getEngine();
     const doc = engine.getState().document;
@@ -169,6 +174,7 @@ test("a failed replacement unlocks the original PDF with its edits and history i
   await expect(viewer.locator(".text-layer").first()).toContainText(title);
   await expect(viewer.locator(".annot-redact")).toHaveCount(1);
   await expectControls(viewer, false);
+  await annotate(viewer);
   await viewer.locator('[data-action="redo"]').click();
   await expect.poll(() => annotationIds(viewer)).toEqual(["mask-0", "mask-1"]);
   await viewer.locator('[data-thumb-page="1"] [data-page-action="delete"]').click();
@@ -183,6 +189,7 @@ test("a successful replacement keeps the incoming PDF pristine and editable (#17
   const viewer = await openMarkedPdf(page);
   await replaceWhileEditing(viewer, true);
   await expectPristineForm(viewer);
+  await annotate(viewer);
   await expect(viewer.locator('[data-tool="redact"]')).toBeEnabled();
   await expect(viewer.locator('[data-page-action="rotate"]')).toBeEnabled();
   await viewer.locator(applicant).fill("Vellum");
@@ -225,6 +232,7 @@ for (const action of ["merge-pdf", "import-xfdf"]) {
             ),
           };
     const opening = page.waitForEvent("filechooser");
+    if (action === "import-xfdf") await openMore(viewer);
     await viewer.locator(`button[data-action="${action}"]`).click();
     const chooser = await opening;
     // A host can replace the document while the native file chooser is still open.

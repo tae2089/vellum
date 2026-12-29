@@ -1,6 +1,7 @@
 import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { annotate } from "../more-menu";
 import { replaceDocument } from "./replace-document";
 
 const korean = path.resolve("tests/fixtures/korean-sample.pdf");
@@ -146,6 +147,7 @@ test("an empty or cancelled rectangle does not consume the drawing tool (#1152)"
   page,
 }) => {
   const viewer = await openDocument(page);
+  await annotate(viewer);
   const rectangle = viewer.locator('button[data-tool="rectangle"]');
   const layer = viewer.locator('.page-slot[data-page="0"] .annotation-layer');
   await rectangle.click();
@@ -177,6 +179,7 @@ test("rectangle returns to Select after one use unless keepSelectedTool is enabl
   page,
 }) => {
   const viewer = await openDocument(page);
+  await annotate(viewer);
   const rectangle = viewer.locator('button[data-tool="rectangle"]');
   const select = viewer.locator('button[data-tool="select"]');
   const shapes = viewer.locator('.annot-item[data-annot-type="rectangle"]');
@@ -223,6 +226,7 @@ test("redaction colors apply to the draft and update pending marks on screen (#1
 }) => {
   const viewer = await openDocument(page);
   await configure(viewer, { redactionFillColor: "#00ff00", redactionOutlineColor: "#0000ff" });
+  await annotate(viewer);
   await viewer.locator('button[data-tool="redact"]').click();
   await draw(page, viewer, 0.14, () =>
     expectColors(viewer.locator(".annot-draft.redact"), "#00ff00", "#0000ff", 28),

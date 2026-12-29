@@ -65,7 +65,7 @@ test("Select All from a blank page margin selects and copies both PDF pages with
   browserName,
 }) => {
   const viewer = await openTextSample(page, pdf);
-  for (const name of ["Pages", "Outline", "Comments"]) {
+  for (const name of ["Pages", "Outline"]) {
     await expect(viewer.getByRole("tab", { name, exact: true })).toBeVisible();
   }
   const text = await twoPageText(viewer);

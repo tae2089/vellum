@@ -2,6 +2,7 @@ import type { Annotation, VellumUiMessages } from "@vellum/core";
 import { html, nothing } from "lit";
 import { keyed } from "lit/directives/keyed.js";
 import { type AnnotationEdits, annotationText } from "../controllers/annotation-edits.js";
+import { icon } from "./icons.js";
 import { renderEditWatermark } from "./watermark-dialog.js";
 
 export function openAnnotationEditor(root: ParentNode, id: string) {
@@ -80,14 +81,15 @@ export function renderEditButton(edits: AnnotationEdits | undefined, messages: V
   if (edits && mark?.kind.type === "watermark") return renderEditWatermark(edits, mark, messages);
   const canEdit = !!mark && edits?.editable(mark) && annotationText(mark) !== undefined;
   return html`
-    <button data-action="edit-annotation" aria-haspopup="dialog" ?disabled=${!canEdit}
+    <button type="button" class="icon-btn" data-action="edit-annotation" aria-haspopup="dialog" title=${messages.editAnnotation}
+      aria-label=${messages.editAnnotation} ?disabled=${!canEdit}
       @click=${(event: MouseEvent) => {
         if (canEdit && mark)
           openAnnotationEditor(
             (event.currentTarget as Element).getRootNode() as ShadowRoot,
             mark.id,
           );
-      }}>${messages.editAnnotation}</button>
+      }}>${icon("edit")}</button>
     ${canEdit && mark && edits ? keyed(edits.document, keyed(mark.id, keyed(annotationText(mark), editor(mark, edits, messages)))) : nothing}
   `;
 }

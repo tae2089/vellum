@@ -45,6 +45,9 @@ export function viewerAccess(host: VellumViewerElement) {
 
 export function updateViewerAccess(host: VellumViewerElement, annotations: AnnotationController) {
   const { permissions, disableForms, disableTextSelection } = viewerAccess(host);
+  // A PDF has its comments beside the page, not in this tab of the side panel.
+  if (host.sidebarTab === "comments" && host.viewerState?.document?.mimeType === "application/pdf")
+    host.sidebarTab = "thumbnails";
   if (host.viewerState?.loading) {
     // Do not complete an interrupted gesture. Preserve the tool if the old document returns.
     annotations.draft = null;

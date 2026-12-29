@@ -180,31 +180,31 @@ const warningTemplates = [
   ],
   [
     "Page {nPage} removed {nCount} object(s) wholly because partial redaction was unavailable.",
-    "{nPage}쪽은 일부만 가릴 수 없어 개체 {nCount}개를 통째로 지웠습니다.",
+    "{nPage}쪽은 일부만 삭제할 수 없어 개체 {nCount}개를 통째로 지웠습니다.",
   ],
   [
     "Redacted information may remain in a note on page {nPage}.",
-    "{nPage}쪽 메모에 가린 정보가 남아 있을 수 있습니다.",
+    "{nPage}쪽 메모에 삭제한 정보가 남아 있을 수 있습니다.",
   ],
   [
     "Redacted information may remain in a form field on page {nPage}.",
-    "{nPage}쪽 입력 칸에 가린 정보가 남아 있을 수 있습니다.",
+    "{nPage}쪽 입력 칸에 삭제한 정보가 남아 있을 수 있습니다.",
   ],
   [
     "Redacted information may remain in a link on page {nPage}.",
-    "{nPage}쪽 링크에 가린 정보가 남아 있을 수 있습니다.",
+    "{nPage}쪽 링크에 삭제한 정보가 남아 있을 수 있습니다.",
   ],
   [
     "Redacted information may remain in a bookmark on page {nPage}.",
-    "{nPage}쪽 책갈피에 가린 정보가 남아 있을 수 있습니다.",
+    "{nPage}쪽 책갈피에 삭제한 정보가 남아 있을 수 있습니다.",
   ],
   [
     "Redacted information may remain in an embedded attachment on page {nPage}.",
-    "{nPage}쪽 첨부 파일에 가린 정보가 남아 있을 수 있습니다.",
+    "{nPage}쪽 첨부 파일에 삭제한 정보가 남아 있을 수 있습니다.",
   ],
   [
     "Redacted information may remain in a pattern on page {nPage}.",
-    "{nPage}쪽 무늬에 가린 정보가 남아 있을 수 있습니다.",
+    "{nPage}쪽 무늬에 삭제한 정보가 남아 있을 수 있습니다.",
   ],
 ] as const;
 
@@ -261,22 +261,22 @@ export const koreanWarnings = {
   "PDF export: no embedded CJK font available for non-ASCII text.":
     "PDF 내보내기: ASCII 이외의 문자를 표시할 수 있는 내장 CJK 글꼴이 없습니다.",
   "Cleared PDF document /Info metadata during redaction.":
-    "가리기 적용 중 PDF 문서 정보(/Info)를 비웠습니다.",
+    "영구 삭제 적용 중 PDF 문서 정보(/Info)를 비웠습니다.",
   "Cleared PDF XMP /Metadata streams during redaction.":
-    "가리기 적용 중 PDF XMP 메타데이터(/Metadata)를 비웠습니다.",
+    "영구 삭제 적용 중 PDF XMP 메타데이터(/Metadata)를 비웠습니다.",
   "Document metadata (/Info, XMP /Metadata) was preserved and may still contain redacted information.":
-    "문서 정보(/Info, XMP /Metadata)를 유지했으므로 가린 정보가 남아 있을 수 있습니다.",
+    "문서 정보(/Info, XMP /Metadata)를 유지했으므로 삭제한 정보가 남아 있을 수 있습니다.",
   "Redacted information may remain in PDF bookmarks (/Outlines).":
-    "PDF 책갈피(/Outlines)에 가린 정보가 남아 있을 수 있습니다.",
-  "Redacted information may remain in a note.": "메모에 가린 정보가 남아 있을 수 있습니다.",
+    "PDF 책갈피(/Outlines)에 삭제한 정보가 남아 있을 수 있습니다.",
+  "Redacted information may remain in a note.": "메모에 삭제한 정보가 남아 있을 수 있습니다.",
   "Redacted information may remain in a form field.":
-    "입력 칸에 가린 정보가 남아 있을 수 있습니다.",
-  "Redacted information may remain in a link.": "링크에 가린 정보가 남아 있을 수 있습니다.",
+    "입력 칸에 삭제한 정보가 남아 있을 수 있습니다.",
+  "Redacted information may remain in a link.": "링크에 삭제한 정보가 남아 있을 수 있습니다.",
   "Redacted information may remain in an embedded attachment.":
-    "첨부 파일에 가린 정보가 남아 있을 수 있습니다.",
-  "Redacted information may remain in a pattern.": "무늬에 가린 정보가 남아 있을 수 있습니다.",
+    "첨부 파일에 삭제한 정보가 남아 있을 수 있습니다.",
+  "Redacted information may remain in a pattern.": "무늬에 삭제한 정보가 남아 있을 수 있습니다.",
   "Residual redacted bytes detected in non-body PDF structures.":
-    "본문 밖 PDF 구조에 가린 정보가 남아 있을 수 있습니다.",
+    "본문 밖 PDF 구조에 삭제한 정보가 남아 있을 수 있습니다.",
   [documentWarnings.pptxEffects]:
     "PPTX 도형의 그림자, 네온, 반사, 부드러운 가장자리 효과 일부가 표시되지 않습니다.",
   [documentWarnings.pptxAutoNum]:

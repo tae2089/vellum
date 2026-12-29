@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { annotate, openComments, pressMore } from "../more-menu";
 
 const SAMPLE_PDF = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
 
@@ -17,6 +18,7 @@ test("supports annotation review panel (replies, status, filters), stamps, water
   await expect(viewer.locator('.page-slot[data-page="0"] canvas')).toBeVisible({ timeout: 15_000 });
 
   // Add a Note annotation
+  await annotate(viewer);
   await viewer.locator('button[data-tool="note"]').click();
   await viewer.locator(".note-input").fill("검토할 메모");
   const layer = viewer.locator('.page-slot[data-page="0"] .annotation-layer');
@@ -29,7 +31,7 @@ test("supports annotation review panel (replies, status, filters), stamps, water
   });
 
   // Open Comments sidebar tab, add reply, change status to accepted, and filter
-  await viewer.getByRole("tab", { name: "Comments" }).click();
+  await openComments(viewer);
   const reviewItem = viewer.locator(".review-item").first();
   await expect(reviewItem).toContainText("검토할 메모");
 
@@ -51,7 +53,7 @@ test("supports annotation review panel (replies, status, filters), stamps, water
     "data-stamp-label",
     "APPROVED",
   );
-  await viewer.locator('button[data-action="add-watermark"]').click();
+  await pressMore(viewer, "add-watermark");
   await viewer.locator(".watermark-dialog button[type=submit]").click();
   await expect(viewer.locator('.annot-item[data-annot-type="watermark"]')).toBeVisible();
 

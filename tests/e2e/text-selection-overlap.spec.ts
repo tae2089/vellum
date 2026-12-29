@@ -1,6 +1,7 @@
 import path from "node:path";
 import { expect, type Locator, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
+import { annotate } from "../more-menu";
 import { replaceDocument } from "./replace-document";
 import { openTextSample } from "./text-selection";
 
@@ -8,6 +9,7 @@ test.use({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
 
 async function drawHighlightOver(viewer: Locator, control: Locator, coverage = 1) {
   const page = viewer.page();
+  await annotate(viewer);
   await viewer.locator('button[data-tool="highlight"]').click();
   await control.scrollIntoViewIfNeeded();
   const box = await control.boundingBox();
@@ -40,6 +42,7 @@ async function clickCoveredControl(viewer: Locator, control: Locator, mark: Loca
   if (!current) throw new Error("PDF control disappeared after drawing");
   await viewer.page().mouse.click(current.x + current.width / 2, current.y + current.height / 2);
   await expect(mark).toHaveClass(/\bselected\b/);
+  await annotate(viewer);
   await expect(viewer.locator('button[data-action="delete"]')).toBeEnabled();
 }
 

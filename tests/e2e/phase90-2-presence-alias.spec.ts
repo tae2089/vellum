@@ -3,6 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { Annotation } from "../../packages/core/src/types.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { openComments } from "../more-menu";
 import { replaceDocument } from "./replace-document";
 
 function makeDoc1Annotations(): Annotation[] {
@@ -110,7 +111,7 @@ test("#1627 toggles author alias mode in vellum-viewer, preserves aliases across
   await expect(viewer.locator(".text-layer").first()).toContainText("token-1");
 
   await seedAnnotations(viewer, makeDoc1Annotations());
-  await viewer.locator("#sidebar-tab-comments").click();
+  await openComments(viewer);
 
   const panel = viewer.locator('[data-panel="comments"]');
   const toggle = panel.locator('[data-action="toggle-mask-authors"]');
@@ -201,6 +202,7 @@ test("#1627 toggles author alias mode in vellum-viewer, preserves aliases across
       kind: { type: "note", contents: "Doc 2 note" },
     },
   ]);
+  await openComments(viewer);
   await expect(panel.locator('[data-review-id="doc2-a1"] .review-author')).toHaveText("Reviewer 1");
   await expect(panel).not.toContainText("SYNTH_NEW_OWNER");
 });

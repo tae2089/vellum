@@ -5,20 +5,7 @@ export const responsiveStyles = css`
   .viewport.view-facing > :nth-child(odd of .page-slot) {
     justify-self: end;
   }
-  /* Each split pane has its own available width. Let the groups move
-     together first, then wrap their controls if a group alone is wider. */
-  @media (min-width: 769px) {
-    .annotation-toolbar > .toolbar-group {
-      min-width: 0;
-      max-width: 100%;
-      flex-wrap: wrap;
-    }
-  }
   @media (max-width: 768px) {
-    .annotation-toolbar button {
-      min-height: 36px;
-    }
-
     .sidebar {
       position: absolute;
       inset: 0 auto 0 0;
@@ -26,14 +13,22 @@ export const responsiveStyles = css`
       z-index: 20;
       box-shadow: 0 8px 28px rgba(15, 23, 42, 0.28);
     }
+    .annotation-toolbar + .sidebar { inset-inline-start: var(--vellum-rail-width); }
     /* The page bar stays in reach while the panel lies over the page. */
-    .body:has(.viewer-dock) .sidebar { bottom: var(--vellum-page-bar-space-2); }
+    .body:has(.viewer-dock) .sidebar { bottom: var(--vellum-page-bar-space); }
 
     .viewport {
       /* The room for the page bar below is set by the width of the view. */
       padding-top: 12px;
       padding-inline: 12px;
       touch-action: pan-x pan-y;
+    }
+  }
+
+  /* Here the page bar takes two rows, see viewer-bar-styles. */
+  @media (max-width: 768px) {
+    @container body (max-width: 570px) {
+      .body:has(.viewer-dock) .sidebar { bottom: var(--vellum-page-bar-space-2); }
     }
   }
 

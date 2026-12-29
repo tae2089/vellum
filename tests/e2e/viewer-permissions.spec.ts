@@ -2,6 +2,7 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { PdfEncryptionPermissions } from "../../packages/core/src/types.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { annotate as showTools } from "../more-menu";
 import { replaceDocument } from "./replace-document";
 
 const unrestricted = { print: true, copy: true, modify: true, annotate: true };
@@ -33,6 +34,7 @@ async function expectControls(
   { print, copy, modify, annotate }: Required<PdfEncryptionPermissions>,
   withMarksAndMatches = false,
 ) {
+  await showTools(viewer);
   const actual = await viewer.evaluate((el, withMarksAndMatches) => {
     const root = el.shadowRoot;
     const first = root?.querySelector('[data-thumb-page="0"]');

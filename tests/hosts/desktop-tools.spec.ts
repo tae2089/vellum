@@ -1,24 +1,18 @@
 import { expect, type Locator, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { button, evidence, openFile, sample } from "./edit-fixture";
 
 async function checkRows(viewer: Locator) {
   const clipped = await viewer
-    .locator(".toolbar, .toolbar-group, .annotation-toolbar")
+    .locator(".toolbar, .toolbar-group")
     .evaluateAll((rows) =>
       rows
         .filter((r) => r.scrollWidth > r.clientWidth + 1)
         .map((r) => [r.className, r.clientWidth, r.scrollWidth]),
     );
   expect(clipped).toEqual([]);
-  for (const label of [
-    "Hide Panel",
-    "Next",
-    "Zoom in",
-    "Search",
-    "Tools",
-    "Watermark",
-    "Import XFDF",
-  ]) {
+  await annotate(viewer);
+  for (const label of ["Hide Panel", "Next", "Zoom in", "Search", "Tools", "Highlight", "More"]) {
     await expect(viewer.getByRole("button", { name: label, exact: true })).toBeInViewport({
       ratio: 0.98,
     });

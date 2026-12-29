@@ -7,39 +7,41 @@ import {
   canEditAllAnnotations,
 } from "../controllers/annotation-access.js";
 import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
-import type { AnnotationEdits } from "../controllers/annotation-edits.js";
 import { STAMP_PRESETS, type StampPreset } from "../controllers/annotation-presets.js";
-import type { AddWatermark } from "../controllers/watermarks.js";
-import { renderEditButton } from "./annotation-editor.js";
-import { renderAddWatermark } from "./watermark-dialog.js";
+import { icon } from "./icons.js";
 
 export interface AnnotationToolbarProps {
   permissions?: import("@vellum/core").EffectiveUiPermissions;
-  edits?: AnnotationEdits;
+  tool: AnnotationTool;
+  history: AnnotationHistoryState;
+  canEditAll?: boolean;
+  annotationsSupported?: boolean;
+  commentsOpen: boolean;
+  messages: VellumUiMessages;
+  onSelectTool: (tool: AnnotationTool) => void;
+  onToggleComments: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+}
+
+export interface ToolOptionsProps {
   tool: AnnotationTool;
   noteText: string;
   stampPreset: StampPreset;
-  history: AnnotationHistoryState;
-  hasSelection: boolean;
+  annotationsSupported?: boolean;
+  messages: VellumUiMessages;
+  onStampPresetChange: (preset: StampPreset) => void;
+  onNoteTextChange: (text: string) => void;
+}
+
+export interface RedactionStripProps {
+  permissions?: import("@vellum/core").EffectiveUiPermissions;
   pendingRedactionCount: number;
   canApplyRedactions?: boolean;
-  canEditAll?: boolean;
-  redacting: boolean;
   annotationsSupported?: boolean;
-  /** Whether the active document format supports XFDF export (e.g. PDF). Defaults to annotationsSupported. */
-  xfdfExportSupported?: boolean;
+  redacting: boolean;
   messages: VellumUiMessages;
-  onSelectTool: (tool: AnnotationTool) => void;
-  onStampPresetChange: (preset: StampPreset) => void;
-  onAddWatermark: AddWatermark;
-  onNoteTextChange: (text: string) => void;
-  onUndo: () => void;
-  onRedo: () => void;
-  onDelete: () => void;
   onApplyRedactions: () => void;
-  onExportXfdf: (trigger: HTMLButtonElement) => void;
-  onImportXfdfClick: () => void;
-  onImportXfdfFile: (event: Event) => void;
 }
 
 export function annotationToolbarState(controller: AnnotationController) {
@@ -49,6 +51,7 @@ export function annotationToolbarState(controller: AnnotationController) {
     noteText: controller.noteText,
     stampPreset: controller.stampPreset,
     history: controller.history,
+    commentsOpen: controller.commentsOpen,
     hasSelection: canDeleteSelected(controller),
     pendingRedactionCount: pending.length,
     canApplyRedactions: canApplyRedactions(pending, controller.permissions),
@@ -56,164 +59,108 @@ export function annotationToolbarState(controller: AnnotationController) {
   };
 }
 
-const TOOL_ORDER: AnnotationTool[] = [
-  "select",
-  "highlight",
-  "underline",
-  "strikeOut",
-  "rectangle",
-  "ink",
-  "freeText",
-  "note",
-  "stamp",
-  "signature",
-  "redact",
+const TOOL_GROUPS: AnnotationTool[][] = [
+  ["select"],
+  ["highlight", "underline", "strikeOut"],
+  ["rectangle", "ink", "freeText", "note"],
+  ["stamp", "signature", "redact"],
 ];
 
-function toolLabel(tool: AnnotationTool, messages: VellumUiMessages): string {
-  switch (tool) {
-    case "select":
-      return messages.select;
-    case "highlight":
-      return messages.highlight;
-    case "underline":
-      return messages.underline;
-    case "strikeOut":
-      return messages.strikeOut;
-    case "rectangle":
-      return messages.rectangle;
-    case "ink":
-      return messages.ink;
-    case "freeText":
-      return messages.freeText;
-    case "note":
-      return messages.note;
-    case "stamp":
-      return messages.stamp;
-    case "signature":
-      return messages.signature;
-    case "redact":
-      return messages.redact;
-  }
-}
-
 function stampLabel(preset: StampPreset, messages: VellumUiMessages): string {
-  switch (preset) {
-    case "APPROVED":
-      return messages.stampApproved;
-    case "CONFIDENTIAL":
-      return messages.stampConfidential;
-    case "DRAFT":
-      return messages.stampDraft;
-    case "REVIEWED":
-      return messages.stampReviewed;
-  }
+  if (preset === "APPROVED") return messages.stampApproved;
+  if (preset === "CONFIDENTIAL") return messages.stampConfidential;
+  return preset === "DRAFT" ? messages.stampDraft : messages.stampReviewed;
 }
 
-export function renderAnnotationToolbar(props: AnnotationToolbarProps): TemplateResult {
-  const {
-    tool,
-    noteText,
-    history,
-    hasSelection,
-    pendingRedactionCount,
-    canApplyRedactions = pendingRedactionCount > 0,
-    redacting,
-    annotationsSupported = true,
-    canEditAll = true,
-    messages,
-  } = props;
-  const exportXfdfSupported = props.xfdfExportSupported ?? annotationsSupported;
-  const disableGlobalEdits = !annotationsSupported || !canEditAll;
-  return html`
-    <div class="annotation-toolbar" part="annotation-toolbar" role="toolbar" aria-label="Annotation toolbar">
-      <div class="toolbar-group">
-        ${TOOL_ORDER.map(
-          (item) => html`
-            <button
-              class="tool-btn ${tool === item ? "active" : ""}"
-              data-tool=${item}
-              aria-pressed=${tool === item ? "true" : "false"}
-              ?disabled=${(!annotationsSupported && item !== "select") || (item === "redact" && props.permissions?.canModify === false)}
-              @click=${() => props.onSelectTool(item)}
-            >
-              ${toolLabel(item, messages)}
-            </button>
-          `,
-        )}
-        ${
-          tool === "stamp"
-            ? html`
-                <select
-                  class="review-select"
-                  data-action="select-stamp-preset"
-                  ?disabled=${!annotationsSupported}
-                  aria-label=${messages.stamp}
-                  .value=${props.stampPreset}
-                  @change=${(e: Event) =>
-                    props.onStampPresetChange((e.target as HTMLSelectElement).value as StampPreset)}
-                >
-                  ${STAMP_PRESETS.map(
-                    (preset) =>
-                      html`<option value=${preset}>${stampLabel(preset, messages)}</option>`,
-                  )}
-                </select>
-              `
-            : nothing
-        }
-        ${renderAddWatermark(props.onAddWatermark, annotationsSupported, props.edits?.document, messages)}
-        ${
-          tool === "note" || tool === "freeText"
-            ? html`
-                <input
-                  class="note-input"
-                  ?disabled=${!annotationsSupported}
-                  type="text"
-                  .value=${live(noteText)}
-                  placeholder=${tool === "freeText" ? messages.freeTextPlaceholder : messages.notePlaceholder}
-                  aria-label=${tool === "freeText" ? messages.freeText : messages.note}
-                  @input=${(e: Event) =>
-                    props.onNoteTextChange((e.target as HTMLInputElement).value)}
-                />
-              `
-            : nothing
-        }
-      </div>
+function iconButton(
+  action: "undo" | "redo",
+  label: string,
+  disabled: boolean,
+  onClick: () => void,
+) {
+  return html`<button type="button" class="icon-btn" data-action=${action} title=${label} aria-label=${label} ?disabled=${disabled} @click=${onClick}>${icon(action)}</button>`;
+}
 
-      <div class="toolbar-group">
-        <button
-          class="danger-btn"
-          data-action="apply-redactions"
-          aria-busy=${redacting ? "true" : "false"}
-          ?disabled=${!annotationsSupported || props.permissions?.canModify === false || !canApplyRedactions || redacting}
-          @click=${props.onApplyRedactions}
-        >
-          ${redacting ? messages.redacting : messages.applyRedactions}
-        </button>
-        <button data-action="undo" ?disabled=${disableGlobalEdits || !history.canUndo} @click=${props.onUndo}>
-          ${messages.undo}
-        </button>
-        <button data-action="redo" ?disabled=${disableGlobalEdits || !history.canRedo} @click=${props.onRedo}>
-          ${messages.redo}
-        </button>
-        ${renderEditButton(annotationsSupported ? props.edits : undefined, messages)}
-        <button data-action="delete" ?disabled=${!annotationsSupported || !hasSelection} @click=${props.onDelete}>
-          ${messages.deleteAnnotation}
-        </button>
-        <button data-action="export-xfdf" ?disabled=${!exportXfdfSupported || props.permissions?.canCopy === false} @click=${(event: MouseEvent) => props.onExportXfdf(event.currentTarget as HTMLButtonElement)}>
-          ${messages.exportXfdf}
-        </button>
-        <button data-action="import-xfdf" ?disabled=${disableGlobalEdits} @click=${props.onImportXfdfClick}>
-          ${messages.importXfdf}
-        </button>
-        <input
-          id="xfdf-picker"
-          type="file"
-          accept=".xfdf,.xml"
-          ?disabled=${disableGlobalEdits}
-          @change=${props.onImportXfdfFile}
-        />
+/** The tools beside the page in annotate mode, each with its name. */
+export function renderAnnotationToolbar(props: AnnotationToolbarProps): TemplateResult {
+  const { tool, history, annotationsSupported = true, canEditAll = true, messages } = props;
+  const locked = !annotationsSupported || !canEditAll;
+  const button = (item: AnnotationTool) => html`
+    <button
+      type="button"
+      class="tool-btn ${tool === item ? "active" : ""} ${item === "redact" ? "danger" : ""}"
+      data-tool=${item}
+      aria-pressed=${tool === item ? "true" : "false"}
+      ?disabled=${(!annotationsSupported && item !== "select") || (item === "redact" && props.permissions?.canModify === false)}
+      @click=${() => props.onSelectTool(item)}
+    >${icon(item)}<span>${messages[item]}</span></button>
+  `;
+  return html`
+    <div class="annotation-toolbar" part="annotation-toolbar" role="toolbar" aria-orientation="vertical"
+      aria-label=${messages.annotationTools ?? "Annotation tools"}>
+      ${TOOL_GROUPS.map((group) => html`<div class="tool-group">${group.map(button)}</div>`)}
+      <div class="tool-group tool-end">
+        <button type="button" class="tool-btn ${props.commentsOpen ? "active" : ""}" data-action="toggle-comments"
+          aria-expanded=${props.commentsOpen ? "true" : "false"} @click=${props.onToggleComments}
+        >${icon("comments")}<span>${messages.comments}</span></button>
+        <div class="tool-history">
+          ${iconButton("undo", messages.undo, locked || !history.canUndo, props.onUndo)}
+          ${iconButton("redo", messages.redo, locked || !history.canRedo, props.onRedo)}
+        </div>
       </div>
+    </div>
+  `;
+}
+
+/** What the chosen tool still needs before it is used on the page. */
+export function renderToolOptions(props: ToolOptionsProps): TemplateResult | typeof nothing {
+  const { tool, messages, annotationsSupported = true } = props;
+  if (tool === "stamp") {
+    return html`
+      <div class="tool-options" role="group" aria-label=${messages.stamp}>
+        ${STAMP_PRESETS.map(
+          (preset) => html`<button type="button" class="stamp-option" data-stamp=${preset}
+            aria-pressed=${props.stampPreset === preset ? "true" : "false"}
+            ?disabled=${!annotationsSupported}
+            @click=${() => props.onStampPresetChange(preset)}>${stampLabel(preset, messages)}</button>`,
+        )}
+      </div>
+    `;
+  }
+  if (tool !== "note" && tool !== "freeText") return nothing;
+  return html`
+    <div class="tool-options">
+      <input
+        class="note-input"
+        ?disabled=${!annotationsSupported}
+        type="text"
+        .value=${live(props.noteText)}
+        placeholder=${tool === "freeText" ? messages.freeTextPlaceholder : messages.notePlaceholder}
+        aria-label=${messages[tool]}
+        @input=${(e: Event) => props.onNoteTextChange((e.target as HTMLInputElement).value)}
+      />
+    </div>
+  `;
+}
+
+/** Shown only while marks wait to be applied, because the text is still in the file until then. */
+export function renderRedactionStrip(props: RedactionStripProps): TemplateResult | typeof nothing {
+  const { pendingRedactionCount: count, redacting, messages, annotationsSupported = true } = props;
+  if (count === 0 && !redacting) return nothing;
+  const allowed = props.canApplyRedactions ?? count > 0;
+  return html`
+    <div class="redaction-strip" role="group" aria-label=${messages.applyRedactions}>
+      ${icon("warning")}
+      <strong>${messages.pendingRedactionTitle.replace("{count}", String(count))}</strong>
+      <span>${messages.pendingRedactionMessage}</span>
+      <button
+        type="button"
+        class="danger-fill"
+        data-action="apply-redactions"
+        aria-busy=${redacting ? "true" : "false"}
+        ?disabled=${!annotationsSupported || props.permissions?.canModify === false || !allowed || redacting}
+        @click=${props.onApplyRedactions}
+      >${redacting ? messages.redacting : messages.applyRedactions}</button>
     </div>
   `;
 }

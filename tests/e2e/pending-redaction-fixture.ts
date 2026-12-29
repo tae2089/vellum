@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import type { PendingRedactionExportKind } from "../../packages/core/src/pending-redactions.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
-import { pressFlatten } from "../more-menu";
+import { pressMore } from "../more-menu";
 import { mockPrinting, type PrintSnapshot } from "./mock-printing";
 import { replaceDocument } from "./replace-document";
 
@@ -135,9 +135,12 @@ export async function openViewer(page: Page, action: PendingRedactionExportKind)
   });
   const probe = await observeExports(viewer);
   // A menu item is gone once pressed, so focus returns to the button of its menu.
-  const inMenu = action === "flatten";
+  const inMenu = action === "flatten" || action === "xfdf";
   const trigger = viewer.locator(inMenu ? '[data-action="more"]' : buttons[action]);
-  const press = () => (inMenu ? pressFlatten(viewer) : trigger.click());
+  const press = () =>
+    inMenu
+      ? pressMore(viewer, action === "flatten" ? "flatten-pdf" : "export-xfdf")
+      : trigger.click();
   const dialog = viewer.locator('dialog[data-action="confirm-dialog"]');
   const cancel = dialog.locator('[data-action="cancel"]');
   const confirm = dialog.locator('[data-action="confirm"]');

@@ -2,7 +2,8 @@ import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { replaceDocument } from "./replace-document";
 
-const PDF = path.resolve("tests/fixtures/korean-sample.pdf");
+// A PDF has its comments beside the page instead of in a third tab.
+const DOCX = path.resolve("tests/fixtures/rich-korean-sample.docx");
 const TABS = ["Pages", "Outline", "Comments"] as const;
 type TabName = (typeof TABS)[number];
 
@@ -22,7 +23,7 @@ async function openSidebar(page: Page) {
   await page.goto("/");
   const viewer = page.locator("vellum-viewer");
   await expect(viewer).toBeVisible();
-  await replaceDocument(viewer, PDF);
+  await replaceDocument(viewer, DOCX);
   const list = viewer.getByRole("tablist", { name: "Pages" });
   await expect(list.getByRole("tab")).toHaveCount(TABS.length);
   await list.getByRole("tab", { name: "Pages" }).focus();

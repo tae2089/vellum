@@ -7,6 +7,7 @@ import {
   DEFAULT_WATERMARK,
   type WatermarkInput,
 } from "../controllers/watermarks.js";
+import { icon } from "./icons.js";
 
 interface DialogOptions {
   /** Ends the class and id, because the add and edit dialogs can both be in the page. */
@@ -23,9 +24,12 @@ interface DialogOptions {
 const percent = (opacity: number) => Math.round(opacity * 100);
 
 function openDialog(event: Event) {
-  const button = event.currentTarget as HTMLElement;
-  const dialog = button.nextElementSibling;
-  if (!(dialog instanceof HTMLDialogElement) || dialog.open) return;
+  const dialog = (event.currentTarget as HTMLElement).nextElementSibling;
+  if (dialog instanceof HTMLDialogElement) showDialog(dialog);
+}
+
+function showDialog(dialog: HTMLDialogElement) {
+  if (dialog.open) return;
   dialog.querySelector("form")?.reset();
   updateOpacity(dialog);
   showError(dialog, "");
@@ -85,7 +89,7 @@ async function submitDialog(event: SubmitEvent, { initial, messages, apply }: Di
 function renderDialog(options: DialogOptions) {
   const { name, heading, submitLabel, initial, pageCount, messages } = options;
   const headingId = `watermark-${name}-heading`;
-  return html`<dialog class="annotation-dialog watermark-dialog" aria-labelledby=${headingId}
+  return html`<dialog class="annotation-dialog watermark-dialog" data-name=${name} aria-labelledby=${headingId}
     @keydown=${(event: KeyboardEvent) => event.stopPropagation()}>
     <form novalidate @submit=${(event: SubmitEvent) => submitDialog(event, options)}
       @input=${(event: Event) => {
@@ -119,33 +123,31 @@ function renderDialog(options: DialogOptions) {
   </dialog>`;
 }
 
+/** The dialog is outside the menu that opens it, because a closed menu would hide it too. */
+export function openAddWatermark(opener: HTMLElement) {
+  const root = opener.getRootNode() as ShadowRoot;
+  const dialog = root.querySelector<HTMLDialogElement>("dialog.watermark-dialog[data-name=add]");
+  if (dialog) showDialog(dialog);
+}
+
 export function renderAddWatermark(
   add: AddWatermark,
-  enabled: boolean,
-  document: AnnotationEdits["document"] | undefined,
+  document: NonNullable<AnnotationEdits["document"]>,
   messages: VellumUiMessages,
 ) {
-  return html`
-    <button data-action="add-watermark" aria-haspopup="dialog" ?disabled=${!enabled} @click=${openDialog}>
-      ${messages.watermark}
-    </button>${
-      enabled && document
-        ? // A replaced document closes a dialog that was opened for the previous one.
-          keyed(
-            document,
-            renderDialog({
-              name: "add",
-              heading: messages.watermark,
-              submitLabel: messages.watermarkAdd,
-              initial: DEFAULT_WATERMARK,
-              pageCount: document.pages.length,
-              messages,
-              apply: add,
-            }),
-          )
-        : nothing
-    }
-  `;
+  // A replaced document closes a dialog that was opened for the previous one.
+  return keyed(
+    document,
+    renderDialog({
+      name: "add",
+      heading: messages.watermark,
+      submitLabel: messages.watermarkAdd,
+      initial: DEFAULT_WATERMARK,
+      pageCount: document.pages.length,
+      messages,
+      apply: add,
+    }),
+  );
 }
 
 export function renderEditWatermark(
@@ -156,27 +158,26 @@ export function renderEditWatermark(
   const { kind } = mark;
   const canEdit = kind.type === "watermark" && edits.editable(mark);
   return html`
-    <button data-action="edit-annotation" aria-haspopup="dialog" ?disabled=${!canEdit} @click=${openDialog}>
-      ${messages.editAnnotation}
-    </button>${
-      canEdit
-        ? keyed(
-            edits.document,
-            keyed(
-              mark.id,
-              renderDialog({
-                name: "edit",
-                heading: messages.watermark,
-                submitLabel: messages.saveAnnotationEdit,
-                initial: kind,
-                messages,
-                apply: async ({ text, opacity }) =>
-                  (text === kind.text && opacity === kind.opacity) ||
-                  edits.setWatermark(mark, text, opacity),
-              }),
-            ),
-          )
-        : nothing
-    }
+    <button type="button" class="icon-btn" data-action="edit-annotation" aria-haspopup="dialog" title=${messages.editAnnotation}
+      aria-label=${messages.editAnnotation} ?disabled=${!canEdit} @click=${openDialog}>${icon("edit")}</button>${
+        canEdit
+          ? keyed(
+              edits.document,
+              keyed(
+                mark.id,
+                renderDialog({
+                  name: "edit",
+                  heading: messages.watermark,
+                  submitLabel: messages.saveAnnotationEdit,
+                  initial: kind,
+                  messages,
+                  apply: async ({ text, opacity }) =>
+                    (text === kind.text && opacity === kind.opacity) ||
+                    edits.setWatermark(mark, text, opacity),
+                }),
+              ),
+            )
+          : nothing
+      }
   `;
 }

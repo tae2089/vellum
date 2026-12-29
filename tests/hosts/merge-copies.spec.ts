@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { button, comments, evidence, openFile, save, thread } from "./edit-fixture";
 
 test("self-merge keeps both threads independently editable #2357", async ({ page: p }, info) => {
@@ -20,6 +21,7 @@ test("self-merge keeps both threads independently editable #2357", async ({ page
   await button(p, "Note Page 2").click();
   const status = p.locator("[data-action=set-status]");
   await status.nth(1).selectOption("rejected");
+  await annotate(p);
   await button(p, "Edit annotation").click();
   await p.locator("dialog textarea").fill("Edited 2");
   await button(p, "Apply changes").click();

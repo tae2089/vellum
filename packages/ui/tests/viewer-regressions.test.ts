@@ -267,25 +267,14 @@ describe("UI viewer regressions", () => {
   it("#211: disables non-select annotation tools when annotationsSupported is false", () => {
     const tpl = renderAnnotationToolbar({
       tool: "select",
-      noteText: "",
-      stampPreset: "APPROVED",
       history: { canUndo: false, canRedo: false, undoCount: 0, redoCount: 0 },
-      hasSelection: false,
-      pendingRedactionCount: 0,
-      redacting: false,
       annotationsSupported: false,
+      commentsOpen: true,
       messages: getMessages("en").ui,
       onSelectTool: () => undefined,
-      onStampPresetChange: () => undefined,
-      onAddWatermark: () => undefined,
-      onNoteTextChange: () => undefined,
+      onToggleComments: () => undefined,
       onUndo: () => undefined,
       onRedo: () => undefined,
-      onDelete: () => undefined,
-      onApplyRedactions: () => undefined,
-      onExportXfdf: () => undefined,
-      onImportXfdfClick: () => undefined,
-      onImportXfdfFile: () => undefined,
     });
     const markup = collectMarkupText(tpl);
     expect(markup).toContain("?disabled=");

@@ -51,7 +51,7 @@ test("formats PDF redaction report counts but leaves unknown and ambiguous warni
   expect(format(rasterized)).toBe(
     "5쪽은 Type 3 글꼴 때문에 이미지로 바뀌어 글자를 검색·선택·복사할 수 없습니다.",
   );
-  expect(format(widened)).toBe("7쪽은 일부만 가릴 수 없어 개체 2개를 통째로 지웠습니다.");
+  expect(format(widened)).toBe("7쪽은 일부만 삭제할 수 없어 개체 2개를 통째로 지웠습니다.");
   const malformed = widened.replace("2 object", "many object");
   expect(format(malformed)).toBe(malformed);
   const ambiguous = 'Sheet "x": unsupported form control "y": unsupported form control "z".';

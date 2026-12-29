@@ -19,3 +19,22 @@ export async function chooseTheme(
   await viewer.locator(`[data-theme-option="${theme}"]`).click();
   await viewer.locator('[data-action="more"]').press("Escape");
 }
+
+/** Shows the annotation tools and comments of the open PDF. */
+export async function annotate(viewer: Page | Locator) {
+  await viewer.locator('[data-mode="annotate"]').click();
+}
+
+/** The comments of a PDF are beside the page in annotate mode, others are a tab of the panel. */
+export async function openComments(viewer: Page | Locator) {
+  const mode = viewer.locator('[data-mode="annotate"]');
+  if (!(await mode.count())) return viewer.locator("#sidebar-tab-comments").click();
+  await mode.click();
+  const toggle = viewer.locator('[data-action="toggle-comments"]');
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+}
+
+export async function pressMore(viewer: Page | Locator, action: string) {
+  await openMore(viewer);
+  await viewer.locator(`[data-action="${action}"]`).click();
+}

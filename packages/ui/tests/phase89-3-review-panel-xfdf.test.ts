@@ -1,7 +1,8 @@
 import { type Annotation, enMessages, koMessages, type ViewerState } from "@vellum/core";
 import { describe, expect, it, vi } from "vitest";
+import { annotationChrome } from "../src/components/annotation-chrome.js";
 import { renderAnnotationReviewPanel } from "../src/components/annotation-review-panel.js";
-import { renderAnnotationToolbar } from "../src/components/annotation-toolbar.js";
+import { AnnotationController } from "../src/controllers/annotation-controller.js";
 import {
   buildXfdfExportScope,
   formatXfdfExportScopeMessage,
@@ -63,99 +64,29 @@ function makeAnnot(
   return { ...base, kind: { type: "rectangle", strokeWidth: 0.004, fill: null } };
 }
 
-function makeToolbarProps(overrides: Partial<Parameters<typeof renderAnnotationToolbar>[0]> = {}) {
-  return {
-    tool: "select" as const,
-    noteText: "",
-    stampPreset: "APPROVED" as const,
-    history: { canUndo: false, canRedo: false, undoCount: 0, redoCount: 0 },
-    hasSelection: false,
-    pendingRedactionCount: 0,
-    redacting: false,
-    annotationsSupported: true,
-    messages: enMessages.ui,
-    onSelectTool: vi.fn(),
-    onStampPresetChange: vi.fn(),
-    onAddWatermark: vi.fn(),
-    onNoteTextChange: vi.fn(),
-    onUndo: vi.fn(),
-    onRedo: vi.fn(),
-    onDelete: vi.fn(),
-    onApplyRedactions: vi.fn(),
-    onExportXfdf: vi.fn(),
-    onImportXfdfClick: vi.fn(),
-    onImportXfdfFile: vi.fn(),
-    ...overrides,
-  };
-}
-
-function getExportButtonDisabledExpr(tpl: unknown): unknown {
-  const flat = (value: unknown): unknown[] => {
-    if (!value || typeof value !== "object") return [];
-    if ("values" in value && Array.isArray((value as { values: unknown[] }).values)) {
-      return (value as { values: unknown[] }).values.flatMap((v) => [v, ...flat(v)]);
-    }
-    return [];
-  };
-  const tplObj = tpl as { strings: TemplateStringsArray; values: unknown[] };
-  for (let i = 0; i < tplObj.strings.length; i++) {
-    if (tplObj.strings[i]?.includes('data-action="export-xfdf"')) {
-      return tplObj.values[i];
-    }
-  }
-  void flat;
-  return undefined;
-}
-
 describe("Phase 89-3 review panel & XFDF UI regressions", () => {
-  it("#1575 disables Export XFDF on unsupported Office formats while keeping PDF copy export enabled", () => {
-    expect(
-      getExportButtonDisabledExpr(
-        renderAnnotationToolbar(
-          makeToolbarProps({
-            annotationsSupported: false,
-            xfdfExportSupported: false,
-            permissions: { canCopy: true, canPrint: true, canModify: false, canAnnotate: false },
-          }),
-        ),
-      ),
-    ).toBe(true);
+  it("#1575 keeps XFDF export for a PDF without annotation rights unless copying is denied", () => {
+    const exportDisabled = (canCopy: boolean) => {
+      const { menu } = annotationChrome({
+        viewerState: { document: { mimeType: "application/pdf" } },
+        annotations: new AnnotationController(),
+        permissions: { canCopy, canPrint: true, canModify: false, canAnnotate: false },
+        messages: enMessages.ui,
+      } as unknown as Parameters<typeof annotationChrome>[0]);
+      return menu && !menu.canExport;
+    };
+    expect(exportDisabled(true)).toBe(false);
+    expect(exportDisabled(false)).toBe(true);
+  });
 
-    expect(
-      getExportButtonDisabledExpr(
-        renderAnnotationToolbar(
-          makeToolbarProps({
-            annotationsSupported: false,
-            permissions: { canCopy: true, canPrint: true, canModify: false, canAnnotate: false },
-          }),
-        ),
-      ),
-    ).toBe(true);
-
-    // PDF with canAnnotate=false and canCopy=true still allows exporting XFDF (#1153).
-    expect(
-      getExportButtonDisabledExpr(
-        renderAnnotationToolbar(
-          makeToolbarProps({
-            annotationsSupported: false,
-            xfdfExportSupported: true,
-            permissions: { canCopy: true, canPrint: true, canModify: false, canAnnotate: false },
-          }),
-        ),
-      ),
-    ).toBe(false);
-
-    expect(
-      getExportButtonDisabledExpr(
-        renderAnnotationToolbar(
-          makeToolbarProps({
-            annotationsSupported: true,
-            xfdfExportSupported: true,
-            permissions: { canCopy: false, canPrint: true, canModify: true, canAnnotate: true },
-          }),
-        ),
-      ),
-    ).toBe(true);
+  it("#1575 offers no annotation menu for an Office document", () => {
+    const { menu, available } = annotationChrome({
+      viewerState: { document: { mimeType: "application/msword" } },
+      annotations: new AnnotationController(),
+      messages: enMessages.ui,
+    } as unknown as Parameters<typeof annotationChrome>[0]);
+    expect(menu).toBeUndefined();
+    expect(available).toBe(false);
   });
 
   it("#1575 prevents 0-byte XFDF download or empty event for Office MIME types and empty output", async () => {

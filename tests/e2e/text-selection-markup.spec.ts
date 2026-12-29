@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { dragText, locateTextSpan, openTextSample } from "./text-selection";
 import { copySelection } from "./text-selection-copy";
 
@@ -8,6 +9,7 @@ const title = "Vellum 한글 PDF 렌더링 테스트";
 const tools = ["highlight", "underline", "strikeOut"] as const;
 
 async function drawMarkup(page: Page, viewer: Locator, tool: (typeof tools)[number]) {
+  await annotate(viewer);
   await viewer.locator(`button[data-tool="${tool}"]`).click();
   const { rect, canvas } = await locateTextSpan(viewer, title);
   const left = canvas.x + rect.left * canvas.width;
@@ -48,11 +50,12 @@ for (const tool of tools) {
   }) => {
     const viewer = await openTextSample(page, "korean-sample.pdf");
     const { mark, start, end } = await drawMarkup(page, viewer, tool);
+    await annotate(viewer);
     const remove = viewer.locator('button[data-action="delete"]');
 
     async function expectUnselected() {
       await expect(mark).not.toHaveClass(/\bselected\b/);
-      await expect(remove).toBeDisabled();
+      await expect(remove).toHaveCount(0);
     }
 
     async function clickAndDeselect() {

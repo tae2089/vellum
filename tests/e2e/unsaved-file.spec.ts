@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { annotate } from "../more-menu";
 import { evidence, openSample } from "./issue-viewer";
 
 test("cancel, save and discard before replacing a file #2261", async ({ page }) => {
@@ -7,6 +8,7 @@ test("cancel, save and discard before replacing a file #2261", async ({ page }) 
   const open = () => v.locator("#file-picker").setInputFiles("tests/fixtures/korean-sample.pdf");
   await input.fill("Draft 226");
   await input.press("Tab");
+  await annotate(v);
   await v.locator("button[data-tool=note]").click();
   await v.locator('.annotation-layer[data-page="0"]').click({ position: { x: 160, y: 320 } });
   await expect(v.locator("[data-action=undo]")).toBeEnabled();

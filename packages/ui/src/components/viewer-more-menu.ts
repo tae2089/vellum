@@ -1,7 +1,10 @@
 import type { VellumUiMessages } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
+import type { AnnotationEdits } from "../controllers/annotation-edits.js";
+import type { AddWatermark } from "../controllers/watermarks.js";
 import type { ViewerTheme } from "../vellum-viewer.js";
 import { type IconName, icon } from "./icons.js";
+import { openAddWatermark, renderAddWatermark } from "./watermark-dialog.js";
 
 export interface ViewerMoreMenuProps {
   messages: VellumUiMessages;
@@ -15,10 +18,35 @@ export interface ViewerMoreMenuProps {
   onOpenFileClick: () => void;
   onFlattenPdf: (trigger: HTMLButtonElement) => void;
   onThemeChange: (theme: ViewerTheme) => void;
+  /** Left out when the open document cannot be annotated. */
+  annotations?: AnnotationMenu;
+  /** Buttons of the bar that move here when the bar is narrow. */
+  overflow: OverflowItem[];
+}
+
+export interface OverflowItem {
+  action: string;
+  icon: IconName;
+  label: string;
+  disabled: boolean;
+  run: (opener: HTMLButtonElement) => void;
+}
+
+export interface AnnotationMenu {
+  supported: boolean;
+  canImport: boolean;
+  canExport: boolean;
+  document?: AnnotationEdits["document"];
+  onAddWatermark: AddWatermark;
+  onExportXfdf: (trigger: HTMLButtonElement) => void;
+  onImportXfdfClick: () => void;
+  onImportXfdfFile: (event: Event) => void;
 }
 
 const MENU_ID = "viewer-more-menu";
 const GAP_PX = 6;
+/** Height the menu should get before it opens upward instead. */
+const COMFORTABLE_PX = 320;
 
 function menuParts(target: EventTarget | null) {
   const wrapper = (target as HTMLElement).closest<HTMLElement>(".more-menu");
@@ -33,16 +61,39 @@ function placeMenu(event: ToggleEvent): void {
   if (!parts || event.newState !== "open") return;
   const { opener, menu } = parts;
   const button = opener.getBoundingClientRect();
-  const top = button.bottom + GAP_PX;
-  menu.style.top = `${top}px`;
+  const below = window.innerHeight - button.bottom - 2 * GAP_PX;
+  const above = button.top - 2 * GAP_PX;
+  const upward = below < COMFORTABLE_PX && above > below;
+  menu.style.top = upward ? "auto" : `${button.bottom + GAP_PX}px`;
+  menu.style.bottom = upward ? `${window.innerHeight - button.top + GAP_PX}px` : "auto";
   menu.style.right = `${Math.max(GAP_PX, window.innerWidth - button.right)}px`;
-  menu.style.maxHeight = `${Math.max(0, window.innerHeight - top - GAP_PX)}px`;
-  window.addEventListener("resize", () => menu.isConnected && menu.hidePopover(), { once: true });
+  menu.style.maxHeight = `${Math.max(0, upward ? above : below)}px`;
+  closeWhenBarResizes(menu);
+}
+
+const barObservers = new WeakMap<HTMLElement, ResizeObserver>();
+
+/** The place is right only for this width. Removing the bar resizes it to 0, which ends this too. */
+function closeWhenBarResizes(menu: HTMLElement): void {
+  const bar = menu.closest(".toolbar");
+  if (!bar) return;
+  const width = bar.clientWidth;
+  const observer = new ResizeObserver(() => {
+    if (bar.clientWidth === width) return;
+    observer.disconnect();
+    if (menu.matches(":popover-open")) menu.hidePopover();
+  });
+  barObservers.get(menu)?.disconnect();
+  barObservers.set(menu, observer);
+  observer.observe(bar);
 }
 
 /** Safari does not focus a clicked button, so the menu itself takes the keys, such as Escape. */
-function focusMenu(event: ToggleEvent): void {
-  if (event.newState === "open") menuParts(event.currentTarget)?.menu.focus();
+function onToggle(event: ToggleEvent): void {
+  const menu = menuParts(event.currentTarget)?.menu;
+  if (!menu) return;
+  if (event.newState === "open") menu.focus();
+  else barObservers.get(menu)?.disconnect();
 }
 
 /** The browser does not return focus to an opener inside a shadow root by itself. */
@@ -108,9 +159,18 @@ function renderThemes({ messages, theme, onThemeChange }: ViewerMoreMenuProps) {
   `;
 }
 
+function renderAnnotationItems(menu: AnnotationMenu, messages: VellumUiMessages) {
+  return html`
+    ${menuItem("add-watermark", "drop", messages.watermark, !menu.supported, openAddWatermark)}
+    <div class="menu-label">${messages.xfdfFile ?? ""}</div>
+    ${menuItem("import-xfdf", "importFile", messages.importXfdf, !menu.canImport, menu.onImportXfdfClick)}
+    ${menuItem("export-xfdf", "exportFile", messages.exportXfdf, !menu.canExport, menu.onExportXfdf)}
+  `;
+}
+
 /** What people need now and then: the button at the end of the top bar and its menu. */
 export function renderViewerMoreMenu(props: ViewerMoreMenuProps): TemplateResult {
-  const { messages, show, readOnly } = props;
+  const { messages, show, readOnly, annotations } = props;
   const label = messages.moreActions ?? "";
   return html`
     <div class="more-menu" @keydown=${closeOnEscape}>
@@ -131,8 +191,11 @@ export function renderViewerMoreMenu(props: ViewerMoreMenuProps): TemplateResult
         role="group"
         aria-label=${label}
         @beforetoggle=${placeMenu}
-        @toggle=${focusMenu}
+        @toggle=${onToggle}
       >
+        <div class="menu-overflow">
+          ${props.overflow.map((item) => menuItem(`menu-${item.action}`, item.icon, item.label, item.disabled, item.run))}
+        </div>
         ${show("openFile") ? menuItem("open-file", "file", messages.openFile, false, props.onOpenFileClick) : nothing}
         ${
           show("flatten") && !readOnly
@@ -145,11 +208,19 @@ export function renderViewerMoreMenu(props: ViewerMoreMenuProps): TemplateResult
               )
             : nothing
         }
+        ${annotations ? renderAnnotationItems(annotations, messages) : nothing}
         ${show("theme") ? renderThemes(props) : nothing}
         <span class="badge ${props.crossOriginIsolated ? "ok" : ""}">
           SAB: ${props.crossOriginIsolated ? "ON" : "OFF"}
         </span>
       </div>
+      ${annotations?.document ? renderAddWatermark(annotations.onAddWatermark, annotations.document, messages) : nothing}
+      ${
+        annotations
+          ? html`<input id="xfdf-picker" type="file" accept=".xfdf,.xml" ?disabled=${!annotations.canImport}
+              @change=${annotations.onImportXfdfFile} />`
+          : nothing
+      }
     </div>
   `;
 }

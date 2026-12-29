@@ -239,6 +239,10 @@ export function buildViewerShellProps(host: ViewerShellHost): ViewerShellProps {
       host.requestUpdate();
     },
     onAddWatermark: host.onAddWatermark,
+    onCommentsOpenChange: (open) => {
+      host.annotations.commentsOpen = open;
+      host.requestUpdate();
+    },
     onSignatureApply: host.applySignature,
     onSignatureClose: host.closeSignatureModal,
     onToggleSignaturePanel: host.toggleSignaturePanel,

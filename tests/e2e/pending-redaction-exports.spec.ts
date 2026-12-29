@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { PendingRedactionExportKind } from "../../packages/core/src/pending-redactions.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { annotate } from "../more-menu";
 import { addMarks, buttons, openViewer, outputs, pendingState } from "./pending-redaction-fixture";
 import { replaceDocument } from "./replace-document";
 
@@ -306,6 +307,7 @@ test("enabling modification restrictions during the first sync leaves all origin
   await expect(dialog).toBeHidden();
   await expectLog("viewer-error");
   await expect(viewer).toHaveJSProperty("respectPermissions", true);
+  await annotate(viewer);
   await expect(viewer.locator('[data-tool="rectangle"]')).toBeEnabled();
   await expect(viewer.locator('[data-action="apply-redactions"]')).toBeDisabled();
   expect(await pendingState(viewer)).toEqual({ marks: 2, matches: 2 });

@@ -1,9 +1,10 @@
 import { expect, type Page, type TestInfo } from "@playwright/test";
+import { annotate, openComments } from "../more-menu";
 
 export const form = "tests/fixtures/acroform-sample.pdf";
 export const sample = "tests/fixtures/korean-sample.pdf";
 export const nameField = (p: Page) => p.locator('[data-field-name="applicant_name"]');
-export const comments = (p: Page) => p.getByRole("tab", { name: "Comments", exact: true }).click();
+export const comments = openComments;
 export const button = (p: Page, name: string) => p.getByRole("button", { name, exact: true });
 
 export async function openFile(p: Page, path: string, workspace = false) {
@@ -21,6 +22,7 @@ export async function save(p: Page, info: TestInfo, file: string) {
 }
 export async function thread(p: Page, info: TestInfo) {
   await openFile(p, form);
+  await annotate(p);
   await button(p, "Note").click();
   await p.locator(".note-input").fill("Root QA");
   await p

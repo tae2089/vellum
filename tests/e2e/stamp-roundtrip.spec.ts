@@ -1,12 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { expect, type Locator, test } from "@playwright/test";
-import { pressFlatten } from "../more-menu";
+import { annotate, openComments, pressMore } from "../more-menu";
 import { evidence, openSample } from "./issue-viewer";
 
 async function download(v: Locator, action: string, path: string) {
   const [d] = await Promise.all([
     v.page().waitForEvent("download"),
-    action === "flatten-pdf" ? pressFlatten(v) : v.locator(`[data-action="${action}"]`).click(),
+    action === "save-pdf" ? v.locator('[data-action="save-pdf"]').click() : pressMore(v, action),
   ]);
   await d.saveAs(path);
   return path;
@@ -14,12 +14,14 @@ async function download(v: Locator, action: string, path: string) {
 async function reopen(v: Locator, path: string) {
   await v.page().reload();
   await v.locator("#file-picker").setInputFiles(path);
-  await v.locator(".sidebar-tabs [role=tab]").last().click();
+  await expect(v.locator(".doc-title")).toBeVisible();
+  await openComments(v);
 }
 test("watermark stays filterable and exports as watermark #2267", async ({ page }, info) => {
   const v = await openSample(page);
-  await v.locator("[data-action=add-watermark]").click();
+  await pressMore(v, "add-watermark");
   await v.locator(".watermark-dialog button[type=submit]").click();
+  await annotate(v);
   await expect(v.locator("[data-action=undo]")).toBeEnabled();
   await reopen(v, await download(v, "save-pdf", info.outputPath("wm.pdf")));
   await expect(v.locator(".review-type-badge")).toHaveText("Watermark");
@@ -41,6 +43,7 @@ test("image signature survives regular save, XFDF and flatten #2268", async ({ p
     ctx.fillRect(8, 10, 80, 38);
     return c.toDataURL().split(",")[1];
   });
+  await annotate(v);
   await v.locator("button[data-tool=signature]").click();
   await v.locator("#sig-image-picker").setInputFiles({
     name: "image.png",

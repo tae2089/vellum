@@ -4,6 +4,7 @@ import type { AnnotationController } from "../../packages/ui/src/controllers/ann
 import type { PageCacheController } from "../../packages/ui/src/controllers/page-cache-controller.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
+import { annotate, openComments } from "../more-menu";
 
 interface Options {
   src?: string | File;
@@ -99,6 +100,7 @@ function liveOptions(viewer: Locator) {
 }
 
 async function drawRectangle(page: Page, viewer: Locator) {
+  await annotate(viewer);
   await viewer.locator('button[data-tool="rectangle"]').click();
   const layer = viewer.locator('.page-slot[data-page="0"] .annotation-layer');
   const box = await layer.boundingBox();
@@ -282,7 +284,7 @@ for (const [framework, url] of [
       await expect(merge).toBeEnabled();
       const item = await drawRectangle(page, viewer);
       expect(await authors(viewer)).toEqual(["Reviewer A"]);
-      await viewer.getByRole("tab", { name: "Comments" }).click();
+      await openComments(viewer);
       const status = viewer.locator('[data-action="set-status"]');
       await expect(status).toBeEnabled();
       await item.click();
@@ -307,6 +309,7 @@ for (const [framework, url] of [
       await expect(item).toBeVisible();
       await update({ src, ...initial });
       await expect(viewer.locator(".reply-input")).toBeDisabled();
+      await annotate(viewer);
       await expect(viewer.locator('button[data-action="delete"]')).toBeDisabled();
       await page.keyboard.press("Delete");
       expect(await authors(viewer)).toEqual(["Reviewer A"]);

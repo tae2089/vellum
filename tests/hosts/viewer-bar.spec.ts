@@ -192,3 +192,17 @@ test("a workspace that masks titles keeps the file name out of both top bars #40
     await expect(pane.locator('.toolbar [title*="korean-sample"]')).toHaveCount(0);
   }
 });
+
+test("the More menu opens upward when the viewer ends at the bottom of the window #4021", async ({
+  page: p,
+}) => {
+  await p.setViewportSize({ width: 1280, height: 700 });
+  await openFile(p, sample);
+  await p.locator("vellum-viewer").evaluate((el) => {
+    const host = el as HTMLElement;
+    host.style.cssText += "position:fixed;top:640px;left:0;width:100%;height:600px";
+  });
+  await openMore(p);
+  await expect(button(p, "Light")).toBeInViewport({ ratio: 1 });
+  await expect(button(p, "Open File")).toBeInViewport({ ratio: 1 });
+});

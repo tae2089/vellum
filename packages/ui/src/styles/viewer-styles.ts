@@ -49,6 +49,7 @@ export const viewerStyles = css`
   }
 
   .body {
+    container: body / inline-size;
     display: flex;
     flex: 1;
     min-height: 0;
@@ -63,6 +64,7 @@ export const viewerStyles = css`
     min-height: 0;
     position: relative;
     display: flex;
+    flex-direction: column;
   }
 
   .sidebar {

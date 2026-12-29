@@ -13,6 +13,7 @@ export const viewerBarStyles = css`
   }
 
   .toolbar {
+    container: bar / inline-size;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -30,7 +31,9 @@ export const viewerBarStyles = css`
   .toolbar-group { display: flex; align-items: center; gap: var(--vellum-space-1); flex-shrink: 0; }
   .toolbar span { white-space: nowrap; flex-shrink: 0; }
   /* A long name gives way first, so the buttons stay on one line. */
-  .toolbar > .toolbar-lead { flex: 1 1 auto; min-width: 0; }
+  .toolbar > .toolbar-lead { flex: 1 1 0; min-width: 0; }
+  /* As wide as the lead when there is room, which centres the mode switch between them. */
+  .toolbar > .toolbar-end { flex: 1 1 0; min-width: max-content; justify-content: flex-end; }
   .toolbar .doc-title {
     flex: 0 1 auto;
     min-width: 0;
@@ -192,8 +195,14 @@ export const viewerBarStyles = css`
   @media (max-width: 768px) {
     .toolbar { padding: var(--vellum-space-1) var(--vellum-space-2); min-height: calc(var(--vellum-control-md) + var(--vellum-space-3)); }
     /* The name takes only what the buttons leave, and none of it on a phone. */
-    .toolbar > .toolbar-lead { flex-shrink: 0; }
+    .toolbar > .toolbar-lead { flex: 1 0 auto; }
     .toolbar .doc-title { flex: 1 1 0; contain: inline-size; }
+  }
+  /* What gives way first in a narrow window or a split pane is still in the More menu. */
+  .menu-overflow { display: none; }
+  @container bar (max-width: 720px) {
+    .toolbar-end > :is([data-action="print"], [data-action="merge-pdf"]) { display: none; }
+    .menu-overflow { display: contents; }
   }
   /* The page bar takes two rows in a narrow window or a split pane. */
   @container stage (max-width: 570px) {
