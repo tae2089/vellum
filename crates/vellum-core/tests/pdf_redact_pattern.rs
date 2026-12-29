@@ -184,3 +184,58 @@ fn handles_pattern_stored_in_objstm() {
     assert!(out.report.changed);
     assert!(!String::from_utf8_lossy(&out.pdf_bytes).contains("SECRETPAT"));
 }
+
+#[test]
+fn preserves_active_xobject_when_content_stream_is_in_objstm() {
+    let o1 = b"<< /Type /Catalog /Pages 2 0 R >> ";
+    let o2 = b"<< /Type /Pages /Kids [3 0 R] /Count 1 >> ";
+    let o3 = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >> ";
+    let o4 = b"<< /Length 26 >>\nstream\nq 30 0 0 30 80 95 cm /Im1 Do Q\nendstream ";
+    let o5 = b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\nx\nendstream ";
+    let parts: &[&[u8]] = &[o1, o2, o3, o4, o5];
+    let mut header = String::new();
+    let mut offset = 0usize;
+    for (idx, part) in parts.iter().enumerate() {
+        let _ = write!(header, "{} {offset} ", idx + 1);
+        offset += part.len();
+    }
+    let mut stm = header.as_bytes().to_vec();
+    for part in parts {
+        stm.extend_from_slice(part);
+    }
+    let compressed = zlib_deflate(&stm);
+    let mut objstm = format!(
+        "<< /Type /ObjStm /N {} /First {} /Filter /FlateDecode /Length {} >>\nstream\n",
+        parts.len(),
+        header.len(),
+        compressed.len()
+    )
+    .into_bytes();
+    objstm.extend_from_slice(&compressed);
+    objstm.extend_from_slice(b"\nendstream");
+
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let obj_off = pdf.len();
+    pdf.extend_from_slice(b"6 0 obj\n");
+    pdf.extend_from_slice(&objstm);
+    pdf.extend_from_slice(b"\nendobj\n");
+    let xref_off = pdf.len();
+    pdf.extend_from_slice(b"xref\n0 7\n0000000000 65535 f \n");
+    for _ in 1..=5 {
+        pdf.extend_from_slice(b"0000000000 65535 f \n");
+    }
+    pdf.extend_from_slice(format!("{obj_off:010} 00000 n \n").as_bytes());
+    pdf.extend_from_slice(
+        format!("trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{xref_off}\n%%EOF\n").as_bytes(),
+    );
+
+    let out = scrub_and_verify_redacted_pdf(&pdf, &req_scrub(&["SECRET"]));
+    assert!(out.report.ok);
+    assert!(out.report.changed);
+    let text = String::from_utf8_lossy(&out.pdf_bytes);
+    assert!(text.contains("/Im1 5 0 R"), "live /Im1 ref must be kept");
+    assert!(
+        text.contains("/Subtype /Image"),
+        "live image obj must be kept"
+    );
+}
