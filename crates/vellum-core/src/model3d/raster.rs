@@ -9,6 +9,7 @@ use crate::model3d::{
 };
 
 const BG_RGBA: [u8; 4] = [15, 23, 42, 255];
+const BARY_EPS: f64 = -1e-4;
 
 /// Reusable per-handle scratch memory to avoid 38 MB TypedArray reallocations across frames.
 #[derive(Debug, Default)]
@@ -16,6 +17,23 @@ pub struct RasterScratch {
     pub pixels: Vec<u8>,
     pub z_buf: Vec<f32>,
     pub transformed: Vec<[f64; 3]>,
+}
+
+fn fill_slice_doubling<T: Copy>(slice: &mut [T], value: T) {
+    let len = slice.len();
+    if len == 0 {
+        return;
+    }
+    let seed = len.min(64);
+    for slot in &mut slice[..seed] {
+        *slot = value;
+    }
+    let mut filled = seed;
+    while filled < len {
+        let copy_len = filled.min(len - filled);
+        slice.copy_within(0..copy_len, filled);
+        filled += copy_len;
+    }
 }
 
 fn round_u8(v: f64) -> u8 {
@@ -65,6 +83,26 @@ fn compute_face_rgba(
     (fill, edge)
 }
 
+/// Intersects the linear half-space `val + slope * dx >= BARY_EPS` with `[lo, hi]`.
+#[inline]
+fn clip_halfspace_1d(lo: &mut f64, hi: &mut f64, val: f64, slope: f64) -> bool {
+    let rhs = BARY_EPS - val;
+    if slope > 0.0 {
+        let bound = rhs / slope;
+        if bound > *lo {
+            *lo = bound;
+        }
+    } else if slope < 0.0 {
+        let bound = rhs / slope;
+        if bound < *hi {
+            *hi = bound;
+        }
+    } else if val < BARY_EPS {
+        return false;
+    }
+    *lo <= *hi
+}
+
 #[allow(
     clippy::too_many_arguments,
     clippy::cast_possible_truncation,
@@ -72,48 +110,32 @@ fn compute_face_rgba(
     clippy::cast_precision_loss
 )]
 fn rasterize_triangle(
-    pixels: &mut [u8],
+    pixels_rgba: &mut [[u8; 4]],
     z_buf: &mut [f32],
     w: usize,
-    h: usize,
     s0: (f64, f64, f64),
     s1: (f64, f64, f64),
     s2: (f64, f64, f64),
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+    area: f64,
     fill: [u8; 4],
     edge: [u8; 4],
-    remaining_steps: &mut u64,
-    steps_used: &mut u64,
-) -> bool {
-    let area = (s1.0 - s0.0) * (s2.1 - s0.1) - (s2.0 - s0.0) * (s1.1 - s0.1);
-    let abs_area = area.abs();
-    if abs_area < 1e-4 {
-        return true;
-    }
-    let wf = w as f64;
-    let hf = h as f64;
-    let min_x = s0.0.min(s1.0).min(s2.0).floor().max(0.0);
-    let max_x = s0.0.max(s1.0).max(s2.0).ceil().min(wf - 1.0);
-    let min_y = s0.1.min(s1.1).min(s2.1).floor().max(0.0);
-    let max_y = s0.1.max(s1.1).max(s2.1).ceil().min(hf - 1.0);
-    if max_x < min_x || max_y < min_y {
-        return true;
-    }
-    let x0 = min_x as usize;
-    let x1 = max_x as usize;
-    let y0 = min_y as usize;
-    let y1 = max_y as usize;
-    let box_area = ((x1 - x0 + 1) as u64).saturating_mul((y1 - y0 + 1) as u64);
-    if box_area > *remaining_steps {
-        return false;
-    }
+) {
     let inv_area = 1.0 / area;
-    let edge_eps = (1.15 / abs_area.sqrt()).max(0.001);
-
-    // Incremental edge function deltas avoid 4 multiplies per pixel.
+    let eps_f = (1.15 / area.abs().sqrt()).max(0.001) as f32;
     let a0 = (s1.1 - s2.1) * inv_area;
     let b0 = (s2.0 - s1.0) * inv_area;
     let a1 = (s2.1 - s0.1) * inv_area;
     let b1 = (s0.0 - s2.0) * inv_area;
+    let a2 = -(a0 + a1);
+    let a0f = a0 as f32;
+    let a1f = a1 as f32;
+    let dz_dx = (a0 * s0.2 + a1 * s1.2 + a2 * s2.2) as f32;
+    let max_dx = x1 - x0;
+    let max_dxf = max_dx as f64;
     let origin_x = x0 as f64 + 0.5;
     let origin_y = y0 as f64 + 0.5;
     let mut w0_row =
@@ -122,41 +144,56 @@ fn rasterize_triangle(
         ((s2.0 - origin_x) * (s0.1 - origin_y) - (s0.0 - origin_x) * (s2.1 - origin_y)) * inv_area;
 
     for py in y0..=y1 {
-        let mut w0 = w0_row;
-        let mut w1 = w1_row;
-        let row_base = py * w;
-        for px in x0..=x1 {
-            let w2 = 1.0 - w0 - w1;
-            if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
-                let z = (w0 * s0.2 + w1 * s1.2 + w2 * s2.2) as f32;
-                let idx = row_base + px;
-                if z > z_buf[idx] {
-                    z_buf[idx] = z;
-                    let off = idx * 4;
-                    let rgba = if w0 < edge_eps || w1 < edge_eps || w2 < edge_eps {
+        let mut lo = 0.0_f64;
+        let mut hi = max_dxf;
+        let w2_row = 1.0 - w0_row - w1_row;
+        if clip_halfspace_1d(&mut lo, &mut hi, w0_row, a0)
+            && clip_halfspace_1d(&mut lo, &mut hi, w1_row, a1)
+            && clip_halfspace_1d(&mut lo, &mut hi, w2_row, a2)
+        {
+            let lo_idx = (lo.ceil().max(0.0) as usize).min(max_dx);
+            let hi_idx = (hi.floor().min(max_dxf).max(0.0) as usize).min(max_dx);
+            let start_dx = lo_idx.saturating_sub(1);
+            let end_dx = (hi_idx + 1).min(max_dx);
+            let sdxf = start_dx as f64;
+            let w0_start = w0_row + a0 * sdxf;
+            let w1_start = w1_row + a1 * sdxf;
+            let mut w0 = w0_start as f32;
+            let mut w1 = w1_start as f32;
+            let mut z =
+                (w0_start * s0.2 + w1_start * s1.2 + (1.0 - w0_start - w1_start) * s2.2) as f32;
+            let row_start = py * w + x0 + start_dx;
+            let row_end = py * w + x0 + end_dx;
+            for (z_cell, px_cell) in z_buf[row_start..=row_end]
+                .iter_mut()
+                .zip(&mut pixels_rgba[row_start..=row_end])
+            {
+                let w2 = 1.0 - w0 - w1;
+                if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 && z > *z_cell {
+                    *z_cell = z;
+                    *px_cell = if w0 < eps_f || w1 < eps_f || w2 < eps_f {
                         edge
                     } else {
                         fill
                     };
-                    pixels[off..off + 4].copy_from_slice(&rgba);
                 }
+                w0 += a0f;
+                w1 += a1f;
+                z += dz_dx;
             }
-            w0 += a0;
-            w1 += a1;
         }
         w0_row += b0;
         w1_row += b1;
     }
-    *steps_used = steps_used.saturating_add(box_area);
-    *remaining_steps -= box_area;
-    true
 }
 
 /// Rasterizes `mesh` (optionally clipped by `clip`) into reusable `scratch` buffers.
 #[allow(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     clippy::cast_precision_loss,
-    clippy::cast_possible_truncation
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
 )]
 pub fn rasterize_mesh_into(
     mesh: &Mesh3dData,
@@ -196,11 +233,10 @@ pub fn rasterize_mesh_into(
         .checked_mul(4)
         .ok_or("raster byte count overflow")?;
     scratch.pixels.resize(px_bytes, 0);
-    for chunk in scratch.pixels.as_chunks_mut::<4>().0 {
-        *chunk = BG_RGBA;
-    }
+    let pixels_rgba = scratch.pixels.as_chunks_mut::<4>().0;
+    fill_slice_doubling(pixels_rgba, BG_RGBA);
     scratch.z_buf.resize(total_px, f32::NEG_INFINITY);
-    scratch.z_buf.fill(f32::NEG_INFINITY);
+    fill_slice_doubling(&mut scratch.z_buf, f32::NEG_INFINITY);
 
     let vert_count = active.vertex_count();
     scratch.transformed.clear();
@@ -216,6 +252,8 @@ pub fn rasterize_mesh_into(
             .push(rotate_point_3d(p, active.center, yaw, pitch));
     }
 
+    let wf = w as f64;
+    let hf = h as f64;
     let scale = (f64::from(rw.min(rh)) * 0.36 * zoom) / active.radius;
     let cx = f64::from(rw) * 0.5;
     let cy = f64::from(rh) * 0.5;
@@ -227,30 +265,51 @@ pub fn rasterize_mesh_into(
         let p0 = scratch.transformed[tri[0] as usize];
         let p1 = scratch.transformed[tri[1] as usize];
         let p2 = scratch.transformed[tri[2] as usize];
-        let color = active.face_colors.as_ref().and_then(|c| c[face_idx]);
-        let (fill, edge) = compute_face_rgba(p0, p1, p2, color);
-        let ok = rasterize_triangle(
-            &mut scratch.pixels,
-            &mut scratch.z_buf,
-            w,
-            h,
-            (cx + p0[0] * scale, cy - p0[1] * scale, p0[2]),
-            (cx + p1[0] * scale, cy - p1[1] * scale, p1[2]),
-            (cx + p2[0] * scale, cy - p2[1] * scale, p2[2]),
-            fill,
-            edge,
-            &mut remaining_steps,
-            &mut steps_used,
-        );
-        if !ok {
-            return Ok(RenderStats {
-                raster_width: rw,
-                raster_height: rh,
-                faces_processed,
-                pixel_steps: steps_used,
-                simplified: true,
-                fallback_reason: Some(FallbackReason::PixelSteps),
-            });
+        let s0 = (cx + p0[0] * scale, cy - p0[1] * scale, p0[2]);
+        let s1 = (cx + p1[0] * scale, cy - p1[1] * scale, p1[2]);
+        let s2 = (cx + p2[0] * scale, cy - p2[1] * scale, p2[2]);
+        let area = (s1.0 - s0.0) * (s2.1 - s0.1) - (s2.0 - s0.0) * (s1.1 - s0.1);
+        if area.abs() >= 1e-4 {
+            let min_x = s0.0.min(s1.0).min(s2.0).floor().max(0.0);
+            let max_x = s0.0.max(s1.0).max(s2.0).ceil().min(wf - 1.0);
+            let min_y = s0.1.min(s1.1).min(s2.1).floor().max(0.0);
+            let max_y = s0.1.max(s1.1).max(s2.1).ceil().min(hf - 1.0);
+            if max_x >= min_x && max_y >= min_y {
+                let x0 = min_x as usize;
+                let x1 = max_x as usize;
+                let y0 = min_y as usize;
+                let y1 = max_y as usize;
+                let box_area = ((x1 - x0 + 1) as u64).saturating_mul((y1 - y0 + 1) as u64);
+                if box_area > remaining_steps {
+                    return Ok(RenderStats {
+                        raster_width: rw,
+                        raster_height: rh,
+                        faces_processed,
+                        pixel_steps: steps_used,
+                        simplified: true,
+                        fallback_reason: Some(FallbackReason::PixelSteps),
+                    });
+                }
+                let color = active.face_colors.as_ref().and_then(|c| c[face_idx]);
+                let (fill, edge) = compute_face_rgba(p0, p1, p2, color);
+                rasterize_triangle(
+                    pixels_rgba,
+                    &mut scratch.z_buf,
+                    w,
+                    s0,
+                    s1,
+                    s2,
+                    x0,
+                    x1,
+                    y0,
+                    y1,
+                    area,
+                    fill,
+                    edge,
+                );
+                steps_used = steps_used.saturating_add(box_area);
+                remaining_steps -= box_area;
+            }
         }
         faces_processed = faces_processed.saturating_add(1);
     }

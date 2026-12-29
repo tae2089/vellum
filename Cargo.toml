@@ -38,7 +38,7 @@ doc_markdown = "allow"
 [profile.release]
 overflow-checks = true
 panic = "abort"
-opt-level = "z"
+opt-level = 2
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
