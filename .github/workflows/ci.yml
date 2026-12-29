@@ -8,15 +8,13 @@ on:
   push:
     tags: ["v*"]
     branches: [main]
-  pull_request:
-    branches: [main, "feat/issue-**"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
 jobs:
   verify:
@@ -264,72 +262,8 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  browser-journeys-pr:
-    needs: wasm-build
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Download built WASM runtime assets
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: wasm-assets-${{ github.sha }}
-          path: packages/core/assets/wasm
-
-      - name: Build workspace packages
-        run: pnpm build:all
-
-      - name: Cache Playwright Chromium
-        id: pw_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package.json', 'pnpm-lock.yaml') }}
-
-      - name: Install Chromium system dependencies
-        timeout-minutes: 8
-        run: scripts/install-browser-deps.sh chromium
-
-      - name: Install Chromium browser
-        if: steps.pw_cache.outputs.cache-hit != 'true'
-        run: pnpm exec playwright install chromium
-
-      - name: Require all 16 Chromium journeys
-        run: pnpm test:matrix
-
-      - name: Save browser results and failure traces
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: browser-results-pr-${{ github.sha }}
-          path: |
-            .cache/matrix-*/results.json
-            test-results/**/trace.zip
-            test-results/**/test-failed-*.png
-          include-hidden-files: true
-          retention-days: 14
-          if-no-files-found: warn
-
   browser-journeys-release:
     needs: wasm-build
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
