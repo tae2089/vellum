@@ -1,5 +1,6 @@
 import { layoutDocxDocument } from "../adapters/docx/docx-layout.js";
 import type { DocxParsedDocument } from "../adapters/docx/docx-types.js";
+import type { ClipPlane3d } from "../adapters/model3d-gltf.js";
 import type { PptxParsedPresentation } from "../adapters/pptx/pptx-types.js";
 import type { XlsxParsedWorkbook } from "../adapters/xlsx/xlsx-types.js";
 import {
@@ -10,6 +11,14 @@ import {
 import { toVellumError, VellumError, type VellumErrorCode } from "../errors.js";
 import { type BinaryWasmExports, setBinaryWasmModule } from "./binary-wasm-bridge.js";
 import { parseDocxDocumentFromWasm } from "./docx-wasm-hydrate.js";
+import {
+  freeModel3dInWasm,
+  type Model3dWasmExports,
+  type Model3dWasmRenderResult,
+  renderModel3dRgbaWithWasm,
+  setModel3dWasmModule,
+  uploadModel3dBuffersToWasm,
+} from "./model3d-wasm-bridge.js";
 import { getNodeParentPort, loadNodeVellumCoreModule } from "./office-node-worker.js";
 import {
   type OoxmlWasmExports,
@@ -36,7 +45,32 @@ export type OfficeWorkerRequest =
       width: number;
       height: number;
       options?: VisualDiffOptions;
-    };
+    }
+  | {
+      id: number;
+      kind: "model3d-upload";
+      positions: ArrayBuffer;
+      vertCount: number;
+      indices: ArrayBuffer;
+      faceCount: number;
+      faceColors?: ArrayBuffer;
+      center: readonly [number, number, number];
+      radius: number;
+    }
+  | {
+      id: number;
+      kind: "model3d-render";
+      handle: number;
+      rasterWidth: number;
+      rasterHeight: number;
+      yaw: number;
+      pitch: number;
+      zoom: number;
+      clipPlane?: ClipPlane3d | null;
+      maxFaces: number;
+      maxPixelSteps: number;
+    }
+  | { id: number; kind: "model3d-dispose"; handle: number };
 
 export interface DocxWorkerLayoutResult {
   parsed: DocxParsedDocument;
@@ -52,6 +86,9 @@ export type OfficeWorkerResponse =
   | { id: number; ok: true; kind: "pptx"; result: PptxParsedPresentation }
   | { id: number; ok: true; kind: "xlsx"; result: XlsxParsedWorkbook }
   | { id: number; ok: true; kind: "diff-rgba"; result: VisualDiffResult }
+  | { id: number; ok: true; kind: "model3d-upload"; result: number }
+  | { id: number; ok: true; kind: "model3d-render"; result: Model3dWasmRenderResult | null }
+  | { id: number; ok: true; kind: "model3d-dispose"; result: boolean }
   | { id: number; ok: false; code: VellumErrorCode; message: string };
 
 interface WorkerGlobalLike {
@@ -77,11 +114,13 @@ async function handleOfficeRequest(
         (mod) => {
           setOfficeWasmModule(mod as unknown as OoxmlWasmExports);
           setBinaryWasmModule(mod as unknown as BinaryWasmExports);
+          setModel3dWasmModule(mod as unknown as Model3dWasmExports);
           return true;
         },
         () => {
           setOfficeWasmModule(null);
           setBinaryWasmModule(null);
+          setModel3dWasmModule(null);
           return false;
         },
       );
@@ -102,6 +141,33 @@ async function handleOfficeRequest(
         req.options,
       );
       postMessage({ id: req.id, ok: true, kind: "diff-rgba", result }, [result.heatmap.buffer]);
+      return;
+    }
+    if (req.kind === "model3d-upload") {
+      await waitForOfficeWasmReady();
+      const handle = uploadModel3dBuffersToWasm({
+        positions: new Float32Array(req.positions),
+        vertCount: req.vertCount,
+        indices: new Uint32Array(req.indices),
+        faceCount: req.faceCount,
+        ...(req.faceColors ? { faceColors: new Uint8Array(req.faceColors) } : {}),
+        center: req.center,
+        radius: req.radius,
+      });
+      postMessage({ id: req.id, ok: true, kind: "model3d-upload", result: handle });
+      return;
+    }
+    if (req.kind === "model3d-render") {
+      await waitForOfficeWasmReady();
+      const result = renderModel3dRgbaWithWasm(req);
+      const transfer = result?.pixels ? [result.pixels.buffer] : undefined;
+      postMessage({ id: req.id, ok: true, kind: "model3d-render", result }, transfer);
+      return;
+    }
+    if (req.kind === "model3d-dispose") {
+      await waitForOfficeWasmReady();
+      const result = freeModel3dInWasm(req.handle);
+      postMessage({ id: req.id, ok: true, kind: "model3d-dispose", result });
       return;
     }
     const bytes = new Uint8Array(req.bytes);
