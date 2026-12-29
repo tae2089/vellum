@@ -3,8 +3,13 @@ import { formatClassicXref } from "../pdf-classic-xref.js";
 import { concatBytes } from "../pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
 import { detectPdfEncryptionState } from "../pdf-encrypt-detect.js";
-import { hasPdfByteToken, parseIndirectObjects } from "../pdf-object-parser.js";
-import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
+import {
+  hasCompressedObjectOrXrefStream,
+  hasPdfByteToken,
+  parseIndirectObjects,
+  splitObjectStream,
+} from "../pdf-object-parser.js";
+import { decodeLatin1Fast, decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 import {
   buildFieldMetaMap,
   collectFieldEntryRefs,
@@ -16,6 +21,7 @@ import {
   type FormFieldNameResolveStats,
   MAX_FORM_FIELD_NAME_DEPTH,
 } from "./pdf-form-field-scrub.js";
+import { unpackPdfForRedactionScrub } from "./pdf-redact-unpack.js";
 
 export { type FormFieldNameResolveStats, MAX_FORM_FIELD_NAME_DEPTH };
 
@@ -91,9 +97,28 @@ function rebuildPdfWithObjects(
     offsets.set(obj.objectNumber, cursor);
     generations.set(obj.objectNumber, obj.generationNumber);
     if (obj.objectNumber > maxObj) maxObj = obj.objectNumber;
+    const sp = splitObjectStream(obj.bodyBytes);
     push(encodeRawLatin1(`${obj.objectNumber} ${obj.generationNumber} obj`));
-    push(obj.bodyBytes);
-    push(encodeRawLatin1("endobj\n"));
+    if (sp) {
+      const rawDict = decodeRawLatin1(obj.bodyBytes.subarray(0, sp.dictEnd));
+      const streamData = obj.bodyBytes.subarray(sp.dataStart, sp.dataEnd);
+      const nextDict = stripBalancedPdfDictEntry(rawDict, "/Length").text.replace(
+        />>\s*$/,
+        ` /Length ${streamData.byteLength} >>`,
+      );
+      push(encodeRawLatin1(`\n${nextDict}\nstream\n`));
+      push(streamData);
+      push(encodeRawLatin1("\nendstream\nendobj\n"));
+    } else {
+      const first = obj.bodyBytes[0] ?? 0;
+      const last = obj.bodyBytes[obj.bodyBytes.length - 1] ?? 0;
+      const needLead = first !== 0x20 && first !== 0x0a && first !== 0x0d;
+      const needTrail = last !== 0x20 && last !== 0x0a && last !== 0x0d;
+      if (needLead) push(encodeRawLatin1("\n"));
+      push(obj.bodyBytes);
+      if (needTrail) push(encodeRawLatin1("\n"));
+      push(encodeRawLatin1("endobj\n"));
+    }
   }
   const xrefOffset = cursor;
   const totalSize = maxObj + 1;
@@ -121,6 +146,41 @@ function assertCanScrubEncryption(pdfBytes: Uint8Array): void {
       "Cannot scrub redacted field values: PDF encryption status could not be determined.",
     );
   }
+}
+
+function loadScrubObjects(pdfBytes: Uint8Array) {
+  const hasCompressed =
+    (hasPdfByteToken(pdfBytes, "/ObjStm") || hasPdfByteToken(pdfBytes, "/XRef")) &&
+    hasCompressedObjectOrXrefStream(decodeLatin1Fast(pdfBytes));
+  const unpacked = hasCompressed
+    ? unpackPdfForRedactionScrub(pdfBytes, "redaction scrub for AcroForm fields")
+    : null;
+  return {
+    hasCompressed,
+    unpacked,
+    objects: unpacked ? unpacked.objects : parseIndirectObjects(pdfBytes),
+  };
+}
+
+function resolveTrailerRefs(
+  unpacked: ReturnType<typeof unpackPdfForRedactionScrub> | null,
+  fullText: string,
+): { rootRef: string; infoRef: string | undefined } {
+  const rootRef = unpacked
+    ? `${unpacked.rootObjNum} 0 R`
+    : /\/Root\s+(\d+\s+\d+\s+R)/.exec(fullText)?.[1];
+  if (!rootRef) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Cannot rebuild PDF after field scrub: missing /Root trailer reference.",
+    );
+  }
+  const infoRef = unpacked
+    ? unpacked.infoObjNum > 0
+      ? `${unpacked.infoObjNum} 0 R`
+      : undefined
+    : /\/Info\s+(\d+\s+\d+\s+R)/.exec(fullText)?.[1];
+  return { rootRef, infoRef };
 }
 
 /**
@@ -157,7 +217,7 @@ export function scrubRedactedFieldValuesDetailed(
   }
 
   const fullText = decodeRawLatin1(pdfBytes);
-  const objects = parseIndirectObjects(pdfBytes);
+  const { hasCompressed, unpacked, objects } = loadScrubObjects(pdfBytes);
   if (objects.length === 0) {
     return {
       bytes: pdfBytes,
@@ -225,15 +285,8 @@ export function scrubRedactedFieldValuesDetailed(
     return { ...obj, bodyBytes: nextBody };
   });
 
-  const hasCompressed = /\/(?:ObjStm|XRef)\b/.test(fullText);
   for (const req of redactedFieldNames) {
     if (matched.has(req)) continue;
-    if (hasCompressed) {
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        `Cannot verify redaction scrub for field "${req}" in compressed /ObjStm PDF.`,
-      );
-    }
     if (options.requireAllFieldsMatched) {
       throw new VellumError(
         "PAGE_OPERATION_FAILED",
@@ -243,7 +296,7 @@ export function scrubRedactedFieldValuesDetailed(
     warnings.push(`Redacted field "${req}" was not found in plaintext AcroForm objects.`);
   }
 
-  if (!changed) {
+  if (!changed && !(hasCompressed && matched.size > 0)) {
     return {
       bytes: pdfBytes,
       matchedFields: [...matched],
@@ -254,15 +307,8 @@ export function scrubRedactedFieldValuesDetailed(
     };
   }
 
-  const rootMatch = /\/Root\s+(\d+\s+\d+\s+R)/.exec(fullText);
-  if (!rootMatch?.[1]) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      "Cannot rebuild PDF after field scrub: missing /Root trailer reference.",
-    );
-  }
-  const infoMatch = /\/Info\s+(\d+\s+\d+\s+R)/.exec(fullText);
-  const rebuilt = rebuildPdfWithObjects(finalObjects, rootMatch[1], infoMatch?.[1]);
+  const { rootRef, infoRef } = resolveTrailerRefs(unpacked, fullText);
+  const rebuilt = rebuildPdfWithObjects(finalObjects, rootRef, infoRef);
   verifyNoResidualValueKeys(rebuilt, matchedObjNums, FORM_VALUE_KEYS);
   return {
     bytes: rebuilt,

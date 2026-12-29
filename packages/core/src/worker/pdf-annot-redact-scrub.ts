@@ -1,12 +1,8 @@
 import { VellumError } from "../errors.js";
 import { concatBytes } from "../pdf-crypto.js";
 import { stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
-import {
-  detectPdfEncryptionState,
-  hasCompressedObjectOrXrefStream,
-  hasPdfByteToken,
-} from "../pdf-object-parser.js";
-import { decodeLatin1Fast, decodeTrailerTail, encodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { detectPdfEncryptionState } from "../pdf-object-parser.js";
+import { encodeRawLatin1 } from "../pdf-raw-latin1.js";
 import {
   appendSanitizedObjectChunk,
   buildSanitizedXrefTrailer,
@@ -22,6 +18,8 @@ import {
   SCRUB_FIELD_KEYS,
   verifyCleanedAnnotPdf,
 } from "./pdf-annot-redact-parse.js";
+
+import { unpackPdfForRedactionScrub } from "./pdf-redact-unpack.js";
 
 export type { AnnotRedactScrubTarget };
 
@@ -277,30 +275,17 @@ export function scrubRedactedAnnotDisplayData(
       "Cannot clean annotation display data from an encrypted PDF without decrypting first.",
     );
   }
-  if (
-    (hasPdfByteToken(pdfBytes, "/ObjStm") || hasPdfByteToken(pdfBytes, "/XRef")) &&
-    hasCompressedObjectOrXrefStream(decodeLatin1Fast(pdfBytes))
-  ) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      "Cannot verify annotation redaction cleanup in compressed /ObjStm PDF.",
-    );
-  }
-  const tail = decodeTrailerTail(pdfBytes);
-  const rootMatch = /\/Root\s+(\d+)\s+\d+\s+R\b/.exec(tail);
-  if (!rootMatch?.[1]) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      "Cannot verify annotation redaction cleanup: PDF trailer is missing /Root.",
-    );
-  }
-  const rootObjNum = Number.parseInt(rootMatch[1], 10);
-  const infoMatch = /\/Info\s+(\d+)\s+\d+\s+R\b/.exec(tail);
-  const infoObjNum = infoMatch?.[1] ? Number.parseInt(infoMatch[1], 10) : 0;
+  const unpacked = unpackPdfForRedactionScrub(pdfBytes, "annotation redaction cleanup");
+  const { rootObjNum, infoObjNum, wasCompressed } = unpacked;
 
-  const nodeMap = parseAnnotNodeMap(pdfBytes);
+  const nodeMap = parseAnnotNodeMap(unpacked.objects);
   const { removedObjNums, scrubbedFieldObjNums } = collectTargets(nodeMap, target);
-  if (removedObjNums.size === 0 && scrubbedFieldObjNums.size === 0 && !target.pruneUnreachable) {
+  if (
+    removedObjNums.size === 0 &&
+    scrubbedFieldObjNums.size === 0 &&
+    !target.pruneUnreachable &&
+    !wasCompressed
+  ) {
     return { bytes: pdfBytes, scrubbedObjects: 0, removedOrphans: 0 };
   }
 
@@ -315,7 +300,7 @@ export function scrubRedactedAnnotDisplayData(
   const roots = infoObjNum > 0 ? [rootObjNum, infoObjNum] : [rootObjNum];
   const reachable = filterReachableSanitizedObjects(processed, roots);
   const removedOrphans = processed.length - reachable.length;
-  if (scrubbedObjects === 0 && removedOrphans === 0) {
+  if (scrubbedObjects === 0 && removedOrphans === 0 && !wasCompressed) {
     return { bytes: pdfBytes, scrubbedObjects: 0, removedOrphans: 0 };
   }
   const rebuilt = rebuildPdf(reachable, rootObjNum, infoObjNum);

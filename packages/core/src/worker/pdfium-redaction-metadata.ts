@@ -3,19 +3,14 @@ import { formatClassicXref, xrefReference } from "../pdf-classic-xref.js";
 import { concatBytes } from "../pdf-crypto.js";
 import { hasPdfDictKeyEntry, stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
 import {
-  hasCompressedObjectOrXrefStream,
   hasPdfByteToken,
   isPdfEncryptedOrUnknown,
   parseIndirectObjects,
   splitObjectStream,
 } from "../pdf-object-parser.js";
-import {
-  decodeLatin1Fast,
-  decodeRawLatin1,
-  decodeTrailerTail,
-  encodeRawLatin1,
-} from "../pdf-raw-latin1.js";
+import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { filterReachableSanitizedObjects } from "../pdf-sanitize-verify.js";
+import { unpackPdfForRedactionScrub } from "./pdf-redact-unpack.js";
 import {
   extractTextInBoxes,
   scrubMarkedContentStream,
@@ -203,20 +198,9 @@ export function scrubRedactedSideCopies(
       ...empty,
       warnings: ["Encrypted or unparseable PDF detected; side-copy scrub skipped."],
     };
-  if (
-    (hasPdfByteToken(pdfBytes, "/ObjStm") || hasPdfByteToken(pdfBytes, "/XRef")) &&
-    hasCompressedObjectOrXrefStream(decodeLatin1Fast(pdfBytes))
-  )
-    return {
-      ...empty,
-      warnings: ["Compressed /ObjStm PDF detected; side-copy metadata scrub skipped."],
-    };
-  const tail = decodeTrailerTail(pdfBytes);
-  const rootMatch = /\/Root\s+(\d+)\s+\d+\s+R\b/.exec(tail);
-  const infoMatch = /\/Info\s+(\d+)\s+\d+\s+R\b/.exec(tail);
-  if (!rootMatch?.[1]) return empty;
-  const rootObjNum = Number.parseInt(rootMatch[1], 10);
-  const infoObjNum = infoMatch?.[1] ? Number.parseInt(infoMatch[1], 10) : 0;
+  const unpacked = unpackPdfForRedactionScrub(pdfBytes, "side-copy metadata scrub", false);
+  const { rootObjNum, infoObjNum, wasCompressed } = unpacked;
+  if (!rootObjNum) return empty;
 
   const warnings: string[] = [];
   const counters: ScrubCounters = {
@@ -225,15 +209,14 @@ export function scrubRedactedSideCopies(
     scrubbedAltCount: 0,
     changed: false,
   };
-  const processed = parseIndirectObjects(pdfBytes).map((obj) =>
+  const processed = unpacked.objects.map((obj) =>
     scrubSingleIndirectObject(obj, infoObjNum, redactedTokens, warnings, counters),
   );
 
   const roots = infoObjNum > 0 ? [rootObjNum, infoObjNum] : [rootObjNum];
-  const reachable = counters.changed
-    ? filterReachableSanitizedObjects(processed, roots)
-    : processed;
-  const finalBytes = counters.changed
+  const shouldRebuild = counters.changed || wasCompressed;
+  const reachable = shouldRebuild ? filterReachableSanitizedObjects(processed, roots) : processed;
+  const finalBytes = shouldRebuild
     ? rebuildPdfFromEntries(reachable, rootObjNum, infoObjNum)
     : pdfBytes;
   assertNoRemainingThumbEntries(finalBytes);
