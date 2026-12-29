@@ -26,13 +26,13 @@ Follow-up optimization targeting `120k`–`200k` cell sheets (`format_general_nu
 
 > On `200k` cells, bare V8 `Map.set(key, { row, col })` accounts for `47.8 ms` of the `75–83 ms` JS decode time. Going meaningfully below `200 ms` total on `200k` cells requires replacing eager `Map<string, XlsxCell>` with a lazy/virtual backing (future architectural slice).
 
-### PPTX Pre-Migration TS Baseline (`2026-12-29`, `#3882`)
+### PPTX Rust WASM Cutover (`2026-12-29`, `#3882`–`#3887`)
 
-Measured in Node.js (3 warmups + 9 rounds, pure TS `parsePptxArchive` with WASM disabled) for golden parity reference ahead of the Rust PPTX migration (`#3883`–`#3887`):
+Measured in Node.js (`--expose-gc`, 3 warmups + 9 rounds) on a 50-slide / 600-shape DEFLATE-compressed deck (`41.2 KB` ZIP, `404.9 KB` raw XML, `roundRect`, fill, stroke, bullet, rich Korean runs) with `vellum_core.wasm` (**`1,355,799` bytes / `1.29 MiB`**, built with `opt-level = "z"` + `emcc -Oz`). All legacy TS parser files remain in-repo for side-by-side comparison.
 
-| Case                                                                                | Slides / Shapes | Zip / Raw XML (KB) | TS Median / Min (ms) |
-| ----------------------------------------------------------------------------------- | --------------: | -----------------: | -------------------: |
-| **PPTX 50-slide styled deck** (`roundRect`, fill, stroke, bullet, rich Korean runs) |        50 / 600 |       41.2 / 401.9 |    **60.07 / 58.11** |
+| Case                                                                                | Slides / Shapes | Zip / Raw XML (KB) |                    TS Median / Min (ms) | Rust WASM Median / Min (ms) |                      Speedup |
+| ----------------------------------------------------------------------------------- | --------------: | -----------------: | --------------------------------------: | --------------------------: | ---------------------------: |
+| **PPTX 50-slide styled deck** (`roundRect`, fill, stroke, bullet, rich Korean runs) |        50 / 600 |       41.2 / 404.9 | 69.39 / 62.94 _(baseline #3882: 60.07)_ |           **41.97 / 41.73** | **1.65×** _(1.43× vs #3882)_ |
 
 ## Latest Summary (`2026-12-26`, WASM Hot Paths, 100 MB+ Streaming & Bundle Slimming)
 

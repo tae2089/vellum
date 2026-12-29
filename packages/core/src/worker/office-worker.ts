@@ -1,6 +1,6 @@
 import { layoutDocxDocument } from "../adapters/docx/docx-layout.js";
 import { parseDocxArchive } from "../adapters/docx/docx-parser.js";
-import { parsePptxArchive } from "../adapters/pptx/pptx-parser.js";
+import type { PptxParsedPresentation } from "../adapters/pptx/pptx-types.js";
 import type { XlsxParsedWorkbook } from "../adapters/xlsx/xlsx-types.js";
 import {
   diffRgbaBuffers,
@@ -17,6 +17,7 @@ import {
   waitForOfficeWasmReady,
 } from "./office-wasm-bridge.js";
 import { type AssetIntegrityMap, loadVellumCoreModule } from "./pdfium-loader.js";
+import { parsePptxPresentationFromWasm } from "./pptx-wasm-hydrate.js";
 import { acceptScriptPolicy } from "./script-approval.js";
 import { parseXlsxWorkbookFromWasm } from "./xlsx-wasm-hydrate.js";
 
@@ -47,7 +48,7 @@ export type OfficeWorkerResponse =
   | { id: number; ok: true; kind: "init-wasm"; loaded: boolean }
   | { id: number; ok: true; kind: "docx"; result: Awaited<ReturnType<typeof parseDocxArchive>> }
   | { id: number; ok: true; kind: "docx-layout"; result: DocxWorkerLayoutResult }
-  | { id: number; ok: true; kind: "pptx"; result: Awaited<ReturnType<typeof parsePptxArchive>> }
+  | { id: number; ok: true; kind: "pptx"; result: PptxParsedPresentation }
   | { id: number; ok: true; kind: "xlsx"; result: XlsxParsedWorkbook }
   | { id: number; ok: true; kind: "diff-rgba"; result: VisualDiffResult }
   | { id: number; ok: false; code: VellumErrorCode; message: string };
@@ -120,7 +121,8 @@ async function handleOfficeRequest(
       return;
     }
     if (req.kind === "pptx") {
-      const result = await parsePptxArchive(bytes, req.fileName);
+      await waitForOfficeWasmReady();
+      const result = parsePptxPresentationFromWasm(bytes, req.fileName);
       postMessage({ id: req.id, ok: true, kind: "pptx", result });
       return;
     }
