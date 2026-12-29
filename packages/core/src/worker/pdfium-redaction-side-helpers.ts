@@ -2,7 +2,7 @@ import { stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
 import { zlibDeflateSync } from "../pdf-flate.js";
 import { zlibInflateSync } from "../pdf-flate-inflate.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
-import { decodePdfTextValue } from "./pdf-type3-stream-tokenizer.js";
+import { decodePdfMetadataString, findTokenSpansWithBoundary } from "./pdf-redact-text-scrub.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
@@ -75,31 +75,12 @@ export function extractTextInBoxes(
   return [...out];
 }
 
-function isAsciiWordChar(ch: string | undefined): boolean {
-  return ch !== undefined && /[0-9A-Za-z_]/.test(ch);
-}
-
 /**
- * Matches redacted tokens on word boundaries for ASCII/numeric tokens so redacting `"10"`
- * does not wipe `"Sales chart 2010 total"` in unrelated image Alt-text (#960).
+ * Matches redacted tokens on word/Hangul boundaries so redacting `"10"` or `"이산"`
+ * does not wipe `"Sales chart 2010 total"` or `"이산화가스"` in unrelated metadata (#960, #3957).
  */
 export function matchesTokenWithBoundary(text: string, token: string): boolean {
-  const isNonAscii = hasNonAscii(token);
-  if (token.length < (isNonAscii ? 1 : 2)) return false;
-  const lowerText = text.toLowerCase();
-  const lowerToken = token.toLowerCase();
-  const startIsWord = isAsciiWordChar(lowerToken[0]);
-  const endIsWord = isAsciiWordChar(lowerToken[lowerToken.length - 1]);
-  let from = 0;
-  while (from <= lowerText.length - lowerToken.length) {
-    const idx = lowerText.indexOf(lowerToken, from);
-    if (idx < 0) return false;
-    const prevOk = !startIsWord || !isAsciiWordChar(lowerText[idx - 1]);
-    const nextOk = !endIsWord || !isAsciiWordChar(lowerText[idx + lowerToken.length]);
-    if (prevOk && nextOk) return true;
-    from = idx + 1;
-  }
-  return false;
+  return findTokenSpansWithBoundary(text, token).length > 0;
 }
 
 export function matchesAnyToken(text: string, tokens: readonly string[]): boolean {
@@ -118,7 +99,7 @@ export function stripAltKeysIfMatching(
       out,
     );
     if (!valMatch?.[1]) continue;
-    const decoded = decodePdfTextValue(valMatch[1]);
+    const decoded = decodePdfMetadataString(valMatch[1]);
     if (
       tokens.length > 0 &&
       !matchesAnyToken(decoded, tokens) &&
@@ -153,7 +134,7 @@ export function scrubMarkedContentStream(
   const nextText = text.replace(
     /(\/(?:Alt|ActualText)\s*)(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]*>)/g,
     (full, pre: string, val: string) => {
-      const decoded = decodePdfTextValue(val);
+      const decoded = decodePdfMetadataString(val);
       if (!matchesAnyToken(decoded, redactedTokens) && !matchesAnyToken(val, redactedTokens)) {
         return full;
       }

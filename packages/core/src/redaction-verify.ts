@@ -1,8 +1,15 @@
 import { detectPdfEncryptionState, parseIndirectObjects } from "./pdf-object-parser.js";
+import { parseAllPdfObjects } from "./pdf-objstm.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
+import {
+  classifyIntegrityByLocation,
+  type NonBodyLeak,
+  type NonBodyUninspected,
+} from "./redaction-verify-classify.js";
 import { extractPdfVerificationText } from "./redaction-verify-stream.js";
 
 export { scrubPdfMetadataBytes } from "./redaction-verify-metadata.js";
+export type { NonBodyLeak, NonBodyUninspected };
 
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: false });
 
@@ -16,6 +23,10 @@ export interface RedactionIntegrityReport {
   unverifiedReasons: string[];
   inspectedStreams: number;
   uninspectedStreams: number;
+  bodyLeakedTerms: string[];
+  bodyUninspectedStreams: number;
+  nonBodyLeaks: NonBodyLeak[];
+  nonBodyUninspected: NonBodyUninspected[];
 }
 
 /**
@@ -51,6 +62,8 @@ export function verifyRedactionIntegrity(
   const objects = encState === "encrypted" ? [] : parseIndirectObjects(savedPdfBytes);
   const extracted = extractPdfVerificationText(objects);
   unverifiedReasons.push(...extracted.unverifiedReasons);
+  const classifiedObjects = encState === "encrypted" ? [] : parseAllPdfObjects(savedPdfBytes);
+  const classified = classifyIntegrityByLocation(savedPdfBytes, classifiedObjects, redactedTerms);
 
   const haystack = [raw, utf8, ...extracted.corpus];
   const leakedTerms: string[] = [];
@@ -76,5 +89,9 @@ export function verifyRedactionIntegrity(
     unverifiedReasons: dedupedReasons,
     inspectedStreams: extracted.inspectedStreams,
     uninspectedStreams: extracted.uninspectedStreams,
+    bodyLeakedTerms: classified.bodyLeakedTerms,
+    bodyUninspectedStreams: classified.bodyUninspectedStreams,
+    nonBodyLeaks: classified.nonBodyLeaks,
+    nonBodyUninspected: classified.nonBodyUninspected,
   };
 }

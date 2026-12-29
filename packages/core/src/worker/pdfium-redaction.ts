@@ -208,6 +208,7 @@ export function applyPdfRedactions(
   }
   const extPdfium = pdfium as ExtendedPdfiumModule;
   const effectiveFieldNames = redactedFieldNames ?? new Set<string>();
+  const effectiveTokens = redactedTokens ?? new Set<string>();
   const removedAnnotNames = new Set<string>();
   const { result: phaseA, removedAnnotCount } = withRedactedAnnotNameCollector(
     removedAnnotNames,
@@ -220,7 +221,7 @@ export function applyPdfRedactions(
         budget,
         effectiveFieldNames,
         docBytes,
-        redactedTokens,
+        effectiveTokens,
         (page, pageInfo, rects, cropBox, boundsPtr) =>
           rects.map(
             (r) =>
@@ -238,7 +239,14 @@ export function applyPdfRedactions(
           pruneUnreachable: removedAnnotCount > 0,
         }
       : undefined;
-  if (annotScrub) markDocNeedsPostSaveAnnotScrub(pdfium, docHandle, annotScrub);
+  if (annotScrub || effectiveTokens.size > 0) {
+    markDocNeedsPostSaveAnnotScrub(pdfium, docHandle, {
+      redactedFieldNames: effectiveFieldNames,
+      redactedAnnotNames: removedAnnotNames,
+      pruneUnreachable: removedAnnotCount > 0,
+      redactedTokens: effectiveTokens,
+    });
+  }
   let removedObjects = phaseA.removedObjects;
   const rasterizedPages: number[] = [];
   const warnings = [...phaseA.warnings];
@@ -254,6 +262,7 @@ export function applyPdfRedactions(
       options?.password,
       options?.core,
       annotScrub,
+      effectiveTokens,
     );
     removedObjects += batchRes.removedObjects;
     rasterizedPages.push(...batchRes.rasterizedPages);
