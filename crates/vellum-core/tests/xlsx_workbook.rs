@@ -235,6 +235,7 @@ fn rejects_invalid_zip_and_limits() {
         &XlsxParseOptions {
             max_total_cell_chars: Some(5),
             max_shared_strings_chars: None,
+            ..Default::default()
         },
     )
     .expect_err("char budget exceeded must fail");

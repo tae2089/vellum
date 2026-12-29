@@ -160,6 +160,8 @@ fn resolve_pic_clip(
     pic_body: &str,
     media_rels: &HashMap<String, &str>,
     entries: &[ZipEntryMeta],
+    defer_media: bool,
+    media_sizes: &HashMap<String, u64>,
 ) -> Option<(String, &'static str, &'static str)> {
     let hint = expected_kind(pic_body);
     let mut tags = Vec::new();
@@ -186,7 +188,11 @@ fn resolve_pic_clip(
         let Some(entry) = find_entry(entries, path) else {
             continue;
         };
-        if entry.uncompressed_size == 0 || entry.uncompressed_size > ZIP_MAX_ENTRY_BYTES {
+        let actual_size = media_sizes
+            .get(&entry.name.to_ascii_lowercase())
+            .copied()
+            .unwrap_or(entry.uncompressed_size as u64);
+        if actual_size == 0 || (!defer_media && actual_size > ZIP_MAX_ENTRY_BYTES as u64) {
             continue;
         }
         let kind = if mime.starts_with("audio/") {
@@ -206,6 +212,8 @@ pub(crate) fn parse_embedded_media(
     rels: &HashMap<String, SheetRel>,
     entries: &[ZipEntryMeta],
     images: &[PptxImage],
+    defer_media: bool,
+    media_sizes: &HashMap<String, u64>,
 ) -> (Vec<PptxEmbeddedMedia>, bool) {
     if !slide_has_media_declaration(slide_xml) {
         return (Vec::new(), false);
@@ -223,7 +231,7 @@ pub(crate) fn parse_embedded_media(
             continue;
         }
         let clip = (clips.len() < MAX_CLIPS_PER_SLIDE)
-            .then(|| resolve_pic_clip(body, &media_rels, entries))
+            .then(|| resolve_pic_clip(body, &media_rels, entries, defer_media, media_sizes))
             .flatten();
         let Some((archive_path, mime_type, kind)) = clip else {
             unsupported = true;

@@ -33,6 +33,10 @@ impl PptxParseError {
 #[serde(rename_all = "camelCase")]
 pub struct PptxParseOptions {
     pub max_shapes: Option<usize>,
+    #[serde(default)]
+    pub defer_media: bool,
+    #[serde(default)]
+    pub media_sizes: std::collections::HashMap<String, u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

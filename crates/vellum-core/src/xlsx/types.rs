@@ -35,6 +35,8 @@ impl XlsxParseError {
 pub struct XlsxParseOptions {
     pub max_total_cell_chars: Option<usize>,
     pub max_shared_strings_chars: Option<usize>,
+    #[serde(default)]
+    pub defer_media: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]

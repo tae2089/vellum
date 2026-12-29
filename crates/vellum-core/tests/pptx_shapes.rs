@@ -165,6 +165,7 @@ fn enforces_slide_and_shape_caps() {
         "deck.pptx",
         &PptxParseOptions {
             max_shapes: Some(2),
+            ..Default::default()
         },
     )
     .expect_err("should exceed shape cap");

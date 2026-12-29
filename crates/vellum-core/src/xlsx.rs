@@ -119,7 +119,11 @@ pub fn parse_xlsx_workbook(
 ) -> Result<XlsxWorkbookModel, XlsxParseError> {
     let entries = list_zip_entries(bytes)?;
     let mut zip_budget = ZipReadBudget::new(ZIP_MAX_TOTAL_BYTES);
-    let media = read_workbook_media(bytes, &entries, &mut zip_budget)?;
+    let media = if options.defer_media {
+        std::collections::BTreeMap::new()
+    } else {
+        read_workbook_media(bytes, &entries, &mut zip_budget)?
+    };
 
     let wb_entry = find_entry(&entries, "xl/workbook.xml").ok_or_else(|| {
         XlsxParseError::document_open_failed("Missing xl/workbook.xml in XLSX archive.")
@@ -344,13 +348,15 @@ pub fn parse_xlsx_workbook(
         &wb_meta.defined_names,
         &mut warnings,
     );
-    let referenced_media: Vec<String> = sheets
-        .iter()
-        .flat_map(|s| s.images.iter().flatten())
-        .filter_map(|img| img.get("mediaPath").and_then(serde_json::Value::as_str))
-        .map(str::to_ascii_lowercase)
-        .collect();
-    collect_unrenderable_media_warnings(&referenced_media, &media, &mut warnings);
+    if !options.defer_media {
+        let referenced_media: Vec<String> = sheets
+            .iter()
+            .flat_map(|s| s.images.iter().flatten())
+            .filter_map(|img| img.get("mediaPath").and_then(serde_json::Value::as_str))
+            .map(str::to_ascii_lowercase)
+            .collect();
+        collect_unrenderable_media_warnings(&referenced_media, &media, &mut warnings);
+    }
 
     Ok(XlsxWorkbookModel {
         title: derive_title(file_name),
