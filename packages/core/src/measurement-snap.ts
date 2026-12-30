@@ -16,6 +16,8 @@ export interface SnapTarget {
 
 export interface SnapOptions {
   tolerancePx?: number;
+  /** CSS pixels per coordinate unit. Defaults to 1 for callers using screen coordinates. */
+  pixelsPerUnit?: number;
   kinds?: readonly SnapTargetKind[];
 }
 
@@ -27,6 +29,14 @@ const KIND_PRIORITY: Record<SnapTargetKind, number> = {
 };
 const MAX_INTERSECTIONS = 500;
 const EPS = 1e-9;
+
+function crossFromLine(point: MeasurementPoint, origin: MeasurementPoint, dx: number, dy: number) {
+  return (point.x - origin.x) * dy - (point.y - origin.y) * dx;
+}
+
+function straddlesLine(start: number, end: number): boolean {
+  return (start <= 0 && end >= 0) || (start >= 0 && end <= 0);
+}
 
 /** Returns the strict closed segment-segment intersection point, or `null` if disjoint/parallel. */
 export function computeSegmentIntersection(
@@ -43,11 +53,17 @@ export function computeSegmentIntersection(
   const denom = dx1 * dy2 - dy1 * dx2;
   // Scale-invariant parallelism check so micro-unit intersections resolve (#1353).
   if (!(scale > 0) || Math.abs(denom) <= scale * EPS) return null;
-  const rx = s2.a.x - s1.a.x;
-  const ry = s2.a.y - s1.a.y;
-  const t = (rx * dy2 - ry * dx2) / denom;
-  const u = (rx * dy1 - ry * dx1) / denom;
-  if (t < -EPS || t > 1 + EPS || u < -EPS || u > 1 + EPS) return null;
+  // Test both endpoints directly so the parallelism tolerance cannot extend the segments.
+  const firstStart = crossFromLine(s1.a, s2.a, dx2, dy2);
+  const firstEnd = crossFromLine(s1.b, s2.a, dx2, dy2);
+  const secondStart = crossFromLine(s2.a, s1.a, dx1, dy1);
+  const secondEnd = crossFromLine(s2.b, s1.a, dx1, dy1);
+  if (!straddlesLine(firstStart, firstEnd) || !straddlesLine(secondStart, secondEnd)) return null;
+  if (firstStart === 0) return { ...s1.a };
+  if (firstEnd === 0) return { ...s1.b };
+  if (secondStart === 0) return { ...s2.a };
+  if (secondEnd === 0) return { ...s2.b };
+  const t = Math.max(0, Math.min(1, -firstStart / denom));
   return { x: s1.a.x + t * dx1, y: s1.a.y + t * dy1 };
 }
 
@@ -130,6 +146,7 @@ export function collectSnapTargets(
 /**
  * Snaps a cursor coordinate to the closest CAD geometric target within `tolerancePx`.
  * Ties within 1.5 px prefer `endpoint` > `intersection` > `midpoint`.
+ * The returned coordinates and distance use the input coordinate system.
  */
 export function snapPointToSegments(
   cursor: MeasurementPoint,
@@ -137,23 +154,24 @@ export function snapPointToSegments(
   options: SnapOptions = {},
 ): SnapTarget | null {
   const tolerance = options.tolerancePx ?? 12;
-  if (!(tolerance > 0) || segments.length === 0) return null;
+  const scale = options.pixelsPerUnit ?? 1;
+  if (!(tolerance > 0 && scale > 0 && Number.isFinite(scale)) || segments.length === 0) return null;
   const targets = collectSnapTargets(segments, options.kinds ?? DEFAULT_KINDS);
   let best: SnapTarget | null = null;
   for (const t of targets) {
     const distance = Math.hypot(t.x - cursor.x, t.y - cursor.y);
-    if (distance > tolerance) continue;
+    if (distance * scale > tolerance) continue;
     if (!best) {
       best = { ...t, distance };
       continue;
     }
-    const diff = distance - best.distance;
+    const diffPx = (distance - best.distance) * scale;
     // Compare same-kind candidates strictly by distance; apply 1.5px priority bias across kinds (#871).
     const better =
       t.kind === best.kind
         ? distance < best.distance - 1e-9
-        : diff < -1.5 ||
-          (Math.abs(diff) <= 1.5 && KIND_PRIORITY[t.kind] < KIND_PRIORITY[best.kind]);
+        : diffPx < -1.5 ||
+          (Math.abs(diffPx) <= 1.5 && KIND_PRIORITY[t.kind] < KIND_PRIORITY[best.kind]);
     if (better) best = { ...t, distance };
   }
   return best;
