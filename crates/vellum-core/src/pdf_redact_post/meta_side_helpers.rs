@@ -1,14 +1,21 @@
 //! Marked-content `/Alt`/`/ActualText` scrubbing and privacy-safe warning finalization.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::pdf_type3_redact::pdf_parse::{find_subslice, latin1_to_string, string_to_latin1};
 use crate::zlib_deflate::zlib_deflate;
 use crate::zlib_inflate::zlib_inflate;
 
-use super::dict_scan::{get_dict_entry_value, scan_dict_spans, strip_balanced_dict_entry};
+use super::dict_scan::{
+    get_dict_entry_value, has_dict_key_recursive, parse_single_ref, scan_dict_spans,
+    scan_pdf_references, strip_balanced_dict_entry,
+};
 use super::meta_scrub::SideScrubStats;
 use super::text_scrub::{decode_pdf_metadata_string, find_token_spans_with_boundary};
+use super::unpack::PdfObjEntry;
 
 const MAX_XMP_INFLATE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_METADATA_GRAPH_VISITS: usize = 2048;
 const RESIDUAL_NON_BODY_WARNING: &str =
     "Residual redacted bytes detected in non-body PDF structures.";
 
@@ -133,4 +140,36 @@ pub(crate) fn finalize_side_warnings(
     {
         stats.warnings.push(RESIDUAL_NON_BODY_WARNING.to_string());
     }
+}
+
+fn has_metadata_in_subgraph(start_id: u32, entries: &BTreeMap<u32, PdfObjEntry>) -> bool {
+    let (mut stack, mut visited) = (vec![start_id], BTreeSet::new());
+    while let Some(id) = stack.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        if visited.len() > MAX_METADATA_GRAPH_VISITS {
+            return true; // fail-closed: preserve when subgraph exceeds bound
+        }
+        if let Some(entry) = entries.get(&id) {
+            if has_dict_key_recursive(&entry.dict, "/Metadata") {
+                return true;
+            }
+            stack.extend(scan_pdf_references(&entry.dict));
+        }
+    }
+    false
+}
+
+/// Returns true when an unused resource entry must be kept under `preserve_metadata` (#4038).
+pub(crate) fn is_metadata_protected(
+    cat: &str,
+    raw_val: &str,
+    entries: &BTreeMap<u32, PdfObjEntry>,
+    preserve_metadata: bool,
+) -> bool {
+    preserve_metadata
+        && cat != "/Pattern"
+        && (has_dict_key_recursive(raw_val, "/Metadata")
+            || parse_single_ref(raw_val).is_some_and(|id| has_metadata_in_subgraph(id, entries)))
 }
