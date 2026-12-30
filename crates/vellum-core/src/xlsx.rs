@@ -74,7 +74,7 @@ use crate::xlsx::shared_strings::{
 use crate::xlsx::sheet::{SheetParseBudgets, parse_xlsx_worksheet};
 use crate::xlsx::sheet_warnings::{
     apply_sheet_background, collect_cf_warnings, collect_formula_result_warnings,
-    collect_merge_warnings,
+    collect_merge_warnings, collect_print_area_warning,
 };
 use crate::xlsx::sparkline::ParsedSparkline;
 use crate::xlsx::sparkline_resolve::resolve_workbook_sparklines;
@@ -243,6 +243,7 @@ pub fn parse_xlsx_workbook(
         )?;
         let consumed = sheet_cap.saturating_sub(budgets.remaining_cells);
         budgets.remaining_cells = prev_remaining.saturating_sub(consumed);
+        collect_print_area_warning(parsed.invalid_print_area, &mut warnings);
         if parsed.omitted_cells > 0 {
             warnings.push(format!(
                 "Sheet \"{}\" truncated: omitted {} cell(s) beyond display limit.",

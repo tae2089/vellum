@@ -298,6 +298,7 @@ export const koreanWarnings = {
   [documentWarnings.xlsxCanvasClamped]:
     "캔버스 크기 제한에 맞추기 위해 XLSX 렌더링 해상도를 낮췄습니다.",
   [documentWarnings.xlsxHeaderFooter]: "XLSX 인쇄 머리글과 바닥글의 그림은 인쇄되지 않습니다.",
+  [documentWarnings.xlsxPrintArea]: "유효하지 않은 XLSX 인쇄 영역을 건너뛰었습니다.",
   [documentWarnings.omittedPageLinks]:
     "대상 쪽을 선택하지 않아 추출한 사본에서 일부 링크를 제외했습니다.",
   [documentWarnings.fontIntegrity]:

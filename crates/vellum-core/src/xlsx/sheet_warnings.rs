@@ -21,6 +21,12 @@ fn push_unique(warnings: &mut Vec<String>, msg: String) {
     }
 }
 
+pub fn collect_print_area_warning(invalid_area: bool, warnings: &mut Vec<String>) {
+    if invalid_area {
+        push_unique(warnings, "An invalid XLSX print area was ignored.".into());
+    }
+}
+
 /// Appends the workbook's default cell style (`cellXfs[0]`) as the final fallback column range (#3477).
 pub fn add_default_band_style(sheet: &mut XlsxSheetModel, xf0: Option<&XlsxStyleInfo>) {
     let Some(style) = xf0.and_then(XlsxStyleInfo::to_band_style) else {

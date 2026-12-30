@@ -1,5 +1,6 @@
 import { documentWarnings } from "../../document-warnings.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
 import { parseCellRef } from "./xlsx-cols.js";
 import {
   hasMissingHeaderPictures,
@@ -10,8 +11,6 @@ import { XLSX_NORMAL_SIDE_MARGIN_INCHES, xlsxPaperStock } from "./xlsx-page/prin
 import { parseXlsxDefinedNames } from "./xlsx-range-ref.js";
 import type { XlsxPrintSettings, XlsxSheet } from "./xlsx-types.js";
 
-const MAX_ROW = 1_048_575;
-const MAX_COL = 16_383;
 const PRINT_AREA_RE = /^([a-z]{0,3})(\d{0,7})(?::([a-z]{0,3})(\d{0,7}))?$/i;
 
 /** Zero-based, inclusive ends. A whole-column area has no `rows`; a whole-row area has no `cols`. */
@@ -27,20 +26,34 @@ function parsePrintArea(ref: string): PrintArea | null {
   const m = PRINT_AREA_RE.exec(ref.slice(ref.lastIndexOf("!") + 1).replace(/[$\s]/g, ""));
   if (!m) return null;
   const [, colA = "", rowA = "", colB = colA, rowB = rowA] = m;
+  if (Boolean(colA) !== Boolean(colB) || Boolean(rowA) !== Boolean(rowB)) return null;
   const area: PrintArea = {};
   if (colA && colB) {
-    area.cols = ordered(parseCellRef(`${colA}1`).col, parseCellRef(`${colB}1`).col);
+    const cols = ordered(parseCellRef(`${colA}1`).col, parseCellRef(`${colB}1`).col);
+    if (cols[1] >= XLSX_MAX_COLS) return null;
+    area.cols = cols;
   }
-  if (Number(rowA) > 0 && Number(rowB) > 0) area.rows = ordered(Number(rowA) - 1, Number(rowB) - 1);
+  if (rowA && rowB) {
+    const rows = ordered(Number(rowA) - 1, Number(rowB) - 1);
+    if (rows[0] < 0 || rows[1] >= XLSX_MAX_ROWS) return null;
+    area.rows = rows;
+  }
   return area.cols || area.rows ? area : null;
 }
 
 /** Splits a reference list on the commas that are not part of a quoted sheet name. */
-function parsePrintAreas(list: string | undefined): PrintArea[] {
+function parsePrintAreas(list: string | undefined, warnings?: string[]): PrintArea[] {
   if (!list) return [];
-  return (list.match(/(?:'[^']*'|[^',])+/g) ?? [])
-    .map(parsePrintArea)
-    .filter((area): area is PrintArea => area !== null);
+  const parsed = (list.match(/(?:'[^']*'|[^',])+/g) ?? []).map(parsePrintArea);
+  const areas = parsed.filter((area): area is PrintArea => area !== null);
+  if (
+    (!areas.length || areas.length < parsed.length) &&
+    warnings &&
+    !warnings.includes(documentWarnings.xlsxPrintArea)
+  ) {
+    warnings.push(documentWarnings.xlsxPrintArea);
+  }
+  return areas;
 }
 
 /** Reads a built-in name that belongs to this sheet, or to the whole workbook. */
@@ -177,11 +190,11 @@ export function parseXlsxPrintSettings(
   if (colBreaks) sheet.manualColBreaks = colBreaks;
 
   const names = parseXlsxDefinedNames(wbXml);
-  const areas = parsePrintAreas(builtInName(names, sheet.name, "_xlnm.print_area"));
+  const areas = parsePrintAreas(builtInName(names, sheet.name, "_xlnm.print_area"), warnings);
   const area = areas.at(-1);
   if (area) {
-    const [startRow, endRow] = area.rows ?? [0, MAX_ROW];
-    const [startCol, endCol] = area.cols ?? [0, MAX_COL];
+    const [startRow, endRow] = area.rows ?? [0, XLSX_MAX_ROWS - 1];
+    const [startCol, endCol] = area.cols ?? [0, XLSX_MAX_COLS - 1];
     sheet.printArea = { startRow, startCol, endRow, endCol };
   }
   const pageSetup = matchTagBlocks(sheetXml, "pageSetup")[0]?.header ?? "";

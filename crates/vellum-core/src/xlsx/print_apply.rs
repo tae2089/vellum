@@ -5,10 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::xlsx::print::PrintCapture;
 use crate::xlsx::types::XlsxSheetModel;
 use crate::xlsx::types_extra::{XlsxHeaderFooter, XlsxHeaderFooterPair, XlsxPrintArea};
-use crate::xlsx_stream::parse_cell_ref;
-
-const MAX_ROW: u32 = 1_048_575;
-const MAX_COL: u32 = 16_383;
+use crate::xlsx_stream::{XLSX_MAX_COLS, XLSX_MAX_ROWS, parse_cell_ref};
 
 #[derive(Default)]
 struct ParsedArea {
@@ -42,43 +39,51 @@ fn parse_print_area_item(raw: &str) -> Option<ParsedArea> {
     }
     let (col_a, row_a) = split_area_part(a)?;
     let (col_b, row_b) = split_area_part(b)?;
+    if col_a.is_empty() != col_b.is_empty() || row_a.is_empty() != row_b.is_empty() {
+        return None;
+    }
     let mut area = ParsedArea::default();
-    if !col_a.is_empty() && !col_b.is_empty() {
+    if !col_a.is_empty() {
         let ca = parse_cell_ref(&format!("{col_a}1")).1;
         let cb = parse_cell_ref(&format!("{col_b}1")).1;
+        if ca.max(cb) >= XLSX_MAX_COLS {
+            return None;
+        }
         area.cols = Some((ca.min(cb), ca.max(cb)));
     }
-    let ra: u32 = row_a.parse().unwrap_or(0);
-    let rb: u32 = row_b.parse().unwrap_or(0);
-    if ra > 0 && rb > 0 {
+    if !row_a.is_empty() {
+        let ra: u32 = row_a.parse().ok()?;
+        let rb: u32 = row_b.parse().ok()?;
+        if ra.min(rb) == 0 || ra.max(rb) > XLSX_MAX_ROWS {
+            return None;
+        }
         area.rows = Some(((ra - 1).min(rb - 1), (ra - 1).max(rb - 1)));
     }
     (area.cols.is_some() || area.rows.is_some()).then_some(area)
 }
 
-fn split_print_area_list(list: &str) -> Vec<ParsedArea> {
+fn split_print_area_list(list: &str) -> (Vec<ParsedArea>, bool) {
     let mut items = Vec::new();
+    let mut invalid = false;
     let mut cur = String::new();
     let mut in_quote = false;
-    for ch in list.chars() {
+    for ch in list.chars().chain(std::iter::once(',')) {
         if ch == '\'' {
             in_quote = !in_quote;
             cur.push(ch);
         } else if ch == ',' && !in_quote {
             if let Some(a) = parse_print_area_item(&cur) {
                 items.push(a);
+            } else if !cur.is_empty() {
+                invalid = true;
             }
             cur.clear();
         } else {
             cur.push(ch);
         }
     }
-    if !cur.is_empty()
-        && let Some(a) = parse_print_area_item(&cur)
-    {
-        items.push(a);
-    }
-    items
+    invalid |= !cur.is_empty() || (items.is_empty() && !list.is_empty());
+    (items, invalid)
 }
 
 fn built_in_name<'a>(
@@ -152,7 +157,7 @@ pub fn apply_print_capture(
     sheet: &mut XlsxSheetModel,
     defined_names: &HashMap<String, String>,
     theme_slots: &[String],
-) {
+) -> bool {
     if let Some(fp) = cap.frozen_pane {
         sheet.frozen_pane = Some(fp);
     }
@@ -162,11 +167,11 @@ pub fn apply_print_capture(
     if !cap.col_breaks.is_empty() {
         sheet.manual_col_breaks = Some(cap.col_breaks.iter().copied().collect());
     }
-    let areas = built_in_name(defined_names, &sheet.name, "_xlnm.print_area")
+    let (areas, invalid_area) = built_in_name(defined_names, &sheet.name, "_xlnm.print_area")
         .map_or_default(split_print_area_list);
     if let Some(area) = areas.last() {
-        let (sr, er) = area.rows.unwrap_or((0, MAX_ROW));
-        let (sc, ec) = area.cols.unwrap_or((0, MAX_COL));
+        let (sr, er) = area.rows.unwrap_or((0, XLSX_MAX_ROWS - 1));
+        let (sc, ec) = area.cols.unwrap_or((0, XLSX_MAX_COLS - 1));
         sheet.print_area = Some(XlsxPrintArea {
             start_row: sr,
             start_col: sc,
@@ -176,7 +181,7 @@ pub fn apply_print_capture(
     }
 
     let mut ps: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-    let titles = built_in_name(defined_names, &sheet.name, "_xlnm.print_titles")
+    let (titles, _) = built_in_name(defined_names, &sheet.name, "_xlnm.print_titles")
         .map_or_default(split_print_area_list);
     if let Some((a, b)) = titles
         .iter()
@@ -252,4 +257,5 @@ pub fn apply_print_capture(
         ps.insert("paperSize".to_string(), serde_json::json!(p));
     }
     sheet.print_settings = ps;
+    invalid_area
 }
