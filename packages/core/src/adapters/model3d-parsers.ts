@@ -1,5 +1,11 @@
 import { VellumError } from "../errors.js";
 import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
+import { ObjVertexIndices } from "./model3d-obj-index.js";
+import {
+  parseObjVertexCoordinates,
+  readObjTokenEnd,
+  skipObjWhitespace,
+} from "./model3d-obj-vertex.js";
 import {
   assert3dLimits,
   MAX_OBJ_FACE_VERTICES,
@@ -7,6 +13,7 @@ import {
   resolve3dLimits,
   triangulatePolygon3d,
 } from "./model3d-transform.js";
+import { scanTextLine } from "./text-line-scan.js";
 
 export { MAX_OBJ_FACE_VERTICES };
 
@@ -67,33 +74,18 @@ function estimateUtf8ByteLength(text: string, start = 0, end = text.length): num
   return bytes;
 }
 
-function isAsciiWhitespace(code: number): boolean {
-  return code === 32 || code === 9 || code === 11 || code === 12 || code === 13;
-}
-
-function skipWhitespace(line: string, pos: number): number {
-  let i = pos;
-  while (i < line.length && isAsciiWhitespace(line.charCodeAt(i))) i += 1;
-  return i;
-}
-
-function readTokenEnd(line: string, pos: number): number {
-  let i = pos;
-  while (i < line.length && !isAsciiWhitespace(line.charCodeAt(i))) i += 1;
-  return i;
-}
-
 function parseObjFaceIndices(
   line: string,
   afterCommandPos: number,
-  vertexCount: number,
+  vertexIndices: ObjVertexIndices,
   maxObjFaceVertices: number,
-): number[] {
+): number[] | undefined {
   const idx: number[] = [];
+  let valid = true;
   let tokenCount = 0;
-  let pos = skipWhitespace(line, afterCommandPos);
+  let pos = skipObjWhitespace(line, afterCommandPos);
   while (pos < line.length) {
-    const end = readTokenEnd(line, pos);
+    const end = readObjTokenEnd(line, pos);
     tokenCount += 1;
     if (tokenCount > maxObjFaceVertices) {
       throw new VellumError(
@@ -101,30 +93,24 @@ function parseObjFaceIndices(
         `OBJ face vertex count exceeds limit (${maxObjFaceVertices}).`,
       );
     }
-    const slash = line.indexOf("/", pos);
-    const numEnd = slash !== -1 && slash < end ? slash : end;
-    const raw = Number.parseInt(line.slice(pos, numEnd), 10);
-    const resolved = raw < 0 ? vertexCount + raw : raw - 1;
-    if (resolved >= 0 && resolved < vertexCount) idx.push(resolved);
-    pos = skipWhitespace(line, end);
+    const resolved = vertexIndices.resolve(line.slice(pos, end));
+    if (resolved !== undefined) idx.push(resolved);
+    else valid = false;
+    pos = skipObjWhitespace(line, end);
   }
-  return idx;
+  return valid ? idx : undefined;
 }
 
 function appendObjFaceFromLine(
   line: string,
   afterCommandPos: number,
   vertices: readonly Vec3[],
+  vertexIndices: ObjVertexIndices,
   faces: TriFace[],
   limits: Model3dLimits,
 ): void {
-  const idx = parseObjFaceIndices(
-    line,
-    afterCommandPos,
-    vertices.length,
-    limits.maxObjFaceVertices,
-  );
-  if (idx.length < 3) return;
+  const idx = parseObjFaceIndices(line, afterCommandPos, vertexIndices, limits.maxObjFaceVertices);
+  if (!idx || idx.length < 3) return;
   assert3dLimits(0, vertices.length, faces.length + (idx.length - 2), limits);
   const polyPts = idx.map((i) => vertices[i] ?? ([0, 0, 0] as Vec3));
   // Use ear-clipping triangulation so concave OBJ polygons preserve holes (#867).
@@ -142,26 +128,27 @@ function appendObjFaceFromLine(
 function processObjLine(
   rawLine: string,
   vertices: Vec3[],
+  vertexIndices: ObjVertexIndices,
   faces: TriFace[],
   limits: Model3dLimits,
 ): void {
-  const start = skipWhitespace(rawLine, 0);
+  const start = skipObjWhitespace(rawLine, 0);
   if (start >= rawLine.length || rawLine.charCodeAt(start) === 35 /* # */) return;
-  const cmdEnd = readTokenEnd(rawLine, start);
+  const cmdEnd = readObjTokenEnd(rawLine, start);
   const cmdLen = cmdEnd - start;
   if (cmdLen !== 1) return;
   const ch = rawLine.charCodeAt(start);
   if (ch === 118 /* v */) {
-    const parts = rawLine.slice(cmdEnd).trim().split(/\s+/);
-    if (parts.length < 3) return;
+    const vertex = parseObjVertexCoordinates(rawLine, cmdEnd);
+    if (!vertex) {
+      vertexIndices.declare();
+      return;
+    }
     assert3dLimits(0, vertices.length + 1, faces.length, limits);
-    vertices.push([
-      Number.parseFloat(parts[0] ?? "0"),
-      Number.parseFloat(parts[1] ?? "0"),
-      Number.parseFloat(parts[2] ?? "0"),
-    ]);
+    vertexIndices.declare(vertices.length);
+    vertices.push(vertex);
   } else if (ch === 102 /* f */) {
-    appendObjFaceFromLine(rawLine, cmdEnd, vertices, faces, limits);
+    appendObjFaceFromLine(rawLine, cmdEnd, vertices, vertexIndices, faces, limits);
   }
 }
 
@@ -169,15 +156,11 @@ function sliceStreamLine(
   text: string,
   pos: number,
 ): { raw: string; nextPos: number; byteDelta: number } {
-  const nl = text.indexOf("\n", pos);
-  const rawEnd = nl === -1 ? text.length : nl;
-  const hasCr = rawEnd > pos && text.charCodeAt(rawEnd - 1) === 13;
-  const lineEnd = hasCr ? rawEnd - 1 : rawEnd;
-  const byteDelta = estimateUtf8ByteLength(text, pos, rawEnd) + (nl === -1 ? 0 : 1);
+  const { end, next } = scanTextLine(text, pos);
   return {
-    raw: text.slice(pos, lineEnd),
-    nextPos: nl === -1 ? text.length + 1 : nl + 1,
-    byteDelta,
+    raw: text.slice(pos, end),
+    nextPos: next,
+    byteDelta: estimateUtf8ByteLength(text, pos, end) + (next - end),
   };
 }
 
@@ -191,7 +174,7 @@ function streamLines(
   let byteTotal = 0;
   let pos = 0;
   let pending = "";
-  while (pos <= text.length) {
+  while (pos < text.length) {
     const { raw, nextPos, byteDelta } = sliceStreamLine(text, pos);
     // Account for newline byte(s) and multibyte UTF-8 characters incrementally (#1301).
     byteTotal += byteDelta;
@@ -222,8 +205,33 @@ export function parseObjMesh(text: string, customLimits?: Partial<Model3dLimits>
   const limits = resolve3dLimits(customLimits);
   const vertices: Vec3[] = [];
   const faces: TriFace[] = [];
-  streamLines(text, limits, (line) => processObjLine(line, vertices, faces, limits), true);
+  const vertexIndices = new ObjVertexIndices();
+  streamLines(
+    text,
+    limits,
+    (line) => processObjLine(line, vertices, vertexIndices, faces, limits),
+    true,
+  );
   return finalizeMesh(vertices, faces);
+}
+
+/** Reads the ASCII STL vertex records shared by buffered and streaming inputs. */
+export function visitAsciiStlVertices(
+  line: string,
+  visit: (vertex: Vec3) => boolean | undefined,
+): boolean {
+  ASCII_STL_VERTEX_RE.lastIndex = 0;
+  let match = ASCII_STL_VERTEX_RE.exec(line);
+  while (match !== null) {
+    const vertex: Vec3 = [
+      Number.parseFloat(match[1] ?? "0"),
+      Number.parseFloat(match[2] ?? "0"),
+      Number.parseFloat(match[3] ?? "0"),
+    ];
+    if (visit(vertex) === false) return false;
+    match = ASCII_STL_VERTEX_RE.exec(line);
+  }
+  return true;
 }
 
 function appendAsciiStlLine(
@@ -232,23 +240,16 @@ function appendAsciiStlLine(
   faces: TriFace[],
   limits: Model3dLimits,
 ): void {
-  if (!line.includes("vertex") && !line.includes("VERTEX") && !/vertex/i.test(line)) return;
-  ASCII_STL_VERTEX_RE.lastIndex = 0;
-  let match = ASCII_STL_VERTEX_RE.exec(line);
-  while (match !== null) {
+  visitAsciiStlVertices(line, (vertex) => {
     assert3dLimits(0, vertices.length + 1, faces.length, limits);
-    vertices.push([
-      Number.parseFloat(match[1] ?? "0"),
-      Number.parseFloat(match[2] ?? "0"),
-      Number.parseFloat(match[3] ?? "0"),
-    ]);
+    vertices.push(vertex);
     if (vertices.length % 3 === 0) {
       assert3dLimits(0, vertices.length, faces.length + 1, limits);
       const base = vertices.length - 3;
       faces.push([base, base + 1, base + 2]);
     }
-    match = ASCII_STL_VERTEX_RE.exec(line);
-  }
+    return undefined;
+  });
 }
 
 function parseAsciiStl(text: string, limits: Model3dLimits): Mesh3d {

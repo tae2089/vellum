@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::cad_text_lines;
+
 use crate::dxf_advanced::{DxfBlockDef, RawDxfItem, expand_insert_items};
 use crate::dxf_stream_builder::EntityBuilder;
 pub use crate::dxf_types::{
@@ -64,7 +66,7 @@ fn handle_block_header_pair(code: i32, val: &str, cur_block: &mut Option<(String
 /// Streams DXF ASCII group-code pairs into typed CAD entities and sorted layer names,
 /// expanding `BLOCKS`/`INSERT` references and tessellating `SPLINE`, `HATCH`, and `POLYLINE`.
 pub fn parse_dxf_stream(input: &str) -> Result<DxfStreamDocument, DxfStreamError> {
-    let mut lines = input.lines();
+    let mut lines = cad_text_lines::lines(input);
     let mut blocks: BTreeMap<String, DxfBlockDef> = BTreeMap::new();
     let mut raw_entities: Vec<RawDxfItem> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();

@@ -24,7 +24,7 @@ import {
   type RenderMeshStats,
   renderMeshZBuffer,
 } from "./model3d-raster.js";
-import { streamBinaryStlMesh, streamGlbMesh, streamObjMesh } from "./model3d-stream.js";
+import { streamGlbMesh, streamObjMesh, streamStlMesh } from "./model3d-stream.js";
 import { assert3dLimits } from "./model3d-transform.js";
 import { type Model3dFrameState, Model3dWorkerRenderer } from "./model3d-worker-render.js";
 import { isStreamingRandomAccessSource } from "./office-media-loader.js";
@@ -277,7 +277,7 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
         lowerName.endsWith(".glb") || lowerMime === "model/gltf-binary" || isGlbMagic(source.bytes)
           ? await streamGlbMesh(source.randomAccess)
           : lowerName.endsWith(".stl") || lowerMime === "model/stl"
-            ? await streamBinaryStlMesh(source.randomAccess)
+            ? await streamStlMesh(source.randomAccess)
             : await streamObjMesh(source.randomAccess);
       this.cancelPendingRerender();
       this.workerRenderer.dispose();

@@ -1,4 +1,5 @@
 /** Linear quote-aware STEP scanning helpers for comments, positional args, and strings (#1661, #1662, #1664). */
+import { createStepLexer } from "./ifc-step-lexer.js";
 
 /** Advances past a single-quoted STEP string literal (`''`-escaped), starting at the opening `'`. */
 export function skipStepQuotedString(text: string, openQuoteIdx: number): number {
@@ -27,32 +28,14 @@ export function stripStepComments(
   onStep?: () => void,
 ): { text: string; closed: boolean } {
   if (!text.includes("/*")) return { text, closed: true };
-  const len = text.length;
-  let out = "";
-  let chunkStart = 0;
-  let i = 0;
-  while (i < len) {
-    onStep?.();
-    const ch = text.charCodeAt(i);
-    if (ch === 39) {
-      i = skipStepQuotedString(text, i);
-      continue;
-    }
-    if (ch === 47 && text.charCodeAt(i + 1) === 42) {
-      out += `${text.slice(chunkStart, i)} `;
-      const closeIdx = text.indexOf("*/", i + 2);
-      if (closeIdx < 0) return { text: out, closed: false };
-      i = closeIdx + 2;
-      chunkStart = i;
-      continue;
-    }
-    i += 1;
-  }
-  if (chunkStart === 0) return { text, closed: true };
-  return {
-    text: chunkStart < len ? out + text.slice(chunkStart) : out,
-    closed: true,
-  };
+  const pieces: string[] = [];
+  const lexer = createStepLexer({
+    onText: (piece) => pieces.push(piece),
+    ...(onStep ? { onStep } : {}),
+  });
+  lexer.push(text);
+  const closed = lexer.finish();
+  return { text: pieces.join(""), closed };
 }
 
 /**
@@ -152,7 +135,7 @@ function skipWs(text: string, idx: number): number {
   return i;
 }
 
-function readStepHeader(
+export function readStepHeader(
   text: string,
   hashIdx: number,
 ): { id: number; type: string; argsStart: number } | "incomplete" | null {
