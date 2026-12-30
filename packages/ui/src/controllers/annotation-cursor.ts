@@ -12,6 +12,8 @@ export class AnnotationCursor {
   at: { pageIndex: number; point: AnnotationPoint } | null = null;
   private news: CursorNews | null = null;
   private countBefore = 0;
+  /** Grows with every piece of news, so the same words twice are still announced twice. */
+  newsCount = 0;
 
   constructor(private readonly annotations: AnnotationController) {}
 
@@ -21,12 +23,13 @@ export class AnnotationCursor {
 
   tell(news: CursorNews): void {
     this.news = news;
+    this.newsCount += 1;
   }
 
   /** Remembers how many marks there were, so a refused one is never announced as added. */
   placing(): void {
     this.countBefore = this.annotations.annotations.length;
-    this.news = "placed";
+    this.tell("placed");
   }
 
   hide(): void {

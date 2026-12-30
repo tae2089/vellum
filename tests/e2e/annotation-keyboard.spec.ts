@@ -127,6 +127,7 @@ test("closing the signature dialog returns to its button", async ({ page }) => {
 test("Escape drops the shape first, then the tool", async ({ page }) => {
   const viewer = await open(page);
   await choose(page, viewer, "rectangle");
+  await expect(cursor(viewer)).toBeVisible();
   await page.keyboard.press("Enter");
   await press(page, "Shift+ArrowRight", 1);
   await expect(viewer.locator(".annot-draft")).toBeVisible();
@@ -143,6 +144,7 @@ test("Escape drops the shape first, then the tool", async ({ page }) => {
 test("a shape without a size stays open and says so", async ({ page }) => {
   const viewer = await open(page);
   await choose(page, viewer, "rectangle");
+  await expect(cursor(viewer)).toBeVisible();
   await press(page, "Enter", 2);
   await expect(status(viewer)).toHaveText(/작|small/i);
   await expect(viewer.locator(".annot-draft")).toHaveCount(1);
@@ -155,6 +157,7 @@ test("a shape without a size stays open and says so", async ({ page }) => {
 test("a held Enter does not finish what it started", async ({ page }) => {
   const viewer = await open(page);
   await choose(page, viewer, "ink");
+  await expect(cursor(viewer)).toBeVisible();
   await page.keyboard.down("Enter");
   await page.keyboard.down("Enter");
   await page.keyboard.down("Enter");
@@ -203,6 +206,7 @@ test("PageDown takes the cursor to the next page", async ({ page }) => {
 test("the cursor stays on the page and in view", async ({ page }) => {
   const viewer = await open(page);
   await choose(page, viewer, "rectangle");
+  await expect(cursor(viewer)).toBeVisible();
   await press(page, "Shift+ArrowDown", 40);
   await expect(cursor(viewer)).toBeInViewport();
   expect((await cursorPoint(viewer)).y).toBeLessThanOrEqual(1.001);
@@ -212,6 +216,7 @@ test("the cursor stays on the page and in view", async ({ page }) => {
 test("leaving the page drops an open shape so the mouse can draw", async ({ page }) => {
   const viewer = await open(page);
   await choose(page, viewer, "rectangle");
+  await expect(cursor(viewer)).toBeVisible();
   await page.keyboard.press("Enter");
   await press(page, "Shift+ArrowRight", 1);
   await viewer.locator('button[data-tool="rectangle"]').focus();
@@ -234,12 +239,62 @@ test("choosing a tool with the mouse shows no cursor", async ({ page }) => {
   await expect(layer(viewer)).not.toBeFocused();
 });
 
-test("read-only viewers get no cursor", async ({ page }) => {
+test("a viewer that turns read-only drops the cursor and places nothing", async ({ page }) => {
+  const viewer = await open(page);
+  await choose(page, viewer, "rectangle");
+  await expect(cursor(viewer)).toBeVisible();
+  await viewer.evaluate((el) => {
+    (el as VellumViewerElement).readOnly = true;
+  });
+  await expect(cursor(viewer)).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await press(page, "Shift+ArrowRight", 2);
+  await press(page, "Shift+ArrowDown", 2);
+  await page.keyboard.press("Enter");
+  expect(await marks(viewer)).toHaveLength(0);
+});
+
+test("PageDown keeps the cursor when one page is shown at a time", async ({ page }) => {
   const viewer = await open(page);
   await viewer.evaluate((el) => {
-    (el as VellumViewerElement).annotationPermissions = { readOnly: true };
+    (el as VellumViewerElement).viewMode = "single";
   });
-  await viewer.locator('button[data-tool="rectangle"]').evaluate((el: HTMLElement) => el.click());
-  await expect(cursor(viewer)).toHaveCount(0);
-  expect(await marks(viewer)).toHaveLength(0);
+  await expect(viewer.locator(".annotation-layer")).toHaveCount(1);
+  await choose(page, viewer, "rectangle");
+  await expect(cursor(viewer)).toBeVisible();
+  await page.keyboard.press("PageDown");
+  await expect(layer(viewer, 1)).toBeFocused();
+  await expect(cursor(viewer)).toBeVisible();
+  await page.keyboard.press("PageUp");
+  await expect(layer(viewer)).toBeFocused();
+  await expect(cursor(viewer)).toBeVisible();
+});
+
+test("a second refusal is announced again", async ({ page }) => {
+  const viewer = await open(page);
+  await choose(page, viewer, "rectangle");
+  await expect(cursor(viewer)).toBeVisible();
+  await press(page, "Enter", 2);
+  await expect(status(viewer)).toHaveText(/작|small/i);
+  await status(viewer).evaluate((el) => {
+    new MutationObserver(() => {
+      el.dataset.announced = "again";
+    }).observe(el, { childList: true, characterData: true, subtree: true });
+  });
+  await page.keyboard.press("Enter");
+  await expect(status(viewer)).toHaveAttribute("data-announced", "again");
+  await expect(status(viewer)).toHaveText(/작|small/i);
+});
+
+test("the cursor can be seen with the colours of the system", async ({ page, browserName }) => {
+  test.skip(browserName === "webkit", "WebKit does not emulate forced colours");
+  await page.emulateMedia({ forcedColors: "active", colorScheme: "light" });
+  const viewer = await open(page);
+  await choose(page, viewer, "rectangle");
+  await expect(cursor(viewer)).toBeVisible();
+  const colours = await cursor(viewer).evaluate((el) => ({
+    line: getComputedStyle(el, "::before").backgroundColor,
+    hint: getComputedStyle(el.firstElementChild as Element).backgroundColor,
+  }));
+  expect(colours.line).not.toBe(colours.hint);
 });

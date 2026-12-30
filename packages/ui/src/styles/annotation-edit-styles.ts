@@ -88,6 +88,12 @@ export const annotationEditStyles = css`
   }
   .annotation-cursor::before {left:0;top:11px;width:24px;height:2px}
   .annotation-cursor::after {left:11px;top:0;width:2px;height:24px}
+  @media (forced-colors:active) {
+    .annotation-cursor::before,.annotation-cursor::after {
+      background:CanvasText;
+      outline:1px solid Canvas;
+    }
+  }
   .annotation-cursor-hint {
     position:absolute;
     padding:5px 9px;

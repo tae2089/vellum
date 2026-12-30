@@ -1,5 +1,6 @@
 import type { AnnotationPoint, VellumUiMessages } from "@vellum/core";
 import { html, nothing, type ReactiveElement, type TemplateResult } from "lit";
+import { keyed } from "lit/directives/keyed.js";
 import type { AnnotationTool } from "../controllers/annotation-controller.js";
 import { type AnnotationCursor, KEYBOARD_POINTER } from "../controllers/annotation-cursor.js";
 import { elementStyle } from "../styles/element-style.js";
@@ -66,14 +67,28 @@ async function redraw(layer: HTMLElement): Promise<void> {
     ?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
 }
 
+/** Focus moved by code from a key press. Browsers disagree on whether it is `:focus-visible`. */
+let focusingByKey = false;
+
+function focusByKey(target: HTMLElement | null): void {
+  focusingByKey = true;
+  target?.focus({ preventScroll: true });
+  focusingByKey = false;
+}
+
 /** Shows the cursor when the page takes the keyboard. */
 export function showCursor(event: FocusEvent, props: AnnotationLayerProps): void {
   const cursor = usableCursor(props);
   const layer = event.currentTarget as HTMLElement;
   // A press of the mouse focuses the page too, and needs no cursor.
-  if (!cursor || event.target !== layer || !layer.matches(":focus-visible")) return;
-  const last = cursor.at?.pageIndex === props.pageIndex ? cursor.at.point : undefined;
-  cursor.at = { pageIndex: props.pageIndex, point: startingPoint(layer, last) };
+  if (!cursor || event.target !== layer) return;
+  if (!focusingByKey && !layer.matches(":focus-visible")) return;
+  placeCursor(layer, cursor, props.pageIndex);
+}
+
+function placeCursor(layer: HTMLElement, cursor: AnnotationCursor, pageIndex: number): void {
+  const last = cursor.at?.pageIndex === pageIndex ? cursor.at.point : undefined;
+  cursor.at = { pageIndex, point: startingPoint(layer, last) };
   cursor.tell("at");
   void redraw(layer);
 }
@@ -105,7 +120,11 @@ async function turnPage(layer: HTMLElement, props: AnnotationLayerProps, by: num
     const target = root.querySelector<HTMLElement>(
       `.annotation-layer.drawing[data-page="${next}"][tabindex="0"]`,
     );
-    if (target) return target.focus({ preventScroll: true });
+    if (target && target === root.activeElement && props.cursor) {
+      // One page at a time keeps its element, so taking the focus again tells nobody.
+      return placeCursor(target, props.cursor, next);
+    }
+    if (target) return focusByKey(target);
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
@@ -186,9 +205,7 @@ export function drawByKey(event: KeyboardEvent, props: AnnotationLayerProps): vo
     if (!props.draft && !event.repeat) void turnPage(layer, props, pageStep);
   } else if (cursor.at?.pageIndex !== props.pageIndex) {
     // The mouse hid the cursor: the first key shows where it is and does nothing else.
-    cursor.at = { pageIndex: props.pageIndex, point: startingPoint(layer) };
-    cursor.tell("at");
-    void redraw(layer);
+    placeCursor(layer, cursor, props.pageIndex);
   } else if (arrow) move(layer, props, arrow, event.shiftKey);
   else if (!event.repeat) press(layer, props, cursor);
 }
@@ -226,7 +243,7 @@ export function renderCursorStatus(
   messages: VellumUiMessages,
 ): TemplateResult {
   return html`<div class="sr-only" role="status" aria-live="polite" data-status="annotation-cursor"
-  >${cursor.status(messages)}</div>`;
+  >${keyed(cursor.newsCount, html`<span>${cursor.status(messages)}</span>`)}</div>`;
 }
 
 /** From a chosen tool to what it needs next: its own field first, or else the page. */
@@ -242,7 +259,7 @@ export async function focusForTool(root: ShadowRoot, tool: AnnotationTool): Prom
       : tool === "stamp"
         ? root.querySelector<HTMLElement>('.stamp-option[aria-pressed="true"]')
         : null;
-  (field ?? page).focus({ preventScroll: true });
+  focusByKey(field ?? page);
 }
 
 /** A press of Enter or Space on a button is a click without a mouse count. */
@@ -253,7 +270,5 @@ export function byKeyboard(event: MouseEvent): ShadowRoot | null {
 /** From a tool's own field to the page it is placed on. */
 export async function focusPage(root: ShadowRoot): Promise<void> {
   await settled(root);
-  root
-    .querySelector<HTMLElement>('.annotation-layer.drawing[tabindex="0"]')
-    ?.focus({ preventScroll: true });
+  focusByKey(root.querySelector('.annotation-layer.drawing[tabindex="0"]'));
 }
