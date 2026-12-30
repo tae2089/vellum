@@ -239,3 +239,52 @@ fn preserves_active_xobject_when_content_stream_is_in_objstm() {
         "live image obj must be kept"
     );
 }
+
+#[test]
+fn preserve_metadata_keeps_only_metadata_bearing_unused_resources() {
+    let xmp = "<x:xmpmeta>KEEP-IMG-META</x:xmpmeta>";
+    let meta_img = stream_obj(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Metadata 6 0 R",
+        "m",
+    );
+    let plain_img = stream_obj(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8",
+        "p",
+    );
+    let pat = stream_obj(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 40] /XStep 100 /YStep 40",
+        "BT /F0 20 Tf 10 12 Td (SECRETPAT) Tj ET",
+    );
+    let pdf = build_classic_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /XObject << /ImMeta 5 0 R /ImPlain 7 0 R >> /Shading << /ShPlain 8 0 R >> /Pattern << /P1 9 0 R >> >> >>".into(),
+        stream_obj("", "q 0 0 0 rg 10 10 80 30 re f Q"),
+        meta_img,
+        stream_obj("/Type /Metadata /Subtype /XML", xmp),
+        plain_img,
+        "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 10 10] >>".into(),
+        pat,
+    ]);
+    let mut req = req_scrub(&["SECRETPAT"]);
+    req.preserve_metadata = true;
+    let out = scrub_and_verify_redacted_pdf(&pdf, &req);
+    assert!(out.report.ok);
+    assert!(out.report.changed);
+    let text = String::from_utf8_lossy(&out.pdf_bytes);
+    assert!(
+        text.contains("/ImMeta"),
+        "unused XObject with /Metadata must stay"
+    );
+    assert!(text.contains("KEEP-IMG-META"), "XMP stream must stay");
+    assert!(
+        !text.contains("/ImPlain"),
+        "unused XObject without /Metadata must be pruned"
+    );
+    assert!(
+        !text.contains("/ShPlain"),
+        "unused Shading without /Metadata must be pruned"
+    );
+    assert!(!text.contains("/P1"), "unused Pattern must be pruned");
+    assert!(!text.contains("SECRETPAT"));
+}
