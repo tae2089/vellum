@@ -13,12 +13,7 @@ import type {
   TextSpan,
 } from "../types.js";
 import { alignSpansToFullText, checkedHwpPageCount } from "./hwp-edit-helpers.js";
-import {
-  applyHwpEditOperation,
-  type HwpEditOperation,
-  type HwpEditResult,
-  type RhwpEditableDocument,
-} from "./hwp-edit-ops.js";
+import type { HwpEditOperation, HwpEditResult, RhwpEditableDocument } from "./hwp-edit-ops.js";
 import { isEncryptedHwpBytes, isHwpPasswordError } from "./hwp-encrypt-check.js";
 import {
   exportHwpDocument,
@@ -26,6 +21,7 @@ import {
   type HwpExportResult,
   type RhwpExportableDocument,
 } from "./hwp-export-ops.js";
+import { executeRuntimeHwpEdit, HwpSnapshotHistory } from "./hwp-history.js";
 import { installMeasureTextWidth } from "./hwp-text-width.js";
 import { importRuntime, RuntimeInit } from "./runtime-assets.js";
 
@@ -209,6 +205,7 @@ function defaultLoadRhwpModule(base: string, digest?: string) {
 
 export class HwpRuntime {
   private readonly initialization = new RuntimeInit();
+  private readonly history = new HwpSnapshotHistory();
   private rhwp: RhwpModule | null = null;
   private doc: RhwpDocumentInstance | null = null;
   private pages: PageInfo[] = [];
@@ -332,14 +329,17 @@ export class HwpRuntime {
 
   applyEdit(command: HwpEditOperation): HwpEditResult {
     const doc = this.requireDoc();
+    const editable = doc as unknown as RhwpEditableDocument;
     try {
-      const res = applyHwpEditOperation(doc as unknown as RhwpEditableDocument, command);
-      this.pages = readPageInfos(doc);
-      return { ...res, pageCount: this.pages.length, pages: [...this.pages] };
+      return executeRuntimeHwpEdit(editable, this.history, command, () => {
+        this.pages = readPageInfos(doc);
+        return [...this.pages];
+      });
     } catch (error) {
       const limit = pageLimitAfterEdit(doc, error);
       if (!limit) throw error;
       // RHWP already edited this handle in place. Never reuse it with stale page metadata.
+      this.history.reset(editable);
       this.doc = null;
       this.pages = [];
       freeRejectedDocument(doc);
@@ -354,9 +354,12 @@ export class HwpRuntime {
 
   close(): void {
     if (this.doc) {
+      this.history.reset(this.doc as unknown as RhwpEditableDocument);
       this.doc.clearRenderCaches?.();
       this.doc.free();
       this.doc = null;
+    } else {
+      this.history.reset();
     }
     this.pages = [];
   }

@@ -1,6 +1,7 @@
 import type {
   DocumentInfo,
   HwpCharFormat,
+  HwpDocumentEditSnapshot,
   HwpEditOperation,
   HwpParaFormat,
   VellumUiMessages,
@@ -34,6 +35,10 @@ export interface HwpEditState {
   lineSpacing: number;
   tableRows: number;
   tableCols: number;
+  tableIndex: number;
+  rowIndex: number;
+  colIndex: number;
+  pictureIndex: number;
   imageFileName: string;
   imageBytes: Uint8Array | null;
   imageMimeType: string;
@@ -42,6 +47,9 @@ export interface HwpEditState {
   imageAlt: string;
   memoAuthor: string;
   memoText: string;
+  memoDrafts: Record<number, string>;
+  snapshot: HwpDocumentEditSnapshot | null;
+  inspected: boolean;
   exportFormat: "hwp" | "hwpx" | "hml" | "pdf";
   banners: HwpFeedbackBanner[];
 }
@@ -98,6 +106,10 @@ export function createInitialHwpEditState(doc: DocumentInfo | null): HwpEditStat
     lineSpacing: 160,
     tableRows: 3,
     tableCols: 3,
+    tableIndex: 0,
+    rowIndex: 0,
+    colIndex: 0,
+    pictureIndex: 0,
     imageFileName: "",
     imageBytes: null,
     imageMimeType: "",
@@ -106,9 +118,43 @@ export function createInitialHwpEditState(doc: DocumentInfo | null): HwpEditStat
     imageAlt: "",
     memoAuthor: "",
     memoText: "",
+    memoDrafts: {},
+    snapshot: null,
+    inspected: false,
     exportFormat: "hwp",
     banners: [],
   };
+}
+
+export function syncHwpSnapshot(
+  state: HwpEditState,
+  snapshot: HwpDocumentEditSnapshot | undefined,
+): void {
+  if (!snapshot) return;
+  state.snapshot = snapshot;
+  state.paraIndex = Math.max(0, Math.min(snapshot.paragraphCount - 1, state.paraIndex));
+  if (snapshot.tables.length > 0) {
+    state.tableIndex = Math.max(0, Math.min(snapshot.tables.length - 1, state.tableIndex));
+  } else {
+    state.tableIndex = 0;
+  }
+  if (snapshot.pictures.length > 0) {
+    state.pictureIndex = Math.max(0, Math.min(snapshot.pictures.length - 1, state.pictureIndex));
+  } else {
+    state.pictureIndex = 0;
+  }
+}
+
+export function inspectHwpDocument(
+  viewer: VellumViewerElement | undefined,
+  state: HwpEditState,
+): Promise<boolean> {
+  if (!viewer || state.inspected) return Promise.resolve(false);
+  state.inspected = true;
+  return runHwpEditCommand(viewer, state, {
+    op: "inspectDocument",
+    sectionIndex: state.sectionIndex,
+  });
 }
 
 export function getHwpEditState(ownerKey: object, doc: DocumentInfo | null): HwpEditState {
@@ -159,9 +205,14 @@ export function runHwpEditCommand(
     .then(async () => {
       if (viewer.readOnly) return false;
       try {
-        await viewer.getEngine().applyHwpEdit(command);
+        const res = await viewer.getEngine().applyHwpEdit(command);
+        syncHwpSnapshot(state, res.snapshot);
         onAfter?.();
-        viewer.refreshAfterDocumentChange();
+        if (command.op === "inspectDocument") {
+          viewer.requestUpdate();
+        } else {
+          viewer.refreshAfterDocumentChange();
+        }
         return true;
       } catch (err) {
         dispatchOperationError(viewer, err);
