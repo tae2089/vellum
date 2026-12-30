@@ -2,13 +2,14 @@ import { VellumError } from "../errors.js";
 import type { RandomAccessSource } from "../random-access-source.js";
 import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
 import { parseGlbMesh } from "./model3d-gltf.js";
+import { parseObjFaceIndices, triangulateObjFace } from "./model3d-obj-face.js";
 import { ObjVertexIndices } from "./model3d-obj-index.js";
 import {
   parseObjVertexCoordinates,
   readObjTokenEnd,
   skipObjWhitespace,
 } from "./model3d-obj-vertex.js";
-import { buildMeshBounds } from "./model3d-transform.js";
+import { buildMeshBounds, MAX_OBJ_FACE_VERTICES } from "./model3d-transform.js";
 import { streamTextLines } from "./text-line-stream.js";
 
 const GLB_MAGIC = 0x46546c67;
@@ -238,30 +239,19 @@ export async function streamBinaryStlMesh(
   return mesh;
 }
 
-/** Streams an OBJ text file line-by-line in 4 MiB chunks with deterministic face/vertex caps. */
 function appendObjFace(
   line: string,
   afterCommand: number,
+  vertices: readonly Vec3[],
   vertexIndices: ObjVertexIndices,
   faces: TriFace[],
 ): boolean {
-  const resolved: number[] = [];
-  let start = skipObjWhitespace(line, afterCommand);
-  while (start < line.length) {
-    const end = readObjTokenEnd(line, start);
-    const index = vertexIndices.resolve(line.slice(start, end));
-    // A face is usable only when every index resolves to a retained vertex.
-    if (index === undefined) return true;
-    resolved.push(index);
-    start = skipObjWhitespace(line, end);
-  }
-  for (let i = 1; i + 1 < resolved.length; i++) {
+  const indices = parseObjFaceIndices(line, afterCommand, vertexIndices, MAX_OBJ_FACE_VERTICES);
+  if (!indices || indices.length < 3) return true;
+  for (const triangle of triangulateObjFace(vertices, indices)) {
     // Keep the triangles already emitted from this polygon and report the omitted suffix.
     if (faces.length >= MAX_OBJ_FACES) return false;
-    const a = resolved[0];
-    const b = resolved[i];
-    const c = resolved[i + 1];
-    if (a !== undefined && b !== undefined && c !== undefined) faces.push([a, b, c]);
+    faces.push(triangle);
   }
   return true;
 }
@@ -288,7 +278,7 @@ export async function streamObjMesh(source: RandomAccessSource): Promise<Mesh3d>
       vertices.push(vertex);
       return undefined;
     }
-    if (line[start] === "f" && !appendObjFace(line, commandEnd, vertexIndices, faces)) {
+    if (line[start] === "f" && !appendObjFace(line, commandEnd, vertices, vertexIndices, faces)) {
       truncated = true;
       return false;
     }
