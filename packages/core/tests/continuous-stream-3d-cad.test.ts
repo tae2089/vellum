@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { IfcBimDocumentAdapter } from "../src/adapters/cad-bim-formats.js";
 import { DxfCadDocumentAdapter } from "../src/adapters/dxf-adapter.js";
-import { Model3dDocumentAdapter } from "../src/adapters/model3d-adapter.js";
+import { Model3dDocumentAdapter, parseStlMesh } from "../src/adapters/model3d-adapter.js";
+import { streamStlMesh } from "../src/adapters/model3d-stream.js";
 import { streamTextLines } from "../src/adapters/text-line-stream.js";
 import type { RandomAccessSource } from "../src/random-access-source.js";
 
@@ -96,6 +97,100 @@ describe("3D / IFC / DXF continuous streaming (#3993)", () => {
     expect(sparse.readAllCalls()).toBe(0);
     expect(sparse.totalSliced()).toBeLessThan(32 * 1024 * 1024);
     adapter.dispose();
+  });
+
+  it("streams ASCII STL across a split vertex record with the same geometry as ordinary loading", async () => {
+    const prefix = "solid triangle\r\nfacet normal 0 0 1\r\nouter loop\r\n";
+    const suffix =
+      "vertex -1.25e-2 0 0\r\nvertex 1 0 0\r\nvertex 0 1 0\r\nendloop\r\nendfacet\r\nendsolid triangle";
+    const chunkBytes = 4 * 1024 * 1024;
+    const block = `${" ".repeat(1023)}\n`;
+    const paddingBytes = chunkBytes - prefix.length - 9;
+    const padding = block.repeat(Math.floor(paddingBytes / block.length));
+    const whitespace = `${" ".repeat(paddingBytes - padding.length - 1)}\n`;
+    const bytes = encoder.encode(prefix + padding + whitespace + suffix);
+    const sparse = makeSparseSource(bytes.byteLength, [{ offset: 0, bytes }]);
+    const expected = parseStlMesh(encoder.encode(prefix + suffix));
+    const adapter = new Model3dDocumentAdapter({ preferWorker: false });
+    try {
+      const info = await adapter.load(
+        {
+          bytes: sparse.headerBytes,
+          totalSize: sparse.source.size,
+          randomAccess: sparse.source,
+          fileName: "triangle.stl",
+          mimeType: "model/stl",
+        },
+        {},
+      );
+      const mesh = adapter.getMesh();
+      expect(mesh?.faces).toHaveLength(1);
+      expect(mesh).toMatchObject({
+        vertices: expected.vertices,
+        faces: expected.faces,
+        center: expected.center,
+        radius: expected.radius,
+      });
+      expect(info.warnings).toBeUndefined();
+      expect(sparse.readAllCalls()).toBe(0);
+      expect(sparse.totalSliced()).toBeLessThanOrEqual(bytes.byteLength + 84);
+    } finally {
+      adapter.dispose();
+    }
+  });
+
+  it("streams a binary STL whose header starts with solid and contains facet", async () => {
+    const bytes = new Uint8Array(84 + 50);
+    bytes.set(encoder.encode("solid facet named binary STL"));
+    const view = new DataView(bytes.buffer);
+    view.setUint32(80, 1, true);
+    view.setFloat32(84 + 24, 1, true);
+    view.setFloat32(84 + 40, 1, true);
+    const sparse = makeSparseSource(bytes.byteLength, [{ offset: 0, bytes }]);
+    const adapter = new Model3dDocumentAdapter({ preferWorker: false });
+    try {
+      await adapter.load(
+        {
+          bytes: sparse.headerBytes.subarray(0, 32),
+          totalSize: sparse.source.size,
+          randomAccess: sparse.source,
+          fileName: "solid-binary.stl",
+          mimeType: "model/stl",
+        },
+        {},
+      );
+      const expected = parseStlMesh(bytes);
+      expect(adapter.getMesh()).toMatchObject({
+        vertices: expected.vertices,
+        faces: expected.faces,
+      });
+      expect(sparse.readAllCalls()).toBe(0);
+      expect(sparse.totalSliced()).toBe(bytes.byteLength);
+    } finally {
+      adapter.dispose();
+    }
+  });
+
+  it("keeps ASCII STL retention bounded and reports truncation", async () => {
+    const facet =
+      "facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n";
+    const bytes = encoder.encode(`solid triangle\n${facet.repeat(2)}endsolid triangle\n`);
+    const sparse = makeSparseSource(bytes.byteLength, [{ offset: 0, bytes }]);
+    const mesh = await streamStlMesh(sparse.source, 1);
+    expect(mesh.faces).toEqual([[0, 1, 2]]);
+    expect(mesh.vertices).toHaveLength(3);
+    expect(mesh.warnings).toEqual(["3D STL truncated to fit streaming memory budget."]);
+    expect(sparse.readAllCalls()).toBe(0);
+  });
+
+  it("stops retaining long unterminated text lines in streamed ASCII STL", async () => {
+    const bytes = encoder.encode(`solid model\n${" ".repeat(4 * 1024 * 1024)}`);
+    const sparse = makeSparseSource(bytes.byteLength, [{ offset: 0, bytes }]);
+    await expect(streamStlMesh(sparse.source)).rejects.toMatchObject({
+      code: "STREAMING_MEMORY_LIMIT_EXCEEDED",
+    });
+    expect(sparse.totalSliced()).toBeLessThanOrEqual(4 * 1024 * 1024 + 84);
+    expect(sparse.readAllCalls()).toBe(0);
   });
 
   it("streams a 1.1 GiB GLB by reading only geometry bufferViews and skipping textures", async () => {

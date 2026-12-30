@@ -226,29 +226,41 @@ export function parseObjMesh(text: string, customLimits?: Partial<Model3dLimits>
   return finalizeMesh(vertices, faces);
 }
 
+/** Reads the ASCII STL vertex records shared by buffered and streaming inputs. */
+export function visitAsciiStlVertices(
+  line: string,
+  visit: (vertex: Vec3) => boolean | undefined,
+): boolean {
+  ASCII_STL_VERTEX_RE.lastIndex = 0;
+  let match = ASCII_STL_VERTEX_RE.exec(line);
+  while (match !== null) {
+    const vertex: Vec3 = [
+      Number.parseFloat(match[1] ?? "0"),
+      Number.parseFloat(match[2] ?? "0"),
+      Number.parseFloat(match[3] ?? "0"),
+    ];
+    if (visit(vertex) === false) return false;
+    match = ASCII_STL_VERTEX_RE.exec(line);
+  }
+  return true;
+}
+
 function appendAsciiStlLine(
   line: string,
   vertices: Vec3[],
   faces: TriFace[],
   limits: Model3dLimits,
 ): void {
-  if (!line.includes("vertex") && !line.includes("VERTEX") && !/vertex/i.test(line)) return;
-  ASCII_STL_VERTEX_RE.lastIndex = 0;
-  let match = ASCII_STL_VERTEX_RE.exec(line);
-  while (match !== null) {
+  visitAsciiStlVertices(line, (vertex) => {
     assert3dLimits(0, vertices.length + 1, faces.length, limits);
-    vertices.push([
-      Number.parseFloat(match[1] ?? "0"),
-      Number.parseFloat(match[2] ?? "0"),
-      Number.parseFloat(match[3] ?? "0"),
-    ]);
+    vertices.push(vertex);
     if (vertices.length % 3 === 0) {
       assert3dLimits(0, vertices.length, faces.length + 1, limits);
       const base = vertices.length - 3;
       faces.push([base, base + 1, base + 2]);
     }
-    match = ASCII_STL_VERTEX_RE.exec(line);
-  }
+    return undefined;
+  });
 }
 
 function parseAsciiStl(text: string, limits: Model3dLimits): Mesh3d {
