@@ -15,6 +15,7 @@ export function formatShareableBenchReport(rawReport) {
       continue;
     }
     if (r.pdf500) {
+      const hasMaximum = typeof r.pdf500.jumpMaxMs === "number";
       entries.push(
         {
           scenario,
@@ -25,9 +26,9 @@ export function formatShareableBenchReport(rawReport) {
         },
         {
           scenario,
-          metric: "pdf500_jump_p95",
+          metric: hasMaximum ? "pdf500_jump_max" : "pdf500_jump_p95",
           unit: "ms",
-          value: Number(r.pdf500.jumpP95Ms),
+          value: Number(hasMaximum ? r.pdf500.jumpMaxMs : r.pdf500.jumpP95Ms),
           status: "ok",
         },
         {

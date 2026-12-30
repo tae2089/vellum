@@ -2,6 +2,8 @@
 
 Baseline measurements collected via `pnpm bench:pdf` ([`scripts/run-perf-benchmark.mjs`](../scripts/run-perf-benchmark.mjs)) on `2026-12-24` (macOS, local Vite dev server with COOP/COEP headers, Playwright `chromium` and `webkit`).
 
+Current PDF reports include each of the four jump targets, its elapsed time, and whether the target page already had a rendered canvas. Each browser starts with a fresh context and renders page 1 before measuring the jumps. There are no separate warm-up jumps and page 1 load time is reported separately. The jump summary reports the mean and observed maximum for each run. Historical tables use nearest-rank P95, which equaled the maximum with four samples.
+
 ## 1 GB+ Streaming & Memory Budget Matrix (`2026-12-29`, `#3970`–`#3974`)
 
 | Format                                       | Strategy                                                                                                                                | Max Resident Budget                                                    | Oversized Full-Op Guard                                                                                   | Verification Test                                        |

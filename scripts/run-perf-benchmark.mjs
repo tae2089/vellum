@@ -4,13 +4,8 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { chromium, firefox, webkit } from "@playwright/test";
 import { buildHighResImagePdf, buildTextPdf, startRangeServer } from "./perf-bench-fixtures.mjs";
+import { summarizePageJumps } from "./perf-bench-samples.mjs";
 import { startBenchmarkDemo } from "./perf-bench-server.mjs";
-
-function p95(values) {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)];
-}
 
 async function readHeapMb(page) {
   return page.evaluate(() => {
@@ -19,16 +14,14 @@ async function readHeapMb(page) {
   });
 }
 
+function hasPageCanvas(pageIndex) {
+  const viewer = document.querySelector("vellum-viewer");
+  const canvas = viewer?.shadowRoot?.querySelector(`.page-slot[data-page="${pageIndex}"] canvas`);
+  return Boolean(canvas && canvas.width > 0 && canvas.height > 0);
+}
+
 async function waitForCanvasRendered(page, pageIndex, timeout = 30_000) {
-  await page.waitForFunction(
-    (idx) => {
-      const viewer = document.querySelector("vellum-viewer");
-      const canvas = viewer?.shadowRoot?.querySelector(`.page-slot[data-page="${idx}"] canvas`);
-      return Boolean(canvas && canvas.width > 0 && canvas.height > 0);
-    },
-    pageIndex,
-    { timeout },
-  );
+  await page.waitForFunction(hasPageCanvas, pageIndex, { timeout });
 }
 
 async function openFreshPage(browser, name, demoUrl) {
@@ -86,14 +79,19 @@ async function benchBrowser(
   await waitForCanvasRendered(page, 0);
   const ttfp500Ms = Math.round(performance.now() - ttfp500Start);
 
-  const jumpMs = [];
+  const jumpSamples = [];
   for (const target of [125, 250, 375, 500]) {
+    const canvasReadyBeforeJump = await page.evaluate(hasPageCanvas, target - 1);
     const t0 = performance.now();
     await page.evaluate((p) => {
       document.querySelector("vellum-viewer").goToPage(p);
     }, target);
     await waitForCanvasRendered(page, target - 1);
-    jumpMs.push(Math.round(performance.now() - t0));
+    jumpSamples.push({
+      page: target,
+      elapsedMs: Math.round(performance.now() - t0),
+      canvasReadyBeforeJump,
+    });
   }
 
   const activeCanvases = await page.evaluate(() => {
@@ -149,8 +147,7 @@ async function benchBrowser(
     pdf500: {
       sizeMb: Number((pdf500Len / (1024 * 1024)).toFixed(2)),
       ttfpMs: ttfp500Ms,
-      jumpAvgMs: Math.round(jumpMs.reduce((a, b) => a + b, 0) / jumpMs.length),
-      jumpP95Ms: p95(jumpMs),
+      ...summarizePageJumps(jumpSamples),
       activeCanvases,
       ...searchStats,
       heapMb: heap500Mb,
@@ -209,7 +206,7 @@ async function main() {
     if (outPath) writeFileSync(outPath, `${json}\n`, "utf8");
     console.log(json);
     console.log(
-      "\n| Browser | 500p TTFP (ms) | Jump Avg / P95 (ms) | LRU | Plain / Regex (ms) | 500p / 20.6MB Heap (MB) | Local / Range TTFP (ms) | save / verify / compliance / opt / pdfa (ms) |",
+      "\n| Browser | 500p TTFP (ms) | Jump Avg / Max (ms) | LRU | Plain / Regex (ms) | 500p / 20.6MB Heap (MB) | Local / Range TTFP (ms) | save / verify / compliance / opt / pdfa (ms) |",
     );
     console.log("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
     for (const r of results) {
@@ -221,7 +218,7 @@ async function main() {
       }
       const w = r.highRes.workerOps;
       console.log(
-        `| ${r.browser} | ${r.pdf500.ttfpMs} | ${r.pdf500.jumpAvgMs} / ${r.pdf500.jumpP95Ms} | ${r.pdf500.activeCanvases} | ${r.pdf500.plainMs} / ${r.pdf500.regexMs} | ${r.pdf500.heapMb ?? "n/a"} / ${r.highRes.heapLocalMb ?? "n/a"} | ${r.highRes.localTtfpMs} / ${r.highRes.rangeTtfpMs} | ${w.saveMs} / ${w.verifySignaturesMs} / ${w.validateComplianceMs} / ${w.optimizeMs} / ${w.convertPdfAMs} |`,
+        `| ${r.browser} | ${r.pdf500.ttfpMs} | ${r.pdf500.jumpAvgMs} / ${r.pdf500.jumpMaxMs} | ${r.pdf500.activeCanvases} | ${r.pdf500.plainMs} / ${r.pdf500.regexMs} | ${r.pdf500.heapMb ?? "n/a"} / ${r.highRes.heapLocalMb ?? "n/a"} | ${r.highRes.localTtfpMs} / ${r.highRes.rangeTtfpMs} | ${w.saveMs} / ${w.verifySignaturesMs} / ${w.validateComplianceMs} / ${w.optimizeMs} / ${w.convertPdfAMs} |`,
       );
     }
   } finally {
