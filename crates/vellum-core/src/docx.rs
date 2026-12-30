@@ -100,28 +100,35 @@ pub fn parse_docx_archive(
         None => xml,
     };
     let doc_xml = apply_theme(doc_xml_raw);
-    let styles_xml =
-        read_text_opt(bytes, &entries, "word/styles.xml", &mut budget).map(apply_theme);
+    let rel_or = |suffix: &str, fallback: &str| {
+        doc_rels
+            .values()
+            .find(|rel| !rel.is_external && rel.rel_type.ends_with(suffix))
+            .map_or_else(
+                || fallback.to_string(),
+                |rel| rel.target.trim_start_matches('/').to_string(),
+            )
+    };
+    let styles_path = rel_or("/styles", "word/styles.xml");
+    let styles_xml = read_text_opt(bytes, &entries, &styles_path, &mut budget).map(apply_theme);
     let mut styles = styles_xml
         .as_deref()
         .map_or_else(Default::default, parse_styles_xml);
+    let numbering_path = rel_or("/numbering", "word/numbering.xml");
     let numbering_xml =
-        read_text_opt(bytes, &entries, "word/numbering.xml", &mut budget).map(apply_theme);
+        read_text_opt(bytes, &entries, &numbering_path, &mut budget).map(apply_theme);
     let mut numbering = numbering_xml
         .as_deref()
         .map_or_else(Default::default, parse_numbering_xml);
-    let num_rels = read_text_opt(
-        bytes,
-        &entries,
-        "word/_rels/numbering.xml.rels",
-        &mut budget,
-    )
-    .map(|r| parse_sheet_rels(&r, "word"));
+    let (num_dir, num_rels_path) = part_rels_path(&numbering_path);
+    let num_rels = read_text_opt(bytes, &entries, &num_rels_path, &mut budget)
+        .map(|r| parse_sheet_rels(&r, &num_dir));
     let existing_media: Vec<String> = entries
         .iter()
         .map(|e| e.name.trim_start_matches('/').to_string())
         .collect();
-    let settings_xml = read_text_opt(bytes, &entries, "word/settings.xml", &mut budget);
+    let settings_path = rel_or("/settings", "word/settings.xml");
+    let settings_xml = read_text_opt(bytes, &entries, &settings_path, &mut budget);
     styles.shape_theme = theme_xml.as_deref().map(parse_theme_xml);
     styles.default_tab_stop_pt = Some(default_tab_stop_pt(settings_xml.as_deref()));
     let legacy_auto_space = settings_xml

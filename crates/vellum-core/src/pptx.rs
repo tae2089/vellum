@@ -61,8 +61,17 @@ pub fn parse_pptx_archive(
         list_zip_entries(bytes).map_err(|e| PptxParseError::document_open_failed(e.message))?;
     assert_pptx_archive_budget(&entries)?;
     let mut budget = ZipReadBudget::new(ZIP_MAX_TOTAL_BYTES);
-    let pres_xml = read_text_checked(bytes, &entries, "ppt/presentation.xml", &mut budget)?
-        .ok_or_else(|| {
+    let root_rels = read_text_checked(bytes, &entries, "_rels/.rels", &mut budget)?
+        .map_or_default(|r| parse_sheet_rels(&r, ""));
+    let pres_path = root_rels
+        .values()
+        .find(|rel| !rel.is_external && rel.rel_type.ends_with("/officeDocument"))
+        .map_or_else(
+            || "ppt/presentation.xml".to_string(),
+            |rel| rel.target.trim_start_matches('/').to_string(),
+        );
+    let pres_xml =
+        read_text_checked(bytes, &entries, &pres_path, &mut budget)?.ok_or_else(|| {
             PptxParseError::document_open_failed("Missing ppt/presentation.xml in PPTX archive.")
         })?;
     let (slide_width_pt, slide_height_pt) = parse_slide_size(&pres_xml);
@@ -71,13 +80,9 @@ pub fn parse_pptx_archive(
         .into_iter()
         .next()
         .map_or("", |b| split_block(b).1);
-    let pres_rels = read_text_checked(
-        bytes,
-        &entries,
-        "ppt/_rels/presentation.xml.rels",
-        &mut budget,
-    )?
-    .map_or_default(|r| parse_sheet_rels(&r, "ppt"));
+    let (pres_dir, pres_rels_path) = part_rels_path(&pres_path);
+    let pres_rels = read_text_checked(bytes, &entries, &pres_rels_path, &mut budget)?
+        .map_or_default(|r| parse_sheet_rels(&r, &pres_dir));
     let (slide_paths, dup_refs) = collect_slide_paths(&pres_xml, &pres_rels, &entries);
     if slide_paths.len() > PPTX_MAX_SLIDES {
         return Err(PptxParseError::document_open_failed(format!(

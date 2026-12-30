@@ -20,10 +20,9 @@ pub(crate) const UNSUPPORTED_MEDIA_WARNING: &str =
 
 #[must_use]
 fn slide_has_media_declaration(slide_xml: &str) -> bool {
-    ["audioFile", "wavAudioFile", "videoFile", "audioCd"]
+    ["audioFile", "wavAudioFile", "videoFile", "audioCd", "media"]
         .iter()
-        .any(|t| !find_tag_blocks(slide_xml, t).is_empty())
-        || slide_xml.contains("<p14:media")
+        .any(|t| crate::xml_tag_scan::xml_has_local_tag(slide_xml, t))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -168,7 +167,11 @@ fn resolve_pic_clip(
     // Prefer modern p14:media copy before legacy audioFile/videoFile links.
     for tag in ["media", "audioFile", "wavAudioFile", "videoFile", "audioCd"] {
         for blk in find_tag_blocks(pic_body, tag) {
-            if tag == "media" && !blk.starts_with("<p14:media") {
+            if tag == "media"
+                && find_attr(split_block(blk).0, "r:embed")
+                    .or_else(|| find_attr(split_block(blk).0, "r:link"))
+                    .is_none()
+            {
                 continue;
             }
             tags.push(blk);

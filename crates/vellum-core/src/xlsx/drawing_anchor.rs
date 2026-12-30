@@ -101,12 +101,14 @@ pub(crate) fn tags(xml: &str) -> impl Iterator<Item = (usize, Tag<'_>)> {
     std::iter::from_fn(move || {
         loop {
             let start = at + xml[at..].find('<')?;
-            let end = start + xml[start..].find('>')? + 1;
-            at = end;
-            let inner = &xml[start + 1..end - 1];
-            if inner.starts_with(['!', '?']) {
+            if let Some(after) = crate::xml_tag_scan::skip_xml_non_element(xml, start) {
+                at = after;
                 continue;
             }
+            let gt = crate::xml_tag_scan::find_xml_tag_end(xml, start)?;
+            let end = gt + 1;
+            at = end;
+            let inner = &xml[start + 1..gt];
             let closing = inner.starts_with('/');
             let text = inner.trim_start_matches('/');
             let name_end = text
@@ -116,7 +118,7 @@ pub(crate) fn tags(xml: &str) -> impl Iterator<Item = (usize, Tag<'_>)> {
                 name: &text[..name_end],
                 attrs: &text[name_end..],
                 closing,
-                self_closing: !closing && inner.ends_with('/'),
+                self_closing: !closing && inner.trim_end().ends_with('/'),
                 end,
             };
             return Some((start, tag));

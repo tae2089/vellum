@@ -60,6 +60,7 @@ pub mod xlsx_stream;
 mod xlsx_stream_types;
 pub mod xml_entities;
 pub mod xml_stream;
+pub(crate) mod xml_tag_scan;
 pub mod zlib_deflate;
 pub mod zlib_inflate;
 

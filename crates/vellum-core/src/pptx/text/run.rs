@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::pptx::bullets::PptxLevelStyle;
 use crate::pptx::text::omml;
 use crate::pptx::text::style::{Decor, inherit_paint, run_paint, typeface};
-use crate::pptx::text::xml::{attr, attrs, body, child, decode, flag};
+use crate::pptx::text::xml::{attr, attrs, body, child, decode, flag, supported_choice};
 use crate::pptx::text_types::PptxRun;
 use crate::pptx::theme::{PptxThemeColors, resolve_drawing_color};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
@@ -287,15 +287,6 @@ const FALLBACK: &str =
 const NO_FALLBACK: &str =
     "PPTX math equation (a14:m) could not be rendered and has no fallback text.";
 
-/// Whether every namespace a `mc:Choice` requires is one slide text is read with.
-fn supported_choice(choice: &str) -> bool {
-    attr(choice, "Requires").is_none_or(|required| {
-        required
-            .split_whitespace()
-            .all(|prefix| ["a", "m", "p", "pic", "a14"].contains(&prefix))
-    })
-}
-
 /// `mc:AlternateContent` in a paragraph: a formula, or what stands in for it.
 fn alternate(out: &mut Runs, inner: &str, ctx: &RunContext<'_>) {
     let choice = child(inner, "Choice")
@@ -311,7 +302,8 @@ fn alternate(out: &mut Runs, inner: &str, ctx: &RunContext<'_>) {
         }
         return;
     }
-    let is_math = ["<a14:m", "<m:oMath"].iter().any(|t| choice.contains(t));
+    let is_math = crate::xml_tag_scan::xml_has_local_tag(choice, "m")
+        || crate::xml_tag_scan::xml_has_local_tag(choice, "oMath");
     if !choice.is_empty() && !is_math {
         let text = run_text(choice);
         if !text.is_empty() {

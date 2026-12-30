@@ -273,41 +273,9 @@ pub(crate) fn parse_custom_geom(sp_pr_body: &str) -> Option<PptxCustomGeom> {
         let w = find_attr(attrs, "w").and_then(|s| s.parse::<f64>().ok());
         let h = find_attr(attrs, "h").and_then(|s| s.parse::<f64>().ok());
         let mut commands = Vec::new();
-        let mut cursor = 0usize;
-        while let Some(rel) = body[cursor..].find('<') {
-            let start = cursor + rel;
-            if body[start..].starts_with("</") || body[start..].starts_with("<?") {
-                cursor = body[start..]
-                    .find('>')
-                    .map_or(body.len(), |g| start + g + 1);
-                continue;
-            }
-            let Some(gt) = body[start..].find('>') else {
-                break;
-            };
-            let tag_end = start + gt;
-            let tag = &body[start + 1..tag_end];
-            let full_name = tag
-                .split(|c: char| c.is_ascii_whitespace() || c == '/')
-                .next()
-                .unwrap_or("");
-            let name = crate::xml_stream::local_name(full_name);
-            let is_self = tag.ends_with('/');
-            let close = format!("</{full_name}>");
-            let (inner, next_start) = if is_self {
-                ("", tag_end + 1)
-            } else {
-                body[tag_end + 1..]
-                    .find(&close)
-                    .map_or(("", body.len()), |c| {
-                        (
-                            &body[tag_end + 1..tag_end + 1 + c],
-                            tag_end + 1 + c + close.len(),
-                        )
-                    })
-            };
-            push_path_cmd(&mut commands, name, tag, inner);
-            cursor = next_start;
+        for (_, name, elem) in crate::xml_tag_scan::direct_xml_children(body) {
+            let (tag_attrs, inner) = split_block(elem);
+            push_path_cmd(&mut commands, name, tag_attrs, inner);
         }
         paths.push(PptxCustomPath {
             w,
