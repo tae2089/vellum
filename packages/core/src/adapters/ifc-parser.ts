@@ -144,17 +144,16 @@ function extractEntityPlacementRef(type: string, rawArgs: string): number | unde
 }
 
 function parseRelationArgs(type: string, rawArgs: string): IfcRelation | null {
-  const openIdx = rawArgs.indexOf("(");
-  if (openIdx < 0) return null;
-  const endIdx = findMatchingParenQuoteAware(rawArgs, openIdx);
-  if (endIdx < 0) return null;
-  const childIds = parseStepRefs(rawArgs.slice(openIdx + 1, endIdx - 1));
-  if (childIds.length === 0) return null;
-  const beforeRefs = parseStepRefs(rawArgs.slice(0, openIdx));
-  const afterRefs = parseStepRefs(rawArgs.slice(endIdx));
-  const parentId = afterRefs[0] ?? beforeRefs[beforeRefs.length - 1];
-  if (parentId === undefined) return null;
-  return { type, parentId, childIds };
+  // IFC aggregates name the parent first; spatial containment lists the children first.
+  const aggregates = type === "IFCRELAGGREGATES";
+  const parent = extractStepArg(rawArgs, aggregates ? 4 : 5);
+  const children = extractStepArg(rawArgs, aggregates ? 5 : 4);
+  if (!parent || !children?.startsWith("(") || !children.endsWith(")")) return null;
+  const parentIds = parseStepRefs(parent);
+  const childIds = parseStepRefs(children);
+  return parentIds.length === 1 && childIds.length > 0
+    ? { type, parentId: parentIds[0], childIds }
+    : null;
 }
 
 function ingestPropertySingleValue(
