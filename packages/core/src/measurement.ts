@@ -67,18 +67,31 @@ export function measurePolygonArea(
   if (points.length < 3) return 0;
   const origin = points[0];
   if (!origin) return 0;
+  const ppu = safePpu(scale);
+  const scaledOffset = (coordinate: number, base: number): number => {
+    const offset = coordinate - base;
+    return Number.isFinite(offset) ? offset / ppu : coordinate / ppu - base / ppu;
+  };
   let sum = 0;
   for (let i = 0; i < points.length; i++) {
     const curr = points[i];
     const next = points[(i + 1) % points.length];
     if (curr && next) {
-      // Shift relative to points[0] to prevent catastrophic cancellation far from origin (#1352).
-      sum += (curr.x - origin.x) * (next.y - origin.y) - (next.x - origin.x) * (curr.y - origin.y);
+      // Translate to preserve local detail, then form cross products in physical units.
+      const x = scaledOffset(curr.x, origin.x);
+      const y = scaledOffset(curr.y, origin.y);
+      const nextX = scaledOffset(next.x, origin.x);
+      const nextY = scaledOffset(next.y, origin.y);
+      sum += (x * nextY - nextX * y) / 2;
     }
   }
-  const pxArea = Math.abs(sum) / 2;
-  const ppu = safePpu(scale);
-  return pxArea / (ppu * ppu);
+  if (!Number.isFinite(sum)) {
+    throw new VellumError(
+      "ANNOTATION_FAILED",
+      "Measurement area exceeds the finite numeric range.",
+    );
+  }
+  return Math.abs(sum);
 }
 
 export function calibrateScaleFromReference(

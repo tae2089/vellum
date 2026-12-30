@@ -115,7 +115,17 @@ function resolveComparisonFactor(
   const recordPpm = scaleToPixelsPerMm(recordScale);
   const refPpm = scaleToPixelsPerMm(referenceScale);
   if (recordPpm === null || refPpm === null) return null;
-  return { record: recordPpm, reference: refPpm };
+  if (recordPpm > 0 && refPpm > 0) return { record: recordPpm, reference: refPpm };
+
+  // Compare proportional factors when conversion to pixels/mm underflows.
+  const recordMm = MEASUREMENT_UNIT_TO_MM[recordScale.unit];
+  const refMm = MEASUREMENT_UNIT_TO_MM[referenceScale.unit];
+  if (recordMm === undefined || refMm === undefined) return null;
+  const max = Math.max(recordScale.pixelsPerUnit, referenceScale.pixelsPerUnit);
+  return {
+    record: recordScale.pixelsPerUnit / max / recordMm,
+    reference: referenceScale.pixelsPerUnit / max / refMm,
+  };
 }
 
 function computeRelativeDifference(
@@ -123,10 +133,11 @@ function computeRelativeDifference(
   recordFactor: number,
   referenceFactor: number,
 ): number {
-  const a = kind === "area" ? recordFactor * recordFactor : recordFactor;
-  const b = kind === "area" ? referenceFactor * referenceFactor : referenceFactor;
-  const maxVal = Math.max(a, b);
-  return maxVal > 0 ? Math.abs(a - b) / maxVal : 0;
+  const larger = Math.max(recordFactor, referenceFactor);
+  const smaller = Math.min(recordFactor, referenceFactor);
+  if (!(larger > 0)) return 0;
+  const linearDifference = (larger - smaller) / larger;
+  return kind === "area" ? linearDifference * (1 + smaller / larger) : linearDifference;
 }
 
 /**
