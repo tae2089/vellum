@@ -161,6 +161,30 @@ test("search navigation reveals the current match on both axes #2618", async ({ 
   await expect(p.locator(".page-input")).toHaveValue("2");
 });
 
+test("whole-word search finds a phrase after a rejected overlapping candidate #4247", async ({
+  page: p,
+}) => {
+  await p.setViewportSize({ width: 1000, height: 720 });
+  await openPdf(p, [{ size: [520, 240], labels: [["xfoo foo foo", 64, 175]] }]);
+  await button(p, "Search").first().click();
+  await button(p, "Whole Word").click();
+  await expect(button(p, "Whole Word")).toHaveAttribute("aria-pressed", "true");
+  const input = p.locator(".search-input");
+  await input.fill("foo foo");
+  await input.press("Enter");
+
+  const status = p.locator("#search-status");
+  const highlight = p.locator(".search-hit.active");
+  if (shots) {
+    await expect(status).toHaveText(/^(No results|1 \/ 1)$/);
+    if ((await status.textContent()) === "1 / 1") await expect(highlight).toBeVisible();
+    await shot(p, "4247-phrase");
+  }
+  await expect(status).toHaveText("1 / 1");
+  await expect(highlight).toHaveCount(1);
+  await expect(highlight).toBeVisible();
+});
+
 test("a failed merge is explained and keeps the document #2606", async ({ page: p }) => {
   await openPdf(p, [{ size: [300, 300], labels: [["kept", 40, 200]] }]);
   await p.locator("#merge-picker").setInputFiles({

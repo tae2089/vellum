@@ -70,11 +70,12 @@ pub(crate) fn search_literal_in_view(
             let ok_break = !require_line_break || contains_line_break(orig, os, oe);
             if ok_break && (!query.whole_word || is_whole_word_boundary(orig, os, oe - os)) {
                 results.push(make_range(page_index, orig, utf16, os, oe));
+                cursor += needle.len();
+                continue;
             }
-            cursor += needle.len();
-        } else {
-            cursor += 1;
         }
+        // A rejected match can overlap a valid one starting at the next character.
+        cursor += 1;
     }
 }
 
