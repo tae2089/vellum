@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { makeDxfCodepageFixture } from "../../../tests/fixtures/dxf-codepage-fixture.js";
+import { makeDxfCodepageFixture } from "../../../tests/e2e/dxf-codepage-fixture.js";
 import { DxfCadDocumentAdapter } from "../src/adapters/dxf-adapter.js";
 import { decodeDxfBytes, parseDxfDocument } from "../src/adapters/dxf-parser.js";
 import { streamDxfDocument } from "../src/adapters/dxf-stream.js";
