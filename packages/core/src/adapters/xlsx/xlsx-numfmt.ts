@@ -4,7 +4,7 @@ import { formatScientific, generalNumber } from "./xlsx-exponent.js";
 import { dbNumber, normalizeLocaleMask } from "./xlsx-locale.js";
 import { formatExcelDate, isDateOrTimeFormat } from "./xlsx-numfmt-date.js";
 import { formatGeneralNumber } from "./xlsx-numfmt-general.js";
-import { resolveValidatedNumFmt } from "./xlsx-numfmt-limits.js";
+import { advanceFormatLiteral, resolveValidatedNumFmt } from "./xlsx-numfmt-limits.js";
 import { roundDecimalHalfUp } from "./xlsx-numfmt-round.js";
 import {
   extractSectionAffixText,
@@ -21,11 +21,13 @@ export interface XlsxFormatted {
 }
 
 function stripFormatDirectives(code: string): string {
-  return code
-    .replace(/\[[^\]]*\]/g, "")
-    .replace(/"[^"]*"/g, "")
-    .replace(/\\./g, "")
-    .replace(/_[^\s]?|\*./g, "");
+  let stripped = "";
+  for (let i = 0; i < code.length; ) {
+    const next = advanceFormatLiteral(code, i);
+    if (next !== null) i = next;
+    else stripped += code[i++];
+  }
+  return stripped;
 }
 
 function countFractionDigitBounds(section: string): { minZeros: number; maxDigits: number } {
@@ -59,9 +61,13 @@ function countMinIntegerZeros(section: string): number {
   return count;
 }
 
-function countTrailingScaleCommas(section: string): number {
-  const match = /([0#?])(,+)(?=[^0#?,]|$)/.exec(section);
-  return match?.[2]?.length ?? 0;
+function numericScale(stripped: string) {
+  const match = /([0#?])(,+)(?=[^0#?,]|$)/.exec(stripped);
+  const commaCount = match?.[2]?.length ?? 0;
+  const start = (match?.index ?? 0) + 1;
+  const mask = match ? stripped.slice(0, start) + stripped.slice(start + commaCount) : stripped;
+  const percentage = stripped.split("%").length - 1;
+  return { mask, commaCount, power: 2 * percentage - 3 * commaCount };
 }
 
 function splitFormatSections(code: string): string[] {
@@ -82,13 +88,17 @@ function splitFormatSections(code: string): string[] {
   return sections;
 }
 
-function extractAffixes(section: string): { prefix: string; suffix: string } {
+function extractAffixes(
+  section: string,
+  scaledByComma: boolean,
+): { prefix: string; suffix: string } {
   const firstToken = findFirstNumericTokenIndex(section);
   if (firstToken < 0) return { prefix: "", suffix: "" };
   const lastToken = findLastNumericTokenIndex(section);
+  const suffix = section.slice(lastToken + 1);
   return {
     prefix: extractSectionAffixText(section.slice(0, firstToken)),
-    suffix: extractSectionAffixText(section.slice(lastToken + 1)),
+    suffix: extractSectionAffixText(scaledByComma ? suffix.replace(/^,+/, "") : suffix),
   };
 }
 
@@ -231,11 +241,11 @@ function formatNumericBody(
   stripped: string,
   leadingSign: string,
 ): string {
-  const { prefix, suffix } = extractAffixes(section);
-  const scaleCommas = countTrailingScaleCommas(stripped);
-  const cleanSuffix = scaleCommas > 0 ? suffix.replace(/^,+/, "") : suffix;
-  if (/E[+-]0/i.test(stripped)) {
-    return `${leadingSign}${prefix}${formatScientific(absVal, stripped, countFractionDigits(stripped))}${cleanSuffix}`;
+  const { mask, commaCount, power } = numericScale(stripped);
+  const { prefix, suffix } = extractAffixes(section, commaCount > 0);
+  if (/E[+-]0/i.test(mask)) {
+    const body = formatScientific(absVal, mask, countFractionDigits(mask), power);
+    return `${leadingSign}${prefix}${body}${suffix}`;
   }
   const maskResult = tryFormatDigitMask(roundDecimalHalfUp(absVal, 0)[0], section, leadingSign);
   if (maskResult !== null) return maskResult;
@@ -251,19 +261,17 @@ function formatNumericBody(
     );
     if (fracResult !== null) return fracResult;
   }
-  const useCommas = stripped.replace(/,+$/, "").includes(",");
-  const { minZeros, maxDigits } = countFractionDigitBounds(stripped);
-  // Each `%` scales by 100; the sign itself is a literal kept in place by the affixes.
-  const percentScale = 100 ** (stripped.split("%").length - 1);
-  const scaled = (absVal * percentScale) / 1000 ** scaleCommas;
+  const useCommas = mask.replace(/,+$/, "").includes(",");
+  const { minZeros, maxDigits } = countFractionDigitBounds(mask);
+  const scaled = absVal * 10 ** power;
   const body = formatWithCommasAndZeros(
     scaled,
     maxDigits,
     minZeros,
     useCommas,
-    countMinIntegerZeros(stripped),
+    countMinIntegerZeros(mask),
   );
-  return `${leadingSign}${prefix}${body}${cleanSuffix}`;
+  return `${leadingSign}${prefix}${body}${suffix}`;
 }
 
 /**

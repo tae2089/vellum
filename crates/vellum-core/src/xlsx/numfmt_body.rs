@@ -1,5 +1,8 @@
 //! Digits of a number format: decimals, scientific notation, fractions and digit masks (#706, #2402).
 
+use std::borrow::Cow;
+use std::ops::Range;
+
 use crate::xlsx::numfmt_round::{round_decimal_half_up, to_exponential};
 use crate::xlsx::numfmt_section::{affix_text, read_affix, read_literal};
 
@@ -36,7 +39,7 @@ fn insert_commas(digits: &str) -> String {
 }
 
 /// Commas right after a placeholder that no placeholder follows; each divides by a thousand.
-fn scale_commas(stripped: &str) -> usize {
+fn scale_commas(stripped: &str) -> Range<usize> {
     let bytes = stripped.as_bytes();
     for i in 0..bytes.len() {
         if !is_placeholder(bytes[i]) {
@@ -45,10 +48,16 @@ fn scale_commas(stripped: &str) -> usize {
         let commas = bytes[i + 1..].iter().take_while(|&&b| b == b',').count();
         let next = bytes.get(i + 1 + commas);
         if commas > 0 && !next.is_some_and(|&b| is_placeholder(b)) {
-            return commas;
+            return i + 1..i + 1 + commas;
         }
     }
-    0
+    0..0
+}
+
+/// Scale by two decimal places for each percent sign and by minus three for each scale comma.
+fn scale_power(stripped: &str, commas: usize) -> i32 {
+    let percent = stripped.bytes().filter(|&b| b == b'%').count();
+    2 * i32::try_from(percent).unwrap_or(0) - 3 * i32::try_from(commas).unwrap_or(0)
 }
 
 /// How many decimals a format always shows, and how many it shows at most.
@@ -67,7 +76,7 @@ fn scientific_start(stripped: &str) -> Option<usize> {
         .position(|w| matches!(w, [b'E' | b'e', b'+' | b'-', b'0']))
 }
 
-fn scientific(value: f64, stripped: &str, at: usize, decimals: usize) -> String {
+fn scientific(value: f64, stripped: &str, at: usize, decimals: usize, power_shift: i32) -> String {
     let (mantissa, power) = stripped.split_at(at);
     let integer_end = mantissa.find('.').unwrap_or(mantissa.len());
     let step = mantissa.as_bytes()[..integer_end]
@@ -80,9 +89,11 @@ fn scientific(value: f64, stripped: &str, at: usize, decimals: usize) -> String 
     let zeros = power[2..].bytes().take_while(|&b| b == b'0').count();
     let group = |exponent: i32| exponent.div_euclid(step) * step;
     // The digits stay text: scaling by a power of ten would round at decade boundaries.
-    let exponent = to_exponential(value, 17).1;
+    let shift = if value == 0.0 { 0 } else { power_shift };
+    let exponent = to_exponential(value, 17).1 + shift;
     let lead = usize::try_from(exponent - group(exponent)).unwrap_or(0);
-    let (mut digits, exponent) = to_exponential(value, (decimals + lead).min(100));
+    let (mut digits, rounded_exponent) = to_exponential(value, (decimals + lead).min(100));
+    let exponent = rounded_exponent + shift;
     let shown = group(exponent);
     let places = usize::try_from(exponent - shown).unwrap_or(0) + 1;
     while digits.len() < places + decimals {
@@ -263,11 +274,9 @@ fn fill_mask(integer: &str, slots: &[Slot<'_>]) -> String {
     out
 }
 
-fn decimal(value: f64, stripped: &str, scale: usize) -> String {
+fn decimal(value: f64, stripped: &str, power: i32) -> String {
     let (min_decimals, max_decimals) = decimal_bounds(stripped);
-    let percents = stripped.bytes().filter(|&b| b == b'%').count();
-    let power = |n: usize| i32::try_from(n).unwrap_or(0);
-    let scaled = value * 100_f64.powi(power(percents)) / 1000_f64.powi(power(scale));
+    let scaled = value * 10_f64.powi(power);
     let (int, mut frac) = round_decimal_half_up(scaled, max_decimals);
     let integer_mask = stripped.split('.').next().unwrap_or(stripped);
     let zeros = integer_mask.bytes().filter(|&b| b == b'0').count();
@@ -296,15 +305,22 @@ fn decimal(value: f64, stripped: &str, scale: usize) -> String {
 pub(crate) fn format_body(value: f64, section: &str, stripped: &str, sign: &str) -> String {
     let (prefix, suffix) = placeholder_bounds(section)
         .map_or_default(|(first, last)| (&section[..first], &section[last + 1..]));
-    let scale = scale_commas(stripped);
-    let suffix = affix_text(suffix);
-    let suffix = if scale > 0 {
-        suffix.trim_start_matches(',')
+    let commas = scale_commas(stripped);
+    let power = scale_power(stripped, commas.len());
+    let (suffix, mask) = if commas.is_empty() {
+        (affix_text(suffix), Cow::Borrowed(stripped))
     } else {
-        &suffix
+        (
+            affix_text(suffix.trim_start_matches(',')),
+            Cow::Owned(format!(
+                "{}{}",
+                &stripped[..commas.start],
+                &stripped[commas.end..]
+            )),
+        )
     };
-    let body = if let Some(at) = scientific_start(stripped) {
-        scientific(value, stripped, at, decimal_bounds(stripped).1)
+    let body = if let Some(at) = scientific_start(&mask) {
+        scientific(value, &mask, at, decimal_bounds(&mask).1, power)
     } else if let Some(slots) = digit_mask(section) {
         let integer = round_decimal_half_up(value, 0).0;
         return format!("{sign}{}", fill_mask(&integer, &slots));
@@ -313,7 +329,7 @@ pub(crate) fn format_body(value: f64, section: &str, stripped: &str, sign: &str)
     {
         return format!("{sign}{before}{text}{after}");
     } else {
-        decimal(value, stripped, scale)
+        decimal(value, &mask, power)
     };
     format!("{sign}{}{body}{suffix}", affix_text(prefix))
 }
