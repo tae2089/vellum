@@ -150,3 +150,39 @@ describe("XFA close tag whitespace during incremental save (#4202)", () => {
     },
   );
 });
+
+describe("XFA datasets insertion in an XDP packet (#4201)", () => {
+  const xdpNamespace = "http://ns.adobe.com/xdp/";
+  const xfaNamespace = "http://www.xfa.org/schema/xfa-data/1.0/";
+  const inserted = `<xfa:datasets xmlns:xfa="${xfaNamespace}"><xfa:data><a>N</a></xfa:data></xfa:datasets>`;
+
+  it("stores data in the XDP root instead of a decoy in a comment", () => {
+    const prefix = `<xdp:xdp xmlns:xdp="${xdpNamespace}"><!-- </xdp:xdp> -->`;
+    const close = "</xdp:xdp>";
+    const saved = saveXfaValuesToPdf(buildXfaPdf(prefix + close), { a: "N" });
+    const extracted = extractXfaXmlFromPdf(saved.bytes);
+    expect(extracted).toBe(prefix + inserted + close);
+    expect(parseXfaXml(extracted ?? "").fields).toMatchObject([{ name: "a", value: "N" }]);
+  });
+
+  it.each(["pkg", ""])(
+    "keeps the root QName and actual close in an XDP packet with prefix %j",
+    (prefix) => {
+      const name = prefix ? `${prefix}:xdp` : "xdp";
+      const declaration = prefix ? `xmlns:${prefix}` : "xmlns";
+      const start = `<${name} ${declaration}="${xdpNamespace}"><![CDATA[</xdp:xdp>]]><${name}/><${name}></${name}>`;
+      const end = `</${name} \t\n ><!-- after root -->`;
+      const saved = saveXfaValuesToPdf(buildXfaPdf(start + end), { a: "N" });
+      const extracted = extractXfaXmlFromPdf(saved.bytes);
+      expect(extracted).toBe(start + inserted + end);
+      expect(parseXfaXml(extracted ?? "").fields).toMatchObject([{ name: "a", value: "N" }]);
+    },
+  );
+
+  it("keeps rejecting a packet with a mismatched closing tag", () => {
+    const xml = `<xdp:xdp xmlns:xdp="${xdpNamespace}"><template></xdp:xdp>`;
+    expect(() => saveXfaValuesToPdf(buildXfaPdf(xml), { a: "N" })).toThrow(
+      /Mismatched XML closing tag/,
+    );
+  });
+});
