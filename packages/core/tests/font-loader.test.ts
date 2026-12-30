@@ -1,3 +1,4 @@
+import { SaxesParser } from "saxes";
 import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_KOREAN_FONT_PATTERNS,
@@ -140,4 +141,50 @@ describe("SVG font utilities", () => {
     expect(strict).toContain(`font-family="'Noto Sans KR'"`);
     expect(strict).toContain(`font-family:'Noto Sans KR';`);
   });
+
+  it.each([
+    ['<svg aria-label="A > B">', "<text>hi</text></svg>", "style", ""],
+    ["<!-- <svg> --><svg aria-label='A > B' />", "", "style", ""],
+    [
+      '<?xml version="1.0"?><?svg-test <svg> ?><!-- <svg> --><v:svg xmlns:v="http://www.w3.org/2000/svg" aria-label="A > B"/>',
+      "",
+      "v:style",
+      "http://www.w3.org/2000/svg",
+    ],
+  ])(
+    "inserts one style inside the true SVG root of %s #4218",
+    (opening, tail, style, namespace) => {
+      const assets = [
+        {
+          entry: { id: "Sample", family: "Sample", file: "sample.woff2" },
+          bytes: new Uint8Array([0x77, 0x4f, 0x46, 0x32]),
+          mimeType: "font/woff2",
+          format: "woff2" as const,
+        },
+      ];
+      const result = rewriteSvgWithWebFonts(opening + tail, new Map(), assets, false);
+      const tags: string[] = [];
+      const styles: string[] = [];
+      const comments: string[] = [];
+      const rootLabels: string[] = [];
+      const parser = new SaxesParser({ xmlns: true });
+      parser.on("comment", (value) => comments.push(value));
+      parser.on("opentag", (tag) => {
+        if (tags.length === 0) rootLabels.push(tag.attributes["aria-label"]?.value ?? "");
+        if (tag.local === "style") {
+          expect(tags).toHaveLength(1);
+          expect(tag.uri).toBe(namespace);
+          styles.push(tag.name);
+        }
+        tags.push(tag.name);
+      });
+      parser.on("closetag", () => tags.pop());
+      parser.write(result).close();
+
+      expect(rootLabels).toEqual(["A > B"]);
+      expect(comments).toEqual(opening.includes("<!--") ? [" <svg> "] : []);
+      expect(styles).toEqual([style]);
+      expect(result.endsWith(tail)).toBe(true);
+    },
+  );
 });

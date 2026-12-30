@@ -1,3 +1,4 @@
+import { SaxesParser, type SaxesTagNS } from "saxes";
 import type { LoadedFontAsset } from "./font-loader.js";
 import { normalizeFontFamilyName } from "./font-manifest.js";
 
@@ -104,6 +105,30 @@ function buildFontFamilyReplacement(
   return disableBrowserFallback ? `'${replaced}'` : `'${replaced}', sans-serif`;
 }
 
+function insertSvgFontStyle(svg: string, css: string): string {
+  const parser = new SaxesParser({ xmlns: true });
+  const rootRead = Symbol();
+  let root: { tag: SaxesTagNS; openEnd: number } | undefined;
+  parser.on("opentag", (tag) => {
+    root = { tag, openEnd: parser.position };
+    // Only the root start tag is needed, even for large HWP page SVGs.
+    throw rootRead;
+  });
+  try {
+    parser.write(svg).close();
+  } catch (error) {
+    if (error !== rootRead) return svg;
+  }
+  if (root?.tag.local !== "svg") return svg;
+  const { tag, openEnd } = root;
+  if (tag.uri && tag.uri !== "http://www.w3.org/2000/svg") return svg;
+  const style = tag.prefix ? `${tag.prefix}:style` : "style";
+  const styleTag = `<${style} type="text/css"><![CDATA[${css}]]></${style}>`;
+  const before = tag.isSelfClosing ? `${svg.slice(0, openEnd - 2)}>` : svg.slice(0, openEnd);
+  const after = tag.isSelfClosing ? `</${tag.name}>${svg.slice(openEnd)}` : svg.slice(openEnd);
+  return `${before}${styleTag}${after}`;
+}
+
 export function rewriteSvgWithWebFonts(
   svg: string,
   familyMap: Map<string, string>,
@@ -135,6 +160,5 @@ export function rewriteSvgWithWebFonts(
 
   const css = buildSvgFontFaceCss(loadedAssets);
   if (!css) return result;
-  const styleTag = `<style type="text/css"><![CDATA[${css}]]></style>`;
-  return result.replace(/<svg\b[^>]*>/i, (openTag) => `${openTag}${styleTag}`);
+  return insertSvgFontStyle(result, css);
 }

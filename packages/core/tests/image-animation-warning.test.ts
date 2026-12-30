@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ImageDocumentAdapter } from "../src/adapters/image-adapter.js";
+import { documentWarnings } from "../src/document-warnings.js";
 import { getMessages } from "../src/i18n.js";
+import {
+  createBlobRandomAccessSource,
+  RANDOM_ACCESS_HEADER_BYTES,
+} from "../src/random-access-source.js";
 
 const ascii = (text: string) => [...new TextEncoder().encode(text)];
 const u32be = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
@@ -119,5 +124,93 @@ describe("animated image warning (#2535)", () => {
     const hugePng = png([255, 255, 255, 255, ...ascii("tEXt")], actl(2), idat);
     expect(await warningsOf(hugeWebp)).toEqual([]);
     expect(await warningsOf(hugePng)).toEqual([]);
+  });
+});
+
+describe("streaming GIF frame detection (#4154)", () => {
+  function comment(blockCount: number, lastBlock = 0) {
+    const block = [255, ...gifFrame, 0x3b, ...new Array<number>(254 - gifFrame.length).fill(65)];
+    return [
+      0x21,
+      0xfe,
+      ...Array.from({ length: blockCount }, () => block).flat(),
+      ...(lastBlock ? [lastBlock, ...new Array<number>(lastBlock).fill(65)] : []),
+      0,
+    ];
+  }
+
+  it.each([
+    {
+      label: "a second frame after the prefix",
+      blocks: comment(258),
+      suffix: [gifFrame, [0x3b]],
+      warn: true,
+    },
+    {
+      label: "a descriptor crossing the prefix boundary",
+      blocks: comment(255, 214),
+      suffix: [gifFrame, [0x3b]],
+      warn: true,
+    },
+    {
+      label: "a trailer after the prefix",
+      blocks: comment(258),
+      suffix: [[0x3b], gifFrame],
+      warn: false,
+    },
+  ])(
+    "matches the buffered warning for $label without materializing the blob",
+    async ({ blocks, suffix, warn }) => {
+      const bytes = gif(gifFrame, blocks, ...suffix);
+      const prefix = bytes.subarray(0, RANDOM_ACCESS_HEADER_BYTES);
+      const blob = new Blob([bytes], { type: "image/gif" });
+      const source = createBlobRandomAccessSource(blob, prefix);
+      const readSlice = vi.spyOn(source, "readSlice");
+      const readAll = vi
+        .spyOn(source, "readAll")
+        .mockRejectedValue(new Error("Unexpected full read"));
+      const expected = warn ? [documentWarnings.imageFirstFrame] : [];
+      expect(await warningsOf(bytes)).toEqual(expected);
+      const info = await new ImageDocumentAdapter().load(
+        { bytes: prefix, randomAccess: source, mimeType: "image/gif", fileName: "picture.gif" },
+        {},
+      );
+      expect(info.warnings ?? []).toEqual(expected);
+      expect(readAll).not.toHaveBeenCalled();
+      expect(readSlice.mock.calls).toHaveLength(1);
+      for (const [offset, length] of readSlice.mock.calls) {
+        expect(offset).toBeGreaterThanOrEqual(RANDOM_ACCESS_HEADER_BYTES - 9);
+        expect(length).toBeLessThanOrEqual(RANDOM_ACCESS_HEADER_BYTES);
+        expect(offset + length).toBeLessThanOrEqual(bytes.byteLength);
+      }
+    },
+  );
+
+  it("still decodes the Blob if the additional structure read is unavailable", async () => {
+    const bytes = gif(gifFrame, comment(258), gifFrame, [0x3b]);
+    const prefix = bytes.subarray(0, RANDOM_ACCESS_HEADER_BYTES);
+    const blob = new Blob([bytes], { type: "image/gif" });
+    const source = createBlobRandomAccessSource(blob, prefix);
+    vi.spyOn(source, "readSlice").mockRejectedValue(new Error("Slice unavailable"));
+    const info = await new ImageDocumentAdapter().load(
+      { bytes: prefix, randomAccess: source, mimeType: "image/gif", fileName: "picture.gif" },
+      {},
+    );
+    expect(info.warnings ?? []).toEqual([]);
+    expect(info.pageCount).toBe(1);
+  });
+
+  it("requires the GIF signature even when the filename and MIME type declare GIF", async () => {
+    const bytes = gif(gifFrame, comment(258), gifFrame, [0x3b]);
+    bytes[0] = 0;
+    const prefix = bytes.subarray(0, RANDOM_ACCESS_HEADER_BYTES);
+    const source = createBlobRandomAccessSource(new Blob([bytes], { type: "image/gif" }), prefix);
+    const read = vi.spyOn(source, "readSlice");
+    const info = await new ImageDocumentAdapter().load(
+      { bytes: prefix, randomAccess: source, mimeType: "image/gif", fileName: "picture.gif" },
+      {},
+    );
+    expect(info.warnings ?? []).toEqual([]);
+    expect(read).not.toHaveBeenCalled();
   });
 });

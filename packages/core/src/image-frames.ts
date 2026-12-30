@@ -1,4 +1,5 @@
 import { sniffImageMimeType } from "./image-mime.js";
+import { RANDOM_ACCESS_HEADER_BYTES, type RandomAccessSource } from "./random-access-source.js";
 
 const ANIMATION_FLAG = 0x02;
 
@@ -11,31 +12,92 @@ function colorTableSize(packed: number): number {
   return packed & 0x80 ? 3 * 2 ** ((packed & 0x07) + 1) : 0;
 }
 
-/** Returns the offset after a GIF sub-block chain, including its zero terminator. */
-function skipSubBlocks(bytes: Uint8Array, start: number): number {
-  let offset = start;
-  while (offset < bytes.length && bytes[offset] !== 0) offset += bytes[offset] + 1;
-  return offset + 1;
+type GifRead = readonly [offset: number, length: number];
+
+// Bound additional I/O for a warning-only probe to 16 MiB of slices. An
+// unfinished probe is indeterminate; only the trailer confirms no later frame.
+const MAX_GIF_PROBE_SLICES = 256;
+
+function* scanGifFrames(): Generator<GifRead, boolean | undefined, Uint8Array> {
+  const header = yield [0, 13];
+  if (header.length < 13 || sniffImageMimeType(header) !== "image/gif") return undefined;
+
+  let offset = 13 + colorTableSize(header[10]);
+  let seenImage = false;
+  let inSubBlocks = false;
+  while (true) {
+    const [marker] = yield [offset, 1];
+    if (marker === undefined) return undefined;
+    if (inSubBlocks) {
+      // Only the size byte is structural, including the zero terminator.
+      offset += marker + 1;
+      inSubBlocks = marker !== 0;
+      continue;
+    }
+    switch (marker) {
+      case 0x21:
+        offset += 2; // Extension introducer and label.
+        break;
+      case 0x2c: {
+        const descriptor = yield [offset, 10];
+        if (descriptor.length < 10) return undefined;
+        if (seenImage) return true;
+        seenImage = true;
+        // Skip the descriptor, local color table and LZW minimum code size.
+        offset += 11 + colorTableSize(descriptor[9]);
+        break;
+      }
+      case 0x3b:
+        return false;
+      default:
+        return undefined;
+    }
+    inSubBlocks = true;
+  }
 }
 
 function gifHasMultipleFrames(bytes: Uint8Array): boolean {
-  if (bytes.length < 13) return false;
-  let offset = 13 + colorTableSize(bytes[10]);
-  let frames = 0;
-  while (offset < bytes.length) {
-    const block = bytes[offset];
-    if (block === 0x21) {
-      offset = skipSubBlocks(bytes, offset + 2);
-    } else if (block === 0x2c && offset + 10 <= bytes.length) {
-      if (++frames > 1) return true;
-      // Skip the descriptor, local color table and LZW minimum code size.
-      offset = skipSubBlocks(bytes, offset + 11 + colorTableSize(bytes[offset + 9]));
-    } else {
-      // Trailer, truncated descriptor or unknown data.
-      return false;
-    }
+  const scan = scanGifFrames();
+  let step = scan.next();
+  while (!step.done) {
+    const [offset, length] = step.value;
+    step = scan.next(bytes.subarray(offset, offset + length));
   }
-  return false;
+  return step.value === true;
+}
+
+/** Checks for a second GIF frame with at most one additional small window held at a time. */
+export async function probeStreamingGifFrames(
+  source: RandomAccessSource,
+  checkCurrent: () => void,
+): Promise<boolean | undefined> {
+  const scan = scanGifFrames();
+  let step = scan.next();
+  let window = source.headerBytes;
+  let windowStart = 0;
+  let remaining = MAX_GIF_PROBE_SLICES;
+  while (!step.done) {
+    const [offset, length] = step.value;
+    if (offset + length > source.size) return undefined;
+    if (offset + length > windowStart + window.length) {
+      if (remaining === 0) return undefined;
+      checkCurrent();
+      remaining--;
+      windowStart = offset;
+      try {
+        window = await source.readSlice(
+          offset,
+          Math.min(RANDOM_ACCESS_HEADER_BYTES, source.size - offset),
+        );
+      } catch {
+        return undefined;
+      }
+      if (window.length < length) return undefined;
+    }
+    const start = offset - windowStart;
+    step = scan.next(window.subarray(start, start + length));
+  }
+  return step.value;
 }
 
 function webpHasMultipleFrames(bytes: Uint8Array): boolean {
