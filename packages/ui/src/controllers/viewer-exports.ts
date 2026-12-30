@@ -9,7 +9,7 @@ import type { ReactiveController } from "lit";
 import { requestActionConfirmation } from "../components/action-confirmation.js";
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
-import { canApplyRedactions, redactionSnapshot } from "./annotation-access.js";
+import { canApplyRedactions, ownRedactionEdits, redactionSnapshot } from "./annotation-access.js";
 import {
   buildXfdfExportScope,
   formatXfdfExportScopeMessage,
@@ -320,7 +320,7 @@ export class ViewerExports implements ReactiveController {
       const remaining = await engine.listAnnotations();
       if (!current()) return null;
       if (
-        !onlyOurEdits(1 + marks.length) ||
+        !onlyOurEdits(ownRedactionEdits(result)) ||
         result.appliedRegions < marks.length ||
         countPendingRedactions(remaining)
       ) {

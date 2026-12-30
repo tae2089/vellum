@@ -59,17 +59,44 @@ function collectEntryAnnotations(entry: HistoryEntry): Annotation[] {
   }
 }
 
+const isPendingMark = (a: Annotation) => a.kind.type === "redact" && !a.kind.applied;
+
+/** Whether one region redacted the whole area of a pending mark, so the mark has done its job. */
+function isFulfilledMark(a: Annotation, regions: readonly RedactionRegion[]): boolean {
+  const { x, y, width, height } = a.rect;
+  return (
+    isPendingMark(a) &&
+    regions.some(
+      ({ pageIndex, rect }) =>
+        pageIndex === a.pageIndex &&
+        rect.x <= x &&
+        rect.y <= y &&
+        rect.x + rect.width >= x + width &&
+        rect.y + rect.height >= y + height,
+    )
+  );
+}
+
 function collectMaskedIds(
   current: readonly Annotation[],
   journal: StoreJournal,
   regions: readonly RedactionRegion[],
-  extraMaskedIds?: ReadonlySet<string>,
+  extraMaskedIds: ReadonlySet<string> | undefined,
+  dropFulfilledMarks: boolean,
 ): Set<string> {
-  const allAnnots: Annotation[] = [...current, ...journal.base];
-  for (const e of journal.undo) allAnnots.push(...collectEntryAnnotations(e));
-  for (const e of journal.redo) allAnnots.push(...collectEntryAnnotations(e));
+  const history: Annotation[] = [...journal.base];
+  for (const e of journal.undo) history.push(...collectEntryAnnotations(e));
+  for (const e of journal.redo) history.push(...collectEntryAnnotations(e));
+  const allAnnots = [...current, ...history];
 
   const maskedIds = new Set<string>(extraMaskedIds);
+  if (dropFulfilledMarks) {
+    // The present area decides for a mark that still exists; it may have been moved since.
+    const currentIds = new Set(current.map((a) => a.id));
+    for (const a of [...current, ...history.filter((h) => !currentIds.has(h.id))]) {
+      if (isFulfilledMark(a, regions)) maskedIds.add(a.id);
+    }
+  }
   for (const a of allAnnots) {
     if (annotationIntersectsRedactions(a, regions)) maskedIds.add(a.id);
   }
@@ -221,12 +248,17 @@ function rebuildScrubbedStore(
  * Scrubs all viewer-added, XFDF-imported, and PDF-imported annotations AND undo/redo
  * edit history overlapping `regions` (plus transitive replies), while keeping every
  * annotation and edit history entry outside the masked regions intact (#1589).
+ *
+ * Pending redaction marks whose whole area was redacted go too, so undo cannot bring back a
+ * mark for text that no longer exists (#4543). Pass `dropFulfilledMarks: false` when some
+ * regions were not applied.
  */
 export function scrubStoreAnnotationsForRedactions(
   core: VellumCoreModule,
   oldStoreHandle: number,
   regions: readonly RedactionRegion[],
   extraMaskedIds?: ReadonlySet<string>,
+  dropFulfilledMarks = true,
 ): StoreRedactionScrubResult {
   if (regions.length === 0 && (!extraMaskedIds || extraMaskedIds.size === 0)) {
     return {
@@ -238,14 +270,16 @@ export function scrubStoreAnnotationsForRedactions(
   }
   const current = listStoreAnnotations(core, oldStoreHandle);
   const journal = ensureJournal(core, oldStoreHandle, current);
-  const maskedIds = collectMaskedIds(current, journal, regions, extraMaskedIds);
+  const maskedIds = collectMaskedIds(current, journal, regions, extraMaskedIds, dropFulfilledMarks);
   const drop = (a: Annotation) => maskedIds.has(a.id) || annotationIntersectsRedactions(a, regions);
-  const removedCurrentCount = current.filter(drop).length;
+  const removed = current.filter(drop);
+  // A mark is not document content, so it does not count as a removed object.
+  const removedCurrentCount = removed.filter((a) => !isPendingMark(a)).length;
   const origHistCount = journal.undo.length + journal.redo.length;
   const hasHistHit = [...journal.undo, ...journal.redo].some((e) =>
     entryMatchesMask(e, maskedIds, regions),
   );
-  if (removedCurrentCount === 0 && !hasHistHit) {
+  if (removed.length === 0 && !hasHistHit) {
     return { newStoreHandle: null, removedCurrentCount: 0, removedHistoryCount: 0, maskedIds };
   }
   const cleanUndo = journal.undo

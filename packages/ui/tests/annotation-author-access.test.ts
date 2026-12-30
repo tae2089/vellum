@@ -1,6 +1,7 @@
 import type { Annotation, VellumEngine } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { annotationToolbarState } from "../src/components/annotation-toolbar.js";
+import { ownRedactionEdits } from "../src/controllers/annotation-access.js";
 import { AnnotationController } from "../src/controllers/annotation-controller.js";
 import { dispatchViewerShortcut } from "../src/controllers/keyboard-controller.js";
 import {
@@ -146,6 +147,22 @@ describe("restrictToOwnAuthor (#1637)", () => {
     await controller.applyPendingRedactions(engine);
     expect(engine.removeAnnotation).not.toHaveBeenCalled();
     expect(controller.getPendingRedactions()).toEqual(marks);
+  });
+
+  it("counts only the edits it made when the engine drops the marks itself (#4543)", async () => {
+    const marks = [redaction("a", "Reviewer"), redaction("b", "Reviewer")];
+    const { controller, engine } = fixture(marks);
+    const kept = await controller.applyPendingRedactions(engine);
+    expect(ownRedactionEdits(kept)).toBe(3);
+
+    const own = fixture(marks);
+    vi.mocked(own.engine.applyRedactions).mockImplementationOnce(async () => {
+      for (const { id } of marks) await own.engine.removeAnnotation(id);
+      return { appliedRegions: 2, pagesModified: 1, removedObjects: 1 };
+    });
+    const dropped = await own.controller.applyPendingRedactions(own.engine);
+    expect(ownRedactionEdits(dropped)).toBe(1);
+    expect(own.controller.getPendingRedactions()).toEqual([]);
   });
 
   it("checks the current author after synchronization and ignores superseded reads", async () => {

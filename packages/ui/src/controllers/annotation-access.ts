@@ -2,6 +2,7 @@ import {
   type Annotation,
   type AnnotationPermissionConfig,
   canEditAnnotation,
+  type RedactionResult,
   type VellumEngine,
 } from "@vellum-sdk/core";
 import type { AnnotationController } from "./annotation-controller.js";
@@ -52,6 +53,11 @@ export function redactionSnapshot(engine: VellumEngine) {
     (revision === undefined || engine.getEditRevision() === revision + ownEdits);
 }
 
+const editsByResult = new WeakMap<RedactionResult, number>();
+
+/** How many edits `applyApprovedRedactions` made: the redaction and the marks it removed itself. */
+export const ownRedactionEdits = (result: RedactionResult) => editsByResult.get(result) ?? 0;
+
 export async function applyApprovedRedactions(
   engine: VellumEngine,
   pending: Annotation[],
@@ -60,9 +66,15 @@ export async function applyApprovedRedactions(
   const result = await engine.applyRedactions(
     pending.map(({ pageIndex, rect }) => ({ pageIndex, rect })),
   );
+  let edits = 1;
+  editsByResult.set(result, edits);
   if (result.appliedRegions < pending.length) return result;
-  for (const [index, annot] of pending.entries()) {
-    if (!current(1 + index, annot) || !(await engine.removeAnnotation(annot.id))) break;
+  // The PDF engine drops the marks along with the content; other adapters may keep them.
+  const left = new Set((await engine.listAnnotations()).map((a) => a.id));
+  for (const annot of pending) {
+    if (!left.has(annot.id)) continue;
+    if (!current(edits, annot) || !(await engine.removeAnnotation(annot.id))) break;
+    editsByResult.set(result, ++edits);
   }
   return result;
 }
