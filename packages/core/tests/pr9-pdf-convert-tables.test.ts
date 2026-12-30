@@ -293,7 +293,9 @@ describe("PR 9 — PDF Markdown/HTML/CSV conversion & structured table extractio
       expect(text).toContain("AAAAAAAAb한");
       expect(decodeRawLatin1(pdf)).toContain("/W [");
 
-      const fallback = createPdfFromMarkdown("i**A**", options);
+      // The missing-glyph policy (#4142) requires explicit opt-in to test the default CID width.
+      const fallbackOptions = { ...options, allowMissingGlyphFallback: true };
+      const fallback = createPdfFromMarkdown("i**A**", fallbackOptions);
       expect(decodeRawLatin1(fallback)).toContain("<0000> Tj");
       const renderedFallback = readPdfTextAndMaxRight(pdfium, fallback);
       expect(renderedFallback.origins.find(({ char }) => char === "A")?.x).toBeCloseTo(64, 2);
