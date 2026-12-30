@@ -8,9 +8,20 @@ export interface PrintSnapshot {
   renderedPages: number;
 }
 
-/** Intercept native print only. The real iframe, page rendering and title remain intact. */
+/**
+ * Intercept native print only. The real iframe, page rendering and title remain intact.
+ * Like a native print, it ends with `afterprint`, on which the viewer removes the frame and
+ * revokes its image URLs. `sources` therefore holds copies that stay readable.
+ */
 export async function mockPrinting(page: Page) {
   await page.addInitScript(() => {
+    const copyImage = (img: HTMLImageElement) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      canvas.getContext("2d")?.drawImage(img, 0, 0);
+      return canvas.toDataURL("image/png");
+    };
     const stub = (target: Window) => {
       target.print = () => {
         const doc = target.document;
@@ -19,12 +30,13 @@ export async function mockPrinting(page: Page) {
           inFrame: target !== window.top,
           title: doc.title,
           pageCount: doc.querySelectorAll(".print-page").length,
-          sources: Array.from(images, (img) => img.src),
+          sources: Array.from(images, copyImage),
           renderedPages: Array.from(images).filter(
             (img) => img.complete && img.naturalWidth > 0 && img.naturalHeight > 0,
           ).length,
         };
         window.top?.dispatchEvent(new CustomEvent("test-print", { detail }));
+        target.dispatchEvent(new Event("afterprint"));
       };
     };
     stub(window);
