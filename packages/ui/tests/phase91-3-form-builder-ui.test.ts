@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { VellumFormBuilderElement } from "../src/components/form-builder.js";
 import {
   formatFieldTypeLabel,
+  formatOptionsText,
   getListItemTabIndex,
   handleFieldListKeydown,
   parseOptionsText,
@@ -111,7 +112,10 @@ describe("Phase 91-3 UI: layout (#1526), raw options (#1369), keyboard nav (#135
       return tpl as TemplateLike;
     };
 
-    const fakeInput = { value: "Option 1, Option 2" } as HTMLInputElement;
+    const fakeInput = {
+      value: "Option 1, Option 2",
+      setCustomValidity: vi.fn(),
+    } as unknown as HTMLInputElement;
     // Simulate backspacing "Option 2" character by character down to "Option 1, ".
     const steps = [
       "Option 1, Option ",
@@ -140,6 +144,45 @@ describe("Phase 91-3 UI: layout (#1526), raw options (#1369), keyboard nav (#135
     expect(fakeInput.value).toBe("Option 1, Cherry");
     expect(el.controller.getField(sel.id)?.options).toEqual(["Option 1", "Cherry"]);
     expect(parseOptionsText(" A , , B ")).toEqual(["A", "B"]);
+  });
+
+  it("#4097 parses quoted commas and embedded quotes as part of an option", () => {
+    expect(parseOptionsText(String.raw`"서울, KR", "Busan \"Central\"", Tokyo`)).toEqual([
+      "서울, KR",
+      'Busan "Central"',
+      "Tokyo",
+    ]);
+    const options = ["서울, KR", 'Busan "Central"', "", " padded ", "line\r\nbreak", "Tokyo"];
+    expect(parseOptionsText(formatOptionsText(options))).toEqual(options);
+    expect(parseOptionsText('"unfinished, Tokyo')).toBeNull();
+    expect(parseOptionsText('"complete"junk, Tokyo')).toBeNull();
+  });
+
+  it("#4097 Escape cancels draft options without applying them", () => {
+    const el = new VellumFormBuilderElement();
+    const field = requireField(el.addFieldOfType("select"));
+    const optionsTemplate = () =>
+      findTemplateWithBinding(
+        (el as unknown as { render: () => unknown }).render(),
+        'data-field-prop="options"',
+      ) as TemplateLike;
+    const input = {
+      value: "New option",
+      setCustomValidity: vi.fn(),
+    } as unknown as HTMLInputElement;
+    getHandler(optionsTemplate(), "@input")?.({ target: input } as unknown as Event);
+    expect(el.controller.getField(field.id)?.options).toEqual(["Option 1", "Option 2"]);
+    getHandler(
+      optionsTemplate(),
+      "@keydown",
+    )?.({
+      key: "Escape",
+      target: input,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    } as unknown as KeyboardEvent);
+    expect(input.value).toBe("Option 1, Option 2");
+    expect(el.controller.getField(field.id)?.options).toEqual(["Option 1", "Option 2"]);
   });
 
   it("#1356 supports roving tabindex and Arrow/Home/End/Enter/Space keyboard selection", () => {

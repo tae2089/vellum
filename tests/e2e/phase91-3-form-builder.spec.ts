@@ -1,22 +1,8 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import type { FormBuilderController } from "../../packages/core/src/form-builder.js";
 import { getMessages } from "../../packages/core/src/i18n.js";
 import type { VellumFormBuilderElement } from "../../packages/ui/src/components/form-builder.js";
-import { loadDemoComponents } from "./load-demo-components";
-
-async function mountBuilder(page: Page, locale: "ko" | "en" = "en") {
-  await page.goto("/");
-  await loadDemoComponents(page, "vellum-form-builder");
-  await page.evaluate((language) => {
-    const el = document.createElement("vellum-form-builder") as VellumFormBuilderElement;
-    el.locale = language;
-    el.style.cssText = "width:min(460px, 95vw);margin:24px auto;";
-    document.body.replaceChildren(el);
-  }, locale);
-  const builder = page.locator("vellum-form-builder");
-  const dialog = builder.locator('dialog[data-action="confirm-dialog"]');
-  return { builder, dialog };
-}
+import { mountBuilder } from "./form-builder-fixture";
 
 for (const locale of ["ko", "en"] as const) {
   test(`#1240 delete confirm shows page/type only, focuses Cancel, handles Escape/repeat/target change (${locale})`, async ({
