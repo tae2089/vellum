@@ -227,6 +227,20 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
   expect(memoErrText).not.toContain("{");
   expect(memoErrText).not.toContain("memo_overlap");
 
+  // Edit and delete memo via memo management strip, then verify re-adding succeeds.
+  const memoList = viewer.locator("[data-hwp-memo-list]");
+  await expect(memoList).toBeVisible();
+  const memoRow = memoList.locator("[data-hwp-memo-item]").first();
+  await memoRow.locator(".hwp-memo-edit-input").fill("수정된 메모 내용");
+  await memoRow.locator('[data-action="hwp-update-memo"]').click();
+  await expect(viewer.locator("[data-hwp-banners] .hwp-banner.success")).toBeVisible();
+  await expect(memoRow.locator(".hwp-memo-edit-input")).toHaveValue("수정된 메모 내용");
+  await memoRow.locator('[data-action="hwp-delete-memo"]').click();
+  await expect(memoList).toHaveCount(0);
+  await viewer.locator("[data-hwp-memo-text]").fill("삭제 후 재등록 메모");
+  await insertMemoBtn.click();
+  await expect(memoList.locator("[data-hwp-memo-item]")).toHaveCount(1);
+
   // Switch to Export tool, verify localized password placeholders do not clip, and export HWPX/PDF.
   await viewer.locator('[data-hwp-tool="export"]').click();
   await viewer.locator('[data-hwp-export-format="hwpx"]').click();
