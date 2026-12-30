@@ -1,7 +1,39 @@
 import path from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import type { VellumEngine } from "../../packages/core/src/engine";
 import { LOCAL_CHUNK_STREAM_THRESHOLD_BYTES } from "../../packages/core/src/local-file-chunk-reader";
+
+async function openStreamedObj(page: Page, statements: string[]) {
+  const model = [`#${" ".repeat(LOCAL_CHUNK_STREAM_THRESHOLD_BYTES)}`, ...statements].join("\n");
+  await page.goto("/");
+  const modulePath = path.resolve("packages/core/dist/index.js");
+  await page.locator("vellum-viewer").evaluate(async (viewer, url) => {
+    const { Model3dDocumentAdapter } = (await import(
+      url
+    )) as typeof import("../../packages/core/src/index");
+    class ObservedObjAdapter extends Model3dDocumentAdapter {
+      override async renderPage(
+        ...args: Parameters<InstanceType<typeof Model3dDocumentAdapter>["renderPage"]>
+      ) {
+        await super.renderPage(...args);
+        const mesh = this.getMesh();
+        args[1].dataset.objFaces = JSON.stringify(mesh?.faces);
+        args[1].dataset.objVertices = JSON.stringify(mesh?.vertices);
+      }
+    }
+    const engine = (viewer as HTMLElement & { getEngine(): VellumEngine }).getEngine();
+    engine.registerAdapter(new ObservedObjAdapter());
+  }, `/@fs/${modulePath}`);
+  await page.locator("#file-picker").setInputFiles({
+    name: "streamed.obj",
+    mimeType: "model/obj",
+    buffer: Buffer.from(model),
+  });
+
+  const canvas = page.locator(".viewport canvas").first();
+  await expect(canvas).toBeVisible();
+  return canvas;
+}
 
 for (const [invalid, issue] of [
   ["99", 4285],
@@ -9,42 +41,32 @@ for (const [invalid, issue] of [
   ["3.5", 4286],
 ] as const) {
   test(`a streamed OBJ viewer drops the face containing ${invalid} #${issue}`, async ({ page }) => {
-    const model = [
+    const canvas = await openStreamedObj(page, [
       "v -2 -1 0",
       "v 2 -1 0",
       "v 2 1 0",
       "v -2 1 0",
-      "#",
-      " ".repeat(LOCAL_CHUNK_STREAM_THRESHOLD_BYTES),
       "f 1 2 3",
       `f 1 2 ${invalid} 4`,
-    ].join("\n");
-
-    await page.goto("/");
-    const modulePath = path.resolve("packages/core/dist/index.js");
-    await page.locator("vellum-viewer").evaluate(async (viewer, url) => {
-      const { Model3dDocumentAdapter } = (await import(
-        url
-      )) as typeof import("../../packages/core/src/index");
-      class ObservedObjAdapter extends Model3dDocumentAdapter {
-        override async renderPage(
-          ...args: Parameters<InstanceType<typeof Model3dDocumentAdapter>["renderPage"]>
-        ) {
-          await super.renderPage(...args);
-          args[1].dataset.objFaces = JSON.stringify(this.getMesh()?.faces);
-        }
-      }
-      const engine = (viewer as HTMLElement & { getEngine(): VellumEngine }).getEngine();
-      engine.registerAdapter(new ObservedObjAdapter());
-    }, `/@fs/${modulePath}`);
-    await page.locator("#file-picker").setInputFiles({
-      name: "invalid-face.obj",
-      mimeType: "model/obj",
-      buffer: Buffer.from(model),
-    });
-
-    const canvas = page.locator(".viewport canvas").first();
-    await expect(canvas).toBeVisible();
+    ]);
     await expect(canvas).toHaveAttribute("data-obj-faces", "[[0,1,2]]");
   });
 }
+
+test("a streamed OBJ viewer preserves references around malformed vertices #4287", async ({
+  page,
+}) => {
+  const canvas = await openStreamedObj(page, [
+    "v 0 0 0",
+    "v 2 0 0",
+    "v 1 1oops 0",
+    "v 1 1",
+    "v 0 2 0",
+    "v 2 2 0",
+    "f 1 2 3 4",
+    "f 1 2 5",
+    "f -6 -2 -1",
+  ]);
+  await expect(canvas).toHaveAttribute("data-obj-faces", "[[0,1,2],[0,2,3]]");
+  await expect(canvas).toHaveAttribute("data-obj-vertices", "[[0,0,0],[2,0,0],[0,2,0],[2,2,0]]");
+});

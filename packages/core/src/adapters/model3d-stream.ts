@@ -1,7 +1,12 @@
 import { VellumError } from "../errors.js";
 import type { RandomAccessSource } from "../random-access-source.js";
 import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
-import { parseObjPositionIndex } from "./model3d-obj-index.js";
+import { ObjVertexIndices } from "./model3d-obj-index.js";
+import {
+  parseObjVertexCoordinates,
+  readObjTokenEnd,
+  skipObjWhitespace,
+} from "./model3d-obj-vertex.js";
 import { visitAsciiStlVertices } from "./model3d-parsers.js";
 import { buildMeshBounds } from "./model3d-transform.js";
 import { streamTextLines } from "./text-line-stream.js";
@@ -125,24 +130,26 @@ export async function streamStlMesh(
 /** Streams an OBJ text file line-by-line in 4 MiB chunks with deterministic face/vertex caps. */
 function appendObjFace(
   line: string,
-  declaredVertexCount: number,
-  retainedVertexCount: number,
+  afterCommand: number,
+  vertexIndices: ObjVertexIndices,
   faces: TriFace[],
 ): boolean {
-  const tokens = line.match(/[^ \t\v\f\r]+/g);
-  if (tokens?.[0] !== "f") return true;
-  const indices = tokens
-    .slice(1)
-    .map(parseObjPositionIndex)
-    .map((n) => (n < 0 ? declaredVertexCount + n : n - 1));
-  // A face is usable only when every index resolves to a retained vertex.
-  if (!indices.every((index) => index >= 0 && index < retainedVertexCount)) return true;
-  for (let i = 1; i + 1 < indices.length; i++) {
+  const resolved: number[] = [];
+  let start = skipObjWhitespace(line, afterCommand);
+  while (start < line.length) {
+    const end = readObjTokenEnd(line, start);
+    const index = vertexIndices.resolve(line.slice(start, end));
+    // A face is usable only when every index resolves to a retained vertex.
+    if (index === undefined) return true;
+    resolved.push(index);
+    start = skipObjWhitespace(line, end);
+  }
+  for (let i = 1; i + 1 < resolved.length; i++) {
     // Keep the triangles already emitted from this polygon and report the omitted suffix.
     if (faces.length >= MAX_OBJ_FACES) return false;
-    const a = indices[0];
-    const b = indices[i];
-    const c = indices[i + 1];
+    const a = resolved[0];
+    const b = resolved[i];
+    const c = resolved[i + 1];
     if (a !== undefined && b !== undefined && c !== undefined) faces.push([a, b, c]);
   }
   return true;
@@ -152,24 +159,25 @@ function appendObjFace(
 export async function streamObjMesh(source: RandomAccessSource): Promise<Mesh3d> {
   const vertices: Vec3[] = [];
   const faces: TriFace[] = [];
-  let declaredVertexCount = 0;
+  const vertexIndices = new ObjVertexIndices();
   let truncated = false;
   await streamTextLines(source, (line) => {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("v ")) {
-      declaredVertexCount++;
-      if (vertices.length >= MAX_OBJ_VERTICES) {
-        truncated = true;
+    const start = skipObjWhitespace(line, 0);
+    if (start >= line.length || line[start] === "#") return undefined;
+    const commandEnd = readObjTokenEnd(line, start);
+    if (commandEnd !== start + 1) return undefined;
+    if (line[start] === "v") {
+      const vertex = parseObjVertexCoordinates(line, commandEnd);
+      if (!vertex || vertices.length >= MAX_OBJ_VERTICES) {
+        vertexIndices.declare();
+        if (vertex) truncated = true;
         return undefined;
       }
-      const p = trimmed.split(/\s+/);
-      vertices.push([Number(p[1]) || 0, Number(p[2]) || 0, Number(p[3]) || 0]);
+      vertexIndices.declare(vertices.length);
+      vertices.push(vertex);
       return undefined;
     }
-    if (
-      trimmed.startsWith("f ") &&
-      !appendObjFace(line, declaredVertexCount, vertices.length, faces)
-    ) {
+    if (line[start] === "f" && !appendObjFace(line, commandEnd, vertexIndices, faces)) {
       truncated = true;
       return false;
     }
