@@ -4,6 +4,7 @@ import { DEFAULT_KOREAN_FONT_PATTERNS } from "../../packages/core/src/fonts/font
 
 const lines = ["한글글꼴가나다", "한글글꼴아자차", "한글글꼴하나둘"];
 const serif = "Loaded Korean Serif";
+const sans = "Loaded Korean Sans";
 const cases = [
   {
     title: "draws canonical Korean font names with the same manifest fallback #4221",
@@ -16,6 +17,12 @@ const cases = [
     matchPatterns: [{ match: "A?B", target: "NotoSerifKR" }],
     families: ["A한B", "A𠀀B", "A𠀀한B"],
     expected: [serif, serif, "A𠀀한B"],
+  },
+  {
+    title: "uses the serif fallback for Hamchorom Batang and sans for Dotum #4223",
+    matchPatterns: DEFAULT_KOREAN_FONT_PATTERNS,
+    families: ["함초롬바탕", "HCR Batang", "함초롬돋움"],
+    expected: [serif, serif, sans],
   },
 ];
 
@@ -36,7 +43,7 @@ for (const { title, matchPatterns, families, expected } of cases) {
         json: {
           fontList: [
             { id: "NotoSerifKR", family: serif, file: "serif.woff2" },
-            { id: "NotoSansKR", family: "Loaded Korean Sans", file: "sans.woff2" },
+            { id: "NotoSansKR", family: sans, file: "sans.woff2" },
           ],
           matchPatterns,
         },

@@ -32,6 +32,9 @@ export const DEFAULT_KOREAN_FONT_PATTERNS: readonly FontMatchPattern[] = [
   { match: "돋움*", target: "NotoSansKR", type: "wildcard" },
   { match: "Batang*", target: "NotoSerifKR", type: "wildcard" },
   { match: "바탕*", target: "NotoSerifKR", type: "wildcard" },
+  { match: "함초롬바탕*", target: "NotoSerifKR", type: "wildcard" },
+  { match: "HCR Batang*", target: "NotoSerifKR", type: "wildcard" },
+  { match: "HCRBatang*", target: "NotoSerifKR", type: "wildcard" },
   { match: "함초롬*", target: "NotoSansKR", type: "wildcard" },
   { match: "HCR*", target: "NotoSansKR", type: "wildcard" },
 ];
