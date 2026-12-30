@@ -75,6 +75,70 @@ it("reports Office XML tag and attribute regexes without enabling enforcement #4
   }
 });
 
+it("diagnoses grouped attributes and allows local RegExp references used only for presence", () => {
+  const root = mkdtempSync(join(tmpdir(), "vellum-office-xml-presence-"));
+  try {
+    const target = join(root, bad);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(
+      target,
+      [
+        "export {};",
+        String.raw`attrs.match(/\s+(?:val)="([^"]+)"/);`,
+        String.raw`attrs.match(/\b(val)\s*=\s*['"]([^'"]+)['"]/);`,
+        String.raw`attrs.match(/[\s]+(?:val)="([^"]+)"/);`,
+        String.raw`attrs.match(/\\s+(?:val)="([^"]+)"/);`,
+        String.raw`const presence = /<w:rels\b[^>]*>/;`,
+        "presence.test(xml);",
+        'presence["test"](otherXml);',
+        'const flags = "i";',
+        'const constructorPresence = new RegExp("<w:footnote>", flags);',
+        "constructorPresence.test(xml);",
+        String.raw`const mixed = /<w:item\b[^>]*>/;`,
+        "mixed.test(xml);",
+        "mixed.exec(xml);",
+        String.raw`const escaped = /<w:field\b[^>]*>/;`,
+        "escaped.test(xml);",
+        "consume({ escaped });",
+        'const dynamicFlags = RegExp("<w:native>", flagsFromElsewhere);',
+        "dynamicFlags.test(xml);",
+        String.raw`export const publicRegexp = /<w:exported\b[^>]*>/;`,
+        "publicRegexp.test(xml);",
+        String.raw`const publicAlias = /<w:publicAlias\b[^>]*>/;`,
+        "publicAlias.test(xml);",
+        "export { publicAlias as exportedAlias };",
+        String.raw`const shadowed = /<w:shadow\b[^>]*>/;`,
+        "shadowed.test(xml);",
+        "{ const shadowed = unrelated; consume(shadowed); }",
+        String.raw`const callable = /<w:read\b[^>]*>/;`,
+        "callable.test;",
+      ].join("\n"),
+    );
+    const result = spawnSync(process.execPath, [cli, "--diagnose-office-xml", bad], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    const locations = result.stdout.split("\n").flatMap((line) => {
+      const match = line.match(/:(\d+):\d+: office-xml-regexp (attribute|opening-tag) /);
+      return match ? [[Number(match[1]), match[2]]] : [];
+    });
+    expect(locations).toEqual([
+      [2, "attribute"],
+      [3, "attribute"],
+      [12, "opening-tag"],
+      [15, "opening-tag"],
+      [18, "opening-tag"],
+      [20, "opening-tag"],
+      [22, "opening-tag"],
+      [28, "opening-tag"],
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("reviews one exact Office XML occurrence and reports copies or stale locations", () => {
   const root = mkdtempSync(join(tmpdir(), "vellum-office-xml-review-"));
   const write = (file: string, source: string) => {

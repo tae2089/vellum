@@ -76,25 +76,78 @@ function regexpSource(node, checker) {
 // character classes aside when looking for syntactic XML tag delimiters.
 const regexpAtom = /\\[\s\S]|\[(?:\\[\s\S]|[^\\\]])*\]|[^\\[]/g;
 const nameStart = /^(?:[\p{L}_]|\(\?:|\\[wp]|\[)/u;
-const attributeValue =
-  /(?:\\b|\\s[+*]?)[\p{L}_][\p{L}\p{N}_.:-]*(?:\\s[+*]?)?=(?:\\s[+*]?)?["'[(]/u;
+const xmlAttributeName = String.raw`[\p{L}_][\p{L}\p{N}_.:-]*`;
+const attributeValue = new RegExp(
+  String.raw`^(?:\\b|\\s[+*]?)(?:${xmlAttributeName}|\((?:\?:)?${xmlAttributeName}\))(?:\\s[+*]?)?=(?:\\s[+*]?)?["'[(]`,
+  "u",
+);
 
 function extractionForm(pattern) {
-  let openTag = false;
-  if (pattern.includes("<")) {
-    for (const atom of pattern.matchAll(regexpAtom)) {
-      if (atom[0] === "<" && nameStart.test(pattern.slice(atom.index + 1))) {
-        openTag = true;
-        break;
-      }
+  let attribute = false;
+  for (const { 0: atom, index } of pattern.matchAll(regexpAtom)) {
+    if (atom === "<" && nameStart.test(pattern.slice(index + 1))) return "opening-tag";
+    if ((atom === "\\b" || atom === "\\s") && attributeValue.test(pattern.slice(index))) {
+      attribute = true;
     }
   }
-  if (openTag) return "opening-tag";
-  if (attributeValue.test(pattern)) return "attribute";
+  if (attribute) return "attribute";
 }
 
 function isDirectPresenceTest(node) {
-  return memberName(node.parent) === "test" && node.parent.expression === node;
+  const access = node.parent;
+  return (
+    memberName(access) === "test" &&
+    access.expression === node &&
+    ts.isCallExpression(access.parent) &&
+    access.parent.expression === access
+  );
+}
+
+function referencedSymbol(identifier, checker) {
+  const parent = identifier.parent;
+  if (ts.isShorthandPropertyAssignment(parent)) {
+    return checker.getShorthandAssignmentValueSymbol(parent);
+  }
+  if (ts.isExportSpecifier(parent)) {
+    return checker.getExportSpecifierLocalTargetSymbol(parent);
+  }
+  return checker.getSymbolAtLocation(identifier);
+}
+
+function isLocalPresenceBinding(node, source, checker) {
+  const declaration = node.parent;
+  if (
+    !ts.isVariableDeclaration(declaration) ||
+    declaration.initializer !== node ||
+    !ts.isIdentifier(declaration.name) ||
+    !(declaration.parent.flags & ts.NodeFlags.Const)
+  )
+    return false;
+
+  const statement = declaration.parent.parent;
+  if (
+    !ts.isVariableStatement(statement) ||
+    ts.getCombinedModifierFlags(statement) & ts.ModifierFlags.Export ||
+    (ts.isSourceFile(statement.parent) && !ts.isExternalModule(source))
+  )
+    return false;
+
+  const { name } = declaration;
+  const symbol = checker.getSymbolAtLocation(name);
+  let tested = false;
+  const hasOtherReference = (child) => {
+    if (
+      ts.isIdentifier(child) &&
+      child !== name &&
+      child.text === name.text &&
+      referencedSymbol(child, checker) === symbol
+    ) {
+      if (!isDirectPresenceTest(child)) return true;
+      tested = true;
+    }
+    return ts.forEachChild(child, hasOtherReference);
+  };
+  return Boolean(symbol && !hasOtherReference(source) && tested);
 }
 
 export function diagnoseOfficeXml(
@@ -125,7 +178,11 @@ export function diagnoseOfficeXml(
     const visit = (node) => {
       const { pattern, flags } = regexpSource(node, checker) ?? {};
       const form = pattern === undefined ? undefined : extractionForm(pattern);
-      if (form && !isDirectPresenceTest(node)) {
+      if (
+        form &&
+        !isDirectPresenceTest(node) &&
+        !(typeof flags === "string" && isLocalPresenceBinding(node, source, checker))
+      ) {
         const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
         const key = exceptionLocation(file, line + 1, character + 1, rule);
         const reviewed = exceptions.get(key);
