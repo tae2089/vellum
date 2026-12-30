@@ -145,7 +145,9 @@ describe("Viewer reconnect (#1264)", () => {
   it("does not retry a signed PDF save with permission to break signatures", async () => {
     const { runtime, saveDocument, disconnect, reconnect, onError } = mountedPdf(true);
     saveDocument.mockRejectedValueOnce(
-      new VellumError("PAGE_OPERATION_FAILED", "Saving requires allowBreakingSignatures"),
+      new VellumError("PAGE_OPERATION_FAILED", "Saving requires allowBreakingSignatures", {
+        details: { requiresAllowBreakingSignatures: "true" },
+      }),
     );
     disconnect();
     await vi.waitFor(() => expect(runtime.emitClosed).toHaveBeenCalledTimes(1));

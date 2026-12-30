@@ -34,6 +34,7 @@ async function runDecompress(
       throw new VellumError(
         "DOCUMENT_OPEN_FAILED",
         `TIFF Deflate stream exceeds maximum size limit (${maxBytes} bytes).`,
+        { details: { reason: "tiff_deflate_limit" } },
       );
     }
     chunks.push(value);
@@ -60,7 +61,7 @@ export async function inflateTiffDeflate(chunk: Uint8Array, maxBytes: number): P
   try {
     return await runDecompress(chunk, "deflate", maxBytes);
   } catch (err) {
-    if (err instanceof VellumError && err.message.includes("exceeds maximum")) throw err;
+    if (err instanceof VellumError && err.details?.reason === "tiff_deflate_limit") throw err;
     try {
       return await runDecompress(chunk, "deflate-raw", maxBytes);
     } catch (rawErr) {

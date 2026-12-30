@@ -4,7 +4,12 @@ import {
   computeAnchoredZoomScrollTop,
   estimatePageAtScrollTop,
 } from "../components/viewer-viewport.js";
-import { describeLoadSource, type LoadFailure, loadFailureReason } from "./load-failure.js";
+import {
+  describeLoadSource,
+  isWorkerAbortedCode,
+  type LoadFailure,
+  loadFailureReason,
+} from "./load-failure.js";
 import { scaleScrollForZoomAnchor } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 import { computeVisiblePageNumber } from "./viewport-scroll.js";
@@ -32,7 +37,7 @@ export async function mergeViewerDocument(
     const { document, loading } = engine.getState();
     const current = engine === getEngine() && document === before && !loading;
     // A stopped worker has its own notice.
-    if (before && current && !reason.code.startsWith("PDF_WORKER_ABORTED"))
+    if (before && current && !isWorkerAbortedCode(reason.code))
       patch({ loadFailure: { ...label, ...reason, operation: "merge" } satisfies LoadFailure });
     throw err;
   }

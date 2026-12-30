@@ -53,7 +53,7 @@ function isEntryLimitError(err: unknown): boolean {
   return (
     err instanceof VellumError &&
     err.code === "DOCUMENT_OPEN_FAILED" &&
-    err.message.includes("maximum decompressed size limit")
+    err.details?.reason === "zip_entry_limit"
   );
 }
 

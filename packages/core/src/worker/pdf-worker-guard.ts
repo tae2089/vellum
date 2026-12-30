@@ -61,6 +61,16 @@ export class PdfWorkerGuard {
         return;
       }
     }
+    if (code === "PAGE_OPERATION_FAILED" && details?.requiresAllowBreakingSignatures === "true") {
+      this.postMessage({
+        id,
+        ok: false,
+        code,
+        message,
+        details: { requiresAllowBreakingSignatures: "true" },
+      });
+      return;
+    }
     if (code === "PAGE_OPERATION_FAILED" && details?.requiresOwnerPasswordDecision === "true") {
       this.postMessage({
         id,

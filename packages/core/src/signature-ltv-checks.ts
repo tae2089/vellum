@@ -252,8 +252,8 @@ export async function resolveTimestamp(
     return { token: checked.token };
   } catch (err) {
     if (err instanceof VellumError) {
-      if (err.message.includes("timed out")) return { token: null, error: "tsa_timeout" };
-      if (err.message.includes("aborted")) return { token: null, error: "tsa_aborted" };
+      if (err.details?.reason === "timeout") return { token: null, error: "tsa_timeout" };
+      if (err.details?.reason === "aborted") return { token: null, error: "tsa_aborted" };
     }
     const reason = err instanceof Error ? err.message : "tsa_request_failed";
     return { token: null, error: reason };

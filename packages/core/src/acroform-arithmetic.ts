@@ -71,7 +71,9 @@ function tokenizeArithmetic(expr: string): Token[] {
 function applyMulOp(op: string | number | undefined, left: number, right: number): number {
   if (op === "*") return normalizeAcroFormNumber(left * right);
   if (right === 0) {
-    throw new VellumError("PAGE_OPERATION_FAILED", "Division by zero in AcroForm expression.");
+    throw new VellumError("PAGE_OPERATION_FAILED", "Division by zero in AcroForm expression.", {
+      details: { reason: "division_by_zero" },
+    });
   }
   return normalizeAcroFormNumber(op === "/" ? left / right : left % right);
 }
@@ -89,6 +91,7 @@ export function evaluateSafeArithmetic(
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       `AcroForm expression exceeds max length (${MAX_FORM_EXPR_LENGTH}).`,
+      { details: { reason: "max_length" } },
     );
   }
   const safe = assertSafeScript(expression);
@@ -104,6 +107,7 @@ export function evaluateSafeArithmetic(
       throw new VellumError(
         "PAGE_OPERATION_FAILED",
         `AcroForm expression exceeds max nesting depth (${MAX_FORM_EXPR_DEPTH}).`,
+        { details: { reason: "max_nesting_depth" } },
       );
     }
   };

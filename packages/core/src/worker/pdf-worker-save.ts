@@ -174,6 +174,7 @@ export function runWorkerSaveDocument(
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       "Document has existing digital signatures; saving modifications will invalidate them. Pass allowBreakingSignatures: true to proceed.",
+      { details: { requiresAllowBreakingSignatures: "true" } },
     );
   }
   assertRedactionSecuritySaveDecision(
@@ -256,6 +257,7 @@ export function resolveSignedPdfSaveBytes(
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       "Document has existing digital signatures; saving modifications will invalidate them. Pass allowBreakingSignatures: true to proceed.",
+      { details: { requiresAllowBreakingSignatures: "true" } },
     );
   }
   return null;

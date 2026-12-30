@@ -1,4 +1,5 @@
 import type { Annotation, DocumentSource } from "@vellum/core";
+import { VellumError } from "@vellum/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   captureTabSnapshot,
@@ -103,7 +104,9 @@ describe("Workspace tab capture failures (#1383)", () => {
     async (result) => {
       const { viewer, file, saveDocument, onProblem } = pane();
       saveDocument.mockRejectedValueOnce(
-        new Error("Pass allowBreakingSignatures: true to proceed."),
+        new VellumError("PAGE_OPERATION_FAILED", "Pass allowBreakingSignatures: true to proceed.", {
+          details: { requiresAllowBreakingSignatures: "true" },
+        }),
       );
       if (result === "fails")
         saveDocument.mockRejectedValueOnce(new Error("Synthetic retry failure"));

@@ -169,11 +169,7 @@ export function changedAnnotations(request: WorkerRequest, response: WorkerRespo
 }
 
 function safeDocPages(runtime: PdfiumRuntime) {
-  try {
-    return runtime.requireDoc().pages;
-  } catch {
-    return [];
-  }
+  return runtime.hasDoc() ? runtime.requireDoc().pages : [];
 }
 
 function syncRemovedLiveAnnotations(
@@ -181,13 +177,10 @@ function syncRemovedLiveAnnotations(
   storeHandle: number,
   ids: ReadonlySet<string> | "all",
 ): void {
-  try {
-    if (runtime.hasFullDocBytes() && pdfHasSignatureByteRange(runtime.readDocBytes())) return;
-    const { pdfium, docHandle, pages } = runtime.requireDoc();
-    syncLivePdfAnnotationsRemoved(pdfium, docHandle, storeHandle, ids, pages);
-  } catch {
-    // Ignore when document handle is unavailable (e.g. unit test mocks).
-  }
+  if (!runtime.hasDoc()) return;
+  if (runtime.hasFullDocBytes() && pdfHasSignatureByteRange(runtime.readDocBytes())) return;
+  const { pdfium, docHandle, pages } = runtime.requireDoc();
+  syncLivePdfAnnotationsRemoved(pdfium, docHandle, storeHandle, ids, pages);
 }
 
 function runStoreMutation(

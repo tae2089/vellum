@@ -1,3 +1,4 @@
+import { isCfbfMagic, sniffCfbfKind } from "./adapters/cfbf-reader.js";
 import { ImageDocumentAdapter } from "./adapters/image-adapter.js";
 import { LazyDocumentAdapter } from "./adapters/lazy-adapter.js";
 import { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
@@ -15,16 +16,6 @@ function isZipMagic(bytes: Uint8Array): boolean {
     bytes[0] === 0x50 &&
     bytes[1] === 0x4b &&
     (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07)
-  );
-}
-
-function isOle2Magic(bytes: Uint8Array): boolean {
-  return (
-    bytes.length >= 8 &&
-    bytes[0] === 0xd0 &&
-    bytes[1] === 0xcf &&
-    bytes[2] === 0x11 &&
-    bytes[3] === 0xe0
   );
 }
 
@@ -66,7 +57,7 @@ function isHwpMatch(mimeType: string, fileName: string, bytes: Uint8Array): bool
   ) {
     return true;
   }
-  return isOle2Magic(bytes);
+  return isCfbfMagic(bytes) && sniffCfbfKind(bytes) === "hwp";
 }
 
 function isOfficeZipMatch(
@@ -163,12 +154,16 @@ export function createDefaultAdapters(): DocumentAdapter[] {
       match: (m, f, b) => {
         const lowerMime = m.toLowerCase();
         const lowerName = f.toLowerCase();
-        return (
+        if (
           lowerMime === "message/rfc822" ||
           lowerMime === "application/vnd.ms-outlook" ||
           lowerName.endsWith(".eml") ||
-          lowerName.endsWith(".msg") ||
-          (isOle2Magic(b) && lowerName.endsWith(".msg"))
+          lowerName.endsWith(".msg")
+        ) {
+          return true;
+        }
+        return (
+          (!lowerMime || lowerMime === "application/octet-stream") && sniffCfbfKind(b) === "msg"
         );
       },
       loadAdapter: bundledAdapter(

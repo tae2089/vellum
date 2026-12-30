@@ -353,6 +353,7 @@ export class PdfiumRuntime {
     throw new VellumError("PAGE_OPERATION_FAILED", msg);
   }
   requirePdfiumModule = (): PdfiumModule => this.requireModules().pdfium;
+  hasDoc = (): boolean => this.docHandle !== 0;
   hasFullDocBytes = (): boolean => this.docBytesPtr !== 0 && this.docBytesLength > 0;
   getPassword = (): string | undefined => this.docPassword;
   getCore = (): VellumCoreModule | null => this.core;

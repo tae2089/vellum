@@ -67,6 +67,18 @@ export function viewerErrorDetail(err: unknown) {
   return { message, code };
 }
 
+export function isWorkerAbortedCode(code: VellumErrorCode | string | null | undefined): boolean {
+  return code === "PDF_WORKER_ABORTED" || code === "PDF_WORKER_ABORTED_UNSAVED";
+}
+
+export function isAllowBreakingSignaturesError(err: unknown): boolean {
+  return (
+    err instanceof VellumError &&
+    err.code === "PAGE_OPERATION_FAILED" &&
+    err.details?.requiresAllowBreakingSignatures === "true"
+  );
+}
+
 /** The active document already published its interruption before pending operations rejected.
  * Candidate document load failures are independent and call dispatchViewerError directly.
  */
@@ -75,8 +87,7 @@ export function dispatchOperationError(
   error: unknown,
 ): void {
   if (error instanceof VellumError && error.code === "PDF_WORKER_ABORTED") {
-    const code = host.getEngine().getState().errorCode;
-    if (code === "PDF_WORKER_ABORTED" || code === "PDF_WORKER_ABORTED_UNSAVED") return;
+    if (isWorkerAbortedCode(host.getEngine().getState().errorCode)) return;
   }
   dispatchViewerError(host, host.locale, error);
 }

@@ -1,3 +1,4 @@
+import { VellumError } from "@vellum/core";
 import { describe, expect, it, vi } from "vitest";
 import { createViewerShellActions } from "../src/controllers/viewer-actions.js";
 import { WorkspacePane } from "../src/controllers/workspace-pane.js";
@@ -34,7 +35,11 @@ describe("Batch 27 — Workspace failed tab isolation & signed PDF save/switch (
   it("#655 prompts before breaking signatures on save and preserves dirty signed bytes in tab snapshots", async () => {
     const saveDocument = vi
       .fn()
-      .mockRejectedValueOnce(new Error("Pass allowBreakingSignatures: true to proceed."))
+      .mockRejectedValueOnce(
+        new VellumError("PAGE_OPERATION_FAILED", "Pass allowBreakingSignatures: true to proceed.", {
+          details: { requiresAllowBreakingSignatures: "true" },
+        }),
+      )
       .mockResolvedValueOnce(new Uint8Array([1, 2, 3, 4]));
     const origWindow = globalThis.window;
     const confirmMock = vi.fn(() => true);
@@ -70,7 +75,15 @@ describe("Batch 27 — Workspace failed tab isolation & signed PDF save/switch (
       // Workspace tab snapshot must retry with allowBreakingSignatures: true to keep dirty edits (#655)
       const snapSave = vi
         .fn()
-        .mockRejectedValueOnce(new Error("Pass allowBreakingSignatures: true to proceed."))
+        .mockRejectedValueOnce(
+          new VellumError(
+            "PAGE_OPERATION_FAILED",
+            "Pass allowBreakingSignatures: true to proceed.",
+            {
+              details: { requiresAllowBreakingSignatures: "true" },
+            },
+          ),
+        )
         .mockResolvedValueOnce(new Uint8Array([9, 8, 7]));
       const viewer = {
         getEngine: () => ({

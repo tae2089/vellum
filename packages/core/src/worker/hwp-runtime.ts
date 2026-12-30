@@ -218,7 +218,12 @@ function parseRhwpOutline(rawJson?: string): OutlineItem[] {
   }
 }
 
+// Third-party @rhwp/core throws opaque Error/string messages without typed codes.
 function isPasswordError(err: unknown): boolean {
+  if (typeof err === "object" && err !== null && "code" in err) {
+    const code = (err as { code?: unknown }).code;
+    if (code === "INVALID_PASSWORD" || code === "PASSWORD_REQUIRED") return true;
+  }
   const msg = err instanceof Error ? err.message : String(err);
   return msg.includes("비밀번호") || msg.toLowerCase().includes("password");
 }

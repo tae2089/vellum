@@ -1,6 +1,7 @@
 import { type Annotation, type DocumentSource, type Rotation, VellumError } from "@vellum/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { type DownloadState, downloadState, restoreDownloadState } from "./document-io.js";
+import { isAllowBreakingSignaturesError } from "./load-failure.js";
 import { captureView, restoreView } from "./workspace-view.js";
 
 export type WorkspaceProblem = "save" | "capture-annotations" | "restore-annotations" | "source";
@@ -73,8 +74,7 @@ async function saveTabBytesIfDirty(
   try {
     bytes = await viewer.saveDocument({ workspaceBaseline: true });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (!msg.includes("allowBreakingSignatures")) throw err;
+    if (!isAllowBreakingSignaturesError(err)) throw err;
     // Preserve dirty signed-PDF edits/merges in the in-memory tab snapshot across tab switches (#655).
     bytes = await viewer.saveDocument({ allowBreakingSignatures: true });
     internal = true;

@@ -184,13 +184,13 @@ function runArithmeticScript(
       valid: true,
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
     if (
-      msg.includes("Division by zero") ||
-      msg.includes("max nesting depth") ||
-      msg.includes("max length")
+      err instanceof VellumError &&
+      (err.details?.reason === "division_by_zero" ||
+        err.details?.reason === "max_nesting_depth" ||
+        err.details?.reason === "max_length")
     ) {
-      return { kind: "calculate", value: Number.NaN, valid: false, message: msg };
+      return { kind: "calculate", value: Number.NaN, valid: false, message: err.message };
     }
     throw err;
   }
