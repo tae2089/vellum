@@ -3,7 +3,12 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use crate::dicom_lut::{apply_dicom_lut16_rgba, apply_dicom_lut16_rgba_ex};
+#[path = "tiff_dicom_decode.rs"]
+mod decode;
+
+pub use crate::dicom_lut::{
+    apply_dicom_lut16_rgba, apply_dicom_lut16_rgba_ex, apply_dicom_lut16_rgba_v2,
+};
 
 pub const MAX_TIFF_PAGES: usize = 1024;
 pub const MAX_DECODE_PIXELS: usize = 32_000_000;
@@ -24,6 +29,8 @@ pub enum MediaDecoderError {
     UnsupportedSamplesPerPixel(u32),
     #[error("unsupported TIFF BitsPerSample: {0}")]
     UnsupportedBitsPerSample(u32),
+    #[error("unsupported TIFF PhotometricInterpretation: {0}")]
+    UnsupportedPhotometric(u32),
     #[error("image dimensions exceed pixel limit ({0})")]
     PixelLimitExceeded(usize),
     #[error("decoded byte size exceeds memory limit ({0})")]
@@ -116,40 +123,17 @@ fn read_tag_values(
     Ok(vals)
 }
 
-fn decode_packbits(src: &[u8], expected_len: usize) -> Result<Vec<u8>, MediaDecoderError> {
-    let mut out = Vec::with_capacity(expected_len);
-    let mut i = 0usize;
-    while i < src.len() && out.len() < expected_len {
-        let hdr = src[i].cast_signed();
-        i += 1;
-        if hdr >= 0 {
-            let count = usize::from(hdr.unsigned_abs()) + 1;
-            let slice = src
-                .get(i..i + count)
-                .ok_or(MediaDecoderError::TruncatedPayload)?;
-            let keep = count.min(expected_len - out.len());
-            out.extend_from_slice(&slice[..keep]);
-            i += count;
-        } else if hdr > -128 {
-            let count = usize::from(hdr.unsigned_abs()) + 1;
-            let b = *src.get(i).ok_or(MediaDecoderError::TruncatedPayload)?;
-            i += 1;
-            let target = out.len().saturating_add(count).min(expected_len);
-            out.resize(target, b);
-        }
-    }
-    Ok(out)
-}
-
 struct TiffIfdMeta {
     width: u32,
     height: u32,
     compression: u32,
     photometric: u32,
+    fill_order: u32,
     samples: u32,
     bits_per_sample: Vec<u32>,
     rows_per_strip: Option<u32>,
     planar: u32,
+    color_map: Vec<u32>,
     has_tile_tags: bool,
     tile_width: Option<u32>,
     tile_length: Option<u32>,
@@ -159,8 +143,9 @@ struct TiffIfdMeta {
 
 fn tag_max_count(tag: u16) -> Option<usize> {
     match tag {
-        256 | 257 | 259 | 262 | 277 | 278 | 284 | 322 | 323 => Some(1),
+        256 | 257 | 259 | 262 | 266 | 277 | 278 | 284 | 322 | 323 => Some(1),
         258 => Some(MAX_TIFF_SAMPLES_PER_PIXEL as usize),
+        320 => Some(3 * 256),
         273 | 279 | 324 | 325 => Some(MAX_TIFF_CHUNK_COUNT),
         _ => None,
     }
@@ -178,10 +163,12 @@ fn parse_ifd(
         height: 0,
         compression: 1,
         photometric: 1,
+        fill_order: 1,
         samples: 1,
         bits_per_sample: Vec::new(),
         rows_per_strip: None,
         planar: 1,
+        color_map: Vec::new(),
         has_tile_tags: false,
         tile_width: None,
         tile_length: None,
@@ -201,11 +188,13 @@ fn parse_ifd(
             258 => meta.bits_per_sample = vals,
             259 => meta.compression = vals.first().copied().unwrap_or(1),
             262 => meta.photometric = vals.first().copied().unwrap_or(1),
+            266 => meta.fill_order = vals.first().copied().unwrap_or(1),
             273 => meta.offsets = vals,
             277 => meta.samples = vals.first().copied().unwrap_or(1),
             278 => meta.rows_per_strip = vals.first().copied(),
             279 => meta.byte_counts = vals,
             284 => meta.planar = vals.first().copied().unwrap_or(1),
+            320 => meta.color_map = vals,
             322 => {
                 meta.has_tile_tags = true;
                 meta.tile_width = vals.first().copied();
@@ -223,16 +212,22 @@ fn parse_ifd(
     Ok((meta, next_ifd))
 }
 
-fn validate_ifd_budget(meta: &TiffIfdMeta) -> Result<(usize, usize, usize), MediaDecoderError> {
+fn validate_ifd_budget(
+    meta: &TiffIfdMeta,
+) -> Result<(usize, usize, u32, usize, usize), MediaDecoderError> {
     if meta.has_tile_tags || meta.tile_width.is_some() || meta.tile_length.is_some() {
         return Err(MediaDecoderError::InvalidTileLayout);
+    }
+    if matches!(meta.photometric, 6 | 8..=10) {
+        return Err(MediaDecoderError::UnsupportedPhotometric(meta.photometric));
     }
     if !matches!(meta.samples, 1 | 3 | 4) {
         return Err(MediaDecoderError::UnsupportedSamplesPerPixel(meta.samples));
     }
+    let bps = meta.bits_per_sample.first().copied().unwrap_or(8);
     if !meta.bits_per_sample.is_empty() {
-        let bps = meta.bits_per_sample[0];
-        if bps != 8 || meta.bits_per_sample.iter().any(|&v| v != bps) {
+        let valid_bps = bps == 8 || (bps == 1 && meta.samples == 1);
+        if !valid_bps || meta.bits_per_sample.iter().any(|&v| v != bps) {
             return Err(MediaDecoderError::UnsupportedBitsPerSample(bps));
         }
         if meta.bits_per_sample.len() != 1 && meta.bits_per_sample.len() != meta.samples as usize {
@@ -246,19 +241,27 @@ fn validate_ifd_budget(meta: &TiffIfdMeta) -> Result<(usize, usize, usize), Medi
         return Err(MediaDecoderError::PixelLimitExceeded(MAX_DECODE_PIXELS));
     }
     let samples = meta.samples as usize;
-    let bytes_per_sample = 1usize;
-    let expected_raw = pixels
-        .checked_mul(samples)
-        .and_then(|v| v.checked_mul(bytes_per_sample))
+    let row_bytes = if bps == 1 {
+        (meta.width as usize).div_ceil(8)
+    } else if meta.planar == 2 {
+        meta.width as usize
+    } else {
+        (meta.width as usize)
+            .checked_mul(samples)
+            .ok_or(MediaDecoderError::MemoryLimitExceeded(MAX_DECODE_BYTES))?
+    };
+    let planes = if meta.planar == 2 { samples } else { 1 };
+    let expected_raw = row_bytes
+        .checked_mul(meta.height as usize)
+        .and_then(|v| v.checked_mul(planes))
         .ok_or(MediaDecoderError::MemoryLimitExceeded(MAX_DECODE_BYTES))?;
     if expected_raw > MAX_DECODE_BYTES {
         return Err(MediaDecoderError::MemoryLimitExceeded(MAX_DECODE_BYTES));
     }
-    let planes = if meta.planar == 2 { samples } else { 1 };
     let effective_rows = match meta.rows_per_strip {
         Some(0) => return Err(MediaDecoderError::InvalidTagCount(278)),
         Some(rps) => (rps as usize).min(meta.height as usize),
-        None => 1usize,
+        None => meta.height as usize,
     };
     let max_strips = (meta.height as usize)
         .div_ceil(effective_rows)
@@ -267,10 +270,10 @@ fn validate_ifd_budget(meta: &TiffIfdMeta) -> Result<(usize, usize, usize), Medi
     if meta.offsets.len() > max_strips || meta.byte_counts.len() > max_strips {
         return Err(MediaDecoderError::InvalidTagCount(273));
     }
-    Ok((pixels, samples, expected_raw))
+    Ok((pixels, samples, bps, row_bytes, expected_raw))
 }
 
-/// Lazily decodes a single page from a multi-page TIFF (Uncompressed or PackBits).
+/// Lazily decodes a single page from a multi-page TIFF (Uncompressed, PackBits, LZW, or CCITT).
 pub fn decode_tiff_page(
     bytes: &[u8],
     page_index: usize,
@@ -300,70 +303,9 @@ pub fn decode_tiff_page(
         .get(page_index)
         .ok_or(MediaDecoderError::PageOutOfRange(page_index))?;
     let (meta, _) = parse_ifd(bytes, target_off, le)?;
-    let (pixels, samples, expected_raw) = validate_ifd_budget(&meta)?;
-
-    let mut raw = Vec::with_capacity(expected_raw);
-    for (idx, &strip_off) in meta.offsets.iter().enumerate() {
-        let remaining = expected_raw.saturating_sub(raw.len());
-        if remaining == 0 {
-            break;
-        }
-        let len = meta.byte_counts.get(idx).copied().unwrap_or(0) as usize;
-        let s = strip_off as usize;
-        let end = s
-            .checked_add(len)
-            .ok_or(MediaDecoderError::TruncatedPayload)?;
-        let strip = bytes
-            .get(s..end)
-            .ok_or(MediaDecoderError::TruncatedPayload)?;
-        match meta.compression {
-            1 => {
-                let keep = strip.len().min(remaining);
-                raw.extend_from_slice(&strip[..keep]);
-            }
-            32773 => raw.extend_from_slice(&decode_packbits(strip, remaining)?),
-            c => return Err(MediaDecoderError::UnsupportedCompression(c)),
-        }
-    }
-    if raw.len() < expected_raw {
-        return Err(MediaDecoderError::TruncatedPayload);
-    }
-
-    let mut rgba = Vec::with_capacity(pixels * 4);
-    let sample_at = |px: usize, s: usize| -> u8 {
-        if meta.planar == 2 {
-            raw[s * pixels + px]
-        } else {
-            raw[px * samples + s]
-        }
-    };
-    let invert_white_is_zero = samples == 1 && meta.photometric == 0;
-    for px in 0..pixels {
-        match samples {
-            1 => {
-                let g = if invert_white_is_zero {
-                    255 - sample_at(px, 0)
-                } else {
-                    sample_at(px, 0)
-                };
-                rgba.extend_from_slice(&[g, g, g, 255]);
-            }
-            3 => {
-                rgba.extend_from_slice(&[
-                    sample_at(px, 0),
-                    sample_at(px, 1),
-                    sample_at(px, 2),
-                    255,
-                ]);
-            }
-            _ => rgba.extend_from_slice(&[
-                sample_at(px, 0),
-                sample_at(px, 1),
-                sample_at(px, 2),
-                sample_at(px, 3),
-            ]),
-        }
-    }
+    let (pixels, samples, bps, row_bytes, expected_raw) = validate_ifd_budget(&meta)?;
+    let raw = decode::decode_strips(bytes, &meta, row_bytes, expected_raw)?;
+    let rgba = decode::convert_to_rgba(&raw, &meta, pixels, samples, bps)?;
     Ok(DecodedTiffPage {
         page_index,
         page_count: ifd_offsets.len(),
