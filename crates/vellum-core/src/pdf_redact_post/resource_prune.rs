@@ -5,29 +5,27 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::pdf_type3_redact::pdf_parse::{
     decode_name_raw, is_delim, is_ws, latin1_to_string, string_to_latin1,
 };
-use crate::zlib_inflate::zlib_inflate;
 
 use super::dict_scan::{
     dict_value_slice, get_dict_entry_value, parse_single_ref, replace_dict_key_value,
     scan_dict_spans, scan_pdf_references, strip_balanced_dict_entry,
 };
+use super::meta_side_helpers::is_metadata_protected;
 use super::pattern_scan::{skip_comment, skip_hex_str, skip_literal_str};
 use super::rebuild::filter_reachable;
+use super::stream_filters::decode_pdf_stream;
 use super::unpack::PdfObjEntry;
 
 const MAX_STREAM_INFLATE_BYTES: usize = 16 * 1024 * 1024;
 const PRUNABLE_CATS: &[&str] = &["/Pattern", "/XObject", "/Shading"];
 const MAX_PRUNE_PASSES: usize = 8;
 
-pub(crate) fn decode_content_stream(entry: &PdfObjEntry) -> Option<Vec<u8>> {
+pub(crate) fn decode_content_stream(
+    entry: &PdfObjEntry,
+    entries: &BTreeMap<u32, PdfObjEntry>,
+) -> Option<Vec<u8>> {
     let raw = entry.stream.as_deref()?;
-    match get_dict_entry_value(&entry.dict, "/Filter").as_deref() {
-        None => Some(raw.to_vec()),
-        Some("/FlateDecode" | "[/FlateDecode]" | "/Fl" | "[/Fl]") => {
-            zlib_inflate(raw, MAX_STREAM_INFLATE_BYTES).ok()
-        }
-        Some(_) => None,
-    }
+    decode_pdf_stream(&entry.dict, raw, Some(entries), MAX_STREAM_INFLATE_BYTES)
 }
 
 pub(crate) fn is_tiling_pattern(entry: &PdfObjEntry) -> bool {
@@ -129,7 +127,7 @@ fn collect_owner_used_names(
             continue;
         }
         let entry = entries.get(&sid)?;
-        let decoded = decode_content_stream(entry)?;
+        let decoded = decode_content_stream(entry, entries)?;
         scan_pdf_name_tokens(&decoded, &mut used);
         // Any child Form XObject or tiling Pattern lacking its own /Resources inherits this scope.
         for cat in ["/XObject", "/Pattern"] {
@@ -199,15 +197,16 @@ fn merge_used(slot: &mut Option<BTreeSet<String>>, next: Option<&BTreeSet<String
 fn prune_indirect_subdicts(
     entries: &mut BTreeMap<u32, PdfObjEntry>,
     used_by_res: &BTreeMap<DictLoc, Option<BTreeSet<String>>>,
-    cats: &[&str],
+    preserve_metadata: bool,
 ) -> bool {
     let mut all_keys: BTreeMap<u32, BTreeSet<String>> = BTreeMap::new();
+    let mut protected: BTreeMap<u32, BTreeSet<String>> = BTreeMap::new();
     let mut used_keys: BTreeMap<u32, Option<BTreeSet<String>>> = BTreeMap::new();
     for (&res_loc, used_opt) in used_by_res {
         let Some(res_dict) = get_res_dict(res_loc, entries) else {
             continue;
         };
-        for &cat in cats {
+        for &cat in PRUNABLE_CATS {
             let Some(sid) = get_dict_entry_value(&res_dict, cat).and_then(|r| parse_single_ref(&r))
             else {
                 continue;
@@ -216,7 +215,12 @@ fn prune_indirect_subdicts(
                 continue;
             };
             let ks = all_keys.entry(sid).or_default();
+            let pk = protected.entry(sid).or_default();
             for span in scan_dict_spans(&sub_entry.dict) {
+                let val = dict_value_slice(&sub_entry.dict, &span);
+                if is_metadata_protected(cat, &val, entries, preserve_metadata) {
+                    pk.insert(span.decoded_key.clone());
+                }
                 ks.insert(span.decoded_key);
             }
             let slot = used_keys
@@ -230,7 +234,12 @@ fn prune_indirect_subdicts(
         let Some(Some(used)) = used_keys.get(sid) else {
             continue;
         };
-        let unused: BTreeSet<String> = ks.iter().filter(|k| !used.contains(*k)).cloned().collect();
+        let pk = protected.get(sid);
+        let unused: BTreeSet<String> = ks
+            .iter()
+            .filter(|k| !used.contains(*k) && !pk.is_some_and(|p| p.contains(*k)))
+            .cloned()
+            .collect();
         if !unused.is_empty()
             && let Some(entry) = entries.get_mut(sid)
         {
@@ -247,7 +256,7 @@ fn prune_indirect_subdicts(
 fn prune_inline_and_empty_subdicts(
     entries: &mut BTreeMap<u32, PdfObjEntry>,
     used_by_res: &BTreeMap<DictLoc, Option<BTreeSet<String>>>,
-    cats: &[&str],
+    preserve_metadata: bool,
 ) -> bool {
     let mut changed = false;
     for (&res_loc, used_opt) in used_by_res {
@@ -258,7 +267,7 @@ fn prune_inline_and_empty_subdicts(
             continue;
         };
         let mut res_changed = false;
-        for &cat in cats {
+        for &cat in PRUNABLE_CATS {
             let Some(sub_raw) = get_dict_entry_value(&next_res, cat) else {
                 continue;
             };
@@ -276,8 +285,16 @@ fn prune_inline_and_empty_subdicts(
             }
             let unused: BTreeSet<String> = scan_dict_spans(&sub_raw)
                 .into_iter()
+                .filter(|s| {
+                    !used.contains(&s.decoded_key)
+                        && !is_metadata_protected(
+                            cat,
+                            &dict_value_slice(&sub_raw, s),
+                            entries,
+                            preserve_metadata,
+                        )
+                })
                 .map(|s| s.decoded_key)
-                .filter(|k| !used.contains(k))
                 .collect();
             if unused.is_empty() {
                 continue;
@@ -313,7 +330,7 @@ fn prune_inline_and_empty_subdicts(
 fn run_single_prune_pass(
     entries: &mut BTreeMap<u32, PdfObjEntry>,
     root_id: u32,
-    cats: &[&str],
+    preserve_metadata: bool,
 ) -> bool {
     let reachable = filter_reachable(entries, &[root_id]);
     let mut used_by_res: BTreeMap<DictLoc, Option<BTreeSet<String>>> = BTreeMap::new();
@@ -336,14 +353,14 @@ fn run_single_prune_pass(
             .or_insert_with(|| Some(BTreeSet::new()));
         merge_used(slot, owner_names.as_ref());
     }
-    let c1 = prune_indirect_subdicts(entries, &used_by_res, cats);
-    let c2 = prune_inline_and_empty_subdicts(entries, &used_by_res, cats);
+    let c1 = prune_indirect_subdicts(entries, &used_by_res, preserve_metadata);
+    let c2 = prune_inline_and_empty_subdicts(entries, &used_by_res, preserve_metadata);
     c1 || c2
 }
 
 /// Removes unreferenced `/Pattern`, `/XObject`, and `/Shading` entries from reachable `/Resources`
-/// dictionaries iteratively so orphaned tiling patterns and nested resources are GC'd on rebuild.
-/// When `preserve_metadata` is set, only `/Pattern` is pruned so metadata-bearing XObjects stay.
+/// dictionaries iteratively. When `preserve_metadata` is set, only unused `/XObject` or `/Shading`
+/// entries whose subgraph contains `/Metadata` are retained (#3991, #4038).
 pub(crate) fn prune_unused_resources_in_place(
     entries: &mut BTreeMap<u32, PdfObjEntry>,
     root_id: u32,
@@ -352,14 +369,9 @@ pub(crate) fn prune_unused_resources_in_place(
     if root_id == 0 {
         return false;
     }
-    let cats: &[&str] = if preserve_metadata {
-        &["/Pattern"]
-    } else {
-        PRUNABLE_CATS
-    };
     let mut any_changed = false;
     for _ in 0..MAX_PRUNE_PASSES {
-        if !run_single_prune_pass(entries, root_id, cats) {
+        if !run_single_prune_pass(entries, root_id, preserve_metadata) {
             break;
         }
         any_changed = true;

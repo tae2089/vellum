@@ -285,25 +285,74 @@ function boxPtIn(
   return x >= b.left && x <= b.right && y >= b.bottom && y <= b.top;
 }
 
-/** True when pixel `(x, y)` lies within `borderPx` pixels of an interior edge of box `b` (#3990). */
+/** True when pixel `(x, y)` lies within `(borderPxX, borderPxY)` of any 8-neighbor exterior edge of box `b` (#3990, #4037). */
 export function isBoxBorderPixel(
   x: number,
   y: number,
   w: number,
   h: number,
-  borderPx: number,
+  borderPxX: number,
   pt: { x: number; y: number },
   stepX: { x: number; y: number },
   stepY: { x: number; y: number },
   b: { left: number; bottom: number; right: number; top: number },
+  borderPxY = borderPxX,
 ): boolean {
-  if (borderPx <= 0) return false;
+  if (borderPxX <= 0 && borderPxY <= 0) return false;
+  const inX = (dx: number) =>
+    dx === 0 || (borderPxX > 0 && (dx < 0 ? x >= borderPxX : x + borderPxX < w));
+  const inY = (dy: number) =>
+    dy === 0 || (borderPxY > 0 && (dy < 0 ? y >= borderPxY : y + borderPxY < h));
+  const hit = (dx: number, dy: number) =>
+    inX(dx) &&
+    inY(dy) &&
+    !boxPtIn(pt.x + dx * stepX.x - dy * stepY.x, pt.y + dx * stepX.y - dy * stepY.y, b);
   return (
-    (x >= borderPx && !boxPtIn(pt.x - stepX.x, pt.y - stepX.y, b)) ||
-    (x + borderPx < w && !boxPtIn(pt.x + stepX.x, pt.y + stepX.y, b)) ||
-    (y >= borderPx && !boxPtIn(pt.x + stepY.x, pt.y + stepY.y, b)) ||
-    (y + borderPx < h && !boxPtIn(pt.x - stepY.x, pt.y - stepY.y, b))
+    hit(-1, 0) ||
+    hit(1, 0) ||
+    hit(0, -1) ||
+    hit(0, 1) ||
+    hit(-1, -1) ||
+    hit(1, -1) ||
+    hit(-1, 1) ||
+    hit(1, 1)
   );
+}
+
+function resolveAxisBorderPx(span: number, borderPx: number): number {
+  if (borderPx <= 0 || span <= 2) return 0;
+  return Math.min(borderPx, Math.floor((span - 1) / 2));
+}
+
+/** Computes per-axis border thickness and effective tolerance from clamped visible spans (#4037). */
+export function resolveBoxBorderParams(
+  inv: (x: number, y: number) => { u: number; v: number },
+  b: { left: number; bottom: number; right: number; top: number },
+  w: number,
+  h: number,
+  borderPx: number,
+  maxChTol: number,
+  borderChTol: number,
+): { bx: number; by: number; effectiveBorderTol: number } {
+  const pts = [
+    inv(b.left, b.bottom),
+    inv(b.right, b.bottom),
+    inv(b.left, b.top),
+    inv(b.right, b.top),
+  ];
+  const us = pts.map((c) => Math.max(0, Math.min(1, c.u)));
+  const vs = pts.map((c) => Math.max(0, Math.min(1, c.v)));
+  const spanX = Math.round((Math.max(...us) - Math.min(...us)) * w);
+  const spanY = Math.round((Math.max(...vs) - Math.min(...vs)) * h);
+  const bx = resolveAxisBorderPx(spanX, borderPx);
+  const by = resolveAxisBorderPx(spanY, borderPx);
+  const thin = spanX <= 2 || spanY <= 2;
+  const effectiveBorderTol = thin
+    ? borderPx > 0
+      ? Math.min(borderChTol, 64)
+      : maxChTol
+    : borderChTol;
+  return { bx, by, effectiveBorderTol };
 }
 
 export function meanWithinLimit(sum: number, count: number, limit: number): boolean {

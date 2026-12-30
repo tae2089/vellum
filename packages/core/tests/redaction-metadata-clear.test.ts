@@ -256,6 +256,32 @@ describe.skipIf(!HAS_WASM)("#3965 unconditional /Info & XMP /Metadata clearing",
     expect(kept.changed).toBe(false);
     expect(kept.warnings.some((w) => w.includes("preserved"))).toBe(true);
     expect(kept.warnings.every((w) => !w.includes("홍길동"))).toBe(true);
+
+    // Unused metadata-free /XObject, /Shading, and /Pattern are still pruned when preserveMetadata is true (#4038).
+    const mixed = buildClassicPdf([
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /XObject << /ImMeta 5 0 R /ImPlain 7 0 R >> /Shading << /ShPlain 8 0 R >> /Pattern << /P1 9 0 R >> >> >>",
+      "<< /Length 26 >>\nstream\n0 0 0 rg 10 10 80 30 re f\nendstream",
+      "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Metadata 6 0 R /Length 1 >>\nstream\nm\nendstream",
+      "<< /Type /Metadata /Subtype /XML /Length 34 >>\nstream\n<x:xmpmeta>KEEP-META</x:xmpmeta>\nendstream",
+      "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1 >>\nstream\np\nendstream",
+      "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 10 10] >>",
+      "<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 40] /XStep 100 /YStep 40 /Length 40 >>\nstream\nBT /F0 20 Tf 10 12 Td (SECRETPAT) Tj ET\nendstream",
+    ]);
+    const mixedOut = scrubAndVerifyPostRedaction(
+      mixed,
+      { scrubSideCopies: true, preserveMetadata: true, redactedTokens: ["SECRETPAT"] },
+      core,
+    );
+    expect(mixedOut.changed).toBe(true);
+    const mixedRaw = decodeRawLatin1(mixedOut.bytes);
+    expect(mixedRaw).toContain("/ImMeta");
+    expect(mixedRaw).toContain("KEEP-META");
+    expect(mixedRaw).not.toContain("/ImPlain");
+    expect(mixedRaw).not.toContain("/ShPlain");
+    expect(mixedRaw).not.toContain("/P1");
+    expect(mixedRaw).not.toContain("SECRETPAT");
   });
 
   it("clears compressed /ObjStm /Info metadata without leaking", async () => {

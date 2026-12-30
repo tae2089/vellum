@@ -1,6 +1,11 @@
 import { scanPdfDictEntries } from "../pdf-dict-strip.js";
-import { zlibInflateSync } from "../pdf-flate-inflate.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { decodePdfStreamBytes } from "../pdf-string-decode.js";
+import {
+  buildFontRegistry,
+  extractStringsAndOperators,
+  type FontRegistry,
+} from "../redaction-verify-text.js";
 import {
   addLoc,
   type EntryMapItem,
@@ -12,7 +17,6 @@ import {
   textMatchesQueryTerms,
 } from "./pdf-redact-remaining-terms.js";
 
-const MAX_PATTERN_INFLATE_BYTES = 16 * 1024 * 1024;
 const UTF8_DEC = new TextDecoder("utf-8", { fatal: false });
 const UTF16BE_DEC = new TextDecoder("utf-16be", { fatal: false });
 const UTF16LE_DEC = new TextDecoder("utf-16le", { fatal: false });
@@ -26,17 +30,8 @@ const SIMPLE_ESCAPES = new Map<number, number>([
 
 function decodePatternStream(entry: EntryMapItem): Uint8Array | null {
   if (!entry.stream) return null;
-  const filter = getVal(entry.dict, "/Filter");
-  if (!filter) return entry.stream;
-  if (
-    filter === "/FlateDecode" ||
-    filter === "[/FlateDecode]" ||
-    filter === "/Fl" ||
-    filter === "[/Fl]"
-  ) {
-    return zlibInflateSync(entry.stream, MAX_PATTERN_INFLATE_BYTES);
-  }
-  return null;
+  const decoded = decodePdfStreamBytes(entry.dict, entry.stream);
+  return decoded.ok ? decoded.data : null;
 }
 
 function parseOctalEscape(bytes: Uint8Array, start: number): { value: number; step: number } {
@@ -186,89 +181,135 @@ function isTilingPattern(entry: EntryMapItem): boolean {
   return getVal(entry.dict, "/PatternType") === "1";
 }
 
-function patternMatches(entry: EntryMapItem, terms: readonly string[]): boolean {
+function extendFontMap(
+  inherited: ReadonlyMap<string, number>,
+  dict: string,
+  map: ReadonlyMap<number, EntryMapItem>,
+): Map<string, number> {
+  const fonts = new Map(inherited);
+  const resRaw = getVal(dict, "/Resources");
+  if (!resRaw) return fonts;
+  const fontRaw = getVal(resolveDict(resRaw, map), "/Font");
+  if (!fontRaw) return fonts;
+  const fontDict = resolveDict(fontRaw, map);
+  for (const e of scanPdfDictEntries(fontDict)) {
+    const id = parseRef(fontDict.slice(e.valueStart, e.valueEnd));
+    if (id > 0) fonts.set(e.key, id);
+  }
+  return fonts;
+}
+
+function patternMatches(
+  entry: EntryMapItem,
+  fontMap: ReadonlyMap<string, number>,
+  registry: FontRegistry,
+  terms: readonly string[],
+): boolean {
   const decoded = decodePatternStream(entry);
   if (!decoded) return false;
-  return textMatchesQueryTerms(extractPatternText(decoded), terms);
+  const corpus: string[] = [];
+  extractStringsAndOperators(decodeRawLatin1(decoded), fontMap, registry, corpus, []);
+  const combined = `${extractPatternText(decoded)} ${corpus.join(" ")}`;
+  return textMatchesQueryTerms(combined, terms);
 }
 
 function pushChildResources(
   dict: string,
+  fonts: ReadonlyMap<string, number>,
   map: ReadonlyMap<number, EntryMapItem>,
   visited: Set<number>,
-  stack: number[],
+  stack: Array<{ id: number; fonts: ReadonlyMap<string, number> }>,
 ): void {
   const resRaw = getVal(dict, "/Resources");
   if (!resRaw) return;
   const resDict = resolveDict(resRaw, map);
   for (const cat of ["/Pattern", "/XObject"]) {
     for (const cid of collectSubdictIds(resDict, cat, map)) {
-      if (!visited.has(cid)) stack.push(cid);
+      if (!visited.has(cid)) stack.push({ id: cid, fonts });
     }
   }
 }
 
+interface PatternScanCtx {
+  map: ReadonlyMap<number, EntryMapItem>;
+  registry: FontRegistry;
+  terms: readonly string[];
+  seenPatterns: Set<number>;
+  out: LocMap;
+}
+
 function walkScope(
   startId: number,
+  initialFonts: ReadonlyMap<string, number>,
   pageIndex: number | undefined,
-  map: ReadonlyMap<number, EntryMapItem>,
-  terms: readonly string[],
+  ctx: PatternScanCtx,
   visited: Set<number>,
-  seenPatterns: Set<number>,
-  out: LocMap,
 ): void {
-  const stack = [startId];
+  const stack: Array<{ id: number; fonts: ReadonlyMap<string, number> }> = [
+    { id: startId, fonts: initialFonts },
+  ];
   while (stack.length > 0) {
-    const id = stack.pop();
-    if (id === undefined || visited.has(id)) continue;
-    visited.add(id);
-    const entry = map.get(id);
+    const item = stack.pop();
+    if (!item || visited.has(item.id)) continue;
+    visited.add(item.id);
+    const entry = ctx.map.get(item.id);
     if (!entry) continue;
+    const fonts = extendFontMap(item.fonts, entry.dict, ctx.map);
     if (isTilingPattern(entry)) {
-      seenPatterns.add(id);
-      if (patternMatches(entry, terms)) addLoc(out, "pattern", pageIndex);
+      ctx.seenPatterns.add(item.id);
+      if (patternMatches(entry, fonts, ctx.registry, ctx.terms)) {
+        addLoc(ctx.out, "pattern", pageIndex);
+      }
     }
-    pushChildResources(entry.dict, map, visited, stack);
+    pushChildResources(entry.dict, fonts, ctx.map, visited, stack);
   }
 }
 
 function scanPageApPatterns(
   pageId: number,
+  pageFonts: ReadonlyMap<string, number>,
   pageI: number,
-  map: ReadonlyMap<number, EntryMapItem>,
-  terms: readonly string[],
+  ctx: PatternScanCtx,
   visited: Set<number>,
-  seenPatterns: Set<number>,
-  out: LocMap,
 ): void {
-  const annotsRaw = getVal(map.get(pageId)?.dict ?? "", "/Annots");
+  const annotsRaw = getVal(ctx.map.get(pageId)?.dict ?? "", "/Annots");
   if (!annotsRaw) return;
-  for (const aid of parseRefs(resolveDict(annotsRaw, map))) {
-    const ad = map.get(aid)?.dict;
+  for (const aid of parseRefs(resolveDict(annotsRaw, ctx.map))) {
+    const ad = ctx.map.get(aid)?.dict;
     if (!ad) continue;
-    for (const apId of collectApIds(ad, map)) {
-      walkScope(apId, pageI, map, terms, visited, seenPatterns, out);
+    for (const apId of collectApIds(ad, ctx.map)) {
+      walkScope(apId, pageFonts, pageI, ctx, visited);
     }
   }
 }
 
-/** TypeScript fallback scanner for reachable `/PatternType 1` streams (#3991). */
+/** TypeScript fallback scanner for reachable `/PatternType 1` streams with CMap & filters (#3991, #4039). */
 export function scanRemainingPatterns(
   pages: readonly number[],
   map: ReadonlyMap<number, EntryMapItem>,
   terms: readonly string[],
   out: LocMap,
 ): void {
-  const seenPatterns = new Set<number>();
+  const dicts = new Map<number, string>();
+  const streams = new Map<number, Uint8Array>();
+  for (const [id, entry] of map) {
+    dicts.set(id, entry.dict);
+    if (entry.stream) streams.set(id, entry.stream);
+  }
+  const registry = buildFontRegistry(dicts, streams, []);
+  const emptyFonts = new Map<string, number>();
+  const ctx: PatternScanCtx = { map, registry, terms, seenPatterns: new Set<number>(), out };
   for (let pageI = 0; pageI < pages.length; pageI++) {
     const pageId = pages[pageI];
     if (pageId === undefined) continue;
+    const pageFonts = extendFontMap(emptyFonts, map.get(pageId)?.dict ?? "", map);
     const visited = new Set<number>();
-    walkScope(pageId, pageI, map, terms, visited, seenPatterns, out);
-    scanPageApPatterns(pageId, pageI, map, terms, visited, seenPatterns, out);
+    walkScope(pageId, emptyFonts, pageI, ctx, visited);
+    scanPageApPatterns(pageId, pageFonts, pageI, ctx, visited);
   }
   for (const [id, entry] of map) {
-    if (seenPatterns.has(id) || !isTilingPattern(entry)) continue;
-    if (patternMatches(entry, terms)) addLoc(out, "pattern");
+    if (ctx.seenPatterns.has(id) || !isTilingPattern(entry)) continue;
+    const localFonts = extendFontMap(emptyFonts, entry.dict, map);
+    if (patternMatches(entry, localFonts, registry, terms)) addLoc(out, "pattern");
   }
 }

@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::pdf_type3_redact::pdf_parse::latin1_to_string;
-use crate::zlib_inflate::zlib_inflate;
 
 use super::dict_scan::{get_dict_entry_value, parse_single_ref};
+use super::stream_filters::decode_pdf_stream_with_dicts;
 use super::text_scrub::{decode_utf16_be, decode_utf16_le, parse_hex_bytes};
 
 const MAX_CMAP_BYTES: usize = 16 * 1024 * 1024;
@@ -174,13 +174,8 @@ pub(crate) fn build_font_registry(
             .and_then(|cid_id| {
                 let raw = *streams.get(&cid_id)?;
                 let c_dict = dicts.get(&cid_id)?;
-                let is_flate = get_dict_entry_value(c_dict, "/Filter")
-                    .is_some_and(|f| f.contains("/FlateDecode"));
-                let decoded = if is_flate {
-                    zlib_inflate(raw, MAX_CMAP_BYTES).ok()?
-                } else {
-                    raw.to_vec()
-                };
+                let decoded =
+                    decode_pdf_stream_with_dicts(c_dict, raw, Some(dicts), MAX_CMAP_BYTES)?;
                 parse_cmap(&decoded, &mut total_entries)
             });
         if let Some(cmap) = cmap_opt {

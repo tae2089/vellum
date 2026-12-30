@@ -1,3 +1,4 @@
+import { decodeTiffLzw } from "./adapters/tiff-lzw.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { zlibInflateSync } from "./pdf-flate-inflate.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
@@ -244,13 +245,20 @@ function applySingleStreamFilter(
     const decoded = decodeAscii85Stream(current);
     return decoded ? { ok: true, data: decoded } : { ok: false, reason: "ascii85-decode-failed" };
   }
+  if (filter === "LZWDecode" || filter === "LZW") {
+    try {
+      return { ok: true, data: decodeTiffLzw(current, MAX_DECODE_INFLATE_BYTES) };
+    } catch {
+      return { ok: false, reason: "lzw-decode-failed" };
+    }
+  }
   return { ok: false, reason: `unsupported-filter:${filter}` };
 }
 
 /**
  * Decodes PDF stream bytes across single or chained filters (`/FlateDecode`,
- * `/ASCIIHexDecode`, `/ASCII85Decode` and their abbreviations), reporting unsupported
- * predictors/filters explicitly (#1560).
+ * `/ASCIIHexDecode`, `/ASCII85Decode`, `/LZWDecode` with default `/EarlyChange 1`,
+ * and their abbreviations), reporting unsupported predictors/filters explicitly (#1560, #4039).
  */
 export function decodePdfStreamBytes(
   dict: string,
@@ -261,6 +269,9 @@ export function decodePdfStreamBytes(
   if (filters.length === 0) return { ok: true, data: streamData, compressed: false };
   if (/\/DecodeParms\b/.test(dict) && /\/Predictor\s+[2-9]\d*/.test(dict)) {
     return { ok: false, reason: "unsupported-predictor" };
+  }
+  if (/\/EarlyChange\s+0\b/.test(dict)) {
+    return { ok: false, reason: "unsupported-lzw-earlychange-0" };
   }
   let current: Uint8Array = streamData;
   for (const filter of filters) {
