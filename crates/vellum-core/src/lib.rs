@@ -1,5 +1,6 @@
 pub mod annotation;
 pub mod binary_diff;
+mod cad_text_lines;
 mod cms_parse;
 pub mod cms_verify;
 pub mod compliance;

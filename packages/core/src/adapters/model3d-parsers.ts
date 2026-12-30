@@ -13,6 +13,7 @@ import {
   resolve3dLimits,
   triangulatePolygon3d,
 } from "./model3d-transform.js";
+import { scanTextLine } from "./text-line-scan.js";
 
 export { MAX_OBJ_FACE_VERTICES };
 
@@ -155,15 +156,11 @@ function sliceStreamLine(
   text: string,
   pos: number,
 ): { raw: string; nextPos: number; byteDelta: number } {
-  const nl = text.indexOf("\n", pos);
-  const rawEnd = nl === -1 ? text.length : nl;
-  const hasCr = rawEnd > pos && text.charCodeAt(rawEnd - 1) === 13;
-  const lineEnd = hasCr ? rawEnd - 1 : rawEnd;
-  const byteDelta = estimateUtf8ByteLength(text, pos, rawEnd) + (nl === -1 ? 0 : 1);
+  const { end, next } = scanTextLine(text, pos);
   return {
-    raw: text.slice(pos, lineEnd),
-    nextPos: nl === -1 ? text.length + 1 : nl + 1,
-    byteDelta,
+    raw: text.slice(pos, end),
+    nextPos: next,
+    byteDelta: estimateUtf8ByteLength(text, pos, end) + (next - end),
   };
 }
 
@@ -177,7 +174,7 @@ function streamLines(
   let byteTotal = 0;
   let pos = 0;
   let pending = "";
-  while (pos <= text.length) {
+  while (pos < text.length) {
     const { raw, nextPos, byteDelta } = sliceStreamLine(text, pos);
     // Account for newline byte(s) and multibyte UTF-8 characters incrementally (#1301).
     byteTotal += byteDelta;

@@ -1,5 +1,7 @@
 //! Wavefront OBJ parser emitting flat `Mesh3dData` buffers (#3934).
 
+use crate::cad_text_lines::line_bounds;
+
 use super::{
     Mesh3dData, Model3dError, Model3dLimits, assert_3d_limits, compute_bounds,
     triangulate_polygon_3d,
@@ -212,21 +214,11 @@ pub fn parse_obj_mesh(bytes: &[u8], limits: Model3dLimits) -> Result<Mesh3dData,
     let mut byte_total = 0_usize;
     let mut pos = 0_usize;
 
-    while pos <= bytes.len() {
-        let nl = bytes[pos..]
-            .iter()
-            .position(|&b| b == b'\n')
-            .map(|off| pos + off);
-        let raw_end = nl.unwrap_or(bytes.len());
-        let line_end = if raw_end > pos && bytes[raw_end - 1] == b'\r' {
-            raw_end - 1
-        } else {
-            raw_end
-        };
-        let delta = (raw_end - pos) + usize::from(nl.is_some());
-        byte_total = byte_total.saturating_add(delta);
+    while pos < bytes.len() {
+        let (end, next) = line_bounds(bytes, pos);
+        byte_total = byte_total.saturating_add(next - pos);
         assert_3d_limits(byte_total, 0, 0, limits)?;
-        let raw = &bytes[pos..line_end];
+        let raw = &bytes[pos..end];
         let trimmed = trim_end_ws(raw);
         if let Some(without_slash) = trimmed.strip_suffix(b"\\") {
             pending.extend_from_slice(without_slash);
@@ -255,10 +247,7 @@ pub fn parse_obj_mesh(bytes: &[u8], limits: Model3dLimits) -> Result<Mesh3dData,
             )?;
             pending.clear();
         }
-        match nl {
-            Some(at) => pos = at + 1,
-            None => break,
-        }
+        pos = next;
     }
     if !pending.is_empty() {
         process_obj_line(

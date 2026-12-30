@@ -1,3 +1,4 @@
+import { scanTextLine } from "./text-line-scan.js";
 import type { TiffPageDescriptor } from "./tiff-ifd.js";
 
 const DXF_COMPLEX_RE = /\b(?:DIMENSION|LEADER|POLYLINE)\b/;
@@ -28,12 +29,16 @@ function isUnsupportedDxfPair(currentKind: string, code: number, value: string):
  */
 export function hasUnsupportedDxfWasmFeatures(dxfText: string): boolean {
   if (DXF_COMPLEX_RE.test(dxfText)) return true;
-  const lines = dxfText.split(/\r?\n/);
   let currentKind = "";
   let blockNames: Set<string> | null = null;
-  for (let i = 0; i + 1 < lines.length; i += 2) {
-    const code = Number.parseInt(lines[i]?.trim() ?? "", 10);
-    const value = lines[i + 1]?.trim() ?? "";
+  let pos = 0;
+  while (pos < dxfText.length) {
+    const codeLine = scanTextLine(dxfText, pos);
+    if (codeLine.next === dxfText.length) break;
+    const valueLine = scanTextLine(dxfText, codeLine.next);
+    const code = Number.parseInt(dxfText.slice(pos, codeLine.end).trim(), 10);
+    const value = dxfText.slice(codeLine.next, valueLine.end).trim();
+    pos = valueLine.next;
     if (!Number.isFinite(code)) continue;
     if (code === 0) {
       currentKind = value.toUpperCase();

@@ -1,5 +1,6 @@
 import type { DxfPoint } from "./dxf-parser.js";
 import { MAX_DXF_TEXT_LENGTH } from "./dxf-text.js";
+import { scanTextLine } from "./text-line-scan.js";
 
 export interface DxfCursor {
   text: string;
@@ -12,11 +13,9 @@ export interface DxfCursor {
 
 function readLine(cursor: DxfCursor): string | null {
   if (cursor.pos >= cursor.len) return null;
-  const nl = cursor.text.indexOf("\n", cursor.pos);
-  const end = nl === -1 ? cursor.len : nl;
-  const lineEnd = end > cursor.pos && cursor.text.charCodeAt(end - 1) === 13 ? end - 1 : end;
-  const line = cursor.text.slice(cursor.pos, lineEnd);
-  cursor.pos = nl === -1 ? cursor.len : nl + 1;
+  const { end, next } = scanTextLine(cursor.text, cursor.pos);
+  const line = cursor.text.slice(cursor.pos, end);
+  cursor.pos = next;
   return line;
 }
 
