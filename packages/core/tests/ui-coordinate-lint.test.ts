@@ -78,6 +78,28 @@ it("reports direct UI coordinate thresholds while preserving measured comparison
         "function ambiguousRect(source: Element | Lookalike) {",
         "  if (source.getBoundingClientRect().top < 24) return;",
         "}",
+        "function destructure(event: PointerEvent, record: BillingRecord, mixed: MouseEvent | BillingRecord) {",
+        "  const { clientX, clientY: vertical } = event;",
+        "  if (clientX < 41) return;",
+        "  if (vertical < 42) return;",
+        "  const { clientX: account } = record;",
+        "  if (account < 24) return;",
+        "  const { clientX: unresolved } = mixed;",
+        "  if (unresolved < 24) return;",
+        "  let assigned: number;",
+        "  ({ clientX: assigned } = event);",
+        "  if (assigned < 43) return;",
+        "  let modified: number;",
+        "  ({ clientY: modified } = event);",
+        "  modified = 1;",
+        "  if (modified < 24) return;",
+        "  let { clientY: rebound } = event;",
+        "  rebound = account;",
+        "  if (rebound < 24) return;",
+        "  let { clientY: defaulted = account } = event;",
+        "  if (defaulted < 24) return;",
+        "  return () => clientX < 24;",
+        "}",
       ].join("\n"),
     );
     write(file, example);
@@ -90,10 +112,10 @@ it("reports direct UI coordinate thresholds while preserving measured comparison
     const all = lint("--diagnose-ui-coordinates");
     expect(all.status).toBe(0);
     expect(all.stderr).toBe("");
-    expect(all.stdout).toContain("10 UI coordinate diagnostics");
+    expect(all.stdout).toContain("13 UI coordinate diagnostics");
     const typedOnly = lint("--diagnose-ui-coordinates", typed);
     expect(typedOnly.status).toBe(0);
-    expect(typedOnly.stdout).toContain("5 UI coordinate diagnostics");
+    expect(typedOnly.stdout).toContain("8 UI coordinate diagnostics");
     expect(typedOnly.stdout).not.toContain("compared with 24");
     for (const [line, kind] of [
       [8, "pointer coordinate"],
@@ -101,6 +123,9 @@ it("reports direct UI coordinate thresholds while preserving measured comparison
       [10, "DOMRect edge"],
       [11, "pointer coordinate"],
       [12, "pointer coordinate"],
+      [19, "pointer coordinate"],
+      [20, "pointer coordinate"],
+      [27, "pointer coordinate"],
     ]) {
       const pattern = new RegExp(`${typed}:${line}:[0-9]+: ui-fixed-coordinate ${kind}`);
       expect(typedOnly.stdout).toMatch(pattern);

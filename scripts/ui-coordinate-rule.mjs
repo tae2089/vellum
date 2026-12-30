@@ -113,16 +113,56 @@ function writtenSymbol(target, checker) {
   }
 }
 
+function pointerBinding(node) {
+  let target;
+  let name;
+  if (
+    ts.isBindingElement(node) &&
+    ts.isIdentifier(node.name) &&
+    !node.dotDotDotToken &&
+    !node.initializer
+  ) {
+    target = node.name;
+    name = node.propertyName ?? node.name;
+  } else if (ts.isShorthandPropertyAssignment(node) && !node.objectAssignmentInitializer) {
+    target = node;
+    name = node.name;
+  } else if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.initializer)) {
+    target = node.initializer;
+    name = node.name;
+  }
+  if (name && (ts.isIdentifier(name) || ts.isStringLiteral(name)) && pointerNames.has(name.text)) {
+    return { target, property: name.text };
+  }
+}
+
+function objectMembers(node) {
+  if (ts.isObjectBindingPattern(node)) return node.elements;
+  if (ts.isObjectLiteralExpression(node)) return node.properties;
+}
+
 function localAssignments(source, checker) {
   const writes = new Map();
-  const record = (node, initializer) => {
+  const record = (node, initializer, property) => {
     const target = unwrap(node);
     const symbol = writtenSymbol(target, checker);
     if (symbol) {
-      writes.set(symbol, writes.has(symbol) ? undefined : initializer);
+      writes.set(
+        symbol,
+        !writes.has(symbol) && initializer ? { initializer, property } : undefined,
+      );
       return;
     }
-    // A pattern can overwrite an alias without establishing a new coordinate origin.
+    const members = initializer && objectMembers(target);
+    if (members) {
+      for (const member of members) {
+        const binding = pointerBinding(member);
+        if (binding) record(binding.target, initializer, binding.property);
+        else record(member);
+      }
+      return;
+    }
+    // Other patterns can overwrite an alias without establishing a new coordinate origin.
     for (const child of nestedTargets(target)) record(child);
   };
   const visit = (node) => {
@@ -133,8 +173,9 @@ function localAssignments(source, checker) {
   visit(source);
   return (node) => {
     const value = unwrap(node);
-    if (!ts.isIdentifier(value)) return value;
-    const initializer = writes.get(checker.getSymbolAtLocation(value));
+    if (!ts.isIdentifier(value)) return { value };
+    const write = writes.get(checker.getSymbolAtLocation(value));
+    const initializer = write?.initializer;
     const scope = enclosingFunction(value);
     if (
       scope &&
@@ -142,9 +183,9 @@ function localAssignments(source, checker) {
       initializer.end <= value.getStart() &&
       enclosingFunction(initializer) === scope
     ) {
-      return unwrap(initializer);
+      return { value: unwrap(initializer), property: write.property };
     }
-    return value;
+    return { value };
   };
 }
 
@@ -159,10 +200,8 @@ function fixedNumber(node) {
   );
 }
 
-function domMember(access, checker, domLibrary, interfaces) {
-  const location = ts.isPropertyAccessExpression(access) ? access.name : access.argumentExpression;
-  if (!location) return false;
-  const declarations = checker.getSymbolAtLocation(location)?.getDeclarations();
+function isDeclaredDomMember(symbol, domLibrary, interfaces) {
+  const declarations = symbol?.getDeclarations();
   return (
     declarations?.length > 0 &&
     declarations.every(
@@ -174,16 +213,30 @@ function domMember(access, checker, domLibrary, interfaces) {
   );
 }
 
+function domMember(access, checker, domLibrary, interfaces) {
+  const location = ts.isPropertyAccessExpression(access) ? access.name : access.argumentExpression;
+  return (
+    location && isDeclaredDomMember(checker.getSymbolAtLocation(location), domLibrary, interfaces)
+  );
+}
+
 function coordinateKind(node, expression, checker, domLibrary) {
-  const value = expression(node);
+  const { value, property } = expression(node);
+  if (property) {
+    const symbol = checker.getPropertyOfType(checker.getTypeAtLocation(value), property);
+    return isDeclaredDomMember(symbol, domLibrary, pointerInterfaces)
+      ? "pointer coordinate"
+      : undefined;
+  }
   const name = memberName(value);
   if (pointerNames.has(name) && domMember(value, checker, domLibrary, pointerInterfaces)) {
     return "pointer coordinate";
   }
   if (!rectEdges.has(name) || !domMember(value, checker, domLibrary, rectInterfaces))
     return undefined;
-  const rect = expression(value.expression);
+  const { value: rect, property: binding } = expression(value.expression);
   if (
+    !binding &&
     ts.isCallExpression(rect) &&
     memberName(rect.expression) === "getBoundingClientRect" &&
     domMember(rect.expression, checker, domLibrary, nativeRectSources)
