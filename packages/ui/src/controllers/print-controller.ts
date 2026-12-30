@@ -279,7 +279,7 @@ export async function printDocumentHighDpi(
   const pages = doc?.printPages ?? doc?.pages;
   const pageCount = doc?.printPages?.length ?? doc?.pageCount ?? 0;
   const requestedScale = options?.scale ?? DEFAULT_PRINT_SCALE;
-  const budget = resolvePrintPixelBudget(options?.pixelBudget);
+  const budget = resolvePrintPixelBudget(options?.pixelBudget, requestedScale);
   const stop = (status: PrintResultStatus, req = 0, applied = requestedScale) =>
     emitResult(
       emptyResult(status, req, pageCount, requestedScale, applied, budget.maxTotalPixels),

@@ -16,7 +16,7 @@ import {
   formatPageRangeSummary,
   type PrintPixelEstimate,
   parsePrintPageRange,
-  resolvePrintPixelBudget,
+  type ResolvedPrintPixelBudget,
   selectPagesWithinBudget,
 } from "./print-pixel-budget.js";
 import type { RenderPlan } from "./print-renderer.js";
@@ -119,7 +119,7 @@ function resolveRangePlan(
   pageIndices: number[],
   requestedScale: number,
   rotation: Rotation,
-  budget: ReturnType<typeof resolvePrintPixelBudget>,
+  budget: ResolvedPrintPixelBudget,
   decision: PrintBudgetDecision | undefined,
 ): RenderPlan {
   const nextPages = resolvePrintPageIndices(pageCount, decision?.pageIndices ?? pageIndices);
@@ -138,9 +138,7 @@ function resolveRangePlan(
   if (!rangeEstimate.exceedsBudget) {
     return { pageIndices: nextPages, appliedScale: nextScale, partialReason: "page-range" };
   }
-  const safeScale = rangeEstimate.canFitByDownscale
-    ? rangeEstimate.recommendedScale
-    : budget.minScale;
+  const safeScale = rangeEstimate.recommendedScale;
   const capped = selectPagesWithinBudget(pages, nextPages, safeScale, rotation, budget);
   return {
     pageIndices: capped,
@@ -155,7 +153,7 @@ function resolveDownscalePlan(
   pageIndices: number[],
   requestedScale: number,
   rotation: Rotation,
-  budget: ReturnType<typeof resolvePrintPixelBudget>,
+  budget: ResolvedPrintPixelBudget,
   estimate: PrintPixelEstimate,
   decision: PrintBudgetDecision | undefined,
 ): RenderPlan {
@@ -178,11 +176,10 @@ function resolveDownscalePlan(
       partialReason: pageIndices.length < pageCount ? "page-range" : null,
     };
   }
-  const safeScale = Math.max(budget.minScale, targetScale);
-  const capped = selectPagesWithinBudget(pages, pageIndices, safeScale, rotation, budget);
+  const capped = selectPagesWithinBudget(pages, pageIndices, targetScale, rotation, budget);
   return {
     pageIndices: capped,
-    appliedScale: safeScale,
+    appliedScale: targetScale,
     partialReason: capped.length < pageCount ? "pixel-budget" : null,
   };
 }
@@ -197,7 +194,7 @@ export function resolveBudgetPlan(
   decision: PrintBudgetDecision | undefined,
   options?: PrintDocumentOptions,
 ): RenderPlan | null {
-  const budget = resolvePrintPixelBudget(options?.pixelBudget);
+  const budget: ResolvedPrintPixelBudget = estimate;
   const mode = decision?.strategy ?? options?.budgetOverflowMode ?? "downscale";
   if (mode === "cancel") return null;
 

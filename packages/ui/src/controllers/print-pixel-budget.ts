@@ -12,7 +12,10 @@ export interface PrintPixelBudgetOptions {
   maxTotalPixels?: number;
   /** Per-page pixel ceiling. Default: 16,000,000. */
   maxPagePixels?: number;
-  /** Lowest automatic scale before capping page count. Default: 0.25. */
+  /**
+   * Lowest automatic scale before capping page count, limited to the requested scale.
+   * Default: 0.25.
+   */
   minScale?: number;
 }
 
@@ -47,6 +50,7 @@ function positiveFinite(value: number | undefined, fallback: number): number {
 
 export function resolvePrintPixelBudget(
   options?: PrintPixelBudgetOptions,
+  requestedScale = 1,
 ): ResolvedPrintPixelBudget {
   const maxTotalPixels = Math.max(
     1,
@@ -57,7 +61,11 @@ export function resolvePrintPixelBudget(
     Math.floor(positiveFinite(options?.maxPagePixels, DEFAULT_PRINT_MAX_PAGE_PIXELS)),
   );
   const maxPagePixels = Math.min(rawMaxPage, maxTotalPixels);
-  const minScale = Math.min(1, positiveFinite(options?.minScale, DEFAULT_PRINT_MIN_SCALE));
+  const minScale = Math.min(
+    1,
+    positiveFinite(options?.minScale, DEFAULT_PRINT_MIN_SCALE),
+    positiveFinite(requestedScale, 1),
+  );
   return { maxTotalPixels, maxPagePixels, minScale };
 }
 
@@ -154,7 +162,10 @@ function computeRecommendedScale(
     measured.maxPage > budget.maxPagePixels
       ? Math.sqrt(budget.maxPagePixels / measured.maxPage)
       : 1;
-  let candidate = roundDownScale(requestedScale * Math.min(totalFactor, pageFactor));
+  let candidate = Math.min(
+    requestedScale,
+    roundDownScale(requestedScale * Math.min(totalFactor, pageFactor)),
+  );
   while (candidate > budget.minScale) {
     const check = measureSelectionPixels(pages, pageIndices, candidate, rotation);
     if (check.total <= budget.maxTotalPixels && check.maxPage <= budget.maxPagePixels) {
@@ -192,15 +203,15 @@ export function estimatePrintPixelUsage(
   rotation: Rotation,
   options?: PrintPixelBudgetOptions,
 ): PrintPixelEstimate {
-  const budget = resolvePrintPixelBudget(options);
   const safeScale = positiveFinite(requestedScale, 1);
+  const budget = resolvePrintPixelBudget(options, safeScale);
   const measured = measureSelectionPixels(pages, pageIndices, safeScale, rotation);
   const exceedsBudget =
     measured.total > budget.maxTotalPixels || measured.maxPage > budget.maxPagePixels;
 
   let recommendedScale = safeScale;
   let canFitByDownscale = !exceedsBudget;
-  if (exceedsBudget) {
+  if (exceedsBudget && safeScale > budget.minScale) {
     recommendedScale = computeRecommendedScale(
       pages,
       pageIndices,
@@ -211,15 +222,13 @@ export function estimatePrintPixelUsage(
     );
     const check = measureSelectionPixels(pages, pageIndices, recommendedScale, rotation);
     canFitByDownscale =
-      recommendedScale >= budget.minScale &&
-      check.total <= budget.maxTotalPixels &&
-      check.maxPage <= budget.maxPagePixels;
+      check.total <= budget.maxTotalPixels && check.maxPage <= budget.maxPagePixels;
   }
 
   const maxPagesAtMinScale = countFittingPrefix(
     pages,
     pageIndices,
-    Math.min(safeScale, budget.minScale),
+    budget.minScale,
     rotation,
     budget,
   );
