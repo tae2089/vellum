@@ -4,13 +4,10 @@ import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
 import { parseGlbMesh } from "./model3d-gltf.js";
 import { parseObjFaceIndices, triangulateObjFace } from "./model3d-obj-face.js";
 import { ObjVertexIndices } from "./model3d-obj-index.js";
-import {
-  parseObjVertexCoordinates,
-  readObjTokenEnd,
-  skipObjWhitespace,
-} from "./model3d-obj-vertex.js";
-import { buildMeshBounds, MAX_OBJ_FACE_VERTICES } from "./model3d-transform.js";
-import { streamTextLines } from "./text-line-stream.js";
+import { ObjLogicalLines, readObjCommand } from "./model3d-obj-lines.js";
+import { parseObjVertexCoordinates } from "./model3d-obj-vertex.js";
+import { buildMeshBounds, MAX_3D_BYTES, MAX_OBJ_FACE_VERTICES } from "./model3d-transform.js";
+import { assertStreamLineLength, streamTextLines } from "./text-line-stream.js";
 
 const GLB_MAGIC = 0x46546c67;
 const GLB_CHUNK_JSON = 0x4e4f534a;
@@ -262,13 +259,14 @@ export async function streamObjMesh(source: RandomAccessSource): Promise<Mesh3d>
   const faces: TriFace[] = [];
   const vertexIndices = new ObjVertexIndices();
   let truncated = false;
-  await streamTextLines(source, (line) => {
-    const start = skipObjWhitespace(line, 0);
-    if (start >= line.length || line[start] === "#") return undefined;
-    const commandEnd = readObjTokenEnd(line, start);
-    if (commandEnd !== start + 1) return undefined;
-    if (line[start] === "v") {
-      const vertex = parseObjVertexCoordinates(line, commandEnd);
+  const logicalLines = new ObjLogicalLines((length) =>
+    assertStreamLineLength(length, MAX_3D_BYTES),
+  );
+  const onLogicalLine = (line: string): false | undefined => {
+    const command = readObjCommand(line);
+    if (!command) return undefined;
+    if (command.kind === "v") {
+      const vertex = parseObjVertexCoordinates(line, command.argsStart);
       if (!vertex || vertices.length >= MAX_OBJ_VERTICES) {
         vertexIndices.declare();
         if (vertex) truncated = true;
@@ -278,12 +276,23 @@ export async function streamObjMesh(source: RandomAccessSource): Promise<Mesh3d>
       vertices.push(vertex);
       return undefined;
     }
-    if (line[start] === "f" && !appendObjFace(line, commandEnd, vertices, vertexIndices, faces)) {
+    if (!appendObjFace(line, command.argsStart, vertices, vertexIndices, faces)) {
       truncated = true;
       return false;
     }
     return undefined;
-  });
+  };
+  await streamTextLines(
+    source,
+    (raw) => {
+      const line = logicalLines.append(raw);
+      if (line !== undefined) return onLogicalLine(line);
+      return undefined;
+    },
+    { maxLineChars: MAX_3D_BYTES },
+  );
+  const finalLine = logicalLines.finish();
+  if (finalLine !== undefined) onLogicalLine(finalLine);
   if (faces.length === 0) {
     throw new VellumError("DOCUMENT_OPEN_FAILED", "OBJ stream contains no renderable faces.");
   }

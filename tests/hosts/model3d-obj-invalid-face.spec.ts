@@ -82,3 +82,24 @@ test("a streamed OBJ viewer preserves the notch in a concave face #4114", async 
   ]);
   await expect(canvas).toHaveAttribute("data-obj-faces", "[[1,2,3],[0,1,3],[0,3,4]]");
 });
+
+test("a streamed OBJ viewer joins continued vertices and faces with tab separators #4115", async ({
+  page,
+}) => {
+  const canvas = await openStreamedObj(page, [
+    "v\t0 0 \\",
+    "\t0",
+    "v\t3 0 0",
+    "v 3\t3 0",
+    "v 2 1\t0",
+    "v\t0 3 0",
+    "f\t1 2 \\",
+    "\t3 4 \\",
+    "\t5",
+  ]);
+  await expect(canvas).toHaveAttribute(
+    "data-obj-vertices",
+    "[[0,0,0],[3,0,0],[3,3,0],[2,1,0],[0,3,0]]",
+  );
+  await expect(canvas).toHaveAttribute("data-obj-faces", "[[1,2,3],[0,1,3],[0,3,4]]");
+});

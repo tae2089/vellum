@@ -2,11 +2,8 @@ import { VellumError } from "../errors.js";
 import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
 import { parseObjFaceIndices, triangulateObjFace } from "./model3d-obj-face.js";
 import { ObjVertexIndices } from "./model3d-obj-index.js";
-import {
-  parseObjVertexCoordinates,
-  readObjTokenEnd,
-  skipObjWhitespace,
-} from "./model3d-obj-vertex.js";
+import { ObjLogicalLines, readObjCommand } from "./model3d-obj-lines.js";
+import { parseObjVertexCoordinates } from "./model3d-obj-vertex.js";
 import {
   assert3dLimits,
   MAX_OBJ_FACE_VERTICES,
@@ -97,14 +94,10 @@ function processObjLine(
   faces: TriFace[],
   limits: Model3dLimits,
 ): void {
-  const start = skipObjWhitespace(rawLine, 0);
-  if (start >= rawLine.length || rawLine.charCodeAt(start) === 35 /* # */) return;
-  const cmdEnd = readObjTokenEnd(rawLine, start);
-  const cmdLen = cmdEnd - start;
-  if (cmdLen !== 1) return;
-  const ch = rawLine.charCodeAt(start);
-  if (ch === 118 /* v */) {
-    const vertex = parseObjVertexCoordinates(rawLine, cmdEnd);
+  const command = readObjCommand(rawLine);
+  if (!command) return;
+  if (command.kind === "v") {
+    const vertex = parseObjVertexCoordinates(rawLine, command.argsStart);
     if (!vertex) {
       vertexIndices.declare();
       return;
@@ -112,8 +105,8 @@ function processObjLine(
     assert3dLimits(0, vertices.length + 1, faces.length, limits);
     vertexIndices.declare(vertices.length);
     vertices.push(vertex);
-  } else if (ch === 102 /* f */) {
-    appendObjFaceFromLine(rawLine, cmdEnd, vertices, vertexIndices, faces, limits);
+  } else {
+    appendObjFaceFromLine(rawLine, command.argsStart, vertices, vertexIndices, faces, limits);
   }
 }
 
@@ -133,37 +126,18 @@ function sliceStreamLine(
   };
 }
 
-function streamLines(
-  text: string,
-  limits: Model3dLimits,
-  onLine: (line: string) => void,
-  joinContinuations: boolean,
-): void {
+function streamLines(text: string, limits: Model3dLimits, onLine: (line: string) => void): void {
   assert3dLimits(text.length, 0, 0, limits);
   let byteTotal = 0;
   let pos = 0;
-  let pending = "";
   while (pos <= text.length) {
     const { raw, nextPos, byteDelta } = sliceStreamLine(text, pos);
     // Account for newline byte(s) and multibyte UTF-8 characters incrementally (#1301).
     byteTotal += byteDelta;
     assert3dLimits(byteTotal, 0, 0, limits);
     pos = nextPos;
-    if (!joinContinuations) {
-      onLine(raw);
-      continue;
-    }
-    const trimmedEnd = raw.trimEnd();
-    if (trimmedEnd.endsWith("\\")) {
-      pending += `${trimmedEnd.slice(0, -1)} `;
-      assert3dLimits(pending.length, 0, 0, limits);
-      continue;
-    }
-    const line = pending ? `${pending}${raw}` : raw;
-    pending = "";
-    onLine(line);
+    onLine(raw);
   }
-  if (pending) onLine(pending);
 }
 
 /**
@@ -175,12 +149,13 @@ export function parseObjMesh(text: string, customLimits?: Partial<Model3dLimits>
   const vertices: Vec3[] = [];
   const faces: TriFace[] = [];
   const vertexIndices = new ObjVertexIndices();
-  streamLines(
-    text,
-    limits,
-    (line) => processObjLine(line, vertices, vertexIndices, faces, limits),
-    true,
-  );
+  const logicalLines = new ObjLogicalLines((length) => assert3dLimits(length, 0, 0, limits));
+  streamLines(text, limits, (raw) => {
+    const line = logicalLines.append(raw);
+    if (line !== undefined) processObjLine(line, vertices, vertexIndices, faces, limits);
+  });
+  const finalLine = logicalLines.finish();
+  if (finalLine !== undefined) processObjLine(finalLine, vertices, vertexIndices, faces, limits);
   return finalizeMesh(vertices, faces);
 }
 
@@ -212,7 +187,7 @@ function appendAsciiStlLine(
 function parseAsciiStl(text: string, limits: Model3dLimits): Mesh3d {
   const vertices: Vec3[] = [];
   const faces: TriFace[] = [];
-  streamLines(text, limits, (line) => appendAsciiStlLine(line, vertices, faces, limits), false);
+  streamLines(text, limits, (line) => appendAsciiStlLine(line, vertices, faces, limits));
   return finalizeMesh(vertices, faces);
 }
 
