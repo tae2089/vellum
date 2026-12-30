@@ -93,6 +93,24 @@ fn push_code(items: &mut Vec<TjItem>, code: u32) {
     }
 }
 
+/// Matches a glyph when its center falls inside `mask` or their overlap covers
+/// at least 25% of the glyph box (avoiding false hits on 1pt-padded neighbors).
+fn glyph_box_hits(glyph: RectBox, mask: RectBox) -> bool {
+    let cx = f64::midpoint(glyph.left, glyph.right);
+    let cy = f64::midpoint(glyph.bottom, glyph.top);
+    if cx >= mask.left && cx <= mask.right && cy >= mask.bottom && cy <= mask.top {
+        return true;
+    }
+    let ix = (glyph.right.min(mask.right) - glyph.left.max(mask.left)).max(0.0);
+    let iy = (glyph.top.min(mask.top) - glyph.bottom.max(mask.bottom)).max(0.0);
+    let inter = ix * iy;
+    if inter <= 0.0 {
+        return false;
+    }
+    let area = (glyph.right - glyph.left).max(0.0) * (glyph.top - glyph.bottom).max(0.0);
+    area > 0.0 && inter >= area * 0.25
+}
+
 pub(crate) fn process_text_array(
     items: &[StreamToken],
     font: &FontMetrics,
@@ -121,8 +139,13 @@ pub(crate) fn process_text_array(
     for item in items {
         let bytes = match item {
             StreamToken::Number { value, .. } => {
-                let tx = (-value / 1000.0) * gs.font_size * h_factor;
-                cur_tm = mul_matrix(cur_tm, [1.0, 0.0, 0.0, 1.0, tx, 0.0]);
+                if font.vertical {
+                    let ty = (-value / 1000.0) * gs.font_size;
+                    cur_tm = mul_matrix(cur_tm, [1.0, 0.0, 0.0, 1.0, 0.0, ty]);
+                } else {
+                    let tx = (-value / 1000.0) * gs.font_size * h_factor;
+                    cur_tm = mul_matrix(cur_tm, [1.0, 0.0, 0.0, 1.0, tx, 0.0]);
+                }
                 push_adj(&mut out_items, *value);
                 continue;
             }
@@ -132,20 +155,21 @@ pub(crate) fn process_text_array(
         for code in extract_glyph_codes(bytes, font.code_bytes) {
             let trm = mul_matrix(gs.ctm, mul_matrix(cur_tm, text_scale));
             let (w0, page_box) = measure_glyph_in_page_space(font, code, trm);
-            let cx = f64::midpoint(page_box.left, page_box.right);
-            let cy = f64::midpoint(page_box.bottom, page_box.top);
-            let hit = boxes
-                .iter()
-                .any(|b| cx >= b.left && cx <= b.right && cy >= b.bottom && cy <= b.top);
+            let hit = boxes.iter().any(|b| glyph_box_hits(page_box, *b));
             let extra_space = gs.char_space + if code == 32 { gs.word_space } else { 0.0 };
-            let tx = (w0 * gs.font_size + extra_space) * h_factor;
             if hit {
                 dropped += 1;
                 push_adj(&mut out_items, -1000.0 * (w0 + extra_space / safe_fs));
             } else {
                 push_code(&mut out_items, code);
             }
-            cur_tm = mul_matrix(cur_tm, [1.0, 0.0, 0.0, 1.0, tx, 0.0]);
+            if font.vertical {
+                let ty = w0 * gs.font_size + extra_space;
+                cur_tm = mul_matrix(cur_tm, [1.0, 0.0, 0.0, 1.0, 0.0, ty]);
+            } else {
+                let tx = (w0 * gs.font_size + extra_space) * h_factor;
+                cur_tm = mul_matrix(cur_tm, [1.0, 0.0, 0.0, 1.0, tx, 0.0]);
+            }
         }
     }
     (

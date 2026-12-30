@@ -70,25 +70,82 @@ fn count_token(haystack: &[u8], needle: &[u8]) -> usize {
     count
 }
 
-fn extract_xml_tag_or_attr(text: &str, name: &str) -> Option<String> {
-    let attr_pattern = format!("{name}=\"");
-    if let Some(idx) = text.find(&attr_pattern) {
-        let rest = &text[idx + attr_pattern.len()..];
-        if let Some(end) = rest.find('"') {
-            let value = rest[..end].trim();
-            if !value.is_empty() {
-                return Some(value.to_string());
-            }
+fn attr_value<'a>(attrs: &'a str, target_local: &str) -> Option<&'a str> {
+    let bytes = attrs.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let k_start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+            i += 1;
+        }
+        let key = attrs.get(k_start..i)?;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if bytes.get(i) != Some(&b'=') {
+            break;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let quote = *bytes.get(i)?;
+        if quote != b'"' && quote != b'\'' {
+            continue;
+        }
+        i += 1;
+        let v_start = i;
+        while i < bytes.len() && bytes[i] != quote {
+            i += 1;
+        }
+        let val = attrs.get(v_start..i)?.trim();
+        i = (i + 1).min(bytes.len());
+        let local = key.split_once(':').map_or(key, |(_, l)| l);
+        if (key == target_local || local == target_local) && !val.is_empty() {
+            return Some(val);
         }
     }
-    let open_tag = format!("<{name}>");
-    let close_tag = format!("</{name}>");
-    if let Some(start) = text.find(&open_tag) {
-        let rest = &text[start + open_tag.len()..];
-        if let Some(end) = rest.find(&close_tag) {
-            let value = rest[..end].trim();
-            if !value.is_empty() {
-                return Some(value.to_string());
+    None
+}
+
+fn extract_xml_tag_or_attr(text: &str, name: &str) -> Option<String> {
+    let target_local = name.split_once(':').map_or(name, |(_, l)| l);
+    let Ok(mut tok) = crate::xml_stream::XmlStreamTokenizer::new(text) else {
+        return None;
+    };
+    let mut active_tag: Option<String> = None;
+    while let Ok(Some(ev)) = tok.next_token() {
+        match ev {
+            crate::xml_stream::XmlToken::StartElement {
+                name: el_name,
+                attrs_raw,
+                self_closing,
+            } => {
+                if let Some(v) =
+                    attr_value(attrs_raw, name).or_else(|| attr_value(attrs_raw, target_local))
+                {
+                    return Some(v.to_string());
+                }
+                let el_local = el_name.split_once(':').map_or(el_name, |(_, l)| l);
+                if !self_closing && (el_name == name || el_local == target_local) {
+                    active_tag = Some(el_name.to_string());
+                }
+            }
+            crate::xml_stream::XmlToken::Text(t) | crate::xml_stream::XmlToken::CData(t) => {
+                if active_tag.is_some() {
+                    let trimmed = t.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
+                }
+            }
+            crate::xml_stream::XmlToken::EndElement { name: el_name } => {
+                if active_tag.as_deref() == Some(el_name) {
+                    active_tag = None;
+                }
             }
         }
     }
@@ -180,10 +237,12 @@ fn resolve_mark_info_indirect(dict_bytes: &[u8]) -> bool {
                     let tail = &dict_bytes[op + needle.len()..];
                     if let Some(obj_kw) = find_subslice(&tail[..tail.len().min(16)], b"obj", 0) {
                         let body = &tail[obj_kw + 3..];
-                        let window = &body[..body.len().min(256)];
-                        if find_subslice(window, b"/Marked", 0).is_some()
-                            && find_subslice(window, b"true", 0).is_some()
-                            && find_subslice(window, b"false", 0).is_none()
+                        let dict_str = String::from_utf8_lossy(&body[..body.len().min(512)]);
+                        if let Some(marked) =
+                            crate::pdf_redact_post::dict_scan::get_dict_entry_value(
+                                &dict_str, "/Marked",
+                            )
+                            && marked == "true"
                         {
                             return true;
                         }

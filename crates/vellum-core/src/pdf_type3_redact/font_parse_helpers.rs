@@ -194,6 +194,64 @@ pub(crate) fn parse_cid_widths(
     widths
 }
 
+/// Parses ISO 32000-1 `/W2` vertical CID metrics into `cid -> (w1y, vx, vy)`.
+pub(crate) fn parse_cid_v_metrics(
+    raw: Option<&str>,
+    obj_map: &BTreeMap<u32, String>,
+) -> BTreeMap<u32, (f64, f64, f64)> {
+    let mut out = BTreeMap::new();
+    let text = resolve_dict_text(raw, obj_map);
+    let trimmed = text.trim();
+    if !trimmed.starts_with('[') {
+        return out;
+    }
+    let Some(end) = trimmed.rfind(']') else {
+        return out;
+    };
+    let Some(tokens) = tokenize_content_stream(&string_to_latin1(&trimmed[1..end])) else {
+        return out;
+    };
+    let mut i = 0usize;
+    while i + 1 < tokens.len() {
+        let StreamToken::Number { value: start_f, .. } = &tokens[i] else {
+            break;
+        };
+        let Some(start) = f64_to_code(*start_f) else {
+            break;
+        };
+        if let StreamToken::Array { items, .. } = &tokens[i + 1] {
+            for (g, tri) in items.as_chunks::<3>().0.iter().enumerate() {
+                if let (
+                    StreamToken::Number { value: w1y, .. },
+                    StreamToken::Number { value: vx, .. },
+                    StreamToken::Number { value: vy, .. },
+                ) = (&tri[0], &tri[1], &tri[2])
+                {
+                    out.insert(start + u32::try_from(g).unwrap_or(0), (*w1y, *vx, *vy));
+                }
+            }
+            i += 2;
+            continue;
+        }
+        let end_code = match &tokens[i + 1] {
+            StreamToken::Number { value, .. } => f64_to_code(*value).unwrap_or(start),
+            _ => start,
+        };
+        if let (
+            Some(StreamToken::Number { value: w1y, .. }),
+            Some(StreamToken::Number { value: vx, .. }),
+            Some(StreamToken::Number { value: vy, .. }),
+        ) = (tokens.get(i + 2), tokens.get(i + 3), tokens.get(i + 4))
+        {
+            for c in start..=end_code {
+                out.insert(c, (*w1y, *vx, *vy));
+            }
+        }
+        i += 5;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::font_metrics::{measure_glyph_in_page_space, parse_font_metrics};

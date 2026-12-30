@@ -2,10 +2,10 @@
 //! tokenizer (including inline images `BI..ID..EI`), and string codec.
 
 use super::pdf_parse::{
-    decode_name_raw, find_dict_end, get_dict_value, is_delim, is_ws, latin1_to_string,
-    skip_ws_comments, string_to_latin1,
+    decode_name_raw, find_dict_end, is_delim, is_ws, latin1_to_string, skip_ws_comments,
+    string_to_latin1,
 };
-use crate::zlib_inflate::zlib_inflate;
+use crate::pdf_redact_post::stream_filters::decode_pdf_stream;
 
 const MAX_CONTENT_INFLATE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -81,33 +81,9 @@ fn decode_ascii_hex(data: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Decodes `/Filter` streams supporting `/FlateDecode` (`/Fl`) and `/ASCIIHexDecode` (`/AHx`).
-/// Returns `None` for any unsupported filter (e.g. `/ASCII85Decode`, `/LZWDecode`).
+/// Decodes PDF content streams via shared `stream_filters::decode_pdf_stream`.
 pub(crate) fn decode_content_stream_bytes(raw: &[u8], dict: &str) -> Option<Vec<u8>> {
-    let Some(filter_raw) = get_dict_value(dict, "/Filter") else {
-        return Some(raw.to_vec());
-    };
-    let filters: Vec<String> = if filter_raw.starts_with('[') && filter_raw.ends_with(']') {
-        filter_raw[1..filter_raw.len() - 1]
-            .split_whitespace()
-            .map(ToString::to_string)
-            .collect()
-    } else {
-        vec![filter_raw]
-    };
-    let mut cur = raw.to_vec();
-    for f in filters {
-        match f.as_str() {
-            "/FlateDecode" | "/Fl" => {
-                cur = zlib_inflate(&cur, MAX_CONTENT_INFLATE_BYTES).ok()?;
-            }
-            "/ASCIIHexDecode" | "/AHx" => {
-                cur = decode_ascii_hex(&cur)?;
-            }
-            _ => return None,
-        }
-    }
-    Some(cur)
+    decode_pdf_stream(dict, raw, None, MAX_CONTENT_INFLATE_BYTES)
 }
 
 pub(crate) fn decode_pdf_name(raw: &str) -> String {

@@ -58,6 +58,82 @@ fn find_stream_end(pdf: &[u8], dict: &[u8], data_start: usize) -> Option<usize> 
     find_subslice(pdf, b"endstream", data_start)
 }
 
+fn has_flate_filter(dict_chunk: &[u8]) -> bool {
+    let mut from = 0usize;
+    while let Some(pos) = find_subslice(dict_chunk, b"/Fl", from) {
+        let after = &dict_chunk[pos + 3..];
+        let is_fl_name = after.first().is_none_or(|b| {
+            b.is_ascii_whitespace() || matches!(b, b'/' | b'<' | b'>' | b'[' | b']' | b'(' | b')')
+        });
+        if is_fl_name || after.starts_with(b"ateDecode") {
+            return true;
+        }
+        from = pos + 3;
+    }
+    false
+}
+
+fn parse_objstm_dicts(decoded: &[u8]) -> Vec<Vec<u8>> {
+    let text = String::from_utf8_lossy(decoded);
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    let bytes = decoded;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if !bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            break;
+        }
+        let n_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let o_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        if let (Some(num), Some(off)) = (
+            text.get(n_start..o_start)
+                .and_then(|s| s.trim().parse::<u32>().ok()),
+            text.get(o_start..i)
+                .and_then(|s| s.trim().parse::<usize>().ok()),
+        ) {
+            out.push((num, off));
+        } else {
+            break;
+        }
+    }
+    let Some(first_off) = out.first().map(|&(_, o)| o).filter(|&o| o > 0) else {
+        return vec![decoded.to_vec()];
+    };
+    let Some(first_pos) = find_subslice(bytes, b"<<", 0)
+        .or_else(|| find_subslice(bytes, b"[", 0))
+        .filter(|&p| p <= bytes.len())
+    else {
+        return vec![decoded.to_vec()];
+    };
+    let _ = first_off;
+    let data = &bytes[first_pos..];
+    let mut wrapped = Vec::new();
+    for (idx, &(num, off)) in out.iter().enumerate() {
+        let end = out.get(idx + 1).map_or(data.len(), |&(_, next)| next);
+        if off <= end && end <= data.len() {
+            wrapped.extend_from_slice(format!("{num} 0 obj\n").as_bytes());
+            wrapped.extend_from_slice(&data[off..end]);
+            wrapped.extend_from_slice(b"\nendobj\n");
+        }
+    }
+    if wrapped.is_empty() {
+        vec![decoded.to_vec()]
+    } else {
+        vec![wrapped]
+    }
+}
+
 /// Extracts non-stream dictionary bytes and XML/Metadata stream bytes without
 /// scanning or UTF-8-decoding multi-MB binary image streams (#449).
 pub(crate) fn extract_dict_and_xmp_bytes(pdf: &[u8]) -> (Vec<u8>, Vec<u8>) {
@@ -99,8 +175,7 @@ pub(crate) fn extract_dict_and_xmp_bytes(pdf: &[u8]) -> (Vec<u8>, Vec<u8>) {
             && find_subslice(dict_chunk, b"/XML", 0).is_some())
             || find_subslice(dict_chunk, b"/Metadata", 0).is_some();
         let is_objstm = find_subslice(dict_chunk, b"/ObjStm", 0).is_some();
-        let is_flate = find_subslice(dict_chunk, b"/FlateDecode", 0).is_some()
-            || find_subslice(dict_chunk, b"/Fl", 0).is_some();
+        let is_flate = has_flate_filter(dict_chunk);
         let stream_slice = &pdf[data_start..end_pos];
         if is_objstm {
             let decoded = if is_flate {
@@ -109,8 +184,10 @@ pub(crate) fn extract_dict_and_xmp_bytes(pdf: &[u8]) -> (Vec<u8>, Vec<u8>) {
                 Some(stream_slice.to_vec())
             };
             if let Some(d) = decoded {
-                dict_bytes.extend_from_slice(&d);
-                dict_bytes.push(b'\n');
+                for chunk in parse_objstm_dicts(&d) {
+                    dict_bytes.extend_from_slice(&chunk);
+                    dict_bytes.push(b'\n');
+                }
             }
         } else if is_xml_meta {
             let decoded = if is_flate {
