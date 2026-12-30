@@ -234,6 +234,20 @@ function findNearbyIntersection(
   return best;
 }
 
+function prefersSnapTarget(
+  kind: SnapTargetKind,
+  distance: number,
+  current: SnapTarget,
+  scale: number,
+): boolean {
+  // Apply the 1.5px priority bias only across kinds (#871).
+  if (kind === current.kind) return distance < current.distance - 1e-9;
+  const diffPx = (distance - current.distance) * scale;
+  return (
+    diffPx < -1.5 || (Math.abs(diffPx) <= 1.5 && KIND_PRIORITY[kind] < KIND_PRIORITY[current.kind])
+  );
+}
+
 /**
  * Snaps a cursor coordinate to the closest CAD geometric target within `tolerancePx`.
  * Ties within 1.5 px prefer `endpoint` > `intersection` > `midpoint`.
@@ -260,18 +274,7 @@ export function snapPointToSegments(
   for (const t of targets) {
     const distance = Math.hypot(t.x - cursor.x, t.y - cursor.y);
     if (distance * scale > tolerance) continue;
-    if (!best) {
-      best = { ...t, distance };
-      continue;
-    }
-    const diffPx = (distance - best.distance) * scale;
-    // Compare same-kind candidates strictly by distance; apply 1.5px priority bias across kinds (#871).
-    const better =
-      t.kind === best.kind
-        ? distance < best.distance - 1e-9
-        : diffPx < -1.5 ||
-          (Math.abs(diffPx) <= 1.5 && KIND_PRIORITY[t.kind] < KIND_PRIORITY[best.kind]);
-    if (better) best = { ...t, distance };
+    if (!best || prefersSnapTarget(t.kind, distance, best, scale)) best = { ...t, distance };
   }
   return best;
 }
