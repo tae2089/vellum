@@ -8,26 +8,20 @@ import {
 } from "./xlsx-page/header-footer.js";
 import { XLSX_NORMAL_SIDE_MARGIN_INCHES, xlsxPaperStock } from "./xlsx-page/print-paper-stock.js";
 import { parseXlsxDefinedNames } from "./xlsx-range-ref.js";
-import type { XlsxPrintSettings, XlsxSheet } from "./xlsx-types.js";
+import type { XlsxPrintRange, XlsxPrintSettings, XlsxSheet } from "./xlsx-types.js";
 
 const MAX_ROW = 1_048_575;
 const MAX_COL = 16_383;
 const PRINT_AREA_RE = /^([a-z]{0,3})(\d{0,7})(?::([a-z]{0,3})(\d{0,7}))?$/i;
 
-/** Zero-based, inclusive ends. A whole-column area has no `rows`; a whole-row area has no `cols`. */
-interface PrintArea {
-  cols?: [number, number];
-  rows?: [number, number];
-}
-
 const ordered = (a: number, b: number): [number, number] => [Math.min(a, b), Math.max(a, b)];
 
 /** Parses one area such as `Sheet1!$A$5:$B$12`, `$A:$B` or `$1:$2`. */
-function parsePrintArea(ref: string): PrintArea | null {
+function parsePrintArea(ref: string): XlsxPrintRange | null {
   const m = PRINT_AREA_RE.exec(ref.slice(ref.lastIndexOf("!") + 1).replace(/[$\s]/g, ""));
   if (!m) return null;
   const [, colA = "", rowA = "", colB = colA, rowB = rowA] = m;
-  const area: PrintArea = {};
+  const area: XlsxPrintRange = {};
   if (colA && colB) {
     area.cols = ordered(parseCellRef(`${colA}1`).col, parseCellRef(`${colB}1`).col);
   }
@@ -36,11 +30,11 @@ function parsePrintArea(ref: string): PrintArea | null {
 }
 
 /** Splits a reference list on the commas that are not part of a quoted sheet name. */
-function parsePrintAreas(list: string | undefined): PrintArea[] {
+function parsePrintAreas(list: string | undefined): XlsxPrintRange[] {
   if (!list) return [];
   return (list.match(/(?:'[^']*'|[^',])+/g) ?? [])
     .map(parsePrintArea)
-    .filter((area): area is PrintArea => area !== null);
+    .filter((area): area is XlsxPrintRange => area !== null);
 }
 
 /** Reads a built-in name that belongs to this sheet, or to the whole workbook. */
@@ -116,7 +110,10 @@ function printSizeSettings(setup: string, sheetXml: string): Partial<XlsxPrintSe
   };
 }
 
-function titleAndOptionSettings(titles: PrintArea[], sheetXml: string): Partial<XlsxPrintSettings> {
+function titleAndOptionSettings(
+  titles: XlsxPrintRange[],
+  sheetXml: string,
+): Partial<XlsxPrintSettings> {
   const options = matchTagBlocks(sheetXml, "printOptions")[0]?.header ?? "";
   const titleRows = titles.find((t) => t.rows && !t.cols)?.rows;
   const titleCols = titles.find((t) => t.cols && !t.rows)?.cols;
@@ -194,7 +191,7 @@ export function parseXlsxPrintSettings(
     ...(headerFooter.headerFooter ? { margins: NORMAL_MARGINS } : {}),
     ...printSizeSettings(pageSetup, sheetXml),
     ...headerFooter,
-    // Several areas share one row range today, so no single column range fits all of them.
+    ...(areas.length > 1 ? { areas } : {}),
     ...(areas.length === 1 && area?.cols ? { cols: area.cols } : {}),
     ...(getXmlAttr(pageSetup, "pageOrder") === "overThenDown" ? { overThenDown: true } : {}),
     ...(orientation === "landscape" || orientation === "portrait" ? { orientation } : {}),

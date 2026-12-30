@@ -10,9 +10,11 @@ use crate::xlsx_stream::parse_cell_ref;
 const MAX_ROW: u32 = 1_048_575;
 const MAX_COL: u32 = 16_383;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
 struct ParsedArea {
+    #[serde(skip_serializing_if = "Option::is_none")]
     cols: Option<(u32, u32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     rows: Option<(u32, u32)>,
 }
 
@@ -146,6 +148,31 @@ fn build_header_footer(cap: &PrintCapture, theme_slots: &[String]) -> Option<Xls
     })
 }
 
+fn apply_print_areas(
+    sheet: &mut XlsxSheetModel,
+    settings: &mut BTreeMap<String, serde_json::Value>,
+    areas: &[ParsedArea],
+) {
+    if let Some(area) = areas.last() {
+        let (sr, er) = area.rows.unwrap_or((0, MAX_ROW));
+        let (sc, ec) = area.cols.unwrap_or((0, MAX_COL));
+        sheet.print_area = Some(XlsxPrintArea {
+            start_row: sr,
+            start_col: sc,
+            end_row: er,
+            end_col: ec,
+        });
+    }
+    if areas.len() > 1 {
+        settings.insert("areas".to_string(), serde_json::json!(areas));
+    }
+    if areas.len() == 1
+        && let Some((c0, c1)) = areas[0].cols
+    {
+        settings.insert("cols".to_string(), serde_json::json!([c0, c1]));
+    }
+}
+
 #[allow(clippy::implicit_hasher)]
 pub fn apply_print_capture(
     cap: &PrintCapture,
@@ -162,20 +189,10 @@ pub fn apply_print_capture(
     if !cap.col_breaks.is_empty() {
         sheet.manual_col_breaks = Some(cap.col_breaks.iter().copied().collect());
     }
-    let areas = built_in_name(defined_names, &sheet.name, "_xlnm.print_area")
-        .map_or_default(split_print_area_list);
-    if let Some(area) = areas.last() {
-        let (sr, er) = area.rows.unwrap_or((0, MAX_ROW));
-        let (sc, ec) = area.cols.unwrap_or((0, MAX_COL));
-        sheet.print_area = Some(XlsxPrintArea {
-            start_row: sr,
-            start_col: sc,
-            end_row: er,
-            end_col: ec,
-        });
-    }
-
     let mut ps: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    if let Some(value) = built_in_name(defined_names, &sheet.name, "_xlnm.print_area") {
+        apply_print_areas(sheet, &mut ps, &split_print_area_list(value));
+    }
     let titles = built_in_name(defined_names, &sheet.name, "_xlnm.print_titles")
         .map_or_default(split_print_area_list);
     if let Some((a, b)) = titles
@@ -236,11 +253,6 @@ pub fn apply_print_capture(
                 "bottom": cap.margin_bottom,
             }),
         );
-    }
-    if areas.len() == 1
-        && let Some((c0, c1)) = areas[0].cols
-    {
-        ps.insert("cols".to_string(), serde_json::json!([c0, c1]));
     }
     if cap.page_order_over_then_down {
         ps.insert("overThenDown".to_string(), serde_json::json!(true));

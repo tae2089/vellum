@@ -1,4 +1,4 @@
-import { consumeXlsxPages, type XlsxLayoutBudget } from "./xlsx-caps.js";
+import { consumeXlsxLayoutWork, consumeXlsxPages, type XlsxLayoutBudget } from "./xlsx-caps.js";
 import type { XlsxGridLayout } from "./xlsx-renderer.js";
 import type { XlsxCell, XlsxSheet } from "./xlsx-types.js";
 
@@ -20,12 +20,17 @@ export function columnExtent(
   return left <= right ? [left, right] : [0, 0];
 }
 
-function columnWindows(sheet: XlsxSheet, colCount: number): XlsxColumnWindow[] {
+function columnWindows(
+  sheet: XlsxSheet,
+  colCount: number,
+  bounds?: XlsxColumnWindow,
+): XlsxColumnWindow[] {
   const [first, last] = sheet.printSettings?.cols ?? [0, colCount - 1];
+  const [start, end] = bounds ?? [0, colCount];
   const breaks = (sheet.manualColBreaks ?? []).filter(
-    (b) => b > first && b <= last && b < colCount,
+    (b) => b > first && b <= last && b > start && b < end,
   );
-  const edges = [0, ...breaks, colCount];
+  const edges = [start, ...breaks, end];
   return edges.slice(1).map((end, i) => [edges[i] ?? 0, end]);
 }
 
@@ -64,15 +69,17 @@ function windowSheet(
   [start, end]: XlsxColumnWindow,
   layout: XlsxGridLayout,
   shift: number,
+  crop: boolean,
 ): XlsxSheet {
-  const last = end >= layout.colWidths.length;
+  const last = !crop && end >= layout.colWidths.length;
+  const [left, right] = crop ? columnExtent(layout, [start, end]) : [0, layout.width];
   const inside = <T extends Anchored>(items: readonly T[] | undefined): T[] | undefined =>
     items
       ?.map((o) => (o.absX === undefined ? o : { ...o, absX: o.absX + shift }))
       .filter((o) =>
         o.absX === undefined
           ? o.toCol >= start && (last || o.fromCol < end)
-          : o.absX + (o.widthPx ?? 0) > 0 && o.absX < layout.width,
+          : o.absX + (o.widthPx ?? 0) > left && o.absX < right,
       );
   return {
     ...sheet,
@@ -95,19 +102,22 @@ interface ColumnPage {
 export function splitPagesAtColumnBreaks<P extends ColumnPage>(
   pages: P[],
   budget: XlsxLayoutBudget,
+  bounds?: XlsxColumnWindow,
 ): P[] {
   const sheet = pages[0]?.sheet;
   const firstLayout = pages[0]?.layout;
-  if (!sheet?.manualColBreaks || !firstLayout) return pages;
-  const windows = columnWindows(sheet, firstLayout.colWidths.length);
-  if (windows.length < 2) return pages;
+  if (!sheet || !firstLayout || (!sheet.manualColBreaks && !bounds)) return pages;
+  const windows = columnWindows(sheet, firstLayout.colWidths.length, bounds);
+  if (windows.length < 2 && !bounds) return pages;
   consumeXlsxPages(budget, pages.length * (windows.length - 1), sheet.name);
+  if (bounds)
+    consumeXlsxLayoutWork(budget, firstLayout.colWidths.length * windows.length, sheet.name);
 
   const rightToLeft = Boolean(sheet.rightToLeft);
   const byWindow = windows.map((window) => {
     const { layout, shift } = windowLayout(firstLayout, window, rightToLeft);
     const { width, rowHeaderX, colXs, visibleCols } = layout;
-    const ownSheet = windowSheet(sheet, window, layout, shift);
+    const ownSheet = windowSheet(sheet, window, layout, shift, Boolean(bounds));
     return pages.map((page) => ({
       ...page,
       sheet: ownSheet,

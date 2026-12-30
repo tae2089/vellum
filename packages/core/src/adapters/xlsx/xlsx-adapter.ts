@@ -193,13 +193,16 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
 
       const outline: DocumentInfo["outline"] = [];
       const nextPages: SheetPageState[] = [];
+      const mergedWarnings = [...(wb.warnings ?? [])];
       const layoutBudget = createXlsxLayoutBudget(this.layoutLimits);
       const fontStack = xlsxViewerFontStack(nextFont);
       for (let sIdx = 0; sIdx < wb.sheets.length; sIdx++) {
         const sheet = wb.sheets[sIdx];
         if (!sheet) continue;
-        outline.push({ title: sheet.name, pageIndex: nextPages.length, children: [] });
-        nextPages.push(...buildSheetPages(sheet, sIdx, layoutBudget, fontStack));
+        const pages = buildSheetPages(sheet, sIdx, layoutBudget, fontStack, mergedWarnings);
+        if (pages.length)
+          outline.push({ title: sheet.name, pageIndex: nextPages.length, children: [] });
+        nextPages.push(...pages);
       }
 
       const clamped = clampDocumentPages(
@@ -212,7 +215,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         "XLSX",
       );
       const paperPages = paginateXlsxForPrint(nextPages, source.fileName);
-      const mergedWarnings = [...(wb.warnings ?? []), ...clamped.warnings];
+      mergedWarnings.push(...clamped.warnings);
       applyXlsxFrozenPanePages(nextPages, clamped.pages, mergedWarnings);
       if (nextPages.length === 0) mergedWarnings.push(documentWarnings.officeNoVisiblePages);
       const info: DocumentInfo = {

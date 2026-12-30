@@ -241,3 +241,26 @@ fn rejects_invalid_zip_and_limits() {
     .expect_err("char budget exceeded must fail");
     assert_eq!(err.code, "DOCUMENT_OPEN_FAILED");
 }
+
+#[test]
+fn exposes_all_print_area_rectangles_in_workbook_metadata() {
+    let workbook = br#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">S!$A$1:$B$2,S!$D$8:$E$9</definedName></definedNames></workbook>"#;
+    let rels = br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#;
+    let sheet = b"<worksheet><sheetData/></worksheet>";
+    let zip = build_stored_zip(&[
+        ("xl/workbook.xml", workbook),
+        ("xl/_rels/workbook.xml.rels", rels),
+        ("xl/worksheets/sheet1.xml", sheet),
+    ]);
+    let parsed = parse_xlsx_workbook(&zip, "areas.xlsx", &XlsxParseOptions::default())
+        .expect("parses workbook");
+    let sheet = &parsed.sheets[0];
+    assert_eq!(
+        sheet.print_settings.get("areas"),
+        Some(&serde_json::json!([
+            {"rows": [0, 1], "cols": [0, 1]},
+            {"rows": [7, 8], "cols": [3, 4]}
+        ]))
+    );
+    assert!(!sheet.print_settings.contains_key("cols"));
+}
