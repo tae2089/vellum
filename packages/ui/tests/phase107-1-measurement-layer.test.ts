@@ -84,3 +84,19 @@ describe("Phase 107-1 — measurement-layer scale badge rounding, i18n, and mism
     expect(markup).toContain("400.00 mm²");
   });
 });
+
+it.each([
+  [1.2e30, "1.2e+30"],
+  [1.3e100, "1.3e+100"],
+  [3.3, "3.3"],
+  [100, "100"],
+  [0.004, "0.004"],
+  [1.2e-10, "1.2e-10"],
+])(
+  "#4269 preserves fractional precision and the scale exponent (%s)",
+  (pixelsPerUnit, expected) => {
+    expect(formatScaleBadgeText({ pixelsPerUnit, unit: "mm" }, "en")).toBe(
+      `Scale: ${expected} px / mm`,
+    );
+  },
+);
