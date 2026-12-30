@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseIfcStepDocument } from "../src/adapters/ifc-parser.js";
+import { IFC_CODE_PAGE_WARNING, parseIfcStepDocument } from "../src/adapters/ifc-parser.js";
 
 test("#4174 reads only actual header declarations", () => {
   const doc = parseIfcStepDocument(
@@ -31,3 +31,34 @@ test("#4174 retains case-insensitive declarations and bare header fragments", ()
   ).toMatchObject({ schema: "IFC2X3", fileName: "real.ifc" });
   expect(parseIfcStepDocument("FILE_SCHEMA(('IFC4'));").schema).toBe("IFC4");
 });
+
+test("#4177 warns for an unsupported directive only in the IFC file name", () => {
+  const doc = parseIfcStepDocument(String.raw`HEADER;FILE_NAME('\PA\abc');ENDSEC;`);
+  expect(doc.fileName).toBe(String.raw`\PA\abc`);
+  expect(doc.warnings).toEqual([IFC_CODE_PAGE_WARNING]);
+});
+
+test("#4177 emits one warning for code-page directives in both header and properties", () => {
+  const doc = parseIfcStepDocument(
+    String.raw`HEADER;FILE_DESCRIPTION(('Summary','\PB\detail'),'2;1');FILE_NAME('model.ifc');ENDSEC;DATA;
+#1=IFCPROPERTYSINGLEVALUE('Notes',$,IFCLABEL('\PA\value'),$);ENDSEC;`,
+  );
+  expect(doc.description).toBe("Summary");
+  expect(doc.properties[0]?.value).toBe(String.raw`\PA\value`);
+  expect(doc.warnings).toEqual([IFC_CODE_PAGE_WARNING]);
+});
+
+test.each([
+  { fileName: "normal.ifc", expected: "normal.ifc" },
+  { fileName: String.raw`\X2\00C4\X0\''s Model.ifc`, expected: "Ä's Model.ifc" },
+  { fileName: String.raw`\\PA\\abc.ifc`, expected: String.raw`\PA\abc.ifc` },
+])(
+  "#4177 leaves supported names and commented directives warning-free",
+  ({ fileName, expected }) => {
+    const doc = parseIfcStepDocument(
+      String.raw`HEADER;/* FILE_NAME('\PA\ignored'); */ FILE_NAME('${fileName}');ENDSEC;`,
+    );
+    expect(doc.fileName).toBe(expected);
+    expect(doc.warnings).toBeUndefined();
+  },
+);
