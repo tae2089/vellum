@@ -57,25 +57,46 @@ describe("Batch 7 UI regressions (#405, #406, #407, #422)", () => {
     const controller = new ViewportRenderController();
     controller.thumbCenterPage = 5;
     const scrolledTo: number[] = [];
-    const sidebarContent = {
+    const sidebarContent = Object.assign(new EventTarget(), {
       clientHeight: 600,
-      set scrollTop(v: number) {
-        scrolledTo.push(v);
-      },
-      get scrollTop() {
-        return scrolledTo.at(-1) ?? 0;
-      },
-    };
+      querySelector: () => null,
+      style: { getPropertyValue: () => "", setProperty: vi.fn() },
+    });
+    Object.defineProperty(sidebarContent, "scrollTop", {
+      get: () => scrolledTo.at(-1) ?? 0,
+      set: (value: number) => scrolledTo.push(value),
+    });
     const root = {
       querySelector: (sel: string) => (sel === ".sidebar-content" ? sidebarContent : null),
       querySelectorAll: () => [],
     } as unknown as HTMLElement;
 
-    controller.syncThumbListToPage(root, null, {} as never, 0, 150);
-    expect(controller.thumbCenterPage).toBeNull();
-    expect(scrolledTo.length).toBe(1);
-    expect(scrolledTo[0]).toBeGreaterThan(20_000);
-    expect(controller.setThumbScroll(0, 600, 300)).toBe(false);
+    const pages = Array.from({ length: 300 }, (_, pageIndex) => ({
+      pageIndex,
+      width: 600,
+      height: 800,
+      rotation: 0 as const,
+    }));
+    const doc = {
+      title: "Thumb scroll guard",
+      mimeType: "application/pdf",
+      pages,
+      pageCount: pages.length,
+      outline: [],
+    };
+    vi.stubGlobal("getComputedStyle", () => ({ paddingTop: "12px", rowGap: "10px" }));
+    try {
+      controller.syncThumbListToPage(root, doc, {} as never, 0, 150);
+      expect(controller.thumbCenterPage).toBeNull();
+      expect(scrolledTo).toHaveLength(1);
+      expect(scrolledTo[0]).toBeGreaterThan(20_000);
+      expect(controller.setThumbScroll(sidebarContent as unknown as HTMLElement, doc, 0)).toBe(
+        false,
+      );
+    } finally {
+      controller.disconnect();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("#407 exposes layer/attachment/status properties on VellumToolsHubElement", () => {

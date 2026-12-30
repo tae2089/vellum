@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import http from "node:http";
 
-export function buildTextPdf(pageCount) {
+export function buildTextPdf(pageCount, pageSizes = []) {
   const objects = [];
   const addObj = (body) => {
     objects.push(body);
@@ -13,12 +13,13 @@ export function buildTextPdf(pageCount) {
   const pageIds = [];
 
   for (let i = 1; i <= pageCount; i++) {
-    const stream = `BT /F1 16 Tf 56 720 Td (Vellum Perf Page ${i} token-${i}) Tj ET`;
+    const [width, height] = pageSizes[i - 1] ?? [612, 792];
+    const stream = `BT /F1 16 Tf 56 ${height - 72} Td (Vellum Perf Page ${i} token-${i}) Tj ET`;
     const contentId = addObj(
       `<< /Length ${Buffer.byteLength(stream, "ascii")} >>\nstream\n${stream}\nendstream`,
     );
     const pageId = addObj(
-      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`,
+      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentId} 0 R >>`,
     );
     pageIds.push(pageId);
   }

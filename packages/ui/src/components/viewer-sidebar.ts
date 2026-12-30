@@ -12,22 +12,11 @@ import { html, nothing, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import { handleRovingTabKeyDown } from "../controllers/a11y-controller.js";
 import { handleThumbnailKey, scrollThumbnailPanel } from "../controllers/thumbnail-navigation.js";
-import { estimateThumbItemHeight, thumbnailScale } from "../controllers/viewport-cache-helpers.js";
-
-function sumThumbRangeHeight(
-  pages: readonly PageInfo[],
-  from: number,
-  to: number,
-  rotation: Rotation | undefined,
-): number {
-  let total = 0;
-  for (let i = from; i < to; i++) {
-    const p = pages[i];
-    if (p) total += estimateThumbItemHeight(p, rotation);
-  }
-  return total;
-}
-
+import {
+  thumbnailCanvasSize,
+  thumbnailOffsets,
+  thumbnailSpacerHeight,
+} from "../controllers/viewport-thumb-heights.js";
 import { elementStyle } from "../styles/element-style.js";
 import {
   type AnnotationReviewPanelProps,
@@ -120,10 +109,7 @@ function renderOutlineTree(items: OutlineItem[], props: ViewerSidebarProps): Tem
 
 // Reserve the final CSS size so earlier thumbnails cannot push the scroll target out of view.
 function thumbnailStyle(page: PageInfo, rotation: Rotation = 0) {
-  const scale = thumbnailScale(page, rotation);
-  const swapped = rotation === 90 || rotation === 270;
-  const width = Math.max(1, Math.round((swapped ? page.height : page.width) * scale));
-  const height = Math.max(1, Math.round((swapped ? page.width : page.height) * scale));
+  const { width, height } = thumbnailCanvasSize(page, rotation);
   return { width: `${width}px`, height: `${height}px` };
 }
 
@@ -225,8 +211,12 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                     startIdx = Math.max(0, center - THUMB_WINDOW_RADIUS);
                     endIdx = Math.min(total, center + THUMB_WINDOW_RADIUS + 1);
                   }
-                  const topPx = sumThumbRangeHeight(doc.pages, 0, startIdx, props.rotation);
-                  const bottomPx = sumThumbRangeHeight(doc.pages, endIdx, total, props.rotation);
+                  const offsets = thumbnailOffsets(doc.pages, props.rotation);
+                  const top = thumbnailSpacerHeight(offsets[startIdx], startIdx);
+                  const bottom = thumbnailSpacerHeight(
+                    offsets[total] - offsets[endIdx],
+                    total - endIdx,
+                  );
                   const items = repeat(
                     doc.pages.slice(startIdx, endIdx),
                     (page) => page.pageIndex,
@@ -314,9 +304,9 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                 `,
                   );
                   return html`
-                    ${topPx > 0 ? html`<div class="thumb-spacer" ${elementStyle({ height: `${topPx}px` })}></div>` : nothing}
+                    ${startIdx > 0 ? html`<div class="thumb-spacer" ${elementStyle({ height: top })}></div>` : nothing}
                     ${items}
-                    ${bottomPx > 0 ? html`<div class="thumb-spacer" ${elementStyle({ height: `${bottomPx}px` })}></div>` : nothing}
+                    ${endIdx < total ? html`<div class="thumb-spacer" ${elementStyle({ height: bottom })}></div>` : nothing}
                   `;
                 })()
               : renderOutlineTree(doc?.outline ?? [], props)
