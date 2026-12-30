@@ -187,3 +187,33 @@ test("a save keeps the generic name requested before the annotation check (#1170
   await expect(viewer).toHaveJSProperty("genericDownloadNames", false);
   await downloadPdf(viewer, "save", false);
 });
+
+test("long PDF download names keep their extension and extracted page number (#4190)", async ({
+  page,
+}) => {
+  const longName = `${"A".repeat(117)}.pdf`;
+  await page.goto("/");
+  const viewer = page.locator("vellum-viewer");
+  await replaceDocument(viewer, {
+    name: longName,
+    mimeType: "application/pdf",
+    buffer: Buffer.from(navigationPdf("append")),
+  });
+
+  const save = await button(viewer, "save");
+  for (const [trigger, suffix] of [
+    [save, "-edited.pdf"],
+    [viewer.locator('[data-thumb-page="0"] [data-page-action="extract"]'), "-p1-edited.pdf"],
+    [viewer.locator('[data-thumb-page="1"] [data-page-action="extract"]'), "-p2-edited.pdf"],
+  ] as const) {
+    const [download] = await Promise.all([page.waitForEvent("download"), trigger.click()]);
+    try {
+      const name = download.suggestedFilename();
+      expect(name.endsWith(suffix)).toBe(true);
+      expect(name.length).toBeLessThanOrEqual(120);
+      expect(await download.failure()).toBeNull();
+    } finally {
+      await download.delete();
+    }
+  }
+});

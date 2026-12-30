@@ -1,18 +1,21 @@
 import {
+  DEFAULT_DISPLAY_NAME_MAX_LENGTH,
   type DocumentInfo,
   sanitizeDisplayName,
+  splitFileNameExtension,
   type VellumEngine,
   VellumError,
 } from "@vellum/core";
 import { triggerBlobDownload } from "./blob-download.js";
 
+function buildPdfDownloadName(title: string | undefined, suffix: string): string {
+  const { fullName } = splitFileNameExtension(title ?? "");
+  const base = fullName.replace(/\.pdf$/i, "");
+  return sanitizeDisplayName(base, DEFAULT_DISPLAY_NAME_MAX_LENGTH - suffix.length) + suffix;
+}
+
 export function buildSavedFileName(title?: string): string {
-  const cleaned = title ? sanitizeDisplayName(title) : "";
-  if (!cleaned) {
-    return "document-edited.pdf";
-  }
-  const base = cleaned.replace(/\.pdf$/i, "");
-  return `${base || "document"}-edited.pdf`;
+  return buildPdfDownloadName(title, "-edited.pdf");
 }
 
 export function downloadBlob(data: BlobPart, mimeType: string, fileName: string): void {
@@ -72,8 +75,7 @@ interface DownloadContext {
 
 function copyName(title: string | undefined, copy: PdfCopy): string {
   if (typeof copy === "string") return buildSavedFileName(title);
-  const base = (title || "document").replace(/\.pdf$/i, "");
-  return buildSavedFileName(`${base}-p${copy.pageIndex + 1}.pdf`);
+  return buildPdfDownloadName(title, `-p${copy.pageIndex + 1}-edited.pdf`);
 }
 
 export async function runPdfSave(

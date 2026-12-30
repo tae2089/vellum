@@ -94,6 +94,33 @@ describe("document-io helpers", () => {
     },
   );
 
+  it.each([115, 120, 160])(
+    "keeps long-title PDF download suffixes at length %i (#4190)",
+    async (length) => {
+      const suggestions: string[] = [];
+      const anchor = { download: "", click: vi.fn(() => suggestions.push(anchor.download)) };
+      vi.stubGlobal("document", { createElement: () => anchor });
+      try {
+        const host = new EventTarget();
+        const title = `${"A".repeat(length)}.pdf`;
+        const ctx = { host, getViewerState: () => ({ document: { title } }) };
+        const load = async () => new Uint8Array([10, 20]);
+        const onError = vi.fn();
+        await runPdfSave(ctx, load, "edited", onError);
+        await runPdfSave(ctx, load, { pageIndex: 0 }, onError);
+        await runPdfSave(ctx, load, { pageIndex: 12 }, onError);
+        expect(onError).not.toHaveBeenCalled();
+        expect(suggestions).toHaveLength(3);
+        expect(suggestions[0]).toMatch(/-edited\.pdf$/);
+        expect(suggestions[1]).toMatch(/-p1-edited\.pdf$/);
+        expect(suggestions[2]).toMatch(/-p13-edited\.pdf$/);
+        expect(suggestions.every((name) => name.length <= 120)).toBe(true);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("builds edited PDF file names cleanly", () => {
     expect(buildSavedFileName("contract.pdf")).toBe("contract-edited.pdf");
     expect(buildSavedFileName("REPORT.PDF")).toBe("REPORT-edited.pdf");

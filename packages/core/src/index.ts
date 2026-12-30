@@ -63,6 +63,7 @@ export {
   type ContentEditHistoryState,
 } from "./content-edit-history.js";
 export {
+  DEFAULT_DISPLAY_NAME_MAX_LENGTH,
   sanitizeDisplayName,
   splitFileNameExtension,
 } from "./display-name-policy.js";
