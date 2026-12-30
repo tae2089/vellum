@@ -123,10 +123,10 @@ class OfficeSession {
   private start() {
     let worker: OfficeWorkerHandle;
     try {
-      if (typeof Worker !== "undefined") {
-        const WorkerCtor = scriptWorker(this.assets.trustedTypesPolicy);
+      if (typeof globalThis.Worker !== "undefined") {
+        const Worker = scriptWorker(this.assets.trustedTypesPolicy);
         worker = wrapBrowserWorker(
-          new WorkerCtor(new URL("./office-worker.js", import.meta.url), { type: "module" }),
+          new Worker(new URL("./office-worker.js", import.meta.url), { type: "module" }),
         );
       } else if (canUseNodeOfficeWorker()) {
         worker = createNodeOfficeWorker();
