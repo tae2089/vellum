@@ -5,6 +5,7 @@ pub mod binary_meta;
 pub mod cell_map;
 pub mod cf;
 pub mod cf_x14;
+mod chart_cell_values;
 mod chart_part;
 pub mod colors;
 pub mod comments;
@@ -58,6 +59,7 @@ pub mod zip;
 
 use std::collections::HashMap;
 
+use crate::xlsx::chart_cell_values::resolve_workbook_ranges;
 use crate::xlsx::comments::apply_sheet_comments;
 use crate::xlsx::controls::apply_sheet_controls;
 use crate::xlsx::drawing::apply_sheet_drawing;
@@ -77,7 +79,6 @@ use crate::xlsx::sheet_warnings::{
     collect_merge_warnings, collect_print_area_warning,
 };
 use crate::xlsx::sparkline::ParsedSparkline;
-use crate::xlsx::sparkline_resolve::resolve_workbook_sparklines;
 use crate::xlsx::styles::parse_xlsx_styles;
 use crate::xlsx::tables::apply_xlsx_tables;
 use crate::xlsx::types::{XlsxHiddenSummary, XlsxParseError, XlsxParseOptions, XlsxWorkbookModel};
@@ -369,7 +370,7 @@ pub fn parse_xlsx_workbook(
     }
 
     resolve_workbook_internal_links(&mut sheets, &wb_meta.defined_names);
-    resolve_workbook_sparklines(
+    resolve_workbook_ranges(
         &mut sheets,
         raw_sparklines,
         &wb_meta.defined_names,
