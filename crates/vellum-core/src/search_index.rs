@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::mini_regex::MiniRegex;
-use crate::search::TextMatchRange;
+use crate::search::{TextMatchRange, fold_literal_case};
 use crate::search_collapse::{
     build_collapsed_view, build_spaced_view, contains_line_break, is_whole_word_boundary,
     make_range, search_literal_in_view, sort_and_dedup_page_hits,
@@ -27,12 +27,12 @@ pub struct SearchIndex {
     bigrams: HashMap<(char, char), BTreeSet<u32>>,
 }
 
-fn fold_lower(text: &str) -> String {
-    text.chars().flat_map(char::to_lowercase).collect()
+fn fold_case(text: &str) -> String {
+    text.chars().flat_map(fold_literal_case).collect()
 }
 
 fn extract_bigrams(text: &str) -> BTreeSet<(char, char)> {
-    let chars: Vec<char> = fold_lower(text).chars().collect();
+    let chars: Vec<char> = fold_case(text).chars().collect();
     let mut out = BTreeSet::new();
     for pair in chars.windows(2) {
         if pair[0].is_whitespace() || pair[1].is_whitespace() {
@@ -177,7 +177,7 @@ impl SearchIndex {
         let needle: Vec<char> = if query.case_sensitive {
             trimmed.chars().collect()
         } else {
-            fold_lower(trimmed).chars().collect()
+            fold_case(trimmed).chars().collect()
         };
         let mut results = Vec::new();
         for page_index in candidates {

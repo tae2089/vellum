@@ -1,4 +1,4 @@
-use crate::search::TextMatchRange;
+use crate::search::{TextMatchRange, fold_literal_case};
 use crate::search_index::IndexedSearchQuery;
 
 const SNIPPET_PADDING_CHARS: usize = 20;
@@ -69,8 +69,8 @@ pub(crate) fn search_literal_in_view(
         let mut folded = Vec::with_capacity(view.len());
         let mut map = Vec::with_capacity(view.len());
         for (idx, ch) in view.iter().enumerate() {
-            for lower in ch.to_lowercase() {
-                folded.push(lower);
+            for mapped in fold_literal_case(*ch) {
+                folded.push(mapped);
                 map.push(view_to_orig[idx]);
             }
         }
