@@ -154,3 +154,55 @@ describe("XFA numeric field values (#4209)", () => {
     });
   });
 });
+
+describe("XFA aggregate references through parentheses (#4210)", () => {
+  const t = { name: "t", columns: ["amount", "fee"], rows: [{ amount: 10, fee: 3 }] };
+
+  it("rejects a scalar/column collision with and without wrapping parentheses", () => {
+    const result = evaluateXfaRules(
+      { values: { amount: 900, bare: 77, wrapped: 88, count: 99 }, tables: { t } },
+      [
+        { targetField: "bare", kind: "calculate", expression: "Sum(amount)" },
+        { targetField: "wrapped", kind: "calculate", expression: "Sum(((amount)))" },
+        { targetField: "count", kind: "calculate", expression: "Count((amount))" },
+        { targetField: "qualified", kind: "calculate", expression: "Sum(t.amount)" },
+        { targetField: "scalar", kind: "calculate", expression: "(amount) + 1" },
+        { targetField: "scalarArg", kind: "calculate", expression: "Sum((amount + 1))" },
+      ],
+    );
+    expect(result.values).toEqual({
+      amount: 900,
+      bare: 77,
+      wrapped: 88,
+      count: 99,
+      qualified: 10,
+      scalar: 901,
+      scalarArg: 901,
+    });
+    expect(result.errors.bare).toMatch(/ambiguous.*amount.*t\.amount/i);
+    expect(result.errors.wrapped).toBe(result.errors.bare);
+    expect(result.errors.count).toBe(result.errors.bare);
+  });
+
+  it("preserves grouped references and computed scalar arguments when unambiguous", () => {
+    const result = evaluateXfaRules({ values: { factor: 2, amount: 900 }, tables: { t } }, [
+      { targetField: "qualified", kind: "calculate", expression: "Sum(((t.amount)), factor)" },
+      { targetField: "column", kind: "calculate", expression: "Sum((fee))" },
+      { targetField: "scalar", kind: "calculate", expression: "Sum(((factor)))" },
+      { targetField: "expression", kind: "calculate", expression: "Sum((factor + 1), (fee))" },
+    ]);
+    expect(result.errors).toEqual({});
+    expect(result.values).toMatchObject({ qualified: 12, column: 3, scalar: 2, expression: 6 });
+  });
+
+  it("also rejects grouped columns shared by multiple tables with no scalar", () => {
+    const other = { name: "other", columns: ["fee"], rows: [{ fee: 4 }] };
+    const result = evaluateXfaRules({ values: { out: 77 }, tables: { t, other } }, [
+      { targetField: "out", kind: "calculate", expression: "Sum((fee))" },
+      { targetField: "qualified", kind: "calculate", expression: "Sum((other.fee))" },
+    ]);
+    expect(result.values.out).toBe(77);
+    expect(result.errors.out).toMatch(/Ambiguous XFA column reference "fee"/);
+    expect(result.values.qualified).toBe(4);
+  });
+});
