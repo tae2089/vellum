@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::pdf_type3_redact::pdf_parse::{
     decode_name_raw, is_delim, is_ws, latin1_to_string, string_to_latin1,
 };
-use crate::zlib_inflate::zlib_inflate;
 
 use super::dict_scan::{
     dict_value_slice, get_dict_entry_value, parse_single_ref, replace_dict_key_value,
@@ -14,21 +13,19 @@ use super::dict_scan::{
 use super::meta_side_helpers::is_metadata_protected;
 use super::pattern_scan::{skip_comment, skip_hex_str, skip_literal_str};
 use super::rebuild::filter_reachable;
+use super::stream_filters::decode_pdf_stream;
 use super::unpack::PdfObjEntry;
 
 const MAX_STREAM_INFLATE_BYTES: usize = 16 * 1024 * 1024;
 const PRUNABLE_CATS: &[&str] = &["/Pattern", "/XObject", "/Shading"];
 const MAX_PRUNE_PASSES: usize = 8;
 
-pub(crate) fn decode_content_stream(entry: &PdfObjEntry) -> Option<Vec<u8>> {
+pub(crate) fn decode_content_stream(
+    entry: &PdfObjEntry,
+    entries: &BTreeMap<u32, PdfObjEntry>,
+) -> Option<Vec<u8>> {
     let raw = entry.stream.as_deref()?;
-    match get_dict_entry_value(&entry.dict, "/Filter").as_deref() {
-        None => Some(raw.to_vec()),
-        Some("/FlateDecode" | "[/FlateDecode]" | "/Fl" | "[/Fl]") => {
-            zlib_inflate(raw, MAX_STREAM_INFLATE_BYTES).ok()
-        }
-        Some(_) => None,
-    }
+    decode_pdf_stream(&entry.dict, raw, Some(entries), MAX_STREAM_INFLATE_BYTES)
 }
 
 pub(crate) fn is_tiling_pattern(entry: &PdfObjEntry) -> bool {
@@ -130,7 +127,7 @@ fn collect_owner_used_names(
             continue;
         }
         let entry = entries.get(&sid)?;
-        let decoded = decode_content_stream(entry)?;
+        let decoded = decode_content_stream(entry, entries)?;
         scan_pdf_name_tokens(&decoded, &mut used);
         // Any child Form XObject or tiling Pattern lacking its own /Resources inherits this scope.
         for cat in ["/XObject", "/Pattern"] {

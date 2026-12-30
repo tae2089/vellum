@@ -288,3 +288,124 @@ fn preserve_metadata_keeps_only_metadata_bearing_unused_resources() {
     assert!(!text.contains("/P1"), "unused Pattern must be pruned");
     assert!(!text.contains("SECRETPAT"));
 }
+
+fn encode_ascii85(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for chunk in data.chunks(4) {
+        if chunk.len() == 4 && chunk == [0, 0, 0, 0] {
+            out.push(b'z');
+            continue;
+        }
+        let mut buf = [0u8; 4];
+        buf[..chunk.len()].copy_from_slice(chunk);
+        let mut val = u32::from_be_bytes(buf);
+        let mut digits = [0u8; 5];
+        for d in digits.iter_mut().rev() {
+            *d = b'!' + u8::try_from(val % 85).unwrap_or(0);
+            val /= 85;
+        }
+        out.extend_from_slice(&digits[..=chunk.len()]);
+    }
+    out.extend_from_slice(b"~>");
+    out
+}
+
+fn encode_lzw_literals(data: &[u8]) -> Vec<u8> {
+    let (mut bits, mut bit_count, mut out) = (0u32, 0u8, Vec::new());
+    let mut push9 = |code: u16| {
+        bits = (bits << 9) | u32::from(code);
+        bit_count += 9;
+        while bit_count >= 8 {
+            bit_count -= 8;
+            out.push(u8::try_from((bits >> bit_count) & 0xff).unwrap_or(0));
+        }
+    };
+    push9(256); // CLEAR
+    let mut emitted = 0usize;
+    for &b in data {
+        if emitted == 200 {
+            push9(256);
+            emitted = 0;
+        }
+        push9(u16::from(b));
+        emitted += 1;
+    }
+    push9(257); // EOI
+    if bit_count > 0 {
+        out.push(u8::try_from((bits << (8 - bit_count)) & 0xff).unwrap_or(0));
+    }
+    out
+}
+
+fn stream_obj_bytes(dict_extra: &str, data: &[u8]) -> Vec<u8> {
+    let mut out = format!("<< /Length {} {dict_extra} >>\nstream\n", data.len()).into_bytes();
+    out.extend_from_slice(data);
+    out.extend_from_slice(b"\nendstream");
+    out
+}
+
+#[test]
+fn detects_korean_tounicode_cmap_in_local_and_inherited_pattern_fonts() {
+    // Glyph codes: <0001> -> 홍 (D64D), <0002> -> 길 (AE38), <0003> -> 동 (B3D9)
+    let cmap = concat!(
+        "/CIDInit /ProcSet findresource begin\n",
+        "1 begincodespacerange <0000> <FFFF> endcodespacerange\n",
+        "3 beginbfchar\n",
+        "<0001> <D64D>\n<0002> <AE38>\n<0003> <B3D9>\n",
+        "endbfchar\nendcmap"
+    );
+    let local_pat = stream_obj(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 120 40] /XStep 120 /YStep 40 /Resources << /Font << /F1 6 0 R >> >>",
+        "BT /F1 16 Tf 10 10 Td <000100020003> Tj ET",
+    );
+    let inherited_pat = stream_obj(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 120 40] /XStep 120 /YStep 40",
+        "BT /F1 16 Tf 10 10 Td [<0001> -10 <0002> <0003>] TJ ET",
+    );
+    let pdf = build_classic_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R 8 0 R] /Count 2 >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Pattern << /P1 5 0 R >> >> >>".into(),
+        stream_obj("", "/Pattern cs /P1 scn 0 0 80 40 re f"),
+        local_pat,
+        "<< /Type /Font /Subtype /Type0 /Encoding /Identity-H /ToUnicode 7 0 R >>".into(),
+        stream_obj("", cmap),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 9 0 R /Resources << /Font << /F1 6 0 R >> /Pattern << /P2 10 0 R >> >> >>".into(),
+        stream_obj("", "/Pattern cs /P2 scn 0 0 80 40 re f"),
+        inherited_pat,
+    ]);
+    let out = scrub_and_verify_redacted_pdf(&pdf, &req_scrub(&["홍길동"]));
+    assert!(out.report.ok);
+    assert_eq!(out.report.remaining_locations.len(), 2);
+    assert_eq!(out.report.remaining_locations[0].kind, "pattern");
+    assert_eq!(out.report.remaining_locations[0].page_index, Some(0));
+    assert_eq!(out.report.remaining_locations[1].kind, "pattern");
+    assert_eq!(out.report.remaining_locations[1].page_index, Some(1));
+}
+
+#[test]
+fn detects_pattern_text_across_ascii85_lzw_and_chained_filters() {
+    let raw = b"BT /F0 16 Tf 10 10 Td (SECRETPAT) Tj ET";
+    let a85 = encode_ascii85(raw);
+    let lzw = encode_lzw_literals(raw);
+    let chained = encode_ascii85(&zlib_deflate(raw));
+
+    let objs: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R 6 0 R 8 0 R] /Count 3 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Pattern << /P1 5 0 R >> >> >>".to_vec(),
+        stream_obj_bytes("", b"/Pattern cs /P1 scn 0 0 80 40 re f"),
+        stream_obj_bytes("/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 120 40] /XStep 120 /YStep 40 /Filter /ASCII85Decode", &a85),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Pattern << /P1 7 0 R >> >> >>".to_vec(),
+        stream_obj_bytes("/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 120 40] /XStep 120 /YStep 40 /Filter /LZWDecode", &lzw),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Pattern << /P1 9 0 R >> >> >>".to_vec(),
+        stream_obj_bytes("/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 120 40] /XStep 120 /YStep 40 /Filter [/ASCII85Decode /FlateDecode]", &chained),
+    ];
+    let pdf = build_classic_pdf_bytes(&objs);
+    let out = scrub_and_verify_redacted_pdf(&pdf, &req_scrub(&["SECRETPAT"]));
+    assert!(out.report.ok);
+    assert_eq!(out.report.remaining_locations.len(), 3);
+    assert_eq!(out.report.remaining_locations[0].page_index, Some(0));
+    assert_eq!(out.report.remaining_locations[1].page_index, Some(1));
+    assert_eq!(out.report.remaining_locations[2].page_index, Some(2));
+}

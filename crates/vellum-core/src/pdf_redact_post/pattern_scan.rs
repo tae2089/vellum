@@ -14,6 +14,8 @@ use super::resource_prune::{
 };
 use super::text_scrub::{decode_utf16_be, decode_utf16_le};
 use super::unpack::PdfObjEntry;
+use super::verify_cmap::{FontRegistry, build_font_registry};
+use super::verify_ops::extract_strings_and_ops;
 
 pub(crate) fn skip_comment(bytes: &[u8], mut i: usize) -> usize {
     while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
@@ -194,45 +196,87 @@ fn collect_ap_streams(dict: &str, entries: &BTreeMap<u32, PdfObjEntry>, out: &mu
     }
 }
 
-fn pattern_matches_terms(entry: &PdfObjEntry, terms: &[String]) -> bool {
-    let Some(decoded) = decode_content_stream(entry) else {
+fn extend_font_map(
+    inherited: &BTreeMap<String, u32>,
+    owner_dict: &str,
+    entries: &BTreeMap<u32, PdfObjEntry>,
+) -> BTreeMap<String, u32> {
+    let mut map = inherited.clone();
+    if let Some(res_raw) = get_dict_entry_value(owner_dict, "/Resources") {
+        let res_dict = resolve_dict(&res_raw, entries);
+        for (name, fid) in collect_subdict_refs(res_dict, "/Font", entries) {
+            map.insert(name, fid);
+        }
+    }
+    map
+}
+
+fn pattern_matches_terms(
+    entry: &PdfObjEntry,
+    font_map: &BTreeMap<String, u32>,
+    registry: &FontRegistry,
+    entries: &BTreeMap<u32, PdfObjEntry>,
+    terms: &[String],
+) -> bool {
+    let Some(decoded) = decode_content_stream(entry, entries) else {
         return false;
     };
-    text_matches_query_terms(&extract_stream_searchable_text(&decoded), terms)
+    let mut text = extract_stream_searchable_text(&decoded);
+    let mut corpus = Vec::new();
+    let mut reasons = Vec::new();
+    extract_strings_and_ops(
+        &latin1_to_string(&decoded),
+        font_map,
+        registry,
+        &mut corpus,
+        &mut reasons,
+    );
+    if !corpus.is_empty() {
+        text.push(' ');
+        text.push_str(&corpus.join(" "));
+    }
+    text_matches_query_terms(&text, terms)
+}
+
+struct PatternScanCtx<'a> {
+    entries: &'a BTreeMap<u32, PdfObjEntry>,
+    registry: &'a FontRegistry,
+    terms: &'a [String],
+    seen_patterns: BTreeSet<u32>,
+    out: &'a mut BTreeSet<RemainingLocation>,
 }
 
 fn walk_scope_for_patterns(
     start_id: u32,
+    initial_fonts: &BTreeMap<String, u32>,
     page_index: Option<u32>,
-    entries: &BTreeMap<u32, PdfObjEntry>,
-    terms: &[String],
+    ctx: &mut PatternScanCtx<'_>,
     visited: &mut BTreeSet<u32>,
-    seen_patterns: &mut BTreeSet<u32>,
-    out: &mut BTreeSet<RemainingLocation>,
 ) {
-    let mut stack = vec![start_id];
-    while let Some(id) = stack.pop() {
+    let mut stack = vec![(start_id, initial_fonts.clone())];
+    while let Some((id, inherited)) = stack.pop() {
         if !visited.insert(id) {
             continue;
         }
-        let Some(entry) = entries.get(&id) else {
+        let Some(entry) = ctx.entries.get(&id) else {
             continue;
         };
+        let fonts = extend_font_map(&inherited, &entry.dict, ctx.entries);
         if is_tiling_pattern(entry) {
-            seen_patterns.insert(id);
-            if pattern_matches_terms(entry, terms) {
-                out.insert(RemainingLocation {
+            ctx.seen_patterns.insert(id);
+            if pattern_matches_terms(entry, &fonts, ctx.registry, ctx.entries, ctx.terms) {
+                ctx.out.insert(RemainingLocation {
                     kind: "pattern".to_string(),
                     page_index,
                 });
             }
         }
         if let Some(res_raw) = get_dict_entry_value(&entry.dict, "/Resources") {
-            let res_dict = resolve_dict(&res_raw, entries);
+            let res_dict = resolve_dict(&res_raw, ctx.entries);
             for cat in ["/Pattern", "/XObject"] {
-                for (_, cid) in collect_subdict_refs(res_dict, cat, entries) {
+                for (_, cid) in collect_subdict_refs(res_dict, cat, ctx.entries) {
                     if !visited.contains(&cid) {
-                        stack.push(cid);
+                        stack.push((cid, fonts.clone()));
                     }
                 }
             }
@@ -241,28 +285,39 @@ fn walk_scope_for_patterns(
 }
 
 /// Scans reachable tiling `/PatternType 1` streams (including nested patterns, Form XObjects,
-/// and annotation `/AP` streams) for redacted query terms without leaking matched text (#3991).
+/// and annotation `/AP` streams) with `/ToUnicode` CMap decoding and font inheritance (#3991, #4039).
 pub(crate) fn scan_remaining_patterns(
     pages: &[u32],
     entries: &BTreeMap<u32, PdfObjEntry>,
     terms: &[String],
     out: &mut BTreeSet<RemainingLocation>,
 ) {
-    let mut seen_patterns = BTreeSet::new();
+    let dicts: BTreeMap<u32, String> = entries
+        .iter()
+        .map(|(&id, e)| (id, e.dict.clone()))
+        .collect();
+    let streams: BTreeMap<u32, &[u8]> = entries
+        .iter()
+        .filter_map(|(&id, e)| e.stream.as_deref().map(|s| (id, s)))
+        .collect();
+    let registry = build_font_registry(&dicts, &streams);
+    let empty_fonts = BTreeMap::new();
+    let mut ctx = PatternScanCtx {
+        entries,
+        registry: &registry,
+        terms,
+        seen_patterns: BTreeSet::new(),
+        out,
+    };
     for (idx, &page_id) in pages.iter().enumerate() {
         let Ok(page_i) = u32::try_from(idx) else {
             continue;
         };
+        let page_fonts = entries.get(&page_id).map_or_else(BTreeMap::new, |p| {
+            extend_font_map(&empty_fonts, &p.dict, entries)
+        });
         let mut visited = BTreeSet::new();
-        walk_scope_for_patterns(
-            page_id,
-            Some(page_i),
-            entries,
-            terms,
-            &mut visited,
-            &mut seen_patterns,
-            out,
-        );
+        walk_scope_for_patterns(page_id, &empty_fonts, Some(page_i), &mut ctx, &mut visited);
         if let Some(annots_raw) = entries
             .get(&page_id)
             .and_then(|p| get_dict_entry_value(&p.dict, "/Annots"))
@@ -276,23 +331,22 @@ pub(crate) fn scan_remaining_patterns(
                 for ap_id in ap_ids {
                     walk_scope_for_patterns(
                         ap_id,
+                        &page_fonts,
                         Some(page_i),
-                        entries,
-                        terms,
+                        &mut ctx,
                         &mut visited,
-                        &mut seen_patterns,
-                        out,
                     );
                 }
             }
         }
     }
     for (&id, entry) in entries {
-        if seen_patterns.contains(&id) || !is_tiling_pattern(entry) {
+        if ctx.seen_patterns.contains(&id) || !is_tiling_pattern(entry) {
             continue;
         }
-        if pattern_matches_terms(entry, terms) {
-            out.insert(RemainingLocation {
+        let local_fonts = extend_font_map(&empty_fonts, &entry.dict, entries);
+        if pattern_matches_terms(entry, &local_fonts, &registry, entries, terms) {
+            ctx.out.insert(RemainingLocation {
                 kind: "pattern".to_string(),
                 page_index: None,
             });

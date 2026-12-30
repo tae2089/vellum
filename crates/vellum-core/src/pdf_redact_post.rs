@@ -12,6 +12,7 @@ mod rebuild;
 mod remaining_scan;
 mod remaining_terms;
 mod resource_prune;
+mod stream_filters;
 mod struct_scrub;
 mod text_scrub;
 mod types;
