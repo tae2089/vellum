@@ -114,6 +114,25 @@ export function buildHighResImagePdf(pageCount = 6, width = 1200, height = 1000)
   return Buffer.concat(chunks);
 }
 
+/** RFC 9110 §14.1.2. Ignore malformed ranges and valid multipart requests. */
+function parseSingleByteRange(header, length) {
+  const match = /^bytes=(?:(\d+)-(\d*)|-(\d+))$/i.exec(header ?? "");
+  if (!match) return null;
+  const [, first, last, suffix] = match;
+  const size = BigInt(length);
+  if (suffix !== undefined) {
+    const count = BigInt(suffix);
+    if (count === 0n) return { unsatisfiable: true };
+    if (length === 0) return null;
+    return { start: count >= size ? 0 : Number(size - count), end: length - 1 };
+  }
+  const start = BigInt(first);
+  const end = last ? BigInt(last) : size - 1n;
+  if (last && end < start) return null;
+  if (start >= size) return { unsatisfiable: true };
+  return { start: Number(start), end: end >= size ? length - 1 : Number(end) };
+}
+
 export function startRangeServer(pdfBuffer) {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
@@ -133,13 +152,19 @@ export function startRangeServer(pdfBuffer) {
         res.end();
         return;
       }
-      const range = req.headers.range;
-      if (range?.startsWith("bytes=")) {
-        const [rawStart, rawEnd] = range.slice(6).split("-");
-        const start = Number.parseInt(rawStart, 10) || 0;
-        const end = rawEnd
-          ? Math.min(pdfBuffer.length - 1, Number.parseInt(rawEnd, 10))
-          : pdfBuffer.length - 1;
+      const range =
+        req.method === "GET" ? parseSingleByteRange(req.headers.range, pdfBuffer.length) : null;
+      if (range?.unsatisfiable) {
+        res.writeHead(416, {
+          ...commonHeaders,
+          "content-range": `bytes */${pdfBuffer.length}`,
+          "content-length": "0",
+        });
+        res.end();
+        return;
+      }
+      if (range) {
+        const { start, end } = range;
         res.writeHead(206, {
           ...commonHeaders,
           "content-range": `bytes ${start}-${end}/${pdfBuffer.length}`,
