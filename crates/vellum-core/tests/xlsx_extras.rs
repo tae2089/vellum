@@ -61,6 +61,49 @@ fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
+fn print_area_distinguishes_missing_and_invalid_coordinates() {
+    let cases = [
+        ("$A$0:$B$2", None, true),
+        ("$XFE$1:$XFF$2", None, true),
+        ("$A$1048577", None, true),
+        ("$A:$B$2", None, true),
+        ("$A:$B", Some((0, 0, 1_048_575, 1)), false),
+        ("$1:$2", Some((0, 0, 1, 16_383)), false),
+        (
+            "$XFD$1048576",
+            Some((1_048_575, 16_383, 1_048_575, 16_383)),
+            false,
+        ),
+        ("$A$1:$B$2,Report!$A$0", Some((0, 0, 1, 1)), true),
+    ];
+    for (reference, expected_area, invalid) in cases {
+        let wb = format!(
+            r#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Report" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">Report!{reference}</definedName></definedNames></workbook>"#
+        );
+        let bytes = build_zip(&[
+            ("xl/workbook.xml", wb.as_bytes()),
+            (
+                "xl/worksheets/sheet1.xml",
+                b"<worksheet><sheetData/></worksheet>",
+            ),
+        ]);
+        let wb = parse_xlsx_workbook(&bytes, "print.xlsx", &XlsxParseOptions::default())
+            .expect("parse print area");
+        let area = wb.sheets[0]
+            .print_area
+            .as_ref()
+            .map(|area| (area.start_row, area.start_col, area.end_row, area.end_col));
+        assert_eq!(area, expected_area, "{reference}");
+        let warned = wb.warnings.as_ref().is_some_and(|warnings| {
+            warnings
+                .iter()
+                .any(|warning| warning == "An invalid XLSX print area was ignored.")
+        });
+        assert_eq!(warned, invalid, "{reference}");
+    }
+}
+
+#[test]
 #[allow(clippy::too_many_lines)]
 fn parses_cf_x14_tables_and_print_settings_ignoring_custom_views() {
     let wb_xml = r#"<?xml version="1.0"?>

@@ -300,6 +300,7 @@ export const koreanWarnings = {
   [documentWarnings.xlsxPrintAreaOmitted]:
     "일부 XLSX 인쇄 영역을 모두 표시하거나 인쇄할 수 없습니다.",
   [documentWarnings.xlsxHeaderFooter]: "XLSX 인쇄 머리글과 바닥글의 그림은 인쇄되지 않습니다.",
+  [documentWarnings.xlsxPrintArea]: "유효하지 않은 XLSX 인쇄 영역을 건너뛰었습니다.",
   [documentWarnings.omittedPageLinks]:
     "대상 쪽을 선택하지 않아 추출한 사본에서 일부 링크를 제외했습니다.",
   [documentWarnings.fontIntegrity]:

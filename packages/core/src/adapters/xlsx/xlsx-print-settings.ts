@@ -1,5 +1,6 @@
 import { documentWarnings } from "../../document-warnings.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
 import { parseCellRef } from "./xlsx-cols.js";
 import {
   hasMissingHeaderPictures,
@@ -10,28 +11,45 @@ import { XLSX_NORMAL_SIDE_MARGIN_INCHES, xlsxPaperStock } from "./xlsx-page/prin
 import { parseXlsxDefinedNames } from "./xlsx-range-ref.js";
 import type { XlsxPrintRange, XlsxPrintSettings, XlsxSheet } from "./xlsx-types.js";
 
-const MAX_ROW = 1_048_575;
-const MAX_COL = 16_383;
 const PRINT_AREA_RE = /^([a-z]{0,3})(\d{0,7})(?::([a-z]{0,3})(\d{0,7}))?$/i;
 
 const ordered = (a: number, b: number): [number, number] => [Math.min(a, b), Math.max(a, b)];
 
 /** Parses one area such as `Sheet1!$A$5:$B$12`, `$A:$B` or `$1:$2`. */
 function parsePrintArea(ref: string): XlsxPrintRange | null {
+  if ((ref.match(/'/g)?.length ?? 0) % 2 !== 0) return null;
   const m = PRINT_AREA_RE.exec(ref.slice(ref.lastIndexOf("!") + 1).replace(/[$\s]/g, ""));
   if (!m) return null;
   const [, colA = "", rowA = "", colB = colA, rowB = rowA] = m;
+  if (Boolean(colA) !== Boolean(colB) || Boolean(rowA) !== Boolean(rowB)) return null;
   const area: XlsxPrintRange = {};
   if (colA && colB) {
-    area.cols = ordered(parseCellRef(`${colA}1`).col, parseCellRef(`${colB}1`).col);
+    const cols = ordered(parseCellRef(`${colA}1`).col, parseCellRef(`${colB}1`).col);
+    if (cols[1] >= XLSX_MAX_COLS) return null;
+    area.cols = cols;
   }
-  if (Number(rowA) > 0 && Number(rowB) > 0) area.rows = ordered(Number(rowA) - 1, Number(rowB) - 1);
+  if (rowA && rowB) {
+    const rows = ordered(Number(rowA) - 1, Number(rowB) - 1);
+    if (rows[0] < 0 || rows[1] >= XLSX_MAX_ROWS) return null;
+    area.rows = rows;
+  }
   return area.cols || area.rows ? area : null;
 }
 
 /** Splits a reference list on the commas that are not part of a quoted sheet name. */
-function splitPrintRefs(list: string | undefined): string[] {
-  return list?.match(/(?:'[^']*'|[^',])+/g) ?? [];
+function splitPrintRefs(list: string): string[] {
+  const refs: string[] = [];
+  let inQuote = false;
+  let start = 0;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === "'") inQuote = !inQuote;
+    if (list[i] === "," && !inQuote) {
+      if (i > start) refs.push(list.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (start < list.length) refs.push(list.slice(start));
+  return refs;
 }
 
 function parsePrintAreas(refs: string[]): XlsxPrintRange[] {
@@ -64,7 +82,7 @@ function printTitleRefs(names: ReadonlyMap<string, string>, sheetName: string): 
   const sheetKey = sheetName.toLowerCase();
   const local = names.get(`${sheetKey}!_xlnm.print_titles`);
   if (local !== undefined) return splitPrintRefs(local);
-  return splitPrintRefs(names.get("!_xlnm.print_titles")).filter(
+  return splitPrintRefs(names.get("!_xlnm.print_titles") ?? "").filter(
     (ref) => printRefOwner(ref)?.toLowerCase() === sheetKey,
   );
 }
@@ -191,11 +209,20 @@ export function parseXlsxPrintSettings(
   if (colBreaks) sheet.manualColBreaks = colBreaks;
 
   const names = parseXlsxDefinedNames(wbXml);
-  const areas = parsePrintAreas(splitPrintRefs(builtInName(names, sheet.name, "_xlnm.print_area")));
+  const areaList = builtInName(names, sheet.name, "_xlnm.print_area");
+  const areaRefs = splitPrintRefs(areaList ?? "");
+  const areas = parsePrintAreas(areaRefs);
+  if (
+    areaList &&
+    (!areas.length || areas.length < areaRefs.length) &&
+    !warnings.includes(documentWarnings.xlsxPrintArea)
+  ) {
+    warnings.push(documentWarnings.xlsxPrintArea);
+  }
   const area = areas.at(-1);
   if (area) {
-    const [startRow, endRow] = area.rows ?? [0, MAX_ROW];
-    const [startCol, endCol] = area.cols ?? [0, MAX_COL];
+    const [startRow, endRow] = area.rows ?? [0, XLSX_MAX_ROWS - 1];
+    const [startCol, endCol] = area.cols ?? [0, XLSX_MAX_COLS - 1];
     sheet.printArea = { startRow, startCol, endRow, endCol };
   }
   const pageSetup = matchTagBlocks(sheetXml, "pageSetup")[0]?.header ?? "";

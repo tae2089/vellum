@@ -243,8 +243,8 @@ fn rejects_invalid_zip_and_limits() {
 }
 
 #[test]
-fn exposes_all_print_area_rectangles_in_workbook_metadata() {
-    let workbook = br#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">S!$A$1:$B$2,S!$D$8:$E$9</definedName></definedNames></workbook>"#;
+fn combines_valid_print_rectangles_and_workbook_titles_with_one_warning() {
+    let workbook = br#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">S!$D$8:$E$9,S!$XFE$1:$XFF$2,S!$D$12:$E$13,S!$A$0:$B$2</definedName><definedName name="_xlnm.Print_Titles">S!$1:$2,S!$A:$B</definedName></definedNames></workbook>"#;
     let rels = br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#;
     let sheet = b"<worksheet><sheetData/></worksheet>";
     let zip = build_stored_zip(&[
@@ -258,9 +258,26 @@ fn exposes_all_print_area_rectangles_in_workbook_metadata() {
     assert_eq!(
         sheet.print_settings.get("areas"),
         Some(&serde_json::json!([
-            {"rows": [0, 1], "cols": [0, 1]},
-            {"rows": [7, 8], "cols": [3, 4]}
+            {"rows": [7, 8], "cols": [3, 4]},
+            {"rows": [11, 12], "cols": [3, 4]}
         ]))
+    );
+    assert_eq!(
+        sheet.print_settings.get("titleRows"),
+        Some(&serde_json::json!([0, 1]))
+    );
+    assert_eq!(
+        sheet.print_settings.get("titleCols"),
+        Some(&serde_json::json!([0, 1]))
+    );
+    assert_eq!(
+        parsed
+            .warnings
+            .iter()
+            .flatten()
+            .filter(|warning| warning.as_str() == "An invalid XLSX print area was ignored.")
+            .count(),
+        1
     );
     assert!(!sheet.print_settings.contains_key("cols"));
 }

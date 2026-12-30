@@ -23,6 +23,7 @@ export const documentWarnings = {
   xlsxCanvasClamped: "XLSX rendering resolution was reduced to stay within the canvas size limit.",
   xlsxPrintAreaOmitted: "Some XLSX print areas could not be displayed or printed in full.",
   xlsxHeaderFooter: "Pictures in XLSX print headers and footers are not printed.",
+  xlsxPrintArea: "An invalid XLSX print area was ignored.",
   omittedPageLinks:
     "Some links were omitted from the extracted copy because their destination pages were not selected.",
   fontIntegrity:

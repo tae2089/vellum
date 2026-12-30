@@ -32,6 +32,25 @@ describe("XLSX disconnected print areas #4256", () => {
     expect(warnings).toEqual([]);
   });
 
+  it("retains all valid rectangles and the workbook titles while warning once", () => {
+    const sheet = { name: "Q1, O'Brien" } as XlsxSheet;
+    const warnings: string[] = [];
+    const workbook = `<workbook><sheets><sheet name="Q1, O'Brien"/></sheets><definedNames>
+      <definedName name="_xlnm.Print_Area" localSheetId="0">'Q1, O''Brien'!$D$8:$E$9,'Q1, O''Brien'!$XFE$1:$XFF$2,'Q1, O''Brien'!$D$12:$E$13,'Q1, O''Brien'!$A$0:$B$2</definedName>
+      <definedName name="_xlnm.Print_Titles">'Q1, O''Brien'!$1:$2,'Q1, O''Brien'!$A:$B</definedName>
+      </definedNames></workbook>`;
+    parseXlsxPrintSettings(workbook, "<worksheet/>", sheet, warnings);
+    expect(sheet.printSettings).toEqual({
+      areas: [
+        { rows: [7, 8], cols: [3, 4] },
+        { rows: [11, 12], cols: [3, 4] },
+      ],
+      titleRows: [0, 1],
+      titleCols: [0, 1],
+    });
+    expect(warnings).toEqual([documentWarnings.xlsxPrintArea]);
+  });
+
   it.each([
     [
       reference,

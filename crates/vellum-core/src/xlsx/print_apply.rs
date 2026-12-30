@@ -5,10 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::xlsx::print::PrintCapture;
 use crate::xlsx::types::XlsxSheetModel;
 use crate::xlsx::types_extra::{XlsxHeaderFooter, XlsxHeaderFooterPair, XlsxPrintArea};
-use crate::xlsx_stream::parse_cell_ref;
-
-const MAX_ROW: u32 = 1_048_575;
-const MAX_COL: u32 = 16_383;
+use crate::xlsx_stream::{XLSX_MAX_COLS, XLSX_MAX_ROWS, parse_cell_ref};
 
 #[derive(Default, serde::Serialize)]
 struct ParsedArea {
@@ -28,6 +25,9 @@ fn split_area_part(s: &str) -> Option<(&str, &str)> {
 }
 
 fn parse_print_area_item(raw: &str) -> Option<ParsedArea> {
+    if !raw.matches('\'').count().is_multiple_of(2) {
+        return None;
+    }
     let tail = raw.rsplit('!').next().unwrap_or(raw);
     let cleaned: String = tail
         .chars()
@@ -44,15 +44,24 @@ fn parse_print_area_item(raw: &str) -> Option<ParsedArea> {
     }
     let (col_a, row_a) = split_area_part(a)?;
     let (col_b, row_b) = split_area_part(b)?;
+    if col_a.is_empty() != col_b.is_empty() || row_a.is_empty() != row_b.is_empty() {
+        return None;
+    }
     let mut area = ParsedArea::default();
-    if !col_a.is_empty() && !col_b.is_empty() {
+    if !col_a.is_empty() {
         let ca = parse_cell_ref(&format!("{col_a}1")).1;
         let cb = parse_cell_ref(&format!("{col_b}1")).1;
+        if ca.max(cb) >= XLSX_MAX_COLS {
+            return None;
+        }
         area.cols = Some((ca.min(cb), ca.max(cb)));
     }
-    let ra: u32 = row_a.parse().unwrap_or(0);
-    let rb: u32 = row_b.parse().unwrap_or(0);
-    if ra > 0 && rb > 0 {
+    if !row_a.is_empty() {
+        let ra: u32 = row_a.parse().ok()?;
+        let rb: u32 = row_b.parse().ok()?;
+        if ra.min(rb) == 0 || ra.max(rb) > XLSX_MAX_ROWS {
+            return None;
+        }
         area.rows = Some(((ra - 1).min(rb - 1), (ra - 1).max(rb - 1)));
     }
     (area.cols.is_some() || area.rows.is_some()).then_some(area)
@@ -66,6 +75,20 @@ fn split_print_refs(list: &str) -> impl Iterator<Item = &str> {
         }
         ch == ',' && !in_quote
     })
+}
+
+fn parse_print_areas(list: &str) -> (Vec<ParsedArea>, bool) {
+    let mut invalid = false;
+    let areas: Vec<_> = split_print_refs(list)
+        .filter(|reference| !reference.is_empty())
+        .filter_map(|reference| {
+            let area = parse_print_area_item(reference);
+            invalid |= area.is_none();
+            area
+        })
+        .collect();
+    invalid |= areas.is_empty() && !list.is_empty();
+    (areas, invalid)
 }
 
 fn print_ref_owner(reference: &str) -> Option<String> {
@@ -158,8 +181,8 @@ fn apply_print_areas(
     areas: &[ParsedArea],
 ) {
     if let Some(area) = areas.last() {
-        let (sr, er) = area.rows.unwrap_or((0, MAX_ROW));
-        let (sc, ec) = area.cols.unwrap_or((0, MAX_COL));
+        let (sr, er) = area.rows.unwrap_or((0, XLSX_MAX_ROWS - 1));
+        let (sc, ec) = area.cols.unwrap_or((0, XLSX_MAX_COLS - 1));
         sheet.print_area = Some(XlsxPrintArea {
             start_row: sr,
             start_col: sc,
@@ -183,7 +206,7 @@ pub fn apply_print_capture(
     sheet: &mut XlsxSheetModel,
     defined_names: &HashMap<String, String>,
     theme_slots: &[String],
-) {
+) -> bool {
     if let Some(fp) = cap.frozen_pane {
         sheet.frozen_pane = Some(fp);
     }
@@ -193,13 +216,10 @@ pub fn apply_print_capture(
     if !cap.col_breaks.is_empty() {
         sheet.manual_col_breaks = Some(cap.col_breaks.iter().copied().collect());
     }
+    let (areas, invalid_area) = built_in_name(defined_names, &sheet.name, "_xlnm.print_area")
+        .map_or_default(parse_print_areas);
     let mut ps: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-    if let Some(value) = built_in_name(defined_names, &sheet.name, "_xlnm.print_area") {
-        let areas: Vec<_> = split_print_refs(value)
-            .filter_map(parse_print_area_item)
-            .collect();
-        apply_print_areas(sheet, &mut ps, &areas);
-    }
+    apply_print_areas(sheet, &mut ps, &areas);
     let titles = print_titles(defined_names, &sheet.name);
     if let Some((a, b)) = titles
         .iter()
@@ -270,4 +290,5 @@ pub fn apply_print_capture(
         ps.insert("paperSize".to_string(), serde_json::json!(p));
     }
     sheet.print_settings = ps;
+    invalid_area
 }
