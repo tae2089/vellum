@@ -86,11 +86,13 @@ describe("VellumEngine HWP editing and export", () => {
     expect(updated).not.toBe(initial);
     expect(updated?.pageCount).toBe(2);
     expect(updated?.pages).toHaveLength(2);
+    expect(engine.isDocumentDirty()).toBe(true);
     expect(listener).toHaveBeenCalled();
 
     const exported = await engine.exportHwp({ format: "hwpx", includeReport: true });
     expect(hwp.exportDocument).toHaveBeenCalledWith({ format: "hwpx", includeReport: true });
     expect(exported).toBe(hwp.exportResult);
+    expect(engine.isDocumentDirty()).toBe(false);
 
     const pdf = await engine.exportHwpPdf();
     expect(hwp.exportToPdfBytes).toHaveBeenCalledOnce();

@@ -339,7 +339,7 @@ export class VellumEngine {
       return out.result;
     });
   exportHwp = (options: hwpOps.HwpExportOptions) =>
-    hwpOps.runEngineHwpExport(this.requireAdapter(), options);
+    hwpOps.runEngineHwpExport(this.requireAdapter(), options, this.edits);
   exportHwpPdf = () => hwpOps.runEngineHwpExportPdf(this.requireAdapter());
   supportsRedaction(): boolean {
     if (!this.activeAdapter || !this.state.loaded || this.state.loading) return false;

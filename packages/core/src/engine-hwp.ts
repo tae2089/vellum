@@ -1,3 +1,4 @@
+import type { EngineEdits } from "./engine-edits.js";
 import { VellumError } from "./errors.js";
 import type { DocumentAdapter, DocumentInfo } from "./types.js";
 import type { HwpEditOperation, HwpEditResult } from "./worker/hwp-edit-ops.js";
@@ -51,8 +52,13 @@ export async function runEngineHwpEdit(
 export async function runEngineHwpExport(
   adapter: DocumentAdapter,
   options: HwpExportOptions,
+  edits?: EngineEdits,
 ): Promise<HwpExportResult> {
-  return requireHwpMethod(adapter, "exportDocument", "HWP export")(options);
+  const generation = edits?.active;
+  const revision = edits?.revision ?? 0;
+  const result = await requireHwpMethod(adapter, "exportDocument", "HWP export")(options);
+  edits?.markSaved(generation, revision);
+  return result;
 }
 
 export async function runEngineHwpExportPdf(adapter: DocumentAdapter): Promise<Uint8Array> {
