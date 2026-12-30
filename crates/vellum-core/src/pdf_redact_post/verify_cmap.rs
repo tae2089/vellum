@@ -1,4 +1,5 @@
 //! `/ToUnicode` CMap reader and hex string decoding for redaction integrity verification.
+//! Supports `begincodespacerange` byte widths (1..=4) and multi-character UTF-16BE targets (#4047).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,24 +12,32 @@ use super::text_scrub::{decode_utf16_be, decode_utf16_le, parse_hex_bytes};
 const MAX_CMAP_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CMAP_ENTRIES: usize = 1_048_576;
 
-pub(crate) struct FontRegistry {
-    pub(crate) cmaps_by_obj: BTreeMap<u32, BTreeMap<u32, char>>,
-    pub(crate) unmapped_cid_objs: BTreeSet<u32>,
-    pub(crate) all_cmaps: Vec<BTreeMap<u32, char>>,
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CMapTable {
+    pub(crate) codespaces: Vec<(usize, u32, u32)>,
+    pub(crate) map: BTreeMap<(usize, u32), String>,
 }
 
-fn parse_unicode_hex(hex: &str) -> Option<char> {
+pub(crate) struct FontRegistry {
+    pub(crate) cmaps_by_obj: BTreeMap<u32, CMapTable>,
+    pub(crate) unmapped_cid_objs: BTreeSet<u32>,
+    pub(crate) all_cmaps: Vec<CMapTable>,
+}
+
+fn parse_unicode_string(hex: &str) -> Option<String> {
+    if hex.is_empty() || !hex.len().is_multiple_of(2) {
+        return None;
+    }
     if hex.len() <= 4 {
-        return u32::from_str_radix(hex, 16).ok().and_then(char::from_u32);
+        let cp = u32::from_str_radix(hex, 16).ok()?;
+        return char::from_u32(cp).map(|c| c.to_string());
     }
-    if hex.len() == 8 {
-        let hi = u32::from_str_radix(&hex[..4], 16).ok()?;
-        let lo = u32::from_str_radix(&hex[4..], 16).ok()?;
-        if (0xd800..=0xdbff).contains(&hi) && (0xdc00..=0xdfff).contains(&lo) {
-            return char::from_u32(0x10000 + (hi - 0xd800) * 1024 + (lo - 0xdc00));
-        }
+    let bytes = parse_hex_bytes(hex);
+    if bytes.is_empty() || !bytes.len().is_multiple_of(2) {
+        return None;
     }
-    None
+    let s = decode_utf16_be(&bytes);
+    (!s.is_empty()).then_some(s)
 }
 
 fn tokenize_cmap(text: &str) -> Vec<String> {
@@ -71,7 +80,12 @@ fn tokenize_cmap(text: &str) -> Vec<String> {
                 let word = &text[start..i];
                 if matches!(
                     word,
-                    "beginbfchar" | "endbfchar" | "beginbfrange" | "endbfrange"
+                    "begincodespacerange"
+                        | "endcodespacerange"
+                        | "beginbfchar"
+                        | "endbfchar"
+                        | "beginbfrange"
+                        | "endbfrange"
                 ) {
                     toks.push(word.to_string());
                 }
@@ -82,35 +96,67 @@ fn tokenize_cmap(text: &str) -> Vec<String> {
     toks
 }
 
-fn assign_cmap_range(out: &mut BTreeMap<u32, char>, first: u32, last: u32, target: &str) {
-    let Some(base_char) = parse_unicode_hex(target) else {
+fn assign_cmap_range(
+    out: &mut BTreeMap<(usize, u32), String>,
+    byte_len: usize,
+    first: u32,
+    last: u32,
+    target: &str,
+) {
+    let Some(base_str) = parse_unicode_string(target) else {
         return;
     };
-    let start_cp = u32::from(base_char);
+    if first == last {
+        out.insert((byte_len, first), base_str);
+        return;
+    }
+    let mut chars = base_str.chars();
+    let (Some(first_ch), None) = (chars.next(), chars.next()) else {
+        out.insert((byte_len, first), base_str);
+        return;
+    };
+    let start_cp = u32::from(first_ch);
     for code in first..=last {
         let cp = start_cp.saturating_add(code - first);
         if cp > 0x10_ffff {
             break;
         }
         if let Some(ch) = char::from_u32(cp) {
-            out.insert(code, ch);
+            out.insert((byte_len, code), ch.to_string());
         }
     }
 }
 
-fn parse_cmap(bytes: &[u8], total_entries: &mut usize) -> Option<BTreeMap<u32, char>> {
+fn parse_cmap(bytes: &[u8], total_entries: &mut usize) -> Option<CMapTable> {
     let toks = tokenize_cmap(&latin1_to_string(bytes));
-    let mut out = BTreeMap::new();
+    let mut table = CMapTable::default();
     let mut i = 0usize;
     while i < toks.len() {
         let kw = toks[i].as_str();
         i += 1;
+        if kw == "begincodespacerange" {
+            while i + 1 < toks.len() && !toks[i].starts_with("end") {
+                let len = toks[i].len() / 2;
+                let (Ok(lo), Ok(hi)) = (
+                    u32::from_str_radix(&toks[i], 16),
+                    u32::from_str_radix(&toks[i + 1], 16),
+                ) else {
+                    break;
+                };
+                if (1..=4).contains(&len) {
+                    table.codespaces.push((len, lo, hi));
+                }
+                i += 2;
+            }
+            continue;
+        }
         let is_range = match kw {
             "beginbfchar" => false,
             "beginbfrange" => true,
             _ => continue,
         };
         while i < toks.len() && !toks[i].starts_with("end") {
+            let byte_len = (toks[i].len() / 2).clamp(1, 4);
             let Ok(first) = u32::from_str_radix(&toks[i], 16) else {
                 break;
             };
@@ -140,7 +186,7 @@ fn parse_cmap(bytes: &[u8], total_entries: &mut usize) -> Option<BTreeMap<u32, c
                 let mut code = first;
                 while i < toks.len() && toks[i] != "]" {
                     if code <= last {
-                        assign_cmap_range(&mut out, code, code, &toks[i]);
+                        assign_cmap_range(&mut table.map, byte_len, code, code, &toks[i]);
                     }
                     code = code.saturating_add(1);
                     i += 1;
@@ -149,11 +195,11 @@ fn parse_cmap(bytes: &[u8], total_entries: &mut usize) -> Option<BTreeMap<u32, c
                     i += 1;
                 }
             } else {
-                assign_cmap_range(&mut out, first, last, target);
+                assign_cmap_range(&mut table.map, byte_len, first, last, target);
             }
         }
     }
-    (!out.is_empty()).then_some(out)
+    (!table.map.is_empty()).then_some(table)
 }
 
 pub(crate) fn build_font_registry(
@@ -227,17 +273,39 @@ pub(crate) fn push_hex_candidates(hex_inner: &str, corpus: &mut Vec<String>) -> 
     Some(bytes)
 }
 
-pub(crate) fn decode_with_cmap(bytes: &[u8], cmap: &BTreeMap<u32, char>) -> Option<String> {
+fn read_be_code(slice: &[u8]) -> u32 {
+    slice.iter().fold(0u32, |acc, &b| (acc << 8) | u32::from(b))
+}
+
+pub(crate) fn decode_with_cmap(bytes: &[u8], cmap: &CMapTable) -> Option<String> {
     if bytes.is_empty() {
         return None;
     }
-    let mut out = String::new();
-    let mut hits = 0usize;
+    let (mut out, mut hits, mut pos) = (String::new(), 0usize, 0usize);
+    if !cmap.codespaces.is_empty() {
+        while pos < bytes.len() {
+            let matched = cmap.codespaces.iter().find_map(|&(len, lo, hi)| {
+                let slice = bytes.get(pos..pos + len)?;
+                let code = read_be_code(slice);
+                (code >= lo && code <= hi).then_some((len, code))
+            });
+            if let Some((len, code)) = matched {
+                if let Some(s) = cmap.map.get(&(len, code)) {
+                    out.push_str(s);
+                    hits += 1;
+                }
+                pos += len;
+            } else {
+                pos += 1;
+            }
+        }
+        return (hits > 0).then_some(out);
+    }
     if bytes.len().is_multiple_of(2) {
         for &[hi, lo] in bytes.as_chunks::<2>().0 {
             let code = u32::from(u16::from_be_bytes([hi, lo]));
-            if let Some(&ch) = cmap.get(&code) {
-                out.push(ch);
+            if let Some(s) = cmap.map.get(&(2, code)) {
+                out.push_str(s);
                 hits += 1;
             }
         }
@@ -246,8 +314,8 @@ pub(crate) fn decode_with_cmap(bytes: &[u8], cmap: &BTreeMap<u32, char>) -> Opti
         }
     }
     for &b in bytes {
-        if let Some(&ch) = cmap.get(&u32::from(b)) {
-            out.push(ch);
+        if let Some(s) = cmap.map.get(&(1, u32::from(b))) {
+            out.push_str(s);
             hits += 1;
         }
     }

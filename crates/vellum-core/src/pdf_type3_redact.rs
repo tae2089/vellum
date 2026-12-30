@@ -12,7 +12,7 @@ mod prune_rebuild;
 mod resource_prune;
 mod stream_ops;
 mod stream_redactor;
-mod tokenizer;
+pub(crate) mod tokenizer;
 
 use std::collections::{BTreeMap, BTreeSet};
 

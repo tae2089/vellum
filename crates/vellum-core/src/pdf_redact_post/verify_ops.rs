@@ -1,8 +1,10 @@
 //! Content-stream string/operator and dictionary string extraction for redaction verification.
+//! Skips `%` comments and `BI..ID..EI` inline images and tracks `q`/`Q` font state (#4047).
 
 use std::collections::BTreeMap;
 
-use crate::pdf_type3_redact::pdf_parse::latin1_to_string;
+use crate::pdf_type3_redact::pdf_parse::{latin1_to_string, string_to_latin1};
+use crate::pdf_type3_redact::tokenizer::{StreamToken, tokenize_content_stream};
 
 use super::dict_scan::{dict_value_slice, scan_dict_spans};
 use super::text_scrub::decode_pdf_metadata_string;
@@ -68,26 +70,20 @@ pub(crate) fn collect_dictionary_strings(dict: &str, corpus: &mut Vec<String>) {
 
 struct OpScanState {
     active_font: Option<u32>,
-    in_array: bool,
-    arr_plain: String,
-    arr_mapped: String,
+    font_stack: Vec<Option<u32>>,
+    last_name: String,
 }
 
-fn handle_hex_operand(
-    inner: &str,
-    st: &mut OpScanState,
+fn map_hex_with_font(
+    hb: &[u8],
+    active_font: Option<u32>,
     registry: &FontRegistry,
-    corpus: &mut Vec<String>,
     reasons: &mut Vec<String>,
-) {
-    let Some(hb) = push_hex_candidates(inner, corpus) else {
-        return;
-    };
-    let mapped = st
-        .active_font
+) -> Option<String> {
+    active_font
         .and_then(|fid| {
             if let Some(cm) = registry.cmaps_by_obj.get(&fid) {
-                decode_with_cmap(&hb, cm)
+                decode_with_cmap(hb, cm)
             } else if registry.unmapped_cid_objs.contains(&fid) {
                 reasons.push(format!(
                     "Glyph-encoded text uses font object {fid} without a /ToUnicode map."
@@ -101,17 +97,77 @@ fn handle_hex_operand(
             registry
                 .all_cmaps
                 .iter()
-                .find_map(|cm| decode_with_cmap(&hb, cm))
-        });
-    if let Some(m) = mapped {
-        if st.in_array {
-            st.arr_mapped.push_str(&m);
+                .find_map(|cm| decode_with_cmap(hb, cm))
+        })
+}
+
+fn walk_stream_tokens(
+    tokens: &[StreamToken],
+    font_map: &BTreeMap<String, u32>,
+    registry: &FontRegistry,
+    st: &mut OpScanState,
+    corpus: &mut Vec<String>,
+    reasons: &mut Vec<String>,
+) {
+    for tok in tokens {
+        match tok {
+            StreamToken::Literal { raw, .. } => {
+                corpus.push(decode_pdf_metadata_string(raw));
+            }
+            StreamToken::Hex { raw, .. } => {
+                let inner = raw.trim_start_matches('<').trim_end_matches('>');
+                if let Some(hb) = push_hex_candidates(inner, corpus)
+                    && let Some(m) = map_hex_with_font(&hb, st.active_font, registry, reasons)
+                {
+                    corpus.push(m);
+                }
+            }
+            StreamToken::Array { items, .. } => {
+                let (mut arr_plain, mut arr_mapped) = (String::new(), String::new());
+                for item in items {
+                    match item {
+                        StreamToken::Literal { raw, .. } => {
+                            let dec = decode_pdf_metadata_string(raw);
+                            arr_plain.push_str(&dec);
+                            corpus.push(dec);
+                        }
+                        StreamToken::Hex { raw, .. } => {
+                            let inner = raw.trim_start_matches('<').trim_end_matches('>');
+                            if let Some(hb) = push_hex_candidates(inner, corpus)
+                                && let Some(m) =
+                                    map_hex_with_font(&hb, st.active_font, registry, reasons)
+                            {
+                                arr_mapped.push_str(&m);
+                                corpus.push(m);
+                            }
+                            arr_plain.push_str(&decode_pdf_metadata_string(raw));
+                        }
+                        _ => {}
+                    }
+                }
+                if !arr_plain.is_empty() {
+                    corpus.push(arr_plain);
+                }
+                if !arr_mapped.is_empty() {
+                    corpus.push(arr_mapped);
+                }
+            }
+            StreamToken::Name { raw } => {
+                st.last_name.clone_from(raw);
+            }
+            StreamToken::Op { raw } => match raw.as_str() {
+                "Tf" => st.active_font = font_map.get(&st.last_name).copied(),
+                "q" => st.font_stack.push(st.active_font),
+                "Q" => {
+                    if let Some(prev) = st.font_stack.pop() {
+                        st.active_font = prev;
+                    }
+                }
+                _ => {}
+            },
+            StreamToken::Dict { raw } => collect_dictionary_strings(raw, corpus),
+            StreamToken::Number { .. } | StreamToken::InlineImage { .. } => {}
         }
-        corpus.push(m);
-    }
-    if st.in_array {
-        st.arr_plain
-            .push_str(&decode_pdf_metadata_string(&format!("<{inner}>")));
     }
 }
 
@@ -122,24 +178,30 @@ pub(crate) fn extract_strings_and_ops(
     corpus: &mut Vec<String>,
     reasons: &mut Vec<String>,
 ) {
-    let bytes = text.as_bytes();
-    let mut last_name = String::new();
     let mut st = OpScanState {
         active_font: None,
-        in_array: false,
-        arr_plain: String::new(),
-        arr_mapped: String::new(),
+        font_stack: Vec::new(),
+        last_name: String::new(),
     };
+    if let Some(tokens) = tokenize_content_stream(&string_to_latin1(text)) {
+        walk_stream_tokens(&tokens, font_map, registry, &mut st, corpus, reasons);
+        return;
+    }
+    // Fail-safe linear fallback only if a content stream is truncated/unparseable.
+    let bytes = text.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
         match bytes[i] {
+            b'%' => {
+                while i < bytes.len() && bytes[i] != b'\n' && bytes[i] != b'\r' {
+                    i += 1;
+                }
+            }
             b'(' => {
                 let end = read_balanced_literal_end(bytes, i);
-                let dec = decode_pdf_metadata_string(&latin1_to_string(&bytes[i..end]));
-                if st.in_array {
-                    st.arr_plain.push_str(&dec);
-                }
-                corpus.push(dec);
+                corpus.push(decode_pdf_metadata_string(&latin1_to_string(
+                    &bytes[i..end],
+                )));
                 i = end;
             }
             b'<' if bytes.get(i + 1) != Some(&b'<') => {
@@ -147,55 +209,12 @@ pub(crate) fn extract_strings_and_ops(
                     break;
                 };
                 let inner = latin1_to_string(&bytes[i + 1..i + 1 + rel]);
-                handle_hex_operand(&inner, &mut st, registry, corpus, reasons);
-                i += 2 + rel;
-            }
-            b'[' => {
-                st.in_array = true;
-                st.arr_plain.clear();
-                st.arr_mapped.clear();
-                i += 1;
-            }
-            b']' => {
-                if !st.arr_plain.is_empty() {
-                    corpus.push(std::mem::take(&mut st.arr_plain));
-                }
-                if !st.arr_mapped.is_empty() {
-                    corpus.push(std::mem::take(&mut st.arr_mapped));
-                }
-                st.in_array = false;
-                i += 1;
-            }
-            b'/' => {
-                let s = i;
-                i += 1;
-                while i < bytes.len()
-                    && !matches!(
-                        bytes[i],
-                        0 | 9
-                            | 10
-                            | 12
-                            | 13
-                            | 32
-                            | b'('
-                            | b')'
-                            | b'<'
-                            | b'>'
-                            | b'['
-                            | b']'
-                            | b'{'
-                            | b'}'
-                            | b'/'
-                            | b'%'
-                    )
+                if let Some(hb) = push_hex_candidates(&inner, corpus)
+                    && let Some(m) = map_hex_with_font(&hb, st.active_font, registry, reasons)
                 {
-                    i += 1;
+                    corpus.push(m);
                 }
-                last_name = latin1_to_string(&bytes[s..i]);
-            }
-            b'T' if bytes.get(i + 1) == Some(&b'f') => {
-                st.active_font = font_map.get(&last_name).copied();
-                i += 2;
+                i += 2 + rel;
             }
             _ => i += 1,
         }
