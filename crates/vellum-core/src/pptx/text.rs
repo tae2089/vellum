@@ -307,6 +307,12 @@ fn parse_paragraphs(
         if let Some(layout) = layout {
             apply_levels(&mut inherited, &[layout], key);
         }
+        // The shape style replaces document defaults, but not a color its placeholder supplies (#4533).
+        if let Some(color) = font_ref_color
+            && (ph_type.is_none() || inherited.color.is_none())
+        {
+            inherited.color = Some(color.to_string());
+        }
         apply_levels(&mut inherited, &[&shape_levels], key);
         if let Some(overrides) = table_overrides.as_deref_mut() {
             if let Some(ppr) = child(content, "pPr") {
@@ -317,9 +323,6 @@ fn parse_paragraphs(
             inherited.font_family = inherited.font_family.or_else(|| theme.minor_font.clone());
             inherited.east_asia_font = inherited.east_asia_font.or_else(|| theme.minor_ea.clone());
             inherited.cs_font = inherited.cs_font.or_else(|| theme.minor_cs.clone());
-        }
-        if inherited.color.is_none() {
-            inherited.color = font_ref_color.map(str::to_string);
         }
         out.push(paragraph(
             content,
