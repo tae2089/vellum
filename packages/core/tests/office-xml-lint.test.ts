@@ -151,6 +151,8 @@ it("reviews one exact Office XML occurrence and reports copies or stale location
   const registry = "synthetic-reviewed.json";
   const scan = (...args: string[]) =>
     lint("--diagnose-office-xml", "--reviewed-exceptions", registry, ...args);
+  const check = (...args: string[]) =>
+    lint("--check-office-xml", "--reviewed-exceptions", registry, ...args);
 
   const expression = "RegExp(pattern, flags)";
   const occurrence = `xml.match(${expression});`;
@@ -185,7 +187,12 @@ it("reviews one exact Office XML occurrence and reports copies or stale location
     execFileSync("git", ["add", "."], { cwd: root });
 
     expect(lint("--diagnose-office-xml", bad).stdout).toContain(at(bad, 3));
+    expect(lint("--check-office-xml", bad).status).toBe(1);
     expect(scan(bad)).toMatchObject({
+      status: 0,
+      stdout: "[custom-lint] 0 Office XML diagnostics\n",
+    });
+    expect(check(bad)).toMatchObject({
       status: 0,
       stdout: "[custom-lint] 0 Office XML diagnostics\n",
     });
@@ -198,6 +205,7 @@ it("reviews one exact Office XML occurrence and reports copies or stale location
     expect(copied.stdout).toContain(at(another, 3));
     expect(copied.stdout).toContain("2 Office XML diagnostics");
     expect(scan(another, bad).stdout).toBe(copied.stdout);
+    expect(check()).toMatchObject({ status: 1, stdout: copied.stdout });
     expect(lint().stdout).toContain("0 findings");
 
     write(bad, source("i"));
@@ -224,11 +232,16 @@ it("reviews one exact Office XML occurrence and reports copies or stale location
     write(bad, "// Removed");
     expect(scan(bad).stdout).toContain(stale);
     expect(scan(another).stdout).not.toContain(stale);
+    expect(check(bad)).toMatchObject({
+      status: 1,
+      stdout: `${stale}\n[custom-lint] 1 Office XML diagnostics\n`,
+    });
 
     rmSync(join(root, bad));
     execFileSync("git", ["add", "-u"], { cwd: root });
     expect(scan().stdout).toContain(stale);
     expect(scan(another).stdout).not.toContain(stale);
+    expect(check()).toMatchObject({ status: 1, stdout: scan().stdout });
 
     write(registry, JSON.stringify([entry, entry]));
     const duplicate = scan(bad);

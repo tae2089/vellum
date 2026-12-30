@@ -6,25 +6,33 @@ import { checkFixtureFileNames } from "./fixture-filename-rule.mjs";
 import { listGitPaths } from "./git-paths.mjs";
 import { diagnoseOfficeXml } from "./office-xml-rule.mjs";
 
+const diagnosticModes = new Map([
+  ["--diagnose-office-xml", [diagnoseOfficeXml, "Office XML"]],
+  ["--check-office-xml", [diagnoseOfficeXml, "Office XML", true]],
+]);
+
 const [option] = process.argv.slice(2);
-const diagnose = option === "--diagnose-office-xml";
-const args = process.argv.slice(diagnose ? 3 : 2);
+const mode = diagnosticModes.get(option);
+const args = process.argv.slice(mode ? 3 : 2);
 let registry;
-if (diagnose && args[0] === "--reviewed-exceptions") {
+if (mode?.[0] === diagnoseOfficeXml && args[0] === "--reviewed-exceptions") {
   registry = args.splice(0, 2)[1];
   if (!registry) throw new Error("--reviewed-exceptions requires a JSON file");
 }
-const files = args.length ? args : listGitPaths(["ls-files"]);
-if (diagnose) {
-  const diagnostics = diagnoseOfficeXml(files, {
+const allFiles = args.length === 0;
+const files = allFiles ? listGitPaths(["ls-files"]) : args;
+if (mode) {
+  const [diagnose, description, enforce] = mode;
+  const diagnostics = diagnose(files, {
     reviewed: registry ? JSON.parse(readFileSync(registry, "utf8")) : [],
     registry,
-    allFiles: args.length === 0,
+    allFiles,
   });
   if (diagnostics.length) console.log(diagnostics.join("\n"));
-  console.log(`[custom-lint] ${diagnostics.length} Office XML diagnostics`);
+  console.log(`[custom-lint] ${diagnostics.length} ${description} diagnostics`);
+  if (enforce && diagnostics.length) process.exitCode = 1;
 } else {
-  const findings = checkFixtureFileNames(files, args.length === 0);
+  const findings = checkFixtureFileNames(files, allFiles);
   if (findings.length) console.error(findings.join("\n"));
   console.log(`[custom-lint] 1 rule, ${findings.length} findings`);
   process.exitCode = findings.length ? 1 : 0;
