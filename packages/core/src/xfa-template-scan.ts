@@ -1,7 +1,30 @@
+import { SaxesParser } from "saxes";
 import { findTagOpenEnd } from "./xfa-xml-scan.js";
 import { decodeXmlEntities } from "./xml-entities.js";
 
 export type XfaScannedFieldType = "text" | "checkbox" | "choice" | "date" | "numeric" | "signature";
+
+export type XfaAttributes = Readonly<Record<string, string | undefined>>;
+export type XfaAttributeReader = (attrs: string) => XfaAttributes;
+
+const EMPTY_ATTRIBUTES: XfaAttributes = Object.freeze(Object.create(null));
+
+/** Parses one attribute span from the template scanner without resolving qualified keys. */
+export function createXfaAttributeReader(): XfaAttributeReader {
+  const parser = new SaxesParser({ xmlns: false });
+  let attributes = EMPTY_ATTRIBUTES;
+  parser.on("error", () => {
+    // Recoverable errors in old XFA fragments should not abort template extraction.
+  });
+  parser.on("opentag", (tag) => {
+    if (tag.name === "attributes") attributes = tag.attributes;
+  });
+  return (attrs) => {
+    attributes = EMPTY_ATTRIBUTES;
+    if (attrs) parser.write(`<attributes${attrs}/>`).close();
+    return attributes;
+  };
+}
 
 export interface XmlTagHeader {
   name: string;

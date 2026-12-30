@@ -1,16 +1,21 @@
 import type { OoxmlChartSeries } from "../office-chart-parser.js";
-import { matchBalancedTags } from "../office-xml-balance.js";
+import { getXmlAttr } from "../office-xml-attributes.js";
+import { readChartChildren } from "./chart-xml-children.js";
 
 export function parseUnsignedChartVal(attributes: string): number | undefined {
-  const raw = /\bval\s*=\s*["']([0-9]+)["']/.exec(attributes)?.[1];
+  const raw = getXmlAttr(attributes, "val");
+  if (raw === null || !/^[0-9]+$/.test(raw)) return undefined;
   const value = Number(raw);
   return value <= 0xffffffff ? value : undefined;
 }
 
-export function parseSeriesOrdering(xml: string): Pick<OoxmlChartSeries, "index" | "order"> {
-  const nodes = matchBalancedTags(xml, ["c:idx", "c:order", "c:dPt", "c:dLbls", "c:extLst"]);
-  const index = parseUnsignedChartVal(nodes.find((n) => n.tag === "c:idx")?.attrs ?? "");
-  const order = parseUnsignedChartVal(nodes.find((n) => n.tag === "c:order")?.attrs ?? "");
+export function parseSeriesOrdering(
+  xml: string,
+  scopes: readonly string[],
+): Pick<OoxmlChartSeries, "index" | "order"> {
+  const nodes = readChartChildren(xml, scopes);
+  const index = parseUnsignedChartVal(nodes.find((n) => n.localName === "idx")?.attrs ?? "");
+  const order = parseUnsignedChartVal(nodes.find((n) => n.localName === "order")?.attrs ?? "");
   return {
     ...(index !== undefined ? { index } : {}),
     ...(order !== undefined ? { order } : {}),

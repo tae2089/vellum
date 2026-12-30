@@ -14,13 +14,8 @@ export interface AcroFormNumberResult {
 
 const CURRENCY_CODES = new Set(["USD", "EUR", "KRW", "JPY", "GBP", "CNY", "AUD", "CAD", "CHF"]);
 
-function isWordChar(code: number): boolean {
-  return (
-    (code >= 48 && code <= 57) ||
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122) ||
-    code === 95
-  );
+function isIdentifierLetter(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
 }
 
 function isDigit(code: number): boolean {
@@ -31,11 +26,19 @@ function isSign(code: number): boolean {
   return code === 43 || code === 45;
 }
 
-function isCurrencySymbolOrWs(code: number): boolean {
-  if (code === 32 || (code >= 9 && code <= 13) || code === 36) return true;
-  if (code === 0xa3 || code === 0xa5 || code === 0x20ac || code === 0x20a9 || code === 0xc6d0) {
-    return true;
-  }
+function isCurrencySymbol(code: number): boolean {
+  return (
+    code === 36 ||
+    code === 0xa3 ||
+    code === 0xa5 ||
+    code === 0x20ac ||
+    code === 0x20a9 ||
+    code === 0xc6d0
+  );
+}
+
+function isNumberWhitespace(code: number): boolean {
+  if (code === 32 || (code >= 9 && code <= 13)) return true;
   if (code < 0xa0) return false;
   return (
     code === 0xa0 ||
@@ -61,32 +64,31 @@ function readDigits(raw: string, start: number, tick: () => void): { end: number
 
 function matchCurrencyCode(text: string, pos: number): boolean {
   if (pos + 3 > text.length) return false;
-  if (pos > 0 && isWordChar(text.charCodeAt(pos - 1))) return false;
-  if (pos + 3 < text.length && isWordChar(text.charCodeAt(pos + 3))) return false;
+  if (pos > 0 && isIdentifierLetter(text.charCodeAt(pos - 1))) return false;
+  if (pos + 3 < text.length && isIdentifierLetter(text.charCodeAt(pos + 3))) return false;
   return CURRENCY_CODES.has(text.slice(pos, pos + 3).toUpperCase());
 }
 
-function stripCurrencyLinear(text: string, tick: () => void): string {
-  let out = "";
-  let chunkStart = 0;
-  let i = 0;
-  while (i < text.length) {
+function stripCurrencyLinear(text: string, tick: () => void): string | null {
+  let number = "";
+  let numberStarted = false;
+  let suffixStarted = false;
+  for (let i = 0; i < text.length; i++) {
     tick();
-    const skipLen = isCurrencySymbolOrWs(text.charCodeAt(i))
-      ? 1
-      : matchCurrencyCode(text, i)
-        ? 3
-        : 0;
-    if (skipLen === 0) {
-      i += 1;
+    const code = text.charCodeAt(i);
+    if (isNumberWhitespace(code)) continue;
+    const currencyLength = isCurrencySymbol(code) ? 1 : matchCurrencyCode(text, i) ? 3 : 0;
+    if (currencyLength > 0) {
+      suffixStarted = numberStarted;
+      i += currencyLength - 1;
       continue;
     }
-    if (i > chunkStart) out += text.slice(chunkStart, i);
-    i += skipLen;
-    chunkStart = i;
+    // The leading sign can appear on either side of a currency prefix.
+    if (suffixStarted) return null;
+    if (number !== "" || !isSign(code)) numberStarted = true;
+    number += text[i];
   }
-  if (chunkStart === 0) return text;
-  return chunkStart < text.length ? out + text.slice(chunkStart) : out;
+  return number;
 }
 
 function consumeSign(raw: string, tick: () => void): { next: number; prefix: string } {

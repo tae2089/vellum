@@ -1,5 +1,11 @@
 import { checkPdfDataLimit } from "./pdf-data-limits.js";
-import { readXmlTagHeader, skipSpecialNodeNonThrowing } from "./xfa-template-scan.js";
+import {
+  createXfaAttributeReader,
+  readXmlTagHeader,
+  skipSpecialNodeNonThrowing,
+  type XfaAttributeReader,
+  type XfaAttributes,
+} from "./xfa-template-scan.js";
 import { decodeXmlEntities } from "./xml-entities.js";
 
 export const MAX_XFA_CHOICE_LISTS = 64;
@@ -11,12 +17,6 @@ export interface XfaFieldGeometry {
   widthPt?: number;
   heightPt?: number;
   pageIndex?: number;
-}
-
-function readAttrValue(attrs: string, attrName: string): string | undefined {
-  const re = new RegExp(`(?:^|\\s)${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i");
-  const m = re.exec(attrs);
-  return m?.[1] ?? m?.[2];
 }
 
 /** Converts an XFA measurement string (`in`, `mm`, `cm`, `pt`, or bare number) to PDF points (#823). */
@@ -34,11 +34,11 @@ export function parseXfaLengthPt(raw: string | undefined): number | undefined {
 }
 
 /** Extracts optional XFA field geometry (`x`, `y`, `w`, `h`) and page index from XML attributes (#823). */
-export function parseXfaFieldGeometry(attrs: string, pageIndex?: number): XfaFieldGeometry {
-  const xPt = parseXfaLengthPt(readAttrValue(attrs, "x"));
-  const yPt = parseXfaLengthPt(readAttrValue(attrs, "y"));
-  const widthPt = parseXfaLengthPt(readAttrValue(attrs, "w"));
-  const heightPt = parseXfaLengthPt(readAttrValue(attrs, "h"));
+export function parseXfaFieldGeometry(attrs: XfaAttributes, pageIndex?: number): XfaFieldGeometry {
+  const xPt = parseXfaLengthPt(attrs.x);
+  const yPt = parseXfaLengthPt(attrs.y);
+  const widthPt = parseXfaLengthPt(attrs.w);
+  const heightPt = parseXfaLengthPt(attrs.h);
   const out: XfaFieldGeometry = {};
   if (xPt !== undefined) out.xPt = xPt;
   if (yPt !== undefined) out.yPt = yPt;
@@ -63,6 +63,7 @@ interface ChoiceScanState {
   activeText: string;
   preferredItems: string[] | undefined;
   fallbackItems: string[] | undefined;
+  readAttributes: XfaAttributeReader;
 }
 
 function finalizeChoiceBlock(st: ChoiceScanState): void {
@@ -97,7 +98,7 @@ function stepChoiceTag(
     st.listCount += 1;
     checkPdfDataLimit("xfa-choice-lists", st.listCount, MAX_XFA_CHOICE_LISTS);
     st.inItems = true;
-    st.isSaveBlock = /\bsave\s*=\s*["']1["']/i.test(attrs);
+    st.isSaveBlock = st.readAttributes(attrs).save === "1";
     st.currentItems = [];
     st.activeTag = null;
     st.activeText = "";
@@ -147,6 +148,7 @@ export function extractXfaChoiceOptions(fieldBody: string): string[] | undefined
     activeText: "",
     preferredItems: undefined,
     fallbackItems: undefined,
+    readAttributes: createXfaAttributeReader(),
   };
   let i = 0;
   while (i < fieldBody.length) {

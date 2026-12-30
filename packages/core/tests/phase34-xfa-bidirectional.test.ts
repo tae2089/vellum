@@ -6,40 +6,7 @@ import {
   updateXfaDatasetsXml,
 } from "../src/xfa-writer.js";
 
-function buildXfaPdf(xfaXml: string): Uint8Array {
-  const enc = (s: string) => new TextEncoder().encode(s);
-  const xmlBytes = enc(xfaXml);
-  const parts: Uint8Array[] = [];
-  const offsets: number[] = [0];
-  let cur = 0;
-  const push = (b: Uint8Array) => {
-    parts.push(b);
-    cur += b.byteLength;
-  };
-  push(enc("%PDF-1.7\n"));
-  const add = (id: number, body: Uint8Array[]) => {
-    offsets[id] = cur;
-    push(enc(`${id} 0 obj\n`));
-    for (const b of body) push(b);
-    push(enc("\nendobj\n"));
-  };
-  add(1, [enc("<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>")]);
-  add(2, [enc("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")]);
-  add(3, [enc("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")]);
-  add(4, [enc("<< /Fields [] /XFA [(datasets) 5 0 R] >>")]);
-  add(5, [enc(`<< /Length ${xmlBytes.byteLength} >>\nstream\n`), xmlBytes, enc("\nendstream")]);
-  const xrefOff = cur;
-  let xref = "xref\n0 6\n0000000000 65535 f \n";
-  for (let i = 1; i <= 5; i++) xref += `${String(offsets[i] ?? 0).padStart(10, "0")} 00000 n \n`;
-  push(enc(`${xref}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefOff}\n%%EOF\n`));
-  const out = new Uint8Array(cur);
-  let p = 0;
-  for (const part of parts) {
-    out.set(part, p);
-    p += part.byteLength;
-  }
-  return out;
-}
+import { buildXfaPdf } from "./xfa-pdf-fixture.js";
 
 describe("Phase 34.2 — Bidirectional XFA datasets editing & PDF save", () => {
   const sampleXfa = `<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/">
@@ -84,5 +51,69 @@ describe("Phase 34.2 — Bidirectional XFA datasets editing & PDF save", () => {
     expect(byName.applicant).toBe("이영희");
     expect(byName.department).toBe("PDF 엔진팀");
     expect(byName.amount).toBe("2400000");
+  });
+});
+
+describe("XFA datasets namespaces (#4199)", () => {
+  const namespace = "http://www.xfa.org/schema/xfa-data/1.0/";
+
+  it.each(["xfa", "d"])(
+    "loads and updates one %s datasets packet without adding another",
+    (prefix) => {
+      const xml = `<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/" xmlns:${prefix}="${namespace}">
+      <${prefix}:datasets><${prefix}:data><a>Old</a></${prefix}:data></${prefix}:datasets>
+    </xdp:xdp>`;
+      const before = buildXfaPdf(xml);
+      expect(parseXfaXml(extractXfaXmlFromPdf(before) ?? "")).toMatchObject({
+        isXfa: true,
+        fields: [{ name: "a", value: "Old" }],
+      });
+
+      const saved = saveXfaValuesToPdf(before, { a: "New & ready" });
+      const reloaded = extractXfaXmlFromPdf(saved.bytes);
+      expect(reloaded).toBe(xml.replace(">Old<", ">New &amp; ready<"));
+      expect(parseXfaXml(reloaded ?? "")).toMatchObject({
+        isXfa: true,
+        fields: [{ name: "a", value: "New & ready" }],
+      });
+    },
+  );
+
+  it("resolves declarations on the element and ignores foreign QNames and lexical decoys", () => {
+    const xml = `<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/" xmlns:xfa="urn:foreign">
+      <xfa:data><a>Foreign</a></xfa:data>
+      <unrelated note="xmlns:fake='${namespace}'"><data><a>Other</a></data></unrelated>
+      <!-- <d:data xmlns:d="${namespace}"><a>Comment</a></d:data> -->
+      <![CDATA[<d:data xmlns:d="${namespace}"><a>CDATA</a></d:data>]]>
+      <d:datasets xmlns:d="${namespace}">
+        <d:data xmlns:d="urn:shadowed"><a>Shadowed</a></d:data>
+        <alias:data xmlns:alias="${namespace}"><a>Old</a></alias:data >
+      </d:datasets>
+    </xdp:xdp>`;
+    expect(parseXfaXml(xml).fields).toMatchObject([{ name: "a", value: "Old" }]);
+    expect(updateXfaDatasetsXml(xml, { a: "New" })).toBe(xml.replace(">Old<", ">New<"));
+  });
+
+  it("accepts a default namespace and preserves a self-closing block's declaration", () => {
+    const xml = `<datasets xmlns="${namespace}"><data keep="attribute"/></datasets>`;
+    const updated = updateXfaDatasetsXml(xml, { a: "New" });
+    expect(updated).toBe(
+      `<datasets xmlns="${namespace}"><data keep="attribute"><a>New</a></data></datasets>`,
+    );
+    expect(parseXfaXml(updated)).toMatchObject({
+      isXfa: true,
+      fields: [{ name: "a", value: "New" }],
+    });
+  });
+
+  it("does not classify malformed unqualified data without an XFA marker as XFA", () => {
+    expect(parseXfaXml("<document><data><a>unfinished")).toEqual({ isXfa: false, fields: [] });
+  });
+
+  it("keeps supporting data without a namespace in a legacy XFA packet", () => {
+    const xml =
+      '<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/"><template/><data><a>Old</a></data></xdp:xdp>';
+    expect(parseXfaXml(xml).fields).toMatchObject([{ name: "a", value: "Old" }]);
+    expect(updateXfaDatasetsXml(xml, { a: "New" })).toBe(xml.replace(">Old<", ">New<"));
   });
 });

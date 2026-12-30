@@ -8,6 +8,7 @@ import {
   type VisualDiffOptions,
   type VisualDiffResult,
 } from "../document-diff.js";
+import { assertDiffRgbaLength } from "../document-diff-limits.js";
 import { VellumError } from "../errors.js";
 import type { EngineOptions } from "../types.js";
 import { resolveSafeWasmBaseUrl } from "../url-policy.js";
@@ -216,7 +217,7 @@ export function parseXlsxOffThread(
   return runInWorker<XlsxParsedWorkbook>("xlsx", bytes, fileName, options, fallback, parseOptions);
 }
 
-export function diffRgbaBuffersOffThread(
+export async function diffRgbaBuffersOffThread(
   before: Uint8ClampedArray | Uint8Array,
   after: Uint8ClampedArray | Uint8Array,
   width: number,
@@ -234,6 +235,7 @@ export function diffRgbaBuffersOffThread(
     return diffRgbaBuffers(left, right, width, height, settings);
   };
   if (!canUseSeparateModuleWorker()) return fallback(before, after);
+  assertDiffRgbaLength(width, height, before.byteLength, after.byteLength);
   const beforeBuf = copyBytesBuffer(before);
   const afterBuf = copyBytesBuffer(after);
   return dispatchOfficeTask(

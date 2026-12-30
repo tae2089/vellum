@@ -805,7 +805,10 @@ describe("Phase 98-5 #1160: WASM bridge active path verification", () => {
   });
 
   it("distinguishes active Office-Worker binary ops from unregistered main-thread fallbacks", () => {
-    const big = new Uint8Array(DEFAULT_BINARY_WASM_THRESHOLD_BYTES + 64);
+    const width = 100;
+    const height = Math.ceil((DEFAULT_BINARY_WASM_THRESHOLD_BYTES + 1) / (width * 4));
+    const totalPixels = width * height;
+    const big = new Uint8Array(totalPixels * 4);
     const heap = createFakeWasmHeap();
     const diffHmSpy = vi.fn(
       (
@@ -854,11 +857,11 @@ describe("Phase 98-5 #1160: WASM bridge active path verification", () => {
 
     // Registered -> diffRgbaHeatmapWithWasm runs in Office Worker path
     setBinaryWasmModule(binaryMod as BinaryWasmExports);
-    const res = diffRgbaBuffersWithFallback(big, big, 100, 82, 16, () => ({
-      width: 100,
-      height: 82,
+    const res = diffRgbaBuffersWithFallback(big, big, width, height, 16, () => ({
+      width,
+      height,
       changedPixels: 0,
-      totalPixels: 8200,
+      totalPixels,
       changeRatio: 0,
       heatmap: new Uint8ClampedArray(big.byteLength),
     }));

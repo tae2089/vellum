@@ -29,6 +29,48 @@ describe("Slice 29.2 safe AcroForm JS engine (#354)", () => {
     expect(afRangeValidate(0, true, 1, true, 10).valid).toBe(false);
   });
 
+  it.each(["1$2", "1 USD 2", "1€ .2", "1e$2"])(
+    "#4150 rejects currency tokens inside the numeric value (%s)",
+    (value) => {
+      expect(afRangeValidate(value, true, 12, true, 12).valid).toBe(false);
+      expect(() => afSimpleCalculate("SUM", ["item"], { item: value })).toThrow(
+        /Invalid numeric value/,
+      );
+    },
+  );
+
+  it.each([
+    ["USD 1\u202f234.5", 1234.5],
+    ["1\u00a0234.5 EUR", 1234.5],
+    ["-$12", -12],
+    ["$-12", -12],
+    ["(12 €)", -12],
+  ])("#4150 keeps valid currency placement and digit spacing (%s)", (value, expected) => {
+    expect(afRangeValidate(value, true, expected, true, expected).valid).toBe(true);
+    expect(afSimpleCalculate("SUM", ["item"], { item: value })).toBe(expected);
+  });
+
+  it.each([
+    ["USD", true],
+    ["USD ", true],
+    ["USD", false],
+    [" USD", false],
+  ] as const)("#4151 roundtrips a currency code (%s, prepend=%s)", (currency, prepend) => {
+    const formatted = afNumberFormat(12, 2, 0, 0, 0, currency, prepend);
+    expect(afRangeValidate(formatted, true, 12, true, 12).valid).toBe(true);
+    expect(afSimpleCalculate("SUM", ["item"], { item: formatted })).toBe(12);
+  });
+
+  it.each(["1USD2", "USDX12", "XUSD12", "12EURabc", "12_USD"])(
+    "#4151 rejects interior codes and codes contained in identifiers (%s)",
+    (value) => {
+      expect(afRangeValidate(value, true, 12, true, 12).valid).toBe(false);
+      expect(() => afSimpleCalculate("SUM", ["item"], { item: value })).toThrow(
+        /Invalid numeric value/,
+      );
+    },
+  );
+
   it("evaluates safe arithmetic and ordered form calculation pipelines", () => {
     expect(evaluateSafeArithmetic("(qty * price) + 5", { qty: 3, price: 12.5 })).toBeCloseTo(42.5);
     const out = evaluateFormCalculations(

@@ -1,4 +1,5 @@
 import { VellumError } from "./errors.js";
+import type { XfaDataElementSpan } from "./xfa-data-span.js";
 
 const XML_NAME_RE = /^[\p{L}_:][\p{L}\p{N}_.:-]*$/u;
 const XML_NAME_CHAR_RE = /[\p{L}\p{N}_.:-]/u;
@@ -179,27 +180,6 @@ function consumeXmlMarkup(
   return gt + 1;
 }
 
-/** Finds the first real `<xfa:data>` or `<data>` span outside comments/CDATA, balancing nested `<data>` (#1007, #1012). */
-export function findFirstDataElementSpan(xml: string): (TagSpan & { tag: string }) | null {
-  let i = 0;
-  while (i < xml.length) {
-    const lt = xml.indexOf("<", i);
-    if (lt < 0) break;
-    const skipped = skipSpecialXmlNode(xml, lt);
-    if (skipped !== null) {
-      i = skipped;
-      continue;
-    }
-    for (const candidate of ["xfa:data", "data"]) {
-      if (matchesTagAt(xml, lt, candidate, false) && findTagOpenEnd(xml, lt) < 0) return null;
-      const span = readTagSpanAt(xml, candidate, lt);
-      if (span) return { ...span, tag: candidate };
-    }
-    i = lt + 1;
-  }
-  return null;
-}
-
 /** Returns true if `innerXml` contains any non-comment, non-CDATA child element (#1008). */
 export function hasChildXmlElement(innerXml: string): boolean {
   let i = 0;
@@ -254,10 +234,12 @@ function readTagTokenAt(
 }
 
 /** Tokenizes `<xfa:data>`/`<data>` outside comments, preserving CDATA text and quoted `>` (#1007, #1011, #1012). */
-export function tokenizeXfaDataBlock(xml: string): XfaDataToken[] {
-  const dataSpan = findFirstDataElementSpan(xml);
+export function tokenizeXfaDataBlock(
+  xml: string,
+  dataSpan: XfaDataElementSpan | null,
+): XfaDataToken[] {
   if (!dataSpan || dataSpan.selfClosing) return [];
-  const dataBlock = xml.slice(dataSpan.openTagEnd, dataSpan.end - `</${dataSpan.tag}>`.length);
+  const dataBlock = xml.slice(dataSpan.openTagEnd, dataSpan.closeTagStart);
   const tokens: XfaDataToken[] = [];
   let i = 0;
   while (i < dataBlock.length) {

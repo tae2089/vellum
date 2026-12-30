@@ -20,6 +20,7 @@ import {
   wrapRunsToWidth,
 } from "./pdf-convert-text.js";
 import { concatBytes } from "./pdf-crypto.js";
+import { escapePdfNameToken } from "./pdf-name-token.js";
 import {
   COVER_BASELINE,
   COVER_FONT_SIZE,
@@ -41,6 +42,8 @@ export interface PdfGenerateOptions {
   ttfFontBytes?: Uint8Array;
   /** Allow lossy ASCII fallback when `ttfFontBytes` is omitted on non-ASCII text. */
   allowAsciiFallback?: boolean;
+  /** Permit substitution when a supplied TrueType font does not cover the source text. */
+  allowMissingGlyphFallback?: boolean;
 }
 
 export type { PortfolioFileEntry };
@@ -209,6 +212,13 @@ function createPdfFromLines(
       const data = encodeRawLatin1(ops.join("\n"));
       return addStream(`<< /Length ${data.byteLength} >>`, data);
     });
+    if (missing.size > 0 && !options.allowMissingGlyphFallback) {
+      throw new VellumError(
+        "RENDER_FAILED",
+        "The supplied TrueType font is missing glyphs required by the source text.",
+        { details: { missingGlyphCount: missing.size } },
+      );
+    }
     const fontId = ttf
       ? embedTrueTypeFontPdf(ttf, gidToUni, addText, addStream, UTF8_ENC)
       : addText(
@@ -329,7 +339,8 @@ export function createPdfPortfolio(
 
     const namePairs: string[] = [];
     for (const f of files) {
-      const mime = f.mimeType.replaceAll("/", "#2F");
+      // Keep media-type parameters as part of the attachment metadata.
+      const mime = escapePdfNameToken(f.mimeType.trim() || "application/octet-stream");
       const efId = addStream(
         `<< /Type /EmbeddedFile /Subtype /${mime} /Length ${f.bytes.byteLength} >>`,
         f.bytes,

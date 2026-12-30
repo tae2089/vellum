@@ -1,4 +1,5 @@
 import { VellumError } from "../errors.js";
+import { extractBoundary } from "./email-headers.js";
 
 export type AbortKind = "none" | "timeout" | "caller";
 
@@ -13,35 +14,91 @@ export interface BoundedResponse {
   readonly headers: Headers;
 }
 
-export function findBytes(haystack: Uint8Array, needle: Uint8Array, start = 0): number {
-  const limit = haystack.byteLength - needle.byteLength;
-  for (let i = start; i <= limit; i++) {
-    let ok = true;
-    for (let j = 0; j < needle.byteLength; j++) {
-      if (haystack[i + j] !== needle[j]) {
-        ok = false;
-        break;
-      }
-    }
-    if (ok) return i;
+const CR = 13;
+const LF = 10;
+const DASH = 45;
+const SPACE = 32;
+const TAB = 9;
+const MAX_MIME_BOUNDARY_CHARS = 70;
+
+interface MultipartDelimiter {
+  readonly start: number;
+  readonly afterLine: number;
+  readonly closing: boolean;
+}
+
+function findCrlf(raw: Uint8Array, start: number): number {
+  let lf = raw.indexOf(LF, start);
+  while (lf >= 0 && raw[lf - 1] !== CR) {
+    lf = raw.indexOf(LF, lf + 1);
+  }
+  return lf < 0 ? -1 : lf - 1;
+}
+
+function readDelimiter(
+  raw: Uint8Array,
+  marker: Uint8Array,
+  start: number,
+): MultipartDelimiter | undefined {
+  if (!marker.every((byte, pos) => raw[start + pos] === byte)) return undefined;
+  let cursor = start + marker.byteLength;
+  const closing = raw[cursor] === DASH && raw[cursor + 1] === DASH;
+  if (closing) cursor += 2;
+  while (raw[cursor] === SPACE || raw[cursor] === TAB) cursor++;
+  if (raw[cursor] === CR && raw[cursor + 1] === LF) {
+    return { start, afterLine: cursor + 2, closing };
+  }
+  if (closing && cursor === raw.byteLength) return { start, afterLine: cursor, closing };
+  return undefined;
+}
+
+function findDelimiter(
+  raw: Uint8Array,
+  marker: Uint8Array,
+  lineStart: number,
+): MultipartDelimiter | undefined {
+  let start = lineStart;
+  while (start < raw.byteLength) {
+    const delimiter = readDelimiter(raw, marker, start);
+    if (delimiter) return delimiter;
+    const lineEnd = findCrlf(raw, start);
+    if (lineEnd < 0) return undefined;
+    start = lineEnd + 2;
+  }
+  return undefined;
+}
+
+function findPayloadStart(raw: Uint8Array, headerStart: number, limit: number): number {
+  let start = headerStart;
+  while (start < limit) {
+    const lineEnd = findCrlf(raw, start);
+    if (lineEnd < 0 || lineEnd >= limit) return -1;
+    if (lineEnd === start) return lineEnd + 2;
+    start = lineEnd + 2;
   }
   return -1;
 }
 
+/** Extracts the first part using the delimiter-line grammar in RFC 2046 §5.1.1. */
 export function unwrapMultipartBody(raw: Uint8Array, contentType: string): Uint8Array {
-  const match = /boundary\s*=\s*"?([^";\s]+)"?/i.exec(contentType);
-  if (!match?.[1]) return raw;
-  const enc = new TextEncoder();
-  const boundary = enc.encode(`--${match[1]}`);
-  const first = findBytes(raw, boundary, 0);
-  if (first < 0) return raw;
-  const hdrEnd = findBytes(raw, enc.encode("\r\n\r\n"), first);
-  if (hdrEnd < 0) return raw;
-  const payloadStart = hdrEnd + 4;
-  const next = findBytes(raw, boundary, payloadStart);
-  if (next < 0) return raw.subarray(payloadStart);
-  const trimmedEnd = next >= 2 && raw[next - 2] === 13 && raw[next - 1] === 10 ? next - 2 : next;
-  return raw.subarray(payloadStart, trimmedEnd);
+  const boundary = extractBoundary(contentType);
+  if (
+    !boundary ||
+    boundary.length > MAX_MIME_BOUNDARY_CHARS ||
+    boundary.endsWith(" ") ||
+    /[^a-z0-9'()+_,./:=? -]/i.test(boundary)
+  ) {
+    return raw;
+  }
+  const marker = new TextEncoder().encode(`--${boundary}`);
+  const first = findDelimiter(raw, marker, 0);
+  if (!first || first.closing) return raw;
+  const next = findDelimiter(raw, marker, first.afterLine);
+  const payloadStart = findPayloadStart(raw, first.afterLine, next?.start ?? raw.byteLength);
+  if (payloadStart < 0) return raw;
+  // The CRLF introducing the next delimiter belongs to the frame.
+  const payloadEnd = next ? Math.max(payloadStart, next.start - 2) : raw.byteLength;
+  return raw.subarray(payloadStart, payloadEnd);
 }
 
 function concatChunks(chunks: readonly Uint8Array[], totalBytes: number): Uint8Array {

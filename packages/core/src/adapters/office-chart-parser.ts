@@ -8,6 +8,12 @@ import {
 } from "./office-chart/axis-linkage.js";
 import { readChartTitle, resolveChartTitle } from "./office-chart/chart-title.js";
 import type { OoxmlChart, OoxmlChartSeries, OoxmlChartType } from "./office-chart/chart-types.js";
+import {
+  type ChartAxisMarkup,
+  type ChartXmlChild,
+  readChartAxisMarkup,
+  readChartChildren,
+} from "./office-chart/chart-xml-children.js";
 import { parseChartConnector } from "./office-chart/connector-lines.js";
 import {
   type ChartDataLabels,
@@ -15,6 +21,7 @@ import {
   parseChartDataLabels,
 } from "./office-chart/data-labels.js";
 import { parseChartExtras } from "./office-chart/extras/index.js";
+import { parseLegendMeta } from "./office-chart/legend-meta.js";
 import { parseChartLineAppearance } from "./office-chart/line-appearance.js";
 import { parseManualChartLayout } from "./office-chart/manual-layout.js";
 import {
@@ -37,11 +44,14 @@ import {
   extractFormatCode,
   parseChartAppearance,
   parseChartAxesMeta,
-  parseLegendMeta,
   parseSeriesPointPaint,
   parseVaryColors,
 } from "./office-chart-meta.js";
-import { extractAllTagBodies, matchBalancedTags } from "./office-xml-balance.js";
+import {
+  type BalancedTagMatch,
+  extractAllTagBodies,
+  matchBalancedTags,
+} from "./office-xml-balance.js";
 
 export const OOXML_CHART_MAX_SERIES = 64;
 export const OOXML_CHART_MAX_POINTS = 10_000;
@@ -153,13 +163,15 @@ function extractCategoryLevels(block: string | undefined, budget: ChartParseBudg
 }
 
 function parseSingleSeries(
-  serXml: string,
+  series: ChartXmlChild,
+  blockAttrs: string,
   seriesType: OoxmlChartType,
   budget: ChartParseBudget,
   isSecondary: boolean,
   plotLabels: ChartDataLabels | undefined,
 ): OoxmlChartSeries {
-  const ordering = parseSeriesOrdering(serXml);
+  const { body: serXml, attrs } = series;
+  const ordering = parseSeriesOrdering(serXml, [attrs, blockAttrs]);
   const txBlock = extractFirstTagBody(serXml, "c:tx");
   const name = extractFirstTagBody(txBlock ?? "", "c:v")?.trim() ?? "";
   const catBlock = extractFirstTagBody(serXml, "c:cat");
@@ -198,12 +210,15 @@ function parseSingleSeries(
 }
 
 function parseSeriesInBlock(
-  blockXml: string,
+  block: BalancedTagMatch,
   seriesType: OoxmlChartType,
   budget: ChartParseBudget,
   isSecondary: boolean,
 ): OoxmlChartSeries[] {
-  const serBlocks = extractAllTagBodies(blockXml, "c:ser");
+  const { body: blockXml, attrs } = block;
+  const serBlocks = readChartChildren(blockXml, [attrs]).filter(
+    ({ localName }) => localName === "ser",
+  );
   if (budget.seriesCount + serBlocks.length > OOXML_CHART_MAX_SERIES) {
     throw new ChartLimitError(
       `Chart series count ${budget.seriesCount + serBlocks.length} exceeds limit (${OOXML_CHART_MAX_SERIES}).`,
@@ -220,8 +235,8 @@ function parseSeriesInBlock(
       ? parseChartConnector(blockXml, seriesType === "line" ? "c:dropLines" : "c:serLines")
       : undefined;
   const varyColors = seriesType === "bar" && serBlocks.length === 1 && parseVaryColors(blockXml);
-  return serBlocks.map((serXml) => ({
-    ...parseSingleSeries(serXml, seriesType, budget, isSecondary, plotLabels),
+  return serBlocks.map((series) => ({
+    ...parseSingleSeries(series, attrs, seriesType, budget, isSecondary, plotLabels),
     ...(varyColors ? { varyColors: true as const } : {}),
     ...(connector ? { connector } : {}),
     ...(gapWidth !== undefined ? { gapWidth } : {}),
@@ -281,7 +296,7 @@ function parsePlotsInArea(
       mapped.type === "scatter",
       secondaryAxIds,
     );
-    const parsed = parseSeriesInBlock(plot.body, mapped.type, budget, isSecondary);
+    const parsed = parseSeriesInBlock(plot, mapped.type, budget, isSecondary);
     const overlap = mapped.type === "bar" ? parseBarOverlap(plot.body) : undefined;
     hasSecondaryAxis ||= isSecondary && parsed.length > 0;
     for (const item of parsed) {
@@ -294,20 +309,23 @@ function parsePlotsInArea(
   return { series: sortOrderedSeries(series), barDir, grouping, hasSecondaryAxis };
 }
 
-function describeChartPlots(plotArea: string, plots: ReturnType<typeof matchBalancedTags>) {
+function describeChartPlots(
+  axes: readonly ChartAxisMarkup[],
+  plots: ReturnType<typeof matchBalancedTags>,
+) {
   const scatterXIds = readScatterXAxisIds(plots);
   if (horizontalComboPlots(plots))
     return {
       first: mapPlotTagToType("c:barChart"),
       primaryValAxIds: readBarAxisIds(plots),
-      secondaryValAxIds: resolveOrthogonalValAxIds(plotArea, plots),
+      secondaryValAxIds: resolveOrthogonalValAxIds(axes, plots),
       scatterXIds,
     };
   return {
     first: mapPlotTagToType(
       (plots.find(({ tag }) => tag !== "c:scatterChart") ?? plots[0])?.tag ?? "",
     ),
-    secondaryValAxIds: resolveSecondaryValAxIds(plotArea, scatterXIds),
+    secondaryValAxIds: resolveSecondaryValAxIds(axes, scatterXIds),
     scatterXIds,
   };
 }
@@ -316,8 +334,8 @@ function describeChartPlots(plotArea: string, plots: ReturnType<typeof matchBala
 export function parseOoxmlChartXml(xml: string): OoxmlChart {
   const titleSource = readChartTitle(xml);
   const title = titleSource.text;
-  const plotAreaXml = extractFirstTagBody(xml, "c:plotArea");
-  const plotArea = plotAreaXml ?? xml;
+  const plotAreaNode = matchBalancedTags(xml, ["c:plotArea"])[0];
+  const plotArea = plotAreaNode?.body ?? xml;
   const { supported: plots, omitted } = selectSupportedChartPlots(
     matchBalancedTags(plotArea, CHART_PLOT_TAGS),
   );
@@ -329,13 +347,14 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
       series: [],
     };
   }
+  const axes = readChartAxisMarkup(plotArea, plotAreaNode?.attrs ?? "");
   const { first, primaryValAxIds, secondaryValAxIds, scatterXIds } = describeChartPlots(
-    plotArea,
+    axes,
     plots,
   );
   try {
     const parsed = parsePlotsInArea(plots, secondaryValAxIds);
-    const axesMeta = parseChartAxesMeta(plotArea, secondaryValAxIds, scatterXIds, primaryValAxIds);
+    const axesMeta = parseChartAxesMeta(axes, secondaryValAxIds, scatterXIds, primaryValAxIds);
     const legendMeta = parseLegendMeta(xml);
     const plotLayout = parseManualChartLayout(plotArea);
     const extras = parseChartExtras(xml, plotArea);
@@ -359,7 +378,7 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
       ...legendMeta,
       ...extras,
       ...(plotLayout ? { plotLayout } : {}),
-      ...parseChartAppearance(xml, plots[0], plotAreaXml),
+      ...parseChartAppearance(xml, plots[0], plotAreaNode?.body),
       ...axesMeta,
       ...resolveChartTitle(titleSource, parsed.series),
       series: parsed.series,

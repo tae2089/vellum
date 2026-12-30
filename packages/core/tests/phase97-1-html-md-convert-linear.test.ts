@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { buildKoreanTestFont } from "../../../tests/e2e/korean-font-fixture.js";
 import { VellumError } from "../src/errors.js";
 import {
   createPdfFromCsv,
@@ -363,4 +364,31 @@ describe("Phase 97-1 — #1490 linear O(n) scaling & input size cap", () => {
       }
     }
   });
+});
+
+describe("#4142 PDF generation with a supplied font", () => {
+  const ttfFontBytes = buildKoreanTestFont();
+  const formats = [
+    ["Markdown", createPdfFromMarkdown, "한𠀀글", "한글"],
+    ["HTML", createPdfFromHtml, "<p>한𠀀글</p>", "<p>한글</p>"],
+    ["CSV", createPdfFromCsv, "한𠀀글", "한글"],
+  ] as const;
+
+  it.each(formats)("%s rejects missing glyphs unless permitted", (_, convert, source) => {
+    expect(() => convert(source, { ttfFontBytes })).toThrow(
+      expect.objectContaining({ code: "RENDER_FAILED", details: { missingGlyphCount: 1 } }),
+    );
+    expect(() => convert(source, { ttfFontBytes, allowAsciiFallback: true })).toThrow(VellumError);
+    const fallback = convert(source, { ttfFontBytes, allowMissingGlyphFallback: true });
+    expect(decodeRawLatin1(fallback)).toMatch(/^%PDF-/);
+  });
+
+  it.skipIf(!hasPdfiumWasm).each(formats)(
+    "%s extracts supported characters unchanged",
+    async (_, convert, _missing, source) => {
+      const pdfium = await loadPdfium();
+      pdfium._FPDF_InitLibrary();
+      expect(extractPdfText(pdfium, convert(source, { ttfFontBytes })).trim()).toBe("한글");
+    },
+  );
 });
