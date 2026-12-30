@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { fontFormatToMimeType, inferFontFormat } from "../src/fonts/font-manifest.js";
 import {
   DEFAULT_KOREAN_FONT_PATTERNS,
   extractSvgFontFamilies,
@@ -21,6 +22,19 @@ const SAMPLE_MANIFEST = {
 };
 
 describe("font-manifest", () => {
+  it.each([
+    ["fonts/a.WOFF2#Regular", "woff2", "font/woff2"],
+    ["https://assets.example.test/a.WOFF?rev=1#Regular", "woff", "font/woff"],
+    ["./a.OTF#Face?variant=.woff2", "opentype", "font/otf"],
+    ["/a.TTF?cache=1#Face", "truetype", "font/ttf"],
+    ["file?download=a.woff2#face", "truetype", "font/ttf"],
+    ["https://assets.woff2#face", "truetype", "font/ttf"],
+  ])("infers format and MIME from the font URL path %s #4220", (url, format, mimeType) => {
+    const inferred = inferFontFormat(url);
+    expect(inferred).toBe(format);
+    expect(fontFormatToMimeType(inferred)).toBe(mimeType);
+  });
+
   it("parses valid entries and ignores malformed items", () => {
     const manifest = parseFontManifest({
       fontList: [
@@ -76,6 +90,41 @@ describe("font-manifest", () => {
 });
 
 describe("WebFontLoader", () => {
+  it("keeps font request URLs and uses declared format before the path #4220", async () => {
+    const base = "https://fonts.example.test/assets";
+    const fontList = [
+      { id: "WebTwo", file: "fonts/a.WOFF2#Regular" },
+      { id: "WebOne", file: "b.WOFF?rev=1#Italic" },
+      { id: "OpenType", file: "c.OTF#Face?x=.woff2" },
+      { id: "TrueType", file: "d.TTF?v=2#Face" },
+      { id: "Declared", file: "e.WOFF2#Face", format: "opentype" },
+    ];
+    const fetchImpl = vi.fn<typeof fetch>(async (input) =>
+      String(input) === `${base}/fonts.json`
+        ? Response.json({ fontList })
+        : new Response(new Uint8Array([1, 2, 3, 4])),
+    );
+    const loader = new WebFontLoader({ fetchImpl });
+    const result = await loader.loadFontsForDocument(
+      fontList.map(({ id }) => id),
+      base,
+    );
+    expect(result.loadedAssets.map(({ format, mimeType }) => [format, mimeType])).toEqual([
+      ["woff2", "font/woff2"],
+      ["woff", "font/woff"],
+      ["opentype", "font/otf"],
+      ["truetype", "font/ttf"],
+      ["opentype", "font/otf"],
+    ]);
+    expect(result.loadedAssets.map(({ entry }) => entry.file)).toEqual(
+      fontList.map(({ file }) => file),
+    );
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+      `${base}/fonts.json`,
+      ...fontList.map(({ file }) => `${base}/${file}`),
+    ]);
+  });
+
   it("fetches only matched font files and caches manifest and binaries", async () => {
     const requestedUrls: string[] = [];
     const mockFetch = vi.fn(async (input: RequestInfo | URL) => {

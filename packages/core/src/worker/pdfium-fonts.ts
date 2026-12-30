@@ -5,9 +5,9 @@ import {
   DEFAULT_KOREAN_FONT_PATTERNS,
   type FontManifest,
   type FontManifestEntry,
-  inferFontFormat,
   matchFontPattern,
   normalizeFontFamilyName,
+  resolveFontFormat,
   resolveFontMatch,
 } from "../fonts/font-manifest.js";
 import { allocUtf8Checked, type WasmHeapModule } from "./wasm-memory.js";
@@ -196,7 +196,7 @@ export async function loadPdfiumFonts(
     fetchImpl,
     ({ fontList }) =>
       fontList.filter((entry) => {
-        const format = entry.format ?? inferFontFormat(entry.file);
+        const format = resolveFontFormat(entry);
         return format === "truetype" || format === "opentype";
       }),
     fontIntegrity,
