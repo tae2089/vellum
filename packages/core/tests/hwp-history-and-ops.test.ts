@@ -72,16 +72,19 @@ describe("Track B-1: HWP snapshot history, inspection, and extended edit ops", (
         text: "스냅샷 테스트",
       });
       expect(doc.getPageText(0)).toContain("스냅샷 테스트");
+      expect(readHwpEditSnapshot(doc, 0, true, false).paragraphTexts?.[0]).toBe("스냅샷 테스트");
       expect(history.canUndo).toBe(true);
       expect(history.canRedo).toBe(false);
 
       history.undo(doc, assertRhwpOk);
       expect(doc.getPageText(0)).toBe(before);
+      expect(readHwpEditSnapshot(doc, 0, false, true).paragraphTexts?.[0]).toContain("Vellum");
       expect(history.canUndo).toBe(false);
       expect(history.canRedo).toBe(true);
 
       history.redo(doc, assertRhwpOk);
       expect(doc.getPageText(0)).toContain("스냅샷 테스트");
+      expect(readHwpEditSnapshot(doc, 0, true, false).paragraphTexts?.[0]).toBe("스냅샷 테스트");
     } finally {
       history.reset(doc);
       doc.free();
@@ -135,6 +138,9 @@ describe("Track B-1: HWP snapshot history, inspection, and extended edit ops", (
 
       const snap1 = readHwpEditSnapshot(doc, 0, true, false);
       expect(snap1.paragraphCount).toBeGreaterThanOrEqual(2);
+      expect(snap1.paragraphTexts).toHaveLength(snap1.paragraphCount);
+      expect(snap1.paragraphTexts?.[0]).toContain("Vellum");
+      expect(snap1.paragraphTexts).toContain("두 번째 문단");
       expect(snap1.tables).toHaveLength(1);
       expect(snap1.pictures).toHaveLength(1);
       expect(snap1.memos).toHaveLength(1);

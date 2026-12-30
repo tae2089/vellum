@@ -42,6 +42,23 @@ function parseJsonArray<T>(raw: string | undefined): T[] {
   }
 }
 
+function readParagraphTexts(
+  doc: RhwpEditableDocument,
+  sectionIndex: number,
+  paragraphCount: number,
+): string[] | undefined {
+  if (typeof doc.getTextRange !== "function" || typeof doc.getParagraphLength !== "function") {
+    return undefined;
+  }
+  const limit = Math.min(paragraphCount, 500);
+  const texts: string[] = [];
+  for (let i = 0; i < limit; i++) {
+    const len = Math.max(0, doc.getParagraphLength(sectionIndex, i));
+    texts.push(len > 0 ? doc.getTextRange(sectionIndex, i, 0, len) : "");
+  }
+  return texts;
+}
+
 export function readHwpEditSnapshot(
   doc: RhwpEditableDocument,
   sectionIndex: number,
@@ -87,7 +104,17 @@ export function readHwpEditSnapshot(
       sectionIndex: typeof m.sectionIndex === "number" ? m.sectionIndex : 0,
       paraIndex: typeof m.paraIndex === "number" ? m.paraIndex : 0,
     }));
-  return { sectionCount, paragraphCount, canUndo, canRedo, tables, pictures, memos };
+  const paragraphTexts = readParagraphTexts(doc, safeSection, paragraphCount);
+  return {
+    sectionCount,
+    paragraphCount,
+    paragraphTexts,
+    canUndo,
+    canRedo,
+    tables,
+    pictures,
+    memos,
+  };
 }
 
 export class HwpSnapshotHistory {

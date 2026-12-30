@@ -150,6 +150,7 @@ export interface HwpMemoSummary {
 export interface HwpDocumentEditSnapshot {
   sectionCount: number;
   paragraphCount: number;
+  paragraphTexts?: string[];
   canUndo: boolean;
   canRedo: boolean;
   tables: HwpTableSummary[];
@@ -165,6 +166,7 @@ export interface RhwpEditableDocument {
   clearRenderCaches?(): void;
   getControls?(): string;
   getParagraphLength?(sectionIndex: number, paraIndex: number): number;
+  getTextRange?(sectionIndex: number, paraIndex: number, charOffset: number, count: number): string;
   insertParagraph?(sectionIndex: number, paraIndex: number): unknown;
   insertText?(sectionIndex: number, paraIndex: number, charOffset: number, text: string): unknown;
   deleteParagraph?(sectionIndex: number, paraIndex: number): unknown;
