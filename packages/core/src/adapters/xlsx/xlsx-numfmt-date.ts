@@ -383,12 +383,12 @@ const DATE_FMT_IDS = new Set([
 ]);
 
 export function isDateOrTimeFormat(
-  numFmtId: number,
+  numFmtId: number | undefined,
   stripped: string,
   rawSection: string,
 ): boolean {
-  if (DATE_FMT_IDS.has(numFmtId) || /^[^#0?%a-z]*g{0,3}e{1,4}(?![a-z])/i.test(stripped))
-    return true;
+  if (numFmtId !== undefined && DATE_FMT_IDS.has(numFmtId)) return true;
+  if (/^[^#0?%a-z]*g{0,3}e{1,4}(?![a-z])/i.test(stripped)) return true;
   if (rawSection.includes("[") && hasElapsedToken(tokenizeDateFormat(rawSection))) return true;
   if (/aaa|오전\/오후/i.test(stripped)) return true;
   const codes = stripped.replace(/\.0+|general/gi, "");

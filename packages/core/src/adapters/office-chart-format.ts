@@ -1,37 +1,7 @@
-import { formatXlsxNumber } from "./xlsx/xlsx-numfmt.js";
+import { formatXlsxNumber, isXlsxDateFormatCode } from "./xlsx/xlsx-numfmt.js";
 
 const CHART_FORMAT_ID = 164;
 const NO_BUILTIN_FORMATS = new Map<number, string>();
-
-const SHORT_MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
-
-const FULL_MONTHS = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-] as const;
 
 const PRESET_COLOR_MAP: Record<string, string> = {
   black: "#000000",
@@ -48,11 +18,6 @@ const PRESET_COLOR_MAP: Record<string, string> = {
   cyan: "#00ffff",
   magenta: "#ff00ff",
 };
-
-const EXCEL_1900_EPOCH_MS = Date.UTC(1899, 11, 30);
-const EXCEL_1900_PRE_MAR_EPOCH_MS = Date.UTC(1899, 11, 31);
-const EXCEL_1904_EPOCH_MS = Date.UTC(1904, 0, 1);
-const MS_PER_DAY = 86_400_000;
 
 /** Extracts a CSS `#rrggbb` color from an `<a:solidFill>` XML fragment. */
 export function extractSolidFillHex(xml: string | undefined): string | undefined {
@@ -71,13 +36,6 @@ function stripFormatLiterals(formatCode: string): string {
     .replace(/\[[^\]]*\]/g, "");
 }
 
-/** Returns true when an Excel `numFmt` format code represents a date or time value. */
-export function isDateFormatCode(formatCode: string | undefined): boolean {
-  if (!formatCode || formatCode.toLowerCase() === "general") return false;
-  const cleaned = stripFormatLiterals(formatCode.split(";")[0] ?? formatCode);
-  return /[ydmhs]/i.test(cleaned);
-}
-
 /** Returns true when an Excel `numFmt` format code represents a percentage. */
 export function isPercentFormatCode(formatCode: string | undefined): boolean {
   if (!formatCode || formatCode.toLowerCase() === "general") return false;
@@ -85,77 +43,36 @@ export function isPercentFormatCode(formatCode: string | undefined): boolean {
   return cleaned.includes("%");
 }
 
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
+function formatChartCode(value: number, code: string, date1904: boolean | undefined): string {
+  return formatXlsxNumber(
+    String(value),
+    CHART_FORMAT_ID,
+    new Map([[CHART_FORMAT_ID, code]]),
+    NO_BUILTIN_FORMATS,
+    date1904,
+  );
 }
 
-function formatDateToken(token: string, dt: Date, prevWasHourOrNextSec: boolean): string {
-  const lower = token.toLowerCase();
-  const year = dt.getUTCFullYear();
-  const month = dt.getUTCMonth();
-  const day = dt.getUTCDate();
-  if (lower === "yyyy") return String(year);
-  if (lower === "yy") return pad2(year % 100);
-  if (lower === "mmmm") return FULL_MONTHS[month] ?? "";
-  if (lower === "mmm") return SHORT_MONTHS[month] ?? "";
-  if (lower === "mm") return prevWasHourOrNextSec ? pad2(dt.getUTCMinutes()) : pad2(month + 1);
-  if (lower === "m") return prevWasHourOrNextSec ? String(dt.getUTCMinutes()) : String(month + 1);
-  if (lower === "dd") return pad2(day);
-  if (lower === "d") return String(day);
-  if (lower === "hh") return pad2(dt.getUTCHours());
-  if (lower === "h") return String(dt.getUTCHours());
-  if (lower === "ss") return pad2(dt.getUTCSeconds());
-  if (lower === "s") return String(dt.getUTCSeconds());
-  return token;
-}
-
-/** Formats an Excel date serial number according to an OOXML `numFmt` code. */
+/** Formats an Excel date serial number via the same formatter as a worksheet cell. */
 export function formatExcelSerialDate(
   serial: number,
   formatCode: string,
   date1904 = false,
 ): string {
-  if (!Number.isFinite(serial)) return "";
-  const epoch = date1904
-    ? EXCEL_1904_EPOCH_MS
-    : serial >= 61
-      ? EXCEL_1900_EPOCH_MS
-      : EXCEL_1900_PRE_MAR_EPOCH_MS;
-  const dt = new Date(epoch + Math.round(serial * MS_PER_DAY));
-  const section = (formatCode.split(";")[0] ?? formatCode).replace(/\[[^\]]*\]/g, "");
-  const tokenRe = /"([^"]*)"|\\(.)|(yyyy|yy|mmmm|mmm|mm|m|dd|d|hh|h|ss|s)/gi;
-  const matches = [...section.matchAll(tokenRe)];
-  let out = "";
-  let cursor = 0;
-  for (let i = 0; i < matches.length; i++) {
-    const m = matches[i];
-    if (!m || m.index === undefined) continue;
-    out += section.slice(cursor, m.index);
-    if (m[1] !== undefined) out += m[1];
-    else if (m[2] !== undefined) out += m[2];
-    else if (m[3] !== undefined) {
-      const prev = matches[i - 1]?.[3]?.toLowerCase() ?? "";
-      const next = matches[i + 1]?.[3]?.toLowerCase() ?? "";
-      const isMinute = prev === "h" || prev === "hh" || next === "s" || next === "ss";
-      out += formatDateToken(m[3], dt, isMinute);
-    }
-    cursor = m.index + m[0].length;
-  }
-  return out + section.slice(cursor);
+  return Number.isFinite(serial) ? formatChartCode(serial, formatCode, date1904) : "";
 }
 
-/** Formats a chart category label, converting Excel date serials when `formatCode` is a date pattern. */
+/** Converts numeric date categories while keeping text and non-date category labels original. */
 export function formatChartCategory(
   raw: string,
   formatCode: string | undefined,
   date1904 = false,
 ): string {
-  if (!formatCode || !isDateFormatCode(formatCode)) return raw;
+  if (!formatCode) return raw;
   const trimmed = raw.trim();
-  if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return raw;
-  const serial = Number.parseFloat(trimmed);
-  if (!Number.isFinite(serial) || serial < 0 || serial > 2958465) return raw;
-  return formatExcelSerialDate(serial, formatCode, date1904);
+  if (!/^-?\d+(\.\d+)?$/.test(trimmed) || !isXlsxDateFormatCode(formatCode)) return raw;
+  const serial = Number(trimmed);
+  return Number.isFinite(serial) ? formatExcelSerialDate(serial, formatCode, date1904) : raw;
 }
 
 function formatTrimmedDecimal(value: number, maxDecimals: number): string {
@@ -211,13 +128,7 @@ export function formatChartNumber(
     token.startsWith("_") ? '" "' : token,
   );
   const code = formatWithTickPrecision(padded, options?.step);
-  return formatXlsxNumber(
-    String(value),
-    CHART_FORMAT_ID,
-    new Map([[CHART_FORMAT_ID, code]]),
-    NO_BUILTIN_FORMATS,
-    options?.date1904,
-  );
+  return formatChartCode(value, code, options?.date1904);
 }
 
 function isWideGlyph(codePoint: number): boolean {

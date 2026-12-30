@@ -4,7 +4,7 @@ import { formatScientific, generalNumber } from "./xlsx-exponent.js";
 import { dbNumber, normalizeNumberLocale, numberTextFormatter } from "./xlsx-locale.js";
 import { formatExcelDate, isDateOrTimeFormat } from "./xlsx-numfmt-date.js";
 import { formatGeneralNumber } from "./xlsx-numfmt-general.js";
-import { resolveValidatedNumFmt } from "./xlsx-numfmt-limits.js";
+import { resolveValidatedNumFmt, validateXlsxNumFmtCode } from "./xlsx-numfmt-limits.js";
 import { roundDecimalHalfUp } from "./xlsx-numfmt-round.js";
 import {
   extractSectionAffixText,
@@ -27,6 +27,22 @@ function stripFormatDirectives(code: string): string {
     .replace(/"[^"]*"/g, "")
     .replace(/\\./g, "")
     .replace(/_[^\s]?|\*./g, "");
+}
+
+function normalizeNumericSection(mask: string) {
+  const { section: normalized, dbNum1 } = normalizeNumberLocale(mask);
+  return { section: markFill(normalized), dbNum1 };
+}
+
+/** Checks numeric sections of a custom code using the same date detection as cells. */
+export function isXlsxDateFormatCode(code: string): boolean {
+  if (!validateXlsxNumFmtCode(code).valid) return false;
+  return splitFormatSections(code)
+    .slice(0, 3)
+    .some((mask) => {
+      const { section } = normalizeNumericSection(mask);
+      return isDateOrTimeFormat(undefined, stripFormatDirectives(section), section);
+    });
 }
 
 function countFractionDigitBounds(section: string): { minZeros: number; maxDigits: number } {
@@ -271,8 +287,7 @@ export function formatXlsxNumberWithColor(
     splitFormatSections(code),
     num,
   );
-  const { section: normalized, dbNum1 } = normalizeNumberLocale(mask);
-  const section = markFill(normalized);
+  const { section, dbNum1 } = normalizeNumericSection(mask);
   if (section === "") return { text: "" };
   const color = extractNumFmtColor(section, indexedColors);
   const stripped = stripFormatDirectives(section);
