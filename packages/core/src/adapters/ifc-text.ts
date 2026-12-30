@@ -1,4 +1,9 @@
-import { tryDecodeStepX2, tryDecodeStepX4 } from "./ifc-step-scan.js";
+import {
+  extractStepArg,
+  tryDecodeStepX2,
+  tryDecodeStepX4,
+  unwrapStepQuotedString,
+} from "./ifc-step-scan.js";
 
 /** Maximum characters kept for an extracted IFC STEP header value (#1657). */
 export const MAX_IFC_HEADER_VALUE_CHARS = 4_096;
@@ -200,37 +205,16 @@ export function extractStepStringsLinear(
   return strings;
 }
 
-function matchIfcTypeParenAt(
-  rawArgs: string,
-  start: number,
-  onStep?: () => void,
-): { openIdx: number; next: number } {
-  let j = start + 3;
-  while (j < rawArgs.length && isUpperAsciiIdent(rawArgs.charCodeAt(j))) {
-    onStep?.();
-    j += 1;
-  }
-  if (j === start + 3) return { openIdx: -1, next: j };
-  while (j < rawArgs.length && rawArgs.charCodeAt(j) <= 32) {
-    onStep?.();
-    j += 1;
-  }
-  return rawArgs.charCodeAt(j) === 40 ? { openIdx: j, next: j } : { openIdx: -1, next: j };
-}
-
-function findIfcTypeOpenParen(rawArgs: string, onStep?: () => void): number {
-  let i = 0;
-  while (i < rawArgs.length) {
-    onStep?.();
-    if (rawArgs.startsWith("IFC", i)) {
-      const res = matchIfcTypeParenAt(rawArgs, i, onStep);
-      if (res.openIdx >= 0) return res.openIdx;
-      i = res.next;
-      continue;
-    }
+function findIfcTypeOpenParen(nominalValue: string, onStep: () => void): number {
+  if (!nominalValue.startsWith("IFC")) return -1;
+  let i = 3;
+  while (i < nominalValue.length && isUpperAsciiIdent(nominalValue.charCodeAt(i))) {
+    onStep();
     i += 1;
   }
-  return -1;
+  if (i === 3) return -1;
+  i = skipWsLinear(nominalValue, i, onStep);
+  return nominalValue.charCodeAt(i) === 40 ? i : -1;
 }
 
 /**
@@ -246,14 +230,18 @@ export function extractPropertySingleValueWithStats(
     steps += 1;
     options?.onStep?.();
   };
-  const openIdx = findIfcTypeOpenParen(rawArgs, tick);
+  const nominalValue = extractStepArg(rawArgs, 2, tick);
+  if (!nominalValue) return { value: "", truncated: false, steps };
+  const openIdx = findIfcTypeOpenParen(nominalValue, tick);
   if (openIdx < 0) return { value: "", truncated: false, steps };
-  const endIdx = findMatchingParenQuoteAware(rawArgs, openIdx, tick);
-  if (endIdx < 0) return { value: "", truncated: false, steps };
-  const inner = rawArgs.slice(openIdx + 1, endIdx - 1).trim();
-  const unwrapped =
-    inner.length >= 2 && inner.startsWith("'") && inner.endsWith("'") ? inner.slice(1, -1) : inner;
-  const decoded = decodeStepStringLinear(unwrapped, tick, options?.onUnsupportedCodePage);
+  const endIdx = findMatchingParenQuoteAware(nominalValue, openIdx, tick);
+  if (endIdx !== nominalValue.length) return { value: "", truncated: false, steps };
+  const inner = nominalValue.slice(openIdx + 1, endIdx - 1).trim();
+  const decoded = decodeStepStringLinear(
+    unwrapStepQuotedString(inner) ?? inner,
+    tick,
+    options?.onUnsupportedCodePage,
+  );
   const capped = truncateIfcString(decoded, maxChars);
   return { value: capped.value, truncated: capped.truncated, steps };
 }

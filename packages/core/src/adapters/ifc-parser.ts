@@ -34,7 +34,6 @@ import {
   decodeStepStringLinear,
   extractIfcHeaderValueWithStats,
   extractPropertySingleValueWithStats,
-  extractStepStringsLinear,
   findMatchingParenQuoteAware,
   IFC_CODE_PAGE_WARNING,
   IFC_VALUE_TRUNCATED_WARNING,
@@ -199,7 +198,10 @@ function ingestPropertySingleValue(
   const onCodePage = () => {
     state.unsupportedCodePage = true;
   };
-  const rawName = extractStepStringsLinear(rawArgs, tick, onCodePage)[0] ?? `prop_${id}`;
+  const nameToken = extractStepArg(rawArgs, 0, tick) ?? "";
+  const name = unwrapStepQuotedString(nameToken);
+  const rawName =
+    name === undefined ? `prop_${id}` : decodeStepStringLinear(name, tick, onCodePage);
   const cappedName = truncateIfcString(rawName, state.maxPropertyChars);
   if (cappedName.truncated) state.truncatedValue = true;
   const valRes = extractPropertySingleValueWithStats(rawArgs, {
