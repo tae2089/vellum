@@ -14,10 +14,11 @@ import {
 } from "./pdf-convert-html.js";
 import { convertMarkdownToFormattedLines, MAX_CONVERT_INPUT_CHARS } from "./pdf-convert-inline.js";
 import {
+  createPdfGlyphAdvance,
   type FormattedTextLine,
+  type PdfGlyphAdvance,
   parseCsvRows,
   type TextRun,
-  widthOfString,
   wrapRunsToWidth,
 } from "./pdf-convert-text.js";
 import { escapePdfNameToken } from "./pdf-name-token.js";
@@ -68,15 +69,15 @@ function encodeLineRunsOps(
   const runs: readonly TextRun[] =
     line.runs && line.runs.length > 0 ? line.runs : [{ text: line.text, bold: line.bold }];
   const ops: string[] = [];
-  let x = margin;
   for (const run of runs) {
     if (!run.text) continue;
     const fontName = !ttf && run.bold ? "/F2" : "/F1";
     const enc = ttf
       ? encodeTextWithTtf(run.text, ttf, gidToUni, missing)
       : `(${escapePdfLit(run.text)})`;
-    ops.push(`${fontName} ${line.size} Tf 1 0 0 1 ${x.toFixed(1)} ${cy.toFixed(1)} Tm ${enc} Tj`);
-    x += widthOfString(run.text, line.size);
+    // Tj advances the text matrix with the active font's widths, even across Tf changes.
+    const position = ops.length ? "" : `1 0 0 1 ${margin.toFixed(1)} ${cy.toFixed(1)} Tm `;
+    ops.push(`${fontName} ${line.size} Tf ${position}${enc} Tj`);
   }
   return ops;
 }
@@ -85,6 +86,7 @@ function wrapFormattedLines(
   rawLines: readonly FormattedTextLine[],
   maxWidthPt: number,
   sanitizeFallback: boolean,
+  glyphAdvance: PdfGlyphAdvance,
 ): FormattedTextLine[] {
   const wrappedLines: FormattedTextLine[] = [];
   for (const line of rawLines) {
@@ -93,7 +95,7 @@ function wrapFormattedLines(
     const runs = sanitizeFallback
       ? baseRuns.map((r) => ({ ...r, text: escapeAsciiFallback(r.text) }))
       : baseRuns;
-    for (const partRuns of wrapRunsToWidth(runs, line.size, maxWidthPt)) {
+    for (const partRuns of wrapRunsToWidth(runs, line.size, maxWidthPt, glyphAdvance)) {
       const partText = partRuns.map((r) => r.text).join("");
       wrappedLines.push({
         text: partText,
@@ -141,7 +143,12 @@ function createPdfFromLines(
   const gidToUni = new Map<number, number>();
   const missing = new Set<string>();
   const sanitizeFallback = !ttf && Boolean(options.allowAsciiFallback);
-  const wrappedLines = wrapFormattedLines(rawLines, maxWidthPt, sanitizeFallback);
+  const wrappedLines = wrapFormattedLines(
+    rawLines,
+    maxWidthPt,
+    sanitizeFallback,
+    createPdfGlyphAdvance(ttf),
+  );
 
   const pagesLines: FormattedTextLine[][] = [[]];
   let y = pageH - margin;
