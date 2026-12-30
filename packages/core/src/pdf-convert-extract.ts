@@ -36,6 +36,7 @@ const UTF8_ENC = new TextEncoder();
 
 export interface PdfGenerateOptions {
   title?: string;
+  /** Positive finite font size in PDF points. Defaults to 11 for Markdown/HTML and 10 for CSV. */
   fontSize?: number;
   marginPt?: number;
   ttfFontBytes?: Uint8Array;
@@ -169,6 +170,12 @@ function createPdfFromLines(
       "RENDER_FAILED",
       `Invalid marginPt (${String(margin)}): must be finite, >= 0, and leave at least 20pt printable width and height.`,
     );
+  }
+  const fontSize = options.fontSize;
+  if (fontSize != null && (!Number.isFinite(fontSize) || fontSize <= 0)) {
+    throw new VellumError("RENDER_FAILED", "PDF fontSize must be a finite positive number.", {
+      details: { fontSize },
+    });
   }
   const maxWidthPt = pageW - margin * 2;
   const ttf = options.ttfFontBytes ? parseTrueTypeMetrics(options.ttfFontBytes) : null;
