@@ -20,6 +20,7 @@ import {
   wrapRunsToWidth,
 } from "./pdf-convert-text.js";
 import { concatBytes } from "./pdf-crypto.js";
+import { escapePdfNameToken } from "./pdf-name-token.js";
 import {
   COVER_BASELINE,
   COVER_FONT_SIZE,
@@ -329,7 +330,8 @@ export function createPdfPortfolio(
 
     const namePairs: string[] = [];
     for (const f of files) {
-      const mime = f.mimeType.replaceAll("/", "#2F");
+      // Keep media-type parameters as part of the attachment metadata.
+      const mime = escapePdfNameToken(f.mimeType.trim() || "application/octet-stream");
       const efId = addStream(
         `<< /Type /EmbeddedFile /Subtype /${mime} /Length ${f.bytes.byteLength} >>`,
         f.bytes,
