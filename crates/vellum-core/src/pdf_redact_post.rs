@@ -4,7 +4,7 @@
 //! location-classified integrity verification (#3957, #3958, #3959, #3968). Zero `unsafe`.
 
 mod annot_scrub;
-mod dict_scan;
+pub(crate) mod dict_scan;
 mod meta_scrub;
 mod meta_side_helpers;
 mod pattern_scan;
@@ -12,12 +12,12 @@ mod rebuild;
 mod remaining_scan;
 mod remaining_terms;
 mod resource_prune;
-mod stream_filters;
+pub(crate) mod stream_filters;
 mod struct_scrub;
 mod text_scrub;
 mod types;
 mod unpack;
-mod unpack_xref;
+pub(crate) mod unpack_xref;
 mod verify_classify;
 mod verify_cmap;
 mod verify_integrity;

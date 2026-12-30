@@ -82,6 +82,9 @@ pub(crate) struct FontMetrics {
     pub(crate) descent: f64,
     pub(crate) widths: BTreeMap<u32, f64>,
     pub(crate) default_width: f64,
+    pub(crate) default_vy: f64,
+    pub(crate) default_w1y: f64,
+    pub(crate) v_metrics: BTreeMap<u32, (f64, f64, f64)>,
     pub(crate) code_to_glyph: BTreeMap<u32, String>,
     pub(crate) glyph_boxes: BTreeMap<String, RectBox>,
 }
@@ -177,6 +180,9 @@ fn parse_type3_metrics(
         descent: default_bbox.bottom,
         widths,
         default_width: 0.0,
+        default_vy: 880.0,
+        default_w1y: -1000.0,
+        v_metrics: BTreeMap::new(),
         code_to_glyph,
         glyph_boxes,
     }
@@ -215,6 +221,13 @@ pub(crate) fn parse_font_metrics(
                 .and_then(|v| v.parse::<f64>().ok())
                 .unwrap_or(1000.0);
             let widths = parse_cid_widths(get_dict_value(desc_dict, "/W").as_deref(), obj_map);
+            let dw2 = parse_number_list(get_dict_value(desc_dict, "/DW2").as_deref(), obj_map);
+            let default_vy = dw2.first().copied().unwrap_or(880.0);
+            let default_w1y = dw2.get(1).copied().unwrap_or(-1000.0);
+            let v_metrics = super::font_parse_helpers::parse_cid_v_metrics(
+                get_dict_value(desc_dict, "/W2").as_deref(),
+                obj_map,
+            );
             let fd_dict = resolve_dict_text(
                 get_dict_value(desc_dict, "/FontDescriptor").as_deref(),
                 obj_map,
@@ -241,6 +254,9 @@ pub(crate) fn parse_font_metrics(
                 descent,
                 widths,
                 default_width,
+                default_vy,
+                default_w1y,
+                v_metrics,
                 code_to_glyph: BTreeMap::new(),
                 glyph_boxes: BTreeMap::new(),
             })
@@ -280,6 +296,9 @@ pub(crate) fn parse_font_metrics(
                 descent,
                 widths,
                 default_width: 500.0,
+                default_vy: 880.0,
+                default_w1y: -1000.0,
+                v_metrics: BTreeMap::new(),
                 code_to_glyph: BTreeMap::new(),
                 glyph_boxes: BTreeMap::new(),
             })
@@ -311,7 +330,11 @@ pub(crate) fn measure_glyph_in_page_space(
         .get(&code)
         .copied()
         .unwrap_or(font.default_width);
-    let w0 = raw_w * font.font_matrix[0];
+    let w0 = if font.vertical {
+        font.v_metrics.get(&code).map_or(font.default_w1y, |m| m.0) * font.font_matrix[3]
+    } else {
+        raw_w * font.font_matrix[0]
+    };
     let local = if font.is_type3 {
         font.code_to_glyph
             .get(&code)
@@ -319,11 +342,16 @@ pub(crate) fn measure_glyph_in_page_space(
             .copied()
             .unwrap_or(font.default_bbox)
     } else if font.vertical {
+        let (w1y, vx, vy) = font.v_metrics.get(&code).copied().unwrap_or((
+            font.default_w1y,
+            raw_w * 0.5,
+            font.default_vy,
+        ));
         RectBox {
-            left: -raw_w * 0.5,
-            bottom: -1000.0,
-            right: raw_w * 0.5,
-            top: 0.0,
+            left: -vx,
+            bottom: w1y.min(0.0) - vy * 0.0,
+            right: (raw_w - vx).max(1.0 - vx),
+            top: w1y.max(0.0).max(vy - 880.0),
         }
     } else {
         RectBox {

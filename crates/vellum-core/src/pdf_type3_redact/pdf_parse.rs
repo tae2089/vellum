@@ -3,6 +3,7 @@
 #[derive(Debug, Clone)]
 pub(crate) struct DictEntry {
     pub(crate) key: String,
+    pub(crate) key_start: usize,
     pub(crate) val_start: usize,
     pub(crate) val_end: usize,
 }
@@ -186,6 +187,7 @@ pub(crate) fn scan_dict_entries(dict: &str) -> Vec<DictEntry> {
         };
         out.push(DictEntry {
             key,
+            key_start: k_start,
             val_start,
             val_end,
         });
@@ -208,15 +210,11 @@ pub(crate) fn get_dict_value(dict: &str, key: &str) -> Option<String> {
 
 pub(crate) fn strip_dict_entry(dict: &str, key: &str) -> (String, usize) {
     let bytes = string_to_latin1(dict);
-    let entries = scan_dict_entries(dict);
+    let target = decode_name_raw(key);
     let mut ranges: Vec<(usize, usize)> = Vec::new();
-    let needle = key.as_bytes();
-    for entry in &entries {
-        if entry.key == key
-            && let Some(mut k_pos) = bytes[..entry.val_start]
-                .windows(needle.len())
-                .rposition(|w| w == needle)
-        {
+    for entry in &scan_dict_entries(dict) {
+        if entry.key == target {
+            let mut k_pos = entry.key_start;
             while k_pos > 0 && is_ws(bytes[k_pos - 1]) {
                 k_pos -= 1;
             }
@@ -342,9 +340,17 @@ pub(crate) fn tokenize_differences(inner: &str) -> Vec<&str> {
 
 pub(crate) fn replace_dict_entry(dict: &str, key: &str, value: &str) -> String {
     let (stripped, _) = strip_dict_entry(dict, key);
-    if let Some(pos) = stripped.rfind(">>") {
-        format!("{} {key} {value} {}", &stripped[..pos], &stripped[pos..])
-    } else {
-        stripped
+    let bytes = string_to_latin1(&stripped);
+    let start = skip_ws_comments(&bytes, 0);
+    if let Some(dict_end) = find_dict_end(&bytes, start, 0)
+        && dict_end >= 2
+    {
+        let insert_at = dict_end - 2;
+        return format!(
+            "{} {key} {value} {}",
+            latin1_to_string(&bytes[..insert_at]),
+            latin1_to_string(&bytes[insert_at..])
+        );
     }
+    stripped
 }

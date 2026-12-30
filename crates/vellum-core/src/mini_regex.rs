@@ -35,7 +35,14 @@ fn is_word_boundary(haystack: &[char], pos: usize) -> bool {
 
 fn matches_class_item(item: &ClassItem, raw: char, folded: char) -> bool {
     match item {
-        ClassItem::Range(lo, hi) => folded >= *lo && folded <= *hi,
+        ClassItem::Range(lo, hi) => {
+            (raw >= *lo && raw <= *hi)
+                || (folded >= *lo && folded <= *hi)
+                || raw
+                    .to_uppercase()
+                    .next()
+                    .is_some_and(|u| u >= *lo && u <= *hi)
+        }
         ClassItem::Digit => raw.is_ascii_digit(),
         ClassItem::NonDigit => !raw.is_ascii_digit(),
         ClassItem::Word => is_word_char(raw),
@@ -78,52 +85,108 @@ fn match_zero_width(atom: &Atom, haystack: &[char], pos: usize) -> Option<bool> 
     }
 }
 
+enum Cont<'a> {
+    Done,
+    GroupNext {
+        branches: &'a [Branch],
+        quant: Quant,
+        done: usize,
+        prev_pos: usize,
+        rest: &'a [Piece],
+        next: &'a Cont<'a>,
+    },
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_cont(
+    cont: &Cont<'_>,
+    haystack: &[char],
+    pos: usize,
+    case_sensitive: bool,
+    steps: &mut usize,
+) -> Result<Option<usize>, String> {
+    match cont {
+        Cont::Done => Ok(Some(pos)),
+        Cont::GroupNext {
+            branches,
+            quant,
+            done,
+            prev_pos,
+            rest,
+            next,
+        } => {
+            if pos == *prev_pos {
+                if *done >= quant.min {
+                    return match_pieces_cont(rest, next, haystack, pos, case_sensitive, steps);
+                }
+                return Ok(None);
+            }
+            match_group_repeat(
+                branches,
+                *quant,
+                *done,
+                rest,
+                next,
+                haystack,
+                pos,
+                case_sensitive,
+                steps,
+            )
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn match_group_repeat(
     branches: &[Branch],
     quant: Quant,
     done: usize,
     rest: &[Piece],
+    next: &Cont<'_>,
     haystack: &[char],
     pos: usize,
     case_sensitive: bool,
     steps: &mut usize,
 ) -> Result<Option<usize>, String> {
     tick_step(steps)?;
+    if quant.lazy
+        && done >= quant.min
+        && let Some(end) = match_pieces_cont(rest, next, haystack, pos, case_sensitive, steps)?
+    {
+        return Ok(Some(end));
+    }
     let limit = quant.max.unwrap_or(haystack.len().saturating_add(1));
     if done < limit {
+        let group_cont = Cont::GroupNext {
+            branches,
+            quant,
+            done: done + 1,
+            prev_pos: pos,
+            rest,
+            next,
+        };
         for branch in branches {
-            if let Some(mid) = match_pieces(&branch.pieces, haystack, pos, case_sensitive, steps)? {
-                // Guard against zero-length infinite loops.
-                if mid > pos {
-                    if let Some(end) = match_group_repeat(
-                        branches,
-                        quant,
-                        done + 1,
-                        rest,
-                        haystack,
-                        mid,
-                        case_sensitive,
-                        steps,
-                    )? {
-                        return Ok(Some(end));
-                    }
-                } else if done + 1 >= quant.min
-                    && let Some(end) = match_pieces(rest, haystack, pos, case_sensitive, steps)?
-                {
-                    return Ok(Some(end));
-                }
+            if let Some(end) = match_pieces_cont(
+                &branch.pieces,
+                &group_cont,
+                haystack,
+                pos,
+                case_sensitive,
+                steps,
+            )? {
+                return Ok(Some(end));
             }
         }
     }
-    if done >= quant.min {
-        return match_pieces(rest, haystack, pos, case_sensitive, steps);
+    if !quant.lazy && done >= quant.min {
+        return match_pieces_cont(rest, next, haystack, pos, case_sensitive, steps);
     }
     Ok(None)
 }
 
-fn match_pieces(
+fn match_pieces_cont(
     pieces: &[Piece],
+    next: &Cont<'_>,
     haystack: &[char],
     pos: usize,
     case_sensitive: bool,
@@ -131,11 +194,11 @@ fn match_pieces(
 ) -> Result<Option<usize>, String> {
     tick_step(steps)?;
     let Some((first, rest)) = pieces.split_first() else {
-        return Ok(Some(pos));
+        return run_cont(next, haystack, pos, case_sensitive, steps);
     };
     if let Some(ok) = match_zero_width(&first.atom, haystack, pos) {
         return if ok {
-            match_pieces(rest, haystack, pos, case_sensitive, steps)
+            match_pieces_cont(rest, next, haystack, pos, case_sensitive, steps)
         } else {
             Ok(None)
         };
@@ -146,6 +209,7 @@ fn match_pieces(
             first.quant,
             0,
             rest,
+            next,
             haystack,
             pos,
             case_sensitive,
@@ -171,12 +235,34 @@ fn match_pieces(
     if max < min {
         return Ok(None);
     }
-    for count in (min..=max).rev() {
-        if let Some(end) = match_pieces(rest, haystack, pos + count, case_sensitive, steps)? {
-            return Ok(Some(end));
+    if first.quant.lazy {
+        for count in min..=max {
+            if let Some(end) =
+                match_pieces_cont(rest, next, haystack, pos + count, case_sensitive, steps)?
+            {
+                return Ok(Some(end));
+            }
+        }
+    } else {
+        for count in (min..=max).rev() {
+            if let Some(end) =
+                match_pieces_cont(rest, next, haystack, pos + count, case_sensitive, steps)?
+            {
+                return Ok(Some(end));
+            }
         }
     }
     Ok(None)
+}
+
+fn match_pieces(
+    pieces: &[Piece],
+    haystack: &[char],
+    pos: usize,
+    case_sensitive: bool,
+    steps: &mut usize,
+) -> Result<Option<usize>, String> {
+    match_pieces_cont(pieces, &Cont::Done, haystack, pos, case_sensitive, steps)
 }
 
 impl MiniRegex {
@@ -256,5 +342,43 @@ mod tests {
         let input: Vec<char> = format!("{}c", "a".repeat(35)).chars().collect();
         let err = re.try_find_all(&input).expect_err("must hit step limit");
         assert!(err.contains("step limit"));
+    }
+
+    #[test]
+    fn backtracks_inside_groups_supports_lazy_and_preserves_ranges() {
+        let re_grp = MiniRegex::try_compile("([0-9]+)[0-9]", true).expect("grp");
+        assert_eq!(
+            re_grp
+                .try_find_all(&"123".chars().collect::<Vec<_>>())
+                .expect("m"),
+            vec![(0, 3)]
+        );
+        let re_star = MiniRegex::try_compile("(.*a)a", true).expect("star");
+        assert_eq!(
+            re_star
+                .try_find_all(&"aaa".chars().collect::<Vec<_>>())
+                .expect("m"),
+            vec![(0, 3)]
+        );
+        let re_lazy = MiniRegex::try_compile("a.*?b", true).expect("lazy");
+        assert_eq!(
+            re_lazy
+                .try_find_all(&"axb yyb".chars().collect::<Vec<_>>())
+                .expect("m"),
+            vec![(0, 3)]
+        );
+        let re_range = MiniRegex::try_compile("[A-_]", false).expect("range");
+        assert_eq!(
+            re_range
+                .try_find_all(&"B".chars().collect::<Vec<_>>())
+                .expect("m"),
+            vec![(0, 1)]
+        );
+        assert_eq!(
+            re_range
+                .try_find_all(&"b".chars().collect::<Vec<_>>())
+                .expect("m"),
+            vec![(0, 1)]
+        );
     }
 }

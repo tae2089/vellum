@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::pdf_parse::{
     find_dict_end, find_subslice, get_dict_value, is_delim, is_ws, latin1_to_string,
-    parse_all_refs, parse_ref_num, skip_pdf_literal, skip_ws_comments, split_object_stream,
+    parse_all_refs, parse_ref_num, skip_ws_comments, split_object_stream,
 };
 use crate::zlib_inflate::{unfilter_png_predictor, zlib_inflate};
 
@@ -46,27 +46,7 @@ fn trim_bytes(mut b: &[u8]) -> &[u8] {
 }
 
 fn find_endobj(bytes: &[u8], body_start: usize) -> Option<usize> {
-    if let Some(dict_end) = find_dict_end(bytes, body_start, 0) {
-        let kw = skip_ws_comments(bytes, dict_end);
-        if bytes.get(kw..kw + 6) == Some(b"stream") {
-            let s_end = find_subslice(bytes, b"endstream", kw + 6)?;
-            return find_subslice(bytes, b"endobj", s_end + 9);
-        }
-    }
-    let mut p = body_start;
-    while p < bytes.len() {
-        if bytes[p] == b'(' {
-            p = skip_pdf_literal(bytes, p)?;
-            continue;
-        }
-        if bytes.get(p..p + 6) == Some(b"endobj")
-            && (p == 0 || is_ws(bytes[p - 1]) || is_delim(bytes[p - 1]))
-        {
-            return Some(p);
-        }
-        p += 1;
-    }
-    None
+    crate::pdf_redact_post::unpack_xref::find_endobj(bytes, body_start)
 }
 
 fn parse_indirect_objects_map(bytes: &[u8]) -> BTreeMap<u32, Vec<u8>> {

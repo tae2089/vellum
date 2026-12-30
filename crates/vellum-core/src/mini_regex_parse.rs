@@ -37,6 +37,7 @@ pub(crate) enum Atom {
 pub(crate) struct Quant {
     pub min: usize,
     pub max: Option<usize>,
+    pub lazy: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -125,7 +126,7 @@ fn parse_class(chars: &[char], idx: &mut usize, case_sensitive: bool) -> Result<
             items.push(item);
             continue;
         }
-        let start = fold_char(chars[*idx], case_sensitive);
+        let start = chars[*idx];
         *idx += 1;
         if chars.get(*idx) == Some(&'-') && chars.get(*idx + 1).is_some_and(|c| *c != ']') {
             *idx += 1;
@@ -146,10 +147,10 @@ fn parse_class(chars: &[char], idx: &mut usize, case_sensitive: bool) -> Result<
                 *idx += 1;
                 c
             };
-            let end = fold_char(end_ch, case_sensitive);
-            items.push(ClassItem::Range(start.min(end), start.max(end)));
+            items.push(ClassItem::Range(start.min(end_ch), start.max(end_ch)));
         } else {
-            items.push(ClassItem::Range(start, start));
+            let f = fold_char(start, case_sensitive);
+            items.push(ClassItem::Range(f, f));
         }
     }
     if chars.get(*idx) != Some(&']') {
@@ -190,7 +191,11 @@ fn parse_brace_quant(chars: &[char], idx: &mut usize) -> Result<Quant, String> {
             }
             Some(m)
         };
-        Quant { min, max }
+        Quant {
+            min,
+            max,
+            lazy: false,
+        }
     } else {
         let n = inner
             .trim()
@@ -199,6 +204,7 @@ fn parse_brace_quant(chars: &[char], idx: &mut usize) -> Result<Quant, String> {
         Quant {
             min: n,
             max: Some(n),
+            lazy: false,
         }
     };
     *idx = close + 1;
@@ -206,28 +212,45 @@ fn parse_brace_quant(chars: &[char], idx: &mut usize) -> Result<Quant, String> {
 }
 
 fn parse_quant(chars: &[char], idx: &mut usize) -> Result<Quant, String> {
-    match chars.get(*idx) {
+    let mut quant = match chars.get(*idx) {
         Some('?') => {
             *idx += 1;
-            Ok(Quant {
+            Quant {
                 min: 0,
                 max: Some(1),
-            })
+                lazy: false,
+            }
         }
         Some('*') => {
             *idx += 1;
-            Ok(Quant { min: 0, max: None })
+            Quant {
+                min: 0,
+                max: None,
+                lazy: false,
+            }
         }
         Some('+') => {
             *idx += 1;
-            Ok(Quant { min: 1, max: None })
+            Quant {
+                min: 1,
+                max: None,
+                lazy: false,
+            }
         }
-        Some('{') => parse_brace_quant(chars, idx),
-        _ => Ok(Quant {
-            min: 1,
-            max: Some(1),
-        }),
+        Some('{') => parse_brace_quant(chars, idx)?,
+        _ => {
+            return Ok(Quant {
+                min: 1,
+                max: Some(1),
+                lazy: false,
+            });
+        }
+    };
+    if chars.get(*idx) == Some(&'?') {
+        *idx += 1;
+        quant.lazy = true;
     }
+    Ok(quant)
 }
 
 fn is_zero_width(atom: &Atom) -> bool {
@@ -319,6 +342,7 @@ fn parse_branch_at(
             Quant {
                 min: 1,
                 max: Some(1),
+                lazy: false,
             }
         } else {
             parse_quant(chars, idx)?
