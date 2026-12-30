@@ -39,6 +39,7 @@ import {
   countDiffLines,
   MAX_DIFF_PIXELS,
   MAX_DIFF_TOKENS,
+  splitDiffLines,
 } from "./document-diff-limits.js";
 import type { TrustedTypesPolicyLike } from "./trusted-scripts.js";
 import { diffRgbaBuffersOffThread } from "./worker/office-worker-client.js";
@@ -52,20 +53,18 @@ function splitDiffUnits(
   beforeText: string,
   afterText: string,
 ): { unit: "line" | "word"; before: string[]; after: string[] } {
-  const normBefore = beforeText.replace(/\r\n/g, "\n");
-  const normAfter = afterText.replace(/\r\n/g, "\n");
-  const useLineMode = normBefore.includes("\n") || normAfter.includes("\n");
+  const useLineMode = beforeText.includes("\n") || afterText.includes("\n");
   if (useLineMode) {
     return {
       unit: "line",
-      before: normBefore ? normBefore.split("\n") : [],
-      after: normAfter ? normAfter.split("\n") : [],
+      before: splitDiffLines(beforeText),
+      after: splitDiffLines(afterText),
     };
   }
   return {
     unit: "word",
-    before: normBefore ? normBefore.split(/(\s+)/).filter((part) => part.length > 0) : [],
-    after: normAfter ? normAfter.split(/(\s+)/).filter((part) => part.length > 0) : [],
+    before: beforeText.split(/(\s+)/).filter((part) => part.length > 0),
+    after: afterText.split(/(\s+)/).filter((part) => part.length > 0),
   };
 }
 

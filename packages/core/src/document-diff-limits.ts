@@ -7,14 +7,17 @@ export const MAX_DIFF_PIXELS = 32_000_000;
 export const MAX_DIFF_TOKENS = 20_000;
 
 /**
- * Counts newline-delimited lines using Rust `str::lines()` semantics
- * (CRLF normalized, a single trailing newline does not add an empty line).
+ * Splits lines like Rust `str::lines()`, consuming LF and CRLF terminators
+ * and preserving any empty lines that precede the last terminator.
  */
+export function splitDiffLines(text: string): string[] {
+  const lines = text.split(/\r?\n/);
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
 export function countDiffLines(text: string): number {
-  if (!text) return 0;
-  const norm = text.replace(/\r\n/g, "\n");
-  const lines = norm.split("\n");
-  return lines.length > 0 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
+  return splitDiffLines(text).length;
 }
 
 /** Validates pixel dimensions against `MAX_DIFF_PIXELS`, throwing `VellumError` without fallback. */
