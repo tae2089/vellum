@@ -175,6 +175,42 @@ function bestRational(frac: number, maxDen: number): [number, number] {
   return [bestNum, bestDen];
 }
 
+// Use continued-fraction convergents so work grows logarithmically with the denominator.
+// The last convergent and the last allowed intermediate convergent bracket the best result.
+function bestWideRational(value: number, digits: number): [number, number] {
+  if (Number.isInteger(value)) return [value, 1];
+  const limit = Math.min(
+    10 ** Math.min(digits, Math.floor(Math.log10(Number.MAX_SAFE_INTEGER))) - 1,
+    Math.floor(Number.MAX_SAFE_INTEGER / Math.ceil(value)),
+  );
+  let previousNumerator = 0;
+  let previousDenominator = 1;
+  let numerator = 1;
+  let denominator = 0;
+  let tail = value;
+  while (true) {
+    const factor = Math.floor(tail);
+    if (denominator > 0) {
+      const allowed = Math.floor((limit - previousDenominator) / denominator);
+      if (factor > allowed) {
+        const partialNumerator = previousNumerator + allowed * numerator;
+        const partialDenominator = previousDenominator + allowed * denominator;
+        const convergentError = Math.abs(value - numerator / denominator);
+        const partialError = Math.abs(value - partialNumerator / partialDenominator);
+        return partialError < convergentError ||
+          (partialError === convergentError && partialDenominator < denominator)
+          ? [partialNumerator, partialDenominator]
+          : [numerator, denominator];
+      }
+    }
+    [previousNumerator, numerator] = [numerator, previousNumerator + factor * numerator];
+    [previousDenominator, denominator] = [denominator, previousDenominator + factor * denominator];
+    const remainder = tail - factor;
+    if (remainder === 0 || numerator / denominator === value) return [numerator, denominator];
+    tail = 1 / remainder;
+  }
+}
+
 /** Formats mixed or improper Excel fraction patterns such as `# ?/?` or `0 ??/??` (#706). */
 export function tryFormatFraction(absVal: number, stripped: string): string | null {
   const fracMatch = /^(.*?)\s*([?0#]+)\s*\/\s*([?0#]+|\d+)$/.exec(stripped.trim());
@@ -182,12 +218,16 @@ export function tryFormatFraction(absVal: number, stripped: string): string | nu
   const intTemplate = (fracMatch[1] ?? "").trim();
   const denTemplate = fracMatch[3] ?? "?";
   const fixedDen = /^\d+$/.test(denTemplate) ? Number.parseInt(denTemplate, 10) : 0;
-  const maxDen = fixedDen > 0 ? fixedDen : 10 ** Math.min(3, denTemplate.length) - 1;
 
   const isMixed = intTemplate.length > 0;
   const whole = isMixed ? Math.floor(absVal) : 0;
   const rem = isMixed ? absVal - whole : absVal;
-  const [n, d] = fixedDen > 0 ? [Math.round(rem * fixedDen), fixedDen] : bestRational(rem, maxDen);
+  const [n, d] =
+    fixedDen > 0
+      ? [Math.round(rem * fixedDen), fixedDen]
+      : denTemplate.length <= 3
+        ? bestRational(rem, 10 ** denTemplate.length - 1)
+        : bestWideRational(rem, denTemplate.length);
   if (isMixed && n === 0) return String(whole);
   if (isMixed && n === d) return String(whole + 1);
   const fracPart = `${n}/${d}`;

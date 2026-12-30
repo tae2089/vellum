@@ -167,6 +167,52 @@ fn best_rational(value: f64, max: u32) -> (f64, u32) {
     best
 }
 
+// Continued fractions bound the work without enumerating denominators. Compare the final
+// convergent with the last intermediate convergent still inside the denominator limit.
+#[allow(clippy::float_cmp)]
+fn best_wide_rational(value: f64, digits: usize) -> (f64, f64) {
+    if value.fract() == 0.0 {
+        return (value, 1.0);
+    }
+    // Keep products and sums exact as integers in the same numeric model as the TS formatter.
+    let maximum_safe_integer = 9_007_199_254_740_991.0;
+    let decimal_digits = i32::try_from(digits)
+        .unwrap_or(i32::MAX)
+        .min(i32::try_from(f64::DIGITS).unwrap_or(i32::MAX));
+    let limit =
+        (10.0_f64.powi(decimal_digits) - 1.0).min((maximum_safe_integer / value.ceil()).floor());
+    let (mut previous_numerator, mut previous_denominator) = (0.0, 1.0);
+    let (mut numerator, mut denominator) = (1.0, 0.0);
+    let mut tail = value;
+    loop {
+        let factor = tail.floor();
+        if denominator > 0.0 {
+            let allowed = ((limit - previous_denominator) / denominator).floor();
+            if factor > allowed {
+                let partial_numerator = previous_numerator + allowed * numerator;
+                let partial_denominator = previous_denominator + allowed * denominator;
+                let convergent_error = (value - numerator / denominator).abs();
+                let partial_error = (value - partial_numerator / partial_denominator).abs();
+                return if partial_error < convergent_error
+                    || (partial_error == convergent_error && partial_denominator < denominator)
+                {
+                    (partial_numerator, partial_denominator)
+                } else {
+                    (numerator, denominator)
+                };
+            }
+        }
+        (previous_numerator, numerator) = (numerator, previous_numerator + factor * numerator);
+        (previous_denominator, denominator) =
+            (denominator, previous_denominator + factor * denominator);
+        let remainder = tail - factor;
+        if remainder == 0.0 || numerator / denominator == value {
+            return (numerator, denominator);
+        }
+        tail = 1.0 / remainder;
+    }
+}
+
 /// Formats mixed or improper fractions such as `# ?/?` or `0 ??/16`.
 #[allow(clippy::float_cmp)]
 fn fraction(value: f64, stripped: &str) -> Option<String> {
@@ -189,14 +235,17 @@ fn fraction(value: f64, stripped: &str) -> Option<String> {
     let whole = if mixed { value.floor() } else { 0.0 };
     let rest = value - whole;
     let (num, den) = if fixed > 0 {
-        ((rest * f64::from(fixed)).round(), fixed)
+        ((rest * f64::from(fixed)).round(), f64::from(fixed))
+    } else if denominator.len() <= 3 {
+        let digits = u32::try_from(denominator.len()).unwrap_or(3);
+        let (num, den) = best_rational(rest, 10_u32.pow(digits) - 1);
+        (num, f64::from(den))
     } else {
-        let digits = u32::try_from(denominator.len().min(3)).unwrap_or(3);
-        best_rational(rest, 10_u32.pow(digits) - 1)
+        best_wide_rational(rest, denominator.len())
     };
     Some(if mixed && num == 0.0 {
         format!("{whole}")
-    } else if mixed && num == f64::from(den) {
+    } else if mixed && num == den {
         format!("{}", whole + 1.0)
     } else if whole > 0.0 {
         format!("{whole} {num}/{den}")
