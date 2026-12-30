@@ -1,0 +1,142 @@
+import { existsSync, readFileSync } from "node:fs";
+import ts from "typescript";
+import { exceptionLocation, indexLintExceptions } from "./lint-exceptions.mjs";
+import {
+  constInitializer,
+  createLintProgram,
+  literal,
+  memberName,
+  repoPath,
+  selectLintFiles,
+  unwrap,
+} from "./lint-typescript.mjs";
+import { sdkPackages } from "./sdk-packages.mjs";
+
+const rule = "runtime-fixture-filename";
+const equalities = new Set([
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+]);
+const normalizers = new Set(["toLowerCase", "toUpperCase", "trim", "normalize"]);
+const testDirectories = new Set(["test", "tests", "__tests__", "fixtures", "__fixtures__"]);
+
+function isSdkSource(file) {
+  const [directory, pkg, source, ...parts] = file.split("/");
+  const name = parts.at(-1) ?? "";
+  return (
+    directory === "packages" &&
+    sdkPackages.includes(pkg) &&
+    source === "src" &&
+    /\.[cm]?[jt]sx?$/.test(name) &&
+    !/\.(?:test|spec|d)\.[cm]?[jt]sx?$/.test(name) &&
+    !parts.some((part) => testDirectories.has(part))
+  );
+}
+
+function constantString(node, checker, visited = new Set()) {
+  const value = unwrap(node);
+  if (!ts.isIdentifier(value)) return literal(value);
+  const initializer = constInitializer(value, checker, visited);
+  return initializer && constantString(initializer, checker, visited);
+}
+
+function isFileName(node, checker, visited = new Set()) {
+  const value = unwrap(node);
+  if (ts.isIdentifier(value)) {
+    if (/^(?:file|base)name$/i.test(value.text)) return true;
+    const initializer = constInitializer(value, checker, visited);
+    return Boolean(initializer && isFileName(initializer, checker, visited));
+  }
+  const property = memberName(value);
+  if (property !== undefined) {
+    if (/^(?:file|base)name$/i.test(property)) return true;
+    return (
+      property === "name" &&
+      ts.isIdentifier(value.expression) &&
+      /^(?:file|inputFile)$/i.test(value.expression.text)
+    );
+  }
+  if (ts.isCallExpression(value)) {
+    const callee = unwrap(value.expression);
+    if (normalizers.has(memberName(callee))) return isFileName(callee.expression, checker, visited);
+    if (
+      (ts.isIdentifier(callee) && callee.text === "basename") ||
+      memberName(callee) === "basename"
+    ) {
+      const [input] = value.arguments;
+      return Boolean(input && isFileName(input, checker, visited));
+    }
+  }
+  return false;
+}
+
+function basename(file) {
+  return file.split(/[\\/]/).at(-1).toLowerCase();
+}
+
+function readExceptions() {
+  const file = "scripts/custom-lint-exceptions.json";
+  if (!existsSync(file)) return new Map();
+  return indexLintExceptions(JSON.parse(readFileSync(file, "utf8")), {
+    file,
+    rule,
+    acceptsPath: isSdkSource,
+    requirement:
+      "an SDK path, positive line/column/issue, rule, reason and normalized fixture name",
+    acceptsEntry: ({ fixture }) =>
+      typeof fixture === "string" && fixture.length > 0 && fixture === basename(fixture),
+  });
+}
+
+function visitComparisons(node, compare) {
+  if (ts.isBinaryExpression(node) && equalities.has(node.operatorToken.kind)) {
+    compare(node.left, node.right);
+    compare(node.right, node.left);
+  } else if (ts.isSwitchStatement(node)) {
+    for (const clause of node.caseBlock.clauses) {
+      if (ts.isCaseClause(clause)) compare(clause.expression, node.expression);
+    }
+  } else if (ts.isCallExpression(node) && node.arguments.length) {
+    const callee = unwrap(node.expression);
+    if (memberName(callee) === "endsWith") compare(node.arguments[0], callee.expression);
+  }
+  ts.forEachChild(node, (child) => visitComparisons(child, compare));
+}
+
+export function checkFixtureFileNames(paths, allFiles) {
+  const selected = selectLintFiles(paths, isSdkSource);
+  const exceptions = readExceptions();
+  const findings = [];
+  if (selected.size) {
+    const manifest = JSON.parse(readFileSync("tests/fixtures/MANIFEST.json", "utf8"));
+    const fixtures = new Set(manifest.fixtures.map(({ file }) => basename(file)));
+    const program = createLintProgram(selected);
+    const checker = program.getTypeChecker();
+    for (const source of program.getSourceFiles()) {
+      const file = repoPath(source.fileName);
+      if (!selected.has(file)) continue;
+      const compare = (candidate, name) => {
+        const value = constantString(candidate, checker);
+        if (value === undefined) return;
+        const fixture = basename(value);
+        if (!fixtures.has(fixture) || !isFileName(name, checker)) return;
+        const { line, character } = source.getLineAndCharacterOfPosition(
+          candidate.getStart(source),
+        );
+        const key = exceptionLocation(file, line + 1, character + 1, rule);
+        if (exceptions.get(key)?.fixture === fixture) {
+          exceptions.delete(key);
+        } else {
+          findings.push(`${key} SDK behavior depends on fixture ${JSON.stringify(fixture)}`);
+        }
+      };
+      visitComparisons(source, compare);
+    }
+  }
+  for (const [key, { path, issue }] of exceptions) {
+    if (allFiles || selected.has(path)) findings.push(`${key} stale exception for #${issue}`);
+  }
+  return findings;
+}

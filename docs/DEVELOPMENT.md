@@ -80,6 +80,8 @@
 | **C++ 포맷**             | `.clang-format`                                           | Google 기반 C++17 스타일(4-space, ColumnLimit 100) — 에디터/Docker 빌드 일관성                                                                                                                       |
 | **CI 게이트**            | `.github/workflows/ci.yml`                                | `main` 푸시 및 모든 PR에서 `pnpm verify` 자동 실행                                                                                                                                                   |
 
+테스트 파일명 규칙의 예외는 `scripts/custom-lint-exceptions.json`에 기록합니다. `fixture`는 경로를 뺀 소문자 파일명입니다. 같은 위치의 비교 대상이 다른 등록 파일로 바뀌면 새 위반과 쓰이지 않는 기존 예외를 함께 보고합니다.
+
 ### 코드 스타일 · 네이밍 · 폴더 구조 규칙
 
 | 영역                        | 규칙                                                                                                                                         |
