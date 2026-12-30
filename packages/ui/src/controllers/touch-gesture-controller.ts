@@ -1,12 +1,19 @@
 /**
- * Computes average stylus ink stroke width scaled by `PointerEvent.pressure`
- * values recorded during a pen stroke (`0.5` is neutral default).
+ * Scales ink width using the average pressure of active pen samples in (0, 1].
+ * Width interpolates from 0.5× to 1× at neutral pressure, then to 1.8× at full pressure.
  */
 export function scaleInkStrokeWidth(baseWidth: number, pressures: readonly number[]): number {
   const valid = pressures.filter((p) => Number.isFinite(p) && p > 0 && p <= 1);
   if (valid.length === 0) return baseWidth;
   const avg = valid.reduce((sum, p) => sum + p, 0) / valid.length;
-  const factor = Math.max(0.5, Math.min(2.2, 0.4 + avg * 1.4));
+  const neutralPressure = 0.5;
+  if (avg === neutralPressure) return baseWidth;
+  const minFactor = 0.5;
+  const maxFactor = 1.8;
+  const factor =
+    avg < neutralPressure
+      ? minFactor + (1 - minFactor) * (avg / neutralPressure)
+      : 1 + (maxFactor - 1) * ((avg - neutralPressure) / (1 - neutralPressure));
   return Number((baseWidth * factor).toFixed(5));
 }
 
