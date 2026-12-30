@@ -113,6 +113,71 @@ describe("WebFontLoader", () => {
 });
 
 describe("SVG font utilities", () => {
+  it("uses the same quoted and escaped CSS family lists for extraction and replacement #4096", () => {
+    const svg = String.raw`<svg xmlns="http://www.w3.org/2000/svg">
+      <text id="example" style="font-family:'Noto Sans KR', serif"/>
+      <text id="inline" style="font-family:&quot;Italic\&quot; Face, Narrow&quot;, serif"/>
+      <text id="attr" font-family="'Display, Narrow', Normal Face, sans-serif"/>
+      <text id="literal-quote" font-family="'&quot;Start'"/>
+      <style><![CDATA[
+        .sample { font-family: North\2c  Face, Last\,Face, 'O\27 Reilly', serif; }
+        .generic { font-family: serif; }
+        .literal { font-family: 'serif'; }
+      ]]></style>
+    </svg>`;
+    expect([...extractSvgFontFamilies(svg)]).toEqual([
+      "Noto Sans KR",
+      'Italic" Face, Narrow',
+      "Display, Narrow",
+      "Normal Face",
+      '"Start',
+      "North, Face",
+      "Last,Face",
+      "O'Reilly",
+      "serif",
+    ]);
+    const mapping = new Map([
+      ["Noto Sans KR", "Noto Match"],
+      ['Italic" Face, Narrow', "Inline Match"],
+      ["Display", "Wrong Split"],
+      ["Display, Narrow", "Attr Match"],
+      ['"Start', "Literal Quote Match"],
+      ["Start", "Unquoted Match"],
+      ["North, Face", "Sheet Match"],
+      ["Last,Face", "Second Match"],
+      ["serif", "Literal Serif"],
+    ]);
+    const rewritten = rewriteSvgWithWebFonts(svg, mapping, [], false);
+    expect(rewritten).toContain(`style="font-family:'Noto Match', sans-serif"`);
+    expect(rewritten).toContain(`style="font-family:'Inline Match', sans-serif"`);
+    expect(rewritten).toContain(`font-family="'Attr Match', sans-serif"`);
+    expect(rewritten).toContain(`font-family="'Literal Quote Match', sans-serif"`);
+    expect(rewritten).toContain(".sample { font-family: 'Sheet Match', sans-serif; }");
+    expect(rewritten).toContain(".generic { font-family: serif; }");
+    expect(rewritten).toContain(".literal { font-family: 'Literal Serif', sans-serif; }");
+  });
+
+  it("serializes matched family names consistently in declarations and embedded faces", () => {
+    const svg = `<svg><text font-family="Original"/></svg>`;
+    const family = String.raw`Display, "Quoted" O'Reilly\Name`;
+    const assets = [
+      {
+        entry: { id: "Sample", family, file: "sample.woff2" },
+        bytes: new Uint8Array([0x77, 0x4f, 0x46, 0x32]),
+        mimeType: "font/woff2",
+        format: "woff2" as const,
+      },
+    ];
+    const rewritten = rewriteSvgWithWebFonts(svg, new Map([["Original", family]]), assets, true);
+    expect(rewritten).toContain(
+      String.raw`@font-face{font-family:"Display, \"Quoted\" O'Reilly\\Name";`,
+    );
+    expect(rewritten).toContain(
+      String.raw`font-family="'Display, &quot;Quoted&quot; O\'Reilly\\Name'"`,
+    );
+    expect([...extractSvgFontFamilies(rewritten)]).toEqual([family]);
+  });
+
   it("uses only SVG font declarations, preserving comments and metadata #4219", () => {
     const untouched = `<!-- <text font-family="Ghost"/> -->
       <metadata><text font-family="Metadata"><![CDATA[font-family: MetaText]]></text></metadata>
@@ -158,7 +223,7 @@ describe("SVG font utilities", () => {
       <v:style>
         <![CDATA[v|text { font-family: Sheet; }]]>
         <!-- font-family: XmlComment -->
-        text { font-family: Escaped &amp; Co /* keep */; }
+        text { font-family: &quot;Escaped &amp; Co&quot; /* keep */; }
       </v:style>
     </v:svg>`;
     const families = new Map([
@@ -173,7 +238,7 @@ describe("SVG font utilities", () => {
       svg
         .replace("A !important", "&apos;X&apos; !important")
         .replace("font-family: Sheet", "font-family: 'Y'")
-        .replace("Escaped &amp; Co /* keep */", "'Z' /* keep */"),
+        .replace("&quot;Escaped &amp; Co&quot; /* keep */", "'Z' /* keep */"),
     );
   });
 

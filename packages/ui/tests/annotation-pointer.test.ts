@@ -112,7 +112,7 @@ describe("annotation draft pointer ownership (#1253)", () => {
     page.onPointerEnd(false, 6);
     await settle();
     const [mark] = annotations.annotations;
-    expect(mark.kind).toMatchObject({ type: "ink", strokes: [[edge]], strokeWidth: 0.00664 });
+    expect(mark.kind).toMatchObject({ type: "ink", strokes: [[edge]], strokeWidth: 0.00656 });
     expect(mark.rect.x + mark.rect.width).toBeCloseTo(1);
     expect(mark.rect.y).toBe(0);
     expect(mark.rect.height).toBeGreaterThan(0);

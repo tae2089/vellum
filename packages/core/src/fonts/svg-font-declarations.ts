@@ -1,5 +1,12 @@
 import { SaxesParser } from "saxes";
 import { decodeXmlEntitiesWithOffsets } from "../xml-entities.js";
+import {
+  cssCommentEnd,
+  isCssWhitespace,
+  readCssEscape,
+  readCssString,
+  skipCssTrivia,
+} from "./css-token-syntax.js";
 
 export const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 
@@ -12,35 +19,32 @@ export interface SvgFontDeclaration {
 
 function cssGroupEnd(css: string, start: number): number {
   const mark = css[start];
-  if (mark === "\\") return start + 2;
-  if (css.startsWith("/*", start)) {
-    const end = css.indexOf("*/", start + 2);
-    return end < 0 ? css.length : end + 2;
-  }
-  if (mark !== "'" && mark !== '"') return start;
-  for (let i = start + 1; i < css.length; i += 1) {
-    if (css[i] === mark) return i + 1;
-    if (css[i] === "\\") i += 1;
-  }
-  return css.length;
+  if (mark === "\\") return readCssEscape(css, start)?.end ?? start + 1;
+  if (css.startsWith("/*", start)) return cssCommentEnd(css, start);
+  if (mark === "'" || mark === '"') return readCssString(css, start)?.end ?? css.length;
+  return start;
 }
 
-function skipCssTrivia(css: string, from: number, end: number): number {
-  let i = from;
-  while (i < end) {
-    if (css.startsWith("/*", i)) i = cssGroupEnd(css, i);
-    else if (CSS_WHITESPACE.test(css[i])) i += 1;
-    else break;
-  }
-  return i;
+function declarationEnd(css: string, end: number, bang: number, beforeBang: number): number {
+  if (bang < 0) return end;
+  const keyword = skipCssTrivia(css, bang + 1, end);
+  return css.slice(keyword, end).toLowerCase() === "important" ? beforeBang : end;
 }
 
-const CSS_WHITESPACE = /[\t\n\f\r ]/;
+const CSS_GROUP_DEPTH = new Map([
+  ["(", 1],
+  ["[", 1],
+  [")", -1],
+  ["]", -1],
+]);
+const CSS_DELIMITERS = new Set(["{", "}", ";"]);
 
 function* cssSegments(css: string): Generator<{ start: number; end: number; delimiter: string }> {
   let groups = 0;
   let start = 0;
   let end = 0;
+  let bang = -1;
+  let beforeBang = 0;
   for (let i = 0; i < css.length; i += 1) {
     const groupEnd = cssGroupEnd(css, i);
     if (groupEnd > i) {
@@ -49,15 +53,19 @@ function* cssSegments(css: string): Generator<{ start: number; end: number; deli
       continue;
     }
     const ch = css[i];
-    if (ch === "(" || ch === "[") groups += 1;
-    if (ch === ")" || ch === "]") groups = Math.max(0, groups - 1);
-    if (groups === 0 && (ch === "{" || ch === "}" || ch === ";")) {
-      yield { start, end, delimiter: ch };
+    groups = Math.max(0, groups + (CSS_GROUP_DEPTH.get(ch) ?? 0));
+    if (groups === 0 && ch === "!") {
+      bang = i;
+      beforeBang = end;
+    }
+    if (groups === 0 && CSS_DELIMITERS.has(ch)) {
+      yield { start, end: declarationEnd(css, end, bang, beforeBang), delimiter: ch };
       start = i + 1;
       end = start;
-    } else if (!CSS_WHITESPACE.test(ch)) end = i + 1;
+      bang = -1;
+    } else if (!isCssWhitespace(ch)) end = i + 1;
   }
-  yield { start, end, delimiter: "" };
+  yield { start, end: declarationEnd(css, end, bang, beforeBang), delimiter: "" };
 }
 
 function readCssFontValue(css: string, start: number, end: number) {
@@ -68,10 +76,7 @@ function readCssFontValue(css: string, start: number, end: number) {
   if (css[colon] !== ":" || colon >= end) return;
 
   const valueStart = skipCssTrivia(css, colon + 1, end);
-  const value = css
-    .slice(valueStart, end)
-    .replace(/\s*!\s*important$/i, "")
-    .trimEnd();
+  const value = css.slice(valueStart, end);
   if (value) return { start: valueStart, end: valueStart + value.length };
 }
 

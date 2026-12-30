@@ -57,6 +57,48 @@ describe("Phase 34.3 — Collaboration CRDT, presence/@mentions & media timecode
     ]);
   });
 
+  it.each(["getUsers", "getUsersOnPage"] as const)(
+    "#4125 %s returns detached users and cursors",
+    (method) => {
+      const tracker = new PresenceTracker();
+      const peer = {
+        userId: "peer",
+        name: "Alex",
+        color: "#16a34a",
+        pageIndex: 1,
+        cursor: { x: 0.1, y: 0.2 },
+        lastSeenMs: 100,
+      };
+      const incoming = { ...peer, cursor: { ...peer.cursor } };
+      tracker.joinOrUpdate(incoming, 100);
+      incoming.cursor.x = 0.3;
+
+      const [snapshot] = method === "getUsers" ? tracker.getUsers() : tracker.getUsersOnPage(1);
+      if (!snapshot?.cursor) throw new Error("Expected a user with a cursor");
+      expect(snapshot).toEqual(peer);
+      snapshot.name = "Local alias";
+      snapshot.pageIndex = 7;
+      snapshot.cursor.x = 0.8;
+      expect(tracker.getUsers()).toEqual([peer]);
+      expect(tracker.getUsersOnPage(1)).toEqual([peer]);
+      expect(tracker.getUserCountOnPage(1)).toBe(1);
+      expect(tracker.getUserCountOnPage(7)).toBe(0);
+
+      const update = {
+        ...peer,
+        name: "Alex Kim",
+        pageIndex: 7,
+        cursor: { x: 0.4, y: 0.6 },
+        lastSeenMs: 200,
+      };
+      tracker.joinOrUpdate(update, 200);
+      tracker.joinOrUpdate(peer, 300);
+      expect(tracker.getUsersOnPage(7)).toEqual([update]);
+      expect(tracker.getUsersOnPage(1)).toEqual([]);
+      expect(tracker.getUserCountOnPage(7)).toBe(1);
+    },
+  );
+
   it("formats timecodes, filters active media annotations, and roundtrips JSON", () => {
     expect(formatTimecode(65.4)).toBe("01:05.4");
     const items = [
