@@ -41,6 +41,7 @@ export interface PdfGenerateOptions {
   /** Positive finite font size in PDF points. Defaults to 11 for Markdown/HTML and 10 for CSV. */
   fontSize?: number;
   marginPt?: number;
+  /** Single embedded TrueType face. Bold text is synthesized with a stroke, preserving glyph advances. */
   ttfFontBytes?: Uint8Array;
   /** Allow lossy ASCII fallback when `ttfFontBytes` is omitted on non-ASCII text. */
   allowAsciiFallback?: boolean;
@@ -69,6 +70,8 @@ function encodeLineRunsOps(
   const runs: readonly TextRun[] =
     line.runs && line.runs.length > 0 ? line.runs : [{ text: line.text, bold: line.bold }];
   const ops: string[] = [];
+  // Use FreeType's 1/24 em synthetic emboldening strength as a PDF stroke width.
+  const strokeWidth = ttf ? (line.size / 24).toFixed(4) : "0";
   for (const run of runs) {
     if (!run.text) continue;
     const fontName = !ttf && run.bold ? "/F2" : "/F1";
@@ -77,7 +80,9 @@ function encodeLineRunsOps(
       : `(${escapePdfLit(run.text)})`;
     // Tj advances the text matrix with the active font's widths, even across Tf changes.
     const position = ops.length ? "" : `1 0 0 1 ${margin.toFixed(1)} ${cy.toFixed(1)} Tm `;
-    ops.push(`${fontName} ${line.size} Tf ${position}${enc} Tj`);
+    const embolden = run.bold && Number(strokeWidth) > 0;
+    const paint = embolden ? `${strokeWidth} w 2 Tr ` : "";
+    ops.push(`${fontName} ${line.size} Tf ${position}${paint}${enc} Tj${embolden ? " 0 Tr" : ""}`);
   }
   return ops;
 }
@@ -188,12 +193,10 @@ function createPdfFromLines(
       : addText(
           "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
         );
-    const boldFontId = ttf
-      ? fontId
-      : addText(
-          "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
-        );
-    const resDict = `/Resources << /Font << /F1 ${fontId} 0 R /F2 ${boldFontId} 0 R >> >>`;
+    const boldFont = ttf
+      ? ""
+      : ` /F2 ${addText("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")} 0 R`;
+    const resDict = `/Resources << /Font << /F1 ${fontId} 0 R${boldFont} >> >>`;
     // Update the single /Pages object in place so every page /Parent matches its real /Pages node (#985).
     const pagesId = addText("<< /Type /Pages /Kids [] /Count 0 >>");
     const pageIds = contentIds.map((cid) =>
