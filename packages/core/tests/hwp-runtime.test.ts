@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { VellumError } from "../src/errors.js";
 import { applyHwpEditOperation } from "../src/worker/hwp-edit-ops.js";
 import {
@@ -136,6 +136,72 @@ describe("HwpRuntime", () => {
       expect(err).toBeInstanceOf(VellumError);
       expect((err as VellumError).code).toBe("INVALID_PASSWORD");
     }
+  });
+});
+
+describe("HWP worker text measurement (#4108)", () => {
+  const measure = (font: string, text: string) => {
+    const scope = globalThis as { measureTextWidth?: (font: string, text: string) => number };
+    return scope.measureTextWidth?.(font, text);
+  };
+
+  async function initMeasurement() {
+    const mock = createMockRhwpModule();
+    await new HwpRuntime(async () => mock.mod).init("/mock");
+  }
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ["missing OffscreenCanvas", undefined],
+    [
+      "missing 2D context",
+      class {
+        getContext() {
+          return null;
+        }
+      },
+    ],
+  ])("uses the requested font size and grapheme clusters with %s", async (_, canvas) => {
+    vi.stubGlobal("measureTextWidth", undefined);
+    vi.stubGlobal("OffscreenCanvas", canvas);
+    await initMeasurement();
+
+    const small = measure("10px sans-serif", "ABC");
+    expect(small).toBeGreaterThan(0);
+    expect(measure("bold 40px/1.4 sans-serif", "ABC")).toBeCloseTo(Number(small) * 4);
+    expect(measure("30pt sans-serif", "ABC")).toBeCloseTo(Number(small) * 4);
+    expect(measure("invalid", "ABC")).toBe(small);
+    expect(measure("10px sans-serif", "e\u0301")).toBe(measure("10px sans-serif", "é"));
+    expect(measure("10px sans-serif", "👩‍👩‍👧‍👦")).toBe(measure("10px sans-serif", "한"));
+    expect(measure("10px sans-serif", "")).toBe(0);
+  });
+
+  it("keeps a width callback already installed by the host", async () => {
+    const installed = vi.fn(() => 123);
+    vi.stubGlobal("measureTextWidth", installed);
+    await initMeasurement();
+    expect(measure("40px serif", "ABC")).toBe(123);
+    expect(installed).toHaveBeenCalledWith("40px serif", "ABC");
+  });
+
+  it("measures via Canvas when the 2D context is available", async () => {
+    vi.stubGlobal("measureTextWidth", undefined);
+    const ctx = { font: "", measureText: vi.fn(() => ({ width: 57 })) };
+    const getContext = vi.fn(() => ctx);
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        getContext = getContext;
+      },
+    );
+    await initMeasurement();
+
+    expect(measure("bold 40px serif", "AB")).toBe(57);
+    expect(measure("10px serif", "C")).toBe(57);
+    expect(ctx.font).toBe("10px serif");
+    expect(ctx.measureText.mock.calls).toEqual([["AB"], ["C"]]);
+    expect(getContext).toHaveBeenCalledExactlyOnceWith("2d");
   });
 });
 
