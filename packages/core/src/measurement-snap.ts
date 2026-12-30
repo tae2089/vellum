@@ -30,6 +30,14 @@ const KIND_PRIORITY: Record<SnapTargetKind, number> = {
 const MAX_INTERSECTIONS = 500;
 const EPS = 1e-9;
 
+function crossFromLine(point: MeasurementPoint, origin: MeasurementPoint, dx: number, dy: number) {
+  return (point.x - origin.x) * dy - (point.y - origin.y) * dx;
+}
+
+function straddlesLine(start: number, end: number): boolean {
+  return (start <= 0 && end >= 0) || (start >= 0 && end <= 0);
+}
+
 /** Returns the strict closed segment-segment intersection point, or `null` if disjoint/parallel. */
 export function computeSegmentIntersection(
   s1: MeasurementSegment,
@@ -45,11 +53,17 @@ export function computeSegmentIntersection(
   const denom = dx1 * dy2 - dy1 * dx2;
   // Scale-invariant parallelism check so micro-unit intersections resolve (#1353).
   if (!(scale > 0) || Math.abs(denom) <= scale * EPS) return null;
-  const rx = s2.a.x - s1.a.x;
-  const ry = s2.a.y - s1.a.y;
-  const t = (rx * dy2 - ry * dx2) / denom;
-  const u = (rx * dy1 - ry * dx1) / denom;
-  if (t < -EPS || t > 1 + EPS || u < -EPS || u > 1 + EPS) return null;
+  // Test both endpoints directly so the parallelism tolerance cannot extend the segments.
+  const firstStart = crossFromLine(s1.a, s2.a, dx2, dy2);
+  const firstEnd = crossFromLine(s1.b, s2.a, dx2, dy2);
+  const secondStart = crossFromLine(s2.a, s1.a, dx1, dy1);
+  const secondEnd = crossFromLine(s2.b, s1.a, dx1, dy1);
+  if (!straddlesLine(firstStart, firstEnd) || !straddlesLine(secondStart, secondEnd)) return null;
+  if (firstStart === 0) return { ...s1.a };
+  if (firstEnd === 0) return { ...s1.b };
+  if (secondStart === 0) return { ...s2.a };
+  if (secondEnd === 0) return { ...s2.b };
+  const t = Math.max(0, Math.min(1, -firstStart / denom));
   return { x: s1.a.x + t * dx1, y: s1.a.y + t * dy1 };
 }
 
