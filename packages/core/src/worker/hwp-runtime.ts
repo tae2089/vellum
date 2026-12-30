@@ -19,6 +19,7 @@ import {
   type HwpEditResult,
   type RhwpEditableDocument,
 } from "./hwp-edit-ops.js";
+import { isEncryptedHwpBytes, isHwpPasswordError } from "./hwp-encrypt-check.js";
 import {
   exportHwpDocument,
   type HwpExportOptions,
@@ -218,16 +219,6 @@ function parseRhwpOutline(rawJson?: string): OutlineItem[] {
   }
 }
 
-// Third-party @rhwp/core throws opaque Error/string messages without typed codes.
-function isPasswordError(err: unknown): boolean {
-  if (typeof err === "object" && err !== null && "code" in err) {
-    const code = (err as { code?: unknown }).code;
-    if (code === "INVALID_PASSWORD" || code === "PASSWORD_REQUIRED") return true;
-  }
-  const msg = err instanceof Error ? err.message : String(err);
-  return msg.includes("비밀번호") || msg.toLowerCase().includes("password");
-}
-
 function defaultLoadRhwpModule(base: string, digest?: string) {
   return importRuntime<RhwpModule>(base, "rhwp.js", digest);
 }
@@ -259,6 +250,9 @@ export class HwpRuntime {
 
   open(bytes: Uint8Array, fileName: string, password?: string): DocumentInfo {
     const rhwp = this.requireModule();
+    if (!password && isEncryptedHwpBytes(bytes)) {
+      throw new VellumError("INVALID_PASSWORD", "HWP document requires a valid password.");
+    }
     let doc: RhwpDocumentInstance;
     try {
       doc =
@@ -266,7 +260,7 @@ export class HwpRuntime {
           ? rhwp.HwpDocument.openWithPassword(bytes, password)
           : new rhwp.HwpDocument(bytes);
     } catch (err) {
-      if (isPasswordError(err)) {
+      if (isHwpPasswordError(err)) {
         throw new VellumError("INVALID_PASSWORD", "HWP document requires a valid password.", {
           cause: err,
         });

@@ -85,12 +85,15 @@ async function readDifatSectorIds(
   let difatSector = view.getUint32(68, true);
   let remaining = view.getUint32(72, true);
   const perSector = sectorSize / 4;
+  const seen = new Set<number>();
   while (
     difatSector !== ENDOFCHAIN &&
     difatSector !== FREESECT &&
     remaining > 0 &&
     ids.length < numFatSectors
   ) {
+    if (seen.has(difatSector)) break;
+    seen.add(difatSector);
     const off = sectorOffset(difatSector, sectorSize);
     if (off + sectorSize > source.size) break;
     const raw = await source.readSlice(off, sectorSize);

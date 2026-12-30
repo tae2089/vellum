@@ -11,7 +11,7 @@ import {
 } from "./email-limits.js";
 import { decodeBytesWithCharset } from "./email-mime-decode.js";
 import type { ParsedEmail, ParsedEmailAttachment } from "./email-parser.js";
-import { decodeMapiString, SUBSTG_RE } from "./msg-properties.js";
+import { decodeMapiString, readCodepage, readFiletimeDate, SUBSTG_RE } from "./msg-properties.js";
 import { detectMsgHtmlCharset } from "./msg-text.js";
 
 const ATTACH_DIR_RE = /^__attach_version1\.0_#[0-9A-Fa-f]+$/i;
@@ -197,7 +197,16 @@ export async function parseMsgStream(
   const maxAttachmentBytes = options?.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
   const doc = await openCfbfStream(source);
   const warnings = new Set<string>();
-  const ansiCharset = "windows-1252";
+  const propEntry = doc.entries.find(
+    (e) =>
+      e.type === 2 && !e.path.includes("/") && e.name.toLowerCase() === "__properties_version1.0",
+  );
+  const propsRaw =
+    propEntry && propEntry.size <= 1024 * 1024
+      ? await doc.readStream(propEntry, 1024 * 1024)
+      : null;
+  const ansiCharset = readCodepage(propsRaw);
+  const date = readFiletimeDate(propsRaw);
   const top = await readTopLevelProps(doc, ansiCharset, warnings);
   const attachments: ParsedEmailAttachment[] = [];
   for (const entries of groupAttachmentEntries(doc.entries).values()) {
@@ -220,7 +229,7 @@ export async function parseMsgStream(
     to: props.get("0E04") ?? "",
     ...(cc ? { cc } : {}),
     ...(bcc ? { bcc } : {}),
-    date: "",
+    date,
     ...resolveBody(top, ansiCharset, warnings),
     attachments,
     ...(warnings.size > 0 ? { warnings: [...warnings] } : {}),
