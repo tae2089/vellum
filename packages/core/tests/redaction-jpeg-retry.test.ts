@@ -98,54 +98,129 @@ describe.skipIf(!HAS_WASM)("JPEG scan redaction retries (#4008)", () => {
     240_000,
   );
 
+  type Leak = { x: number; y: number; w: number; h: number; value: number };
+
+  /** An encoder that is handed a page with something left inside the blackened box. */
+  // biome-ignore-start lint/style/useNamingConvention: Emscripten C/WASM exports
+  const leakyCore = (
+    core: VellumCoreModule,
+    leak: (w: number, h: number, quality: number) => Leak | null,
+    onAttempt: () => void,
+  ): VellumCoreModule => ({
+    ...core,
+    get HEAPU8() {
+      return core.HEAPU8;
+    },
+    _vellum_rs_encode_jpeg: (ptr, len, w, h, stride, bpp, gray, quality, ...rest) => {
+      onAttempt();
+      const left = leak(w, h, quality);
+      if (left) {
+        for (let y = left.y; y < left.y + left.h; y++) {
+          const row = ptr + y * stride;
+          core.HEAPU8.fill(left.value, row + left.x * bpp, row + (left.x + left.w) * bpp);
+        }
+      }
+      const args = [ptr, len, w, h, stride, bpp, gray, quality, ...rest] as const;
+      return core._vellum_rs_encode_jpeg?.(...args) ?? 0;
+    },
+  });
+  // biome-ignore-end lint/style/useNamingConvention: Emscripten C/WASM exports
+
+  const ORDINARY: PtBox = { x: 80, y: 130, w: 120, h: 30 };
+  const LOW: PtBox = { x: 80, y: 130, w: 120, h: 3 };
+  const NARROW: PtBox = { x: 80, y: 130, w: 3, h: 60 };
+  /** The middle of the box, `size` pixels wide and high. */
+  const middle = (im: ScanImage, b: PtBox, size: number, value: number) => {
+    return (w: number, h: number): Leak => ({
+      x: Math.round(((b.x + b.w / 2) / im.pageW) * w) - (size >> 1),
+      y: Math.round(((b.y + b.h / 2) / im.pageH) * h) - (size >> 1),
+      w: size,
+      h: size,
+      value,
+    });
+  };
+  /** Two pixels just inside the top edge, where a little compression ringing is allowed. */
+  const topEdge = (im: ScanImage, b: PtBox, value: number) => (w: number, h: number) => ({
+    x: Math.round((b.x / im.pageW) * w) + 40,
+    y: Math.ceil((b.y / im.pageH) * h) + 1,
+    w: 24,
+    h: 2,
+    value,
+  });
+  /** The whole box, evenly. */
+  const everywhere = (im: ScanImage, b: PtBox, value: number) => (w: number, h: number) => ({
+    x: Math.ceil((b.x / im.pageW) * w),
+    y: Math.ceil((b.y / im.pageH) * h),
+    w: Math.floor((b.w / im.pageW) * w),
+    h: Math.floor((b.h / im.pageH) * h),
+    value,
+  });
+
   it.each([
-    ["an ordinary box", { x: 80, y: 130, w: 120, h: 30 }],
-    ["a 3pt high sliver", { x: 80, y: 130, w: 120, h: 3 }],
-    ["a 3pt wide sliver", { x: 80, y: 130, w: 3, h: 60 }],
-  ])(
-    "refuses every JPEG attempt that still shows original pixels inside %s",
-    async (_name, box) => {
+    ["a white dot in an ordinary box", ORDINARY, middle, 3, 255],
+    ["a white dot in a 3pt high sliver", LOW, middle, 3, 255],
+    ["a white dot in a 3pt wide sliver", NARROW, middle, 3, 255],
+    ["a faint patch in the middle", ORDINARY, middle, 16, 48],
+    ["a bright line at the edge", ORDINARY, topEdge, 0, 190],
+    ["an even haze over the box", ORDINARY, everywhere, 0, 14],
+    ["an even haze over a sliver", LOW, everywhere, 0, 14],
+  ] as const)(
+    "refuses every JPEG attempt that leaves %s",
+    async (_name, box, kind, size, value) => {
       const im = vividScan(150);
+      const leak =
+        kind === middle ? middle(im, box, size, value) : (kind as typeof topEdge)(im, box, value);
       let attempts = 0;
-      // An encoder that puts a white dot back into the middle of the blackened box.
-      // biome-ignore-start lint/style/useNamingConvention: Emscripten C/WASM exports
-      const leaky = (core: VellumCoreModule): VellumCoreModule => ({
-        ...core,
-        get HEAPU8() {
-          return core.HEAPU8;
-        },
-        _vellum_rs_encode_jpeg: (ptr, len, w, h, stride, bpp, ...rest) => {
-          attempts++;
-          const cx = Math.round(((box.x + box.w / 2) / im.pageW) * w);
-          const cy = Math.round(((box.y + box.h / 2) / im.pageH) * h);
-          for (let y = cy - 1; y <= cy + 1; y++) {
-            core.HEAPU8.fill(
-              255,
-              ptr + y * stride + (cx - 1) * bpp,
-              ptr + y * stride + (cx + 2) * bpp,
-            );
-          }
-          return core._vellum_rs_encode_jpeg?.(ptr, len, w, h, stride, bpp, ...rest) ?? 0;
-        },
-      });
-      // biome-ignore-end lint/style/useNamingConvention: Emscripten C/WASM exports
-      const { pdfium, open } = await openScan(im, (core) => scanPdf(core, im), leaky);
+      const { pdfium, open } = await openScan(
+        im,
+        (core) => scanPdf(core, im),
+        (core) => leakyCore(core, leak, () => attempts++),
+      );
       const mock = open();
       try {
         const saved = redact(mock, im, box);
-        expect(attempts).toBeGreaterThan(1);
+        expect(attempts).toBe(3);
         expect(inspectImages(saved)[0]?.dict).not.toContain("/DCTDecode");
         const page = renderPageRgba(pdfium, mock.runtime.requireDoc().docHandle, 0, im.w, im.h);
         const px = Math.round(((box.x + box.w / 2) / im.pageW) * im.w);
         const py = Math.round(((box.y + box.h / 2) / im.pageH) * im.h);
-        expect(
-          Math.max(...page.subarray((py * im.w + px) * 4, (py * im.w + px) * 4 + 3)),
-        ).toBeLessThanOrEqual(8);
+        const at = (py * im.w + px) * 4;
+        expect(Math.max(...page.subarray(at, at + 3))).toBeLessThanOrEqual(8);
       } finally {
         mock.dispose();
       }
     },
   );
+
+  it.each([
+    ["colour", false, 3],
+    ["gray", true, 2],
+  ])("keeps a %s scan a JPEG when only the finest attempt is clean", async (_name, gray, tries) => {
+    const im = vividScan(150);
+    let attempts = 0;
+    const dot = middle(im, ORDINARY, 3, 255);
+    const { open } = await openScan(
+      im,
+      (core) => {
+        const jpeg = encodeJpegWithWasm(core, im.bgra, im.w, im.h, 80, 0, gray);
+        return buildScanPdf([jpeg], im.w, im.h, im.pageW, im.pageH, gray);
+      },
+      (core) =>
+        leakyCore(
+          core,
+          (w, h, q) => (q < 88 ? dot(w, h) : null),
+          () => attempts++,
+        ),
+    );
+    const mock = open();
+    try {
+      const saved = redact(mock, im, ORDINARY);
+      expect(attempts).toBe(tries);
+      expect(inspectImages(saved)[0]?.dict).toContain("/DCTDecode");
+    } finally {
+      mock.dispose();
+    }
+  });
 
   it("holds size and quality when one page is redacted repeatedly", async () => {
     const im = addNoise(vividScan(150), 20);

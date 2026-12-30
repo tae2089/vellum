@@ -27,7 +27,7 @@ const SMOOTH_CHROMA_FREQS: usize = 4;
 fn fit_full_chroma_steps(table: &mut [u8; 64]) {
     for (i, step) in table.iter_mut().enumerate() {
         *step = if (i / 8).max(i % 8) < SMOOTH_CHROMA_FREQS {
-            *step + *step / 2
+            step.saturating_add(*step / 2)
         } else {
             (*step / 4).max(1)
         };

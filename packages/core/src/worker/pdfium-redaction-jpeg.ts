@@ -13,6 +13,8 @@ const JPEG_ATTEMPTS = [
   { detail: 1, quality: 82 },
   { detail: 1, quality: 88 },
 ] as const;
+/** Gray scans have no colour to bleed, and `detail` changes nothing in them: only try another quality. */
+const GRAY_JPEG_ATTEMPTS = [JPEG_ATTEMPTS[0], JPEG_ATTEMPTS[2]] as const;
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
 interface JpegPdfiumModule extends PartialRedactPdfiumModule {
@@ -254,7 +256,7 @@ export function tryReplaceWithBlackenedJpeg(
   if (!core || !docHandle || !page || (bpp !== 1 && bpp !== 3 && bpp !== 4)) return false;
   if (!isJpegImageObject(pdfium, obj)) return false;
   const grayscale = isGrayscaleImageMetadata(pdfium, obj, page, bpp);
-  for (const { detail, quality } of JPEG_ATTEMPTS) {
+  for (const { detail, quality } of grayscale ? GRAY_JPEG_ATTEMPTS : JPEG_ATTEMPTS) {
     // Take a new view each time: checking an attempt can grow PDFium's memory, which detaches old views.
     const pixels = pdfium.HEAPU8.subarray(copyPtr, copyPtr + stride * h);
     const jpeg = encodeBlackenedJpeg(core, pixels, w, h, stride, bpp, grayscale, detail, quality);

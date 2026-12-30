@@ -12,6 +12,7 @@ export function encodeJpegWithWasm(
   h: number,
   quality = 80,
   detail = 0,
+  gray = false,
 ): Uint8Array {
   const fn = core._vellum_rs_encode_jpeg;
   const freeBytes = core._vellum_rs_free_bytes;
@@ -19,7 +20,18 @@ export function encodeJpegWithWasm(
   const inPtr = core._malloc(bgra.byteLength);
   const outLenPtr = core._malloc(4);
   core.HEAPU8.set(bgra, inPtr);
-  const outPtr = fn(inPtr, bgra.byteLength, w, h, w * 4, 4, 0, quality, detail, outLenPtr);
+  const outPtr = fn(
+    inPtr,
+    bgra.byteLength,
+    w,
+    h,
+    w * 4,
+    4,
+    Number(gray),
+    quality,
+    detail,
+    outLenPtr,
+  );
   const len = new DataView(core.HEAPU8.buffer, core.HEAPU8.byteOffset + outLenPtr, 4).getUint32(
     0,
     true,
@@ -37,6 +49,7 @@ export function buildScanPdf(
   h: number,
   pw = 612,
   ph = 792,
+  gray = false,
 ): Uint8Array {
   const chunks: Uint8Array[] = [encodeRawLatin1("%PDF-1.4\n")];
   const offs: number[] = [];
@@ -73,7 +86,7 @@ export function buildScanPdf(
     addObj(
       concat([
         encodeRawLatin1(
-          `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.byteLength} >>\nstream\n`,
+          `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /${gray ? "DeviceGray" : "DeviceRGB"} /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.byteLength} >>\nstream\n`,
         ),
         jpg,
         encodeRawLatin1("\nendstream"),
