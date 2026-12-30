@@ -13,6 +13,23 @@ const FALLBACK_STEP_X = 0.05;
 const FALLBACK_STEP_Y = 0.02;
 const OVERLAP_EPSILON = 1e-6;
 
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(1, value));
+}
+
+/** Clamps a normalized rect so the entire box stays within `[0..1] x [0..1]` (#587). */
+export function clampFieldRect(rect: NormalizedRect): NormalizedRect {
+  const left = Math.max(0, Math.min(0.99, clamp01(rect.left)));
+  const top = Math.max(0, Math.min(0.99, clamp01(rect.top)));
+  const width = Math.max(0.01, Math.min(1 - left, Number.isFinite(rect.width) ? rect.width : 0.1));
+  const height = Math.max(
+    0.01,
+    Math.min(1 - top, Number.isFinite(rect.height) ? rect.height : 0.04),
+  );
+  return { left, top, width, height };
+}
+
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }

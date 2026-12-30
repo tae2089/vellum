@@ -4,6 +4,7 @@ import {
   type FormFieldDraft,
   validateFormFieldDrafts,
 } from "./form-builder.js";
+import { clampFieldRect } from "./form-builder-layout.js";
 import type { NormalizedRect } from "./types.js";
 
 const VALID_FIELD_TYPES = new Set<FormBuilderFieldType>([
@@ -283,7 +284,11 @@ export function parseAndValidateImportJson(
 
   const validationIssues = validateFormFieldDrafts(candidates, pageCount);
   issues.push(...sanitizeValidationIssues(validationIssues, candidates));
-  const counts = computeDiffCounts(currentDrafts, candidates);
+  const normalizedDrafts =
+    issues.length === 0
+      ? candidates.map((draft) => ({ ...draft, rect: clampFieldRect(draft.rect) }))
+      : null;
+  const counts = computeDiffCounts(currentDrafts, normalizedDrafts ?? candidates);
   const preview = buildPreview(token, baseRevision, counts, issues);
-  return { preview, candidates: preview.ok ? candidates : null };
+  return { preview, candidates: normalizedDrafts };
 }

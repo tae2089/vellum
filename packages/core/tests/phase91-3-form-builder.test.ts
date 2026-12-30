@@ -124,6 +124,35 @@ describe("Phase 91-3 core: form builder import preview (#1241), layout (#1526), 
     });
   });
 
+  it.each([
+    { width: 0.004, appliedWidth: 0.01, changed: 0 },
+    { width: 0.1, appliedWidth: 0.1, changed: 1 },
+  ])("#4153 previews width $width as a change only if applied bounds differ", (testCase) => {
+    const controller = new FormBuilderController();
+    const original = controller.addField({
+      id: "field",
+      pageIndex: 0,
+      type: "text",
+      name: "Field",
+      rect: { left: 0.2, top: 0.2, width: 0.01, height: 0.05 },
+    });
+    const incoming = { ...original, rect: { ...original.rect, width: testCase.width } };
+    const preview = controller.previewImportJson(JSON.stringify([incoming]));
+    expect(preview.ok).toBe(true);
+    expect(preview.counts).toEqual({
+      added: 0,
+      changed: testCase.changed,
+      removed: 0,
+      unchanged: 1 - testCase.changed,
+      totalIncoming: 1,
+    });
+    expect(controller.getField(original.id)).toEqual(original);
+    expect(controller.applyImportPreview(preview)).toEqual({
+      applied: true,
+      drafts: [{ ...original, rect: { ...original.rect, width: testCase.appliedWidth } }],
+    });
+  });
+
   it("#1241 validates empty list, partial changes, stale review, failure rollback, and atomic apply", () => {
     const controller = seedController();
     const listener = vi.fn();
