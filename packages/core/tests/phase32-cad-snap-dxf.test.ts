@@ -149,3 +149,14 @@ describe("Phase 32.5 — CAD snap measurement & DXF SPLINE/HATCH/LEADER", () => 
     expect(snapSegs.length).toBeGreaterThan(20);
   });
 });
+
+it("scales the screen-distance bias without changing the units returned to core callers", () => {
+  const segments = [{ a: { x: 0, y: 0 }, b: { x: 8, y: 0 } }];
+  const cursor = { x: 3, y: 0 };
+  expect(snapPointToSegments(cursor, segments)).toMatchObject({ kind: "midpoint", distance: 1 });
+  expect(snapPointToSegments(cursor, segments, { pixelsPerUnit: 0.5 })).toMatchObject({
+    kind: "endpoint",
+    distance: 3,
+  });
+  expect(snapPointToSegments(cursor, segments, { pixelsPerUnit: 2, tolerancePx: 1 })).toBeNull();
+});

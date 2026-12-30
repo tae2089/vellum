@@ -16,6 +16,8 @@ export interface SnapTarget {
 
 export interface SnapOptions {
   tolerancePx?: number;
+  /** CSS pixels per coordinate unit. Defaults to 1 for callers using screen coordinates. */
+  pixelsPerUnit?: number;
   kinds?: readonly SnapTargetKind[];
 }
 
@@ -130,6 +132,7 @@ export function collectSnapTargets(
 /**
  * Snaps a cursor coordinate to the closest CAD geometric target within `tolerancePx`.
  * Ties within 1.5 px prefer `endpoint` > `intersection` > `midpoint`.
+ * The returned coordinates and distance use the input coordinate system.
  */
 export function snapPointToSegments(
   cursor: MeasurementPoint,
@@ -137,23 +140,24 @@ export function snapPointToSegments(
   options: SnapOptions = {},
 ): SnapTarget | null {
   const tolerance = options.tolerancePx ?? 12;
-  if (!(tolerance > 0) || segments.length === 0) return null;
+  const scale = options.pixelsPerUnit ?? 1;
+  if (!(tolerance > 0 && scale > 0 && Number.isFinite(scale)) || segments.length === 0) return null;
   const targets = collectSnapTargets(segments, options.kinds ?? DEFAULT_KINDS);
   let best: SnapTarget | null = null;
   for (const t of targets) {
     const distance = Math.hypot(t.x - cursor.x, t.y - cursor.y);
-    if (distance > tolerance) continue;
+    if (distance * scale > tolerance) continue;
     if (!best) {
       best = { ...t, distance };
       continue;
     }
-    const diff = distance - best.distance;
+    const diffPx = (distance - best.distance) * scale;
     // Compare same-kind candidates strictly by distance; apply 1.5px priority bias across kinds (#871).
     const better =
       t.kind === best.kind
         ? distance < best.distance - 1e-9
-        : diff < -1.5 ||
-          (Math.abs(diff) <= 1.5 && KIND_PRIORITY[t.kind] < KIND_PRIORITY[best.kind]);
+        : diffPx < -1.5 ||
+          (Math.abs(diffPx) <= 1.5 && KIND_PRIORITY[t.kind] < KIND_PRIORITY[best.kind]);
     if (better) best = { ...t, distance };
   }
   return best;

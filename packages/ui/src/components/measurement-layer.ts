@@ -108,13 +108,21 @@ export function clientPointToSvgViewBox(
   viewH: number,
 ): MeasurementPoint | null {
   if (!(rect.width > 0 && rect.height > 0 && viewW > 0 && viewH > 0)) return null;
-  const scale = Math.min(rect.width / viewW, rect.height / viewH);
+  const scale = viewBoxScale(rect, viewW, viewH);
   const offsetX = (rect.width - viewW * scale) / 2;
   const offsetY = (rect.height - viewH * scale) / 2;
   return {
     x: (clientX - rect.left - offsetX) / scale,
     y: (clientY - rect.top - offsetY) / scale,
   };
+}
+
+function viewBoxScale(
+  rect: { width: number; height: number },
+  viewW: number,
+  viewH: number,
+): number {
+  return Math.min(rect.width / viewW, rect.height / viewH);
 }
 
 function resolveScaleNotice(
@@ -224,7 +232,7 @@ export class VellumMeasurementLayerElement extends LitElement {
   @property({ attribute: false }) referenceScale: MeasurementScale | null | undefined = undefined;
   @property({ attribute: false }) snapPreview: SnapTarget | null = null;
   @state() private activeSnap: SnapTarget | null = null;
-  private lastPointerPt: MeasurementPoint | null = null;
+  private lastPointerClient: MeasurementPoint | null = null;
   private pendingSnapChangeEmit = false;
 
   private snapsEqual(a: SnapTarget | null, b: SnapTarget | null): boolean {
@@ -245,11 +253,8 @@ export class VellumMeasurementLayerElement extends LitElement {
 
   protected override willUpdate(changed: PropertyValues<this>): void {
     if (changed.has("snapSegments") || changed.has("snapTolerancePx")) {
-      const next = this.lastPointerPt
-        ? snapPointToSegments(this.lastPointerPt, this.snapSegments, {
-            tolerancePx: this.snapTolerancePx,
-          })
-        : null;
+      const svgEl = this.renderRoot.querySelector("svg");
+      const next = svgEl ? this.snapAtPointer(svgEl) : null;
       if (!this.snapsEqual(this.activeSnap, next)) {
         this.activeSnap = next;
         this.pendingSnapChangeEmit = true;
@@ -264,25 +269,27 @@ export class VellumMeasurementLayerElement extends LitElement {
     }
   }
 
+  private snapAtPointer(svgEl: SVGSVGElement): SnapTarget | null {
+    const pointer = this.lastPointerClient;
+    if (!pointer) return null;
+    const rect = svgEl.getBoundingClientRect();
+    const pt = clientPointToSvgViewBox(pointer.x, pointer.y, rect, this.width, this.height);
+    return pt
+      ? snapPointToSegments(pt, this.snapSegments, {
+          tolerancePx: this.snapTolerancePx,
+          pixelsPerUnit: viewBoxScale(rect, this.width, this.height),
+        })
+      : null;
+  }
+
   private handlePointerMove(e: PointerEvent): void {
-    const svgEl = e.currentTarget as SVGSVGElement;
-    const pt = clientPointToSvgViewBox(
-      e.clientX,
-      e.clientY,
-      svgEl.getBoundingClientRect(),
-      this.width,
-      this.height,
-    );
-    if (!pt) return;
-    this.lastPointerPt = pt;
-    this.activeSnap = snapPointToSegments(pt, this.snapSegments, {
-      tolerancePx: this.snapTolerancePx,
-    });
+    this.lastPointerClient = { x: e.clientX, y: e.clientY };
+    this.activeSnap = this.snapAtPointer(e.currentTarget as SVGSVGElement);
     this.emitSnapChange();
   }
 
   private handlePointerLeave(): void {
-    this.lastPointerPt = null;
+    this.lastPointerClient = null;
     if (this.activeSnap !== null) {
       this.activeSnap = null;
       this.emitSnapChange();
