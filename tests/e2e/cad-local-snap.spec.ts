@@ -68,3 +68,73 @@ test("CAD overlay finds a nearby intersection after the global candidate cap #41
   });
   await expect(badge).toHaveText("Intersection (541, 320)");
 });
+
+test("DXF model coordinates preserve micro-coordinate snap targets #4167", async ({ page }) => {
+  await page.goto("/");
+  await loadDemoComponents(page, "vellum-measurement-layer");
+  const counts = await page.evaluate(async (url) => {
+    const {
+      DxfCadDocumentAdapter,
+      snapPointToSegments,
+    }: typeof import("../../packages/core/src/index.js") = await import(url);
+    const bytes = new TextEncoder().encode(
+      "0\nSECTION\n2\nENTITIES\n" +
+        "0\nLINE\n8\n0\n10\n0\n20\n0\n11\n0.0001\n21\n0\n" +
+        "0\nLINE\n8\n0\n10\n0.00005\n20\n-0.00005\n11\n0.00005\n21\n0.00005\n" +
+        "0\nENDSEC\n0\nEOF\n",
+    );
+    const adapter = new DxfCadDocumentAdapter();
+    const info = await adapter.load(
+      { bytes, fileName: "micro-intersection.dxf", mimeType: "image/vnd.dxf" },
+      {},
+    );
+    const { width, height } = info.pages[0];
+    const host = document.createElement("section");
+    host.dataset.testid = "cad-micro-snap-fixture";
+    host.style.cssText = `position:fixed; top:68px; left:50%; transform:translateX(-50%); width:${width}px; height:${height}px; z-index:10;`;
+    const canvas = document.createElement("canvas");
+    const layer = document.createElement(
+      "vellum-measurement-layer",
+    ) as VellumMeasurementLayerElement;
+    layer.width = width;
+    layer.height = height;
+    layer.style.cssText = "position:absolute; inset:0; background:transparent; border:0;";
+    const segments = adapter.getSnapSegments();
+    // The DXF renderer fits this square drawing to the height of the page
+    // inside its 40px padding. Query in model space before projecting the snap.
+    const padding = 40;
+    const scale = (height - 2 * padding) / 0.0001;
+    layer.addEventListener("pointermove", (event) => {
+      const bounds = layer.getBoundingClientRect();
+      const cursor = {
+        x: (event.clientX - bounds.left - padding) / scale,
+        y: (height / 2 - event.clientY + bounds.top) / scale,
+      };
+      const snap = snapPointToSegments(cursor, segments, {
+        kinds: ["intersection"],
+        tolerancePx: 12 / scale,
+      });
+      layer.snapPreview = snap && {
+        ...snap,
+        x: padding + snap.x * scale,
+        y: height / 2 - snap.y * scale,
+        distance: snap.distance * scale,
+      };
+    });
+    host.append(canvas, layer);
+    document.body.append(host);
+    await adapter.renderPage(0, canvas, { scale: 1, devicePixelRatio: 1 });
+    return {
+      endpoints: adapter.getSnapTargets(["endpoint"]).length,
+      intersections: adapter.getSnapTargets(["intersection"]).length,
+    };
+  }, apiUrl);
+  expect(counts).toEqual({ endpoints: 4, intersections: 1 });
+
+  const layer = page.getByTestId("cad-micro-snap-fixture").locator("vellum-measurement-layer");
+  await expect(layer).toBeVisible();
+  const bounds = await layer.boundingBox();
+  if (!bounds) throw new Error("Missing measurement overlay geometry");
+  await page.mouse.move(bounds.x + 300, bounds.y + 300);
+  await expect(layer.locator("[data-snap-badge]")).toHaveText("Intersection (300, 300)");
+});
