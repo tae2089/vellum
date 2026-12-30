@@ -30,6 +30,7 @@ import {
 } from "./pdf-portfolio-cover.js";
 import { encodePdfTextString, encodeRawLatin1, hasNonAsciiText } from "./pdf-raw-latin1.js";
 
+export type { PdfTextExportOptions } from "./pdf-convert-export.js";
 export { extractPdfToMarkdown, extractPdfToReflowHtml, extractPdfToSvg, MAX_CONVERT_INPUT_CHARS };
 
 const UTF8_ENC = new TextEncoder();

@@ -1,6 +1,14 @@
 import { collectPdfReflowLines } from "./pdf-reflow-lines.js";
 import type { PageTextContent } from "./types.js";
 
+export interface PdfTextExportOptions {
+  /** Classifies a joined line. The default treats lines at 16 points and above as headings. */
+  isHeading?: (line: Readonly<{ text: string; fontSize: number }>, pageIndex: number) => boolean;
+}
+
+const defaultIsHeading: NonNullable<PdfTextExportOptions["isHeading"]> = (line) =>
+  line.fontSize >= 16;
+
 function escapeHtml(s: string): string {
   return s
     .replaceAll("&", "&amp;")
@@ -10,11 +18,14 @@ function escapeHtml(s: string): string {
 }
 
 /** Exports extracted PDF text pages to responsive semantic Reflow HTML (#760). */
-export function extractPdfToReflowHtml(pages: readonly PageTextContent[]): string {
+export function extractPdfToReflowHtml(
+  pages: readonly PageTextContent[],
+  { isHeading = defaultIsHeading }: PdfTextExportOptions = {},
+): string {
   const sections = pages.map((page) => {
     const blocks = collectPdfReflowLines(page)
       .map((s) => {
-        const tag = s.fontSize >= 16 ? "h2" : "p";
+        const tag = isHeading(s, page.pageIndex) ? "h2" : "p";
         return `    <${tag}>${escapeHtml(s.text)}</${tag}>`;
       })
       .join("\n");
@@ -30,11 +41,14 @@ function escapeMarkdownBody(text: string): string {
 }
 
 /** Exports extracted PDF text pages to Markdown (#760, #1417). */
-export function extractPdfToMarkdown(pages: readonly PageTextContent[]): string {
+export function extractPdfToMarkdown(
+  pages: readonly PageTextContent[],
+  { isHeading = defaultIsHeading }: PdfTextExportOptions = {},
+): string {
   return pages
     .map((p) => {
       const lines = collectPdfReflowLines(p).map((s) =>
-        s.fontSize >= 16
+        isHeading(s, p.pageIndex)
           ? `## ${s.text.replaceAll("\\", "\\\\").replaceAll("*", "\\*")}`
           : escapeMarkdownBody(s.text),
       );
