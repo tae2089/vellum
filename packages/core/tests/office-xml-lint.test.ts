@@ -74,3 +74,103 @@ it("reports Office XML tag and attribute regexes without enabling enforcement #4
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("reviews one exact Office XML occurrence and reports copies or stale locations", () => {
+  const root = mkdtempSync(join(tmpdir(), "vellum-office-xml-review-"));
+  const write = (file: string, source: string) => {
+    const destination = join(root, file);
+    mkdirSync(dirname(destination), { recursive: true });
+    writeFileSync(destination, source);
+  };
+  const lint = (...args: string[]) =>
+    spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: "utf8" });
+  const registry = "synthetic-reviewed.json";
+  const scan = (...args: string[]) =>
+    lint("--diagnose-office-xml", "--reviewed-exceptions", registry, ...args);
+
+  const expression = "RegExp(pattern, flags)";
+  const occurrence = `xml.match(${expression});`;
+  const source = (flags = "g") =>
+    [
+      'const pattern = "<c:legend[^>]*>";',
+      `const flags = "${flags}";`,
+      occurrence,
+      "export {};",
+    ].join("\n");
+  const entry = {
+    path: bad,
+    line: 3,
+    column: 11,
+    issue: 4314,
+    reason: "Synthetic compatibility case for AST tests",
+    rule: "office-xml-regexp",
+    form: "opening-tag",
+    pattern: "<c:legend[^>]*>",
+    flags: "g",
+    expression,
+  };
+  const stale = `${bad}:3:11: office-xml-regexp stale exception for #4314`;
+  const at = (file: string, line: number) => `${file}:${line}:11: office-xml-regexp opening-tag`;
+
+  try {
+    write(bad, source());
+    write(another, "// An unrelated source.");
+    write(registry, JSON.stringify([entry]));
+    write("tests/fixtures/MANIFEST.json", '{"fixtures":[]}');
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    execFileSync("git", ["add", "."], { cwd: root });
+
+    expect(lint("--diagnose-office-xml", bad).stdout).toContain(at(bad, 3));
+    expect(scan(bad)).toMatchObject({
+      status: 0,
+      stdout: "[custom-lint] 0 Office XML diagnostics\n",
+    });
+
+    write(bad, source().replace("export {};", `${occurrence}\nexport {};`));
+    write(another, source());
+    const copied = scan();
+    expect(copied.status).toBe(0);
+    expect(copied.stdout).toContain(at(bad, 4));
+    expect(copied.stdout).toContain(at(another, 3));
+    expect(copied.stdout).toContain("2 Office XML diagnostics");
+    expect(scan(another, bad).stdout).toBe(copied.stdout);
+    expect(lint().stdout).toContain("0 findings");
+
+    write(bad, source("i"));
+    const changedFlags = scan(bad);
+    expect(changedFlags.status).toBe(0);
+    expect(changedFlags.stdout).toContain(at(bad, 3));
+    expect(changedFlags.stdout).toContain(stale);
+
+    write(bad, source().replace("c:legend", "c:series"));
+    const changedPattern = scan(bad);
+    expect(changedPattern.stdout).toContain(at(bad, 3));
+    expect(changedPattern.stdout).toContain(stale);
+
+    write(bad, source().replace("pattern, flags)", "pattern, flags.toLowerCase())"));
+    const dynamicFlags = scan(bad);
+    expect(dynamicFlags.stdout).toContain(at(bad, 3));
+    expect(dynamicFlags.stdout).toContain(stale);
+
+    write(bad, `// Moved\n${source()}`);
+    const moved = scan(bad);
+    expect(moved.stdout).toContain(at(bad, 4));
+    expect(moved.stdout).toContain(stale);
+
+    write(bad, "// Removed");
+    expect(scan(bad).stdout).toContain(stale);
+    expect(scan(another).stdout).not.toContain(stale);
+
+    rmSync(join(root, bad));
+    execFileSync("git", ["add", "-u"], { cwd: root });
+    expect(scan().stdout).toContain(stale);
+    expect(scan(another).stdout).not.toContain(stale);
+
+    write(registry, JSON.stringify([entry, entry]));
+    const duplicate = scan(bad);
+    expect(duplicate.status).toBe(1);
+    expect(duplicate.stderr).toContain("Duplicate custom-lint exception");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { exceptionLocation, indexLintExceptions } from "./lint-exceptions.mjs";
 import {
   constInitializer,
   createLintProgram,
@@ -50,13 +51,14 @@ function staticString(node, checker, visited = new Set()) {
   return literal(value);
 }
 
-function regexpPattern(node, checker) {
+function regexpSource(node, checker) {
   if (ts.isRegularExpressionLiteral(node)) {
-    return node.text.slice(1, node.text.lastIndexOf("/"));
+    const delimiter = node.text.lastIndexOf("/");
+    return { pattern: node.text.slice(1, delimiter), flags: node.text.slice(delimiter + 1) };
   }
   if (!ts.isNewExpression(node) && !ts.isCallExpression(node)) return undefined;
   const callee = unwrap(node.expression);
-  const [argument] = node.arguments ?? [];
+  const [argument, flags] = node.arguments ?? [];
   if (
     !argument ||
     !ts.isIdentifier(callee) ||
@@ -64,7 +66,10 @@ function regexpPattern(node, checker) {
     checker.getSymbolAtLocation(callee)
   )
     return undefined;
-  return staticString(argument, checker);
+  return {
+    pattern: staticString(argument, checker),
+    flags: flags ? staticString(flags, checker) : "",
+  };
 }
 
 // Inspect the pattern source, never a document. Put escaped characters and
@@ -92,7 +97,24 @@ function isDirectPresenceTest(node) {
   return memberName(node.parent) === "test" && node.parent.expression === node;
 }
 
-export function diagnoseOfficeXml(paths) {
+export function diagnoseOfficeXml(
+  paths,
+  { reviewed = [], registry = "Office exceptions", allFiles = false } = {},
+) {
+  const exceptions = indexLintExceptions(reviewed, {
+    file: registry,
+    rule,
+    acceptsPath: isOfficeSource,
+    requirement:
+      "an Office adapter path, positive line/column/issue, rule, reason, form, pattern, flags and expression",
+    acceptsEntry: ({ form, pattern, flags, expression }) =>
+      typeof pattern === "string" &&
+      typeof flags === "string" &&
+      typeof expression === "string" &&
+      expression.trim() !== "" &&
+      (form === "opening-tag" || form === "attribute") &&
+      form === extractionForm(pattern),
+  });
   const files = selectLintFiles(paths, isOfficeSource);
   const program = createLintProgram([...files].sort());
   const checker = program.getTypeChecker();
@@ -101,17 +123,31 @@ export function diagnoseOfficeXml(paths) {
     const file = repoPath(source.fileName);
     if (!files.has(file)) continue;
     const visit = (node) => {
-      const pattern = regexpPattern(node, checker);
+      const { pattern, flags } = regexpSource(node, checker) ?? {};
       const form = pattern === undefined ? undefined : extractionForm(pattern);
       if (form && !isDirectPresenceTest(node)) {
         const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
-        diagnostics.push(
-          `${file}:${line + 1}:${character + 1}: ${rule} ${form} ${JSON.stringify(pattern)}`,
-        );
+        const key = exceptionLocation(file, line + 1, character + 1, rule);
+        const reviewed = exceptions.get(key);
+        if (
+          reviewed?.form === form &&
+          reviewed.pattern === pattern &&
+          reviewed.flags === flags &&
+          reviewed.expression === node.getText(source)
+        ) {
+          exceptions.delete(key);
+        } else {
+          diagnostics.push(`${key} ${form} ${JSON.stringify(pattern)}`);
+        }
       }
       ts.forEachChild(node, visit);
     };
     visit(source);
+  }
+  for (const [key, { path, issue }] of [...exceptions].sort(([a], [b]) =>
+    a < b ? -1 : Number(a > b),
+  )) {
+    if (allFiles || files.has(path)) diagnostics.push(`${key} stale exception for #${issue}`);
   }
   return diagnostics;
 }
