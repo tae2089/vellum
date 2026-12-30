@@ -1,3 +1,5 @@
+import { getXmlAttr, matchTagBlocks } from "./docx/docx-xml.js";
+import { resolvePresetColor } from "./pptx/pptx-color-utils.js";
 import { generalNumber } from "./xlsx/xlsx-exponent.js";
 import { formatXlsxNumber, isXlsxDateFormatCode } from "./xlsx/xlsx-numfmt.js";
 
@@ -5,29 +7,13 @@ const CHART_FORMAT_ID = 164;
 const MAX_TICK_DECIMALS = 6;
 const NO_BUILTIN_FORMATS = new Map<number, string>();
 
-const PRESET_COLOR_MAP: Record<string, string> = {
-  black: "#000000",
-  white: "#ffffff",
-  red: "#ff0000",
-  green: "#008000",
-  lime: "#00ff00",
-  blue: "#0000ff",
-  yellow: "#ffff00",
-  orange: "#ffa500",
-  purple: "#800080",
-  gray: "#808080",
-  grey: "#808080",
-  cyan: "#00ffff",
-  magenta: "#ff00ff",
-};
-
 /** Extracts a CSS `#rrggbb` color from an `<a:solidFill>` XML fragment. */
 export function extractSolidFillHex(xml: string | undefined): string | undefined {
   if (!xml) return undefined;
   const srgb = /<a:srgbClr\b[^>]*\bval\s*=\s*["']([0-9A-Fa-f]{6,8})["']/i.exec(xml)?.[1];
   if (srgb) return `#${srgb.slice(-6).toLowerCase()}`;
-  const prst = /<a:prstClr\b[^>]*\bval\s*=\s*["']([A-Za-z]+)["']/i.exec(xml)?.[1]?.toLowerCase();
-  return prst ? PRESET_COLOR_MAP[prst] : undefined;
+  const preset = matchTagBlocks(xml, "a:prstClr")[0];
+  return preset ? (resolvePresetColor(getXmlAttr(preset.header, "val")) ?? undefined) : undefined;
 }
 
 function stripFormatLiterals(formatCode: string): string {
