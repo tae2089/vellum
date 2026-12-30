@@ -6,12 +6,17 @@ export const MAX_DIFF_PIXELS = 32_000_000;
 /** Maximum token/line count per side shared by WASM and TS text diff paths (matches Rust `MAX_DIFF_TOKENS`). */
 export const MAX_DIFF_TOKENS = 20_000;
 
-/**
- * Splits lines like Rust `str::lines()`, consuming LF and CRLF terminators
- * and preserving any empty lines that precede the last terminator.
- */
+export function hasDiffLineBreak(text: string): boolean {
+  return /[\r\n]/.test(text);
+}
+
+export function normalizeDiffLineEndings(text: string): string {
+  return text.replace(/\r\n?/g, "\n");
+}
+
+/** Splits normalized lines with Rust `str::lines()` trailing-terminator semantics. */
 export function splitDiffLines(text: string): string[] {
-  const lines = text.split(/\r?\n/);
+  const lines = normalizeDiffLineEndings(text).split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
   return lines;
 }

@@ -2,6 +2,7 @@ import {
   assertDiffPixelLimit,
   assertDiffTokenLimit,
   countDiffLines,
+  normalizeDiffLineEndings,
 } from "../document-diff-limits.js";
 import { VellumError } from "../errors.js";
 import {
@@ -255,8 +256,8 @@ export function diffTextLinesWithWasm(
   const diff = mod?._vellum_rs_diff_text_lines_json;
   if (!mod || !diff) return null;
   return withWasmBuffers(mod, ({ utf8 }) => {
-    const beforePtr = utf8(before, "diff-text-before");
-    const afterPtr = utf8(after, "diff-text-after");
+    const beforePtr = utf8(normalizeDiffLineEndings(before), "diff-text-before");
+    const afterPtr = utf8(normalizeDiffLineEndings(after), "diff-text-after");
     const outPtr = diff.call(mod, beforePtr, afterPtr);
     return readAndFreeJson<WasmTextDiffReport>(mod, outPtr);
   });
