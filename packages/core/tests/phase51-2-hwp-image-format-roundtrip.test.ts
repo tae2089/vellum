@@ -63,6 +63,11 @@ describe("Phase 51-2 — real @rhwp/core WASM picture, format, replace & roundtr
       expect(res.applied).toBe(true);
       const controls = JSON.parse(doc.getControls?.() ?? "[]") as Array<{ ctrlId: string }>;
       expect(controls.some((c) => c.ctrlId === "gso")).toBe(true);
+      const svg = doc.renderPageSvg(0);
+      const imgMatch = svg.match(/<image[^>]*x="([^"]+)"[^>]*y="([^"]+)"/);
+      expect(imgMatch).toBeTruthy();
+      expect(Number(imgMatch?.[1])).toBeGreaterThan(0);
+      expect(Number(imgMatch?.[2])).toBeGreaterThan(0);
     } finally {
       doc.free();
     }

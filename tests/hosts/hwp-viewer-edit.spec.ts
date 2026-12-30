@@ -91,48 +91,52 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
     .toContain(updatedText);
   await expect(viewer.locator(".hwp-badge-warn")).toHaveCount(0);
 
-  // Switch to Format tool, verify control heights/centers align, apply 16pt + Bold back-to-back.
+  // Switch to Format tool, verify control heights/label centers align, apply 16pt + Bold back-to-back.
   await viewer.locator('[data-hwp-tool="format"]').click();
   await expect(viewer.locator("[data-hwp-inline-editor]")).toBeVisible();
   const formatMetrics = await viewer.evaluate((el: VellumViewerElement) => {
-    const sel = el.shadowRoot?.querySelector(".hwp-options .hwp-select");
+    const wrap = el.shadowRoot?.querySelector(".hwp-options .hwp-select-wrap");
+    const label = el.shadowRoot?.querySelector(".hwp-options .hwp-select-label");
     const color = el.shadowRoot?.querySelector(".hwp-options .hwp-color-wrap");
     const bold = el.shadowRoot?.querySelector('[data-hwp-format="bold"]');
     const rect = (node: Element | null | undefined) => {
       const r = node?.getBoundingClientRect();
       return r ? { h: r.height, cy: r.top + r.height / 2 } : null;
     };
-    return { sel: rect(sel), color: rect(color), bold: rect(bold) };
+    return { wrap: rect(wrap), label: rect(label), color: rect(color), bold: rect(bold) };
   });
-  expect(formatMetrics.sel).toBeTruthy();
+  expect(formatMetrics.wrap).toBeTruthy();
+  expect(formatMetrics.label).toBeTruthy();
   expect(formatMetrics.color).toBeTruthy();
   expect(formatMetrics.bold).toBeTruthy();
-  if (formatMetrics.sel && formatMetrics.color && formatMetrics.bold) {
-    expect(Math.abs(formatMetrics.sel.h - formatMetrics.bold.h)).toBeLessThanOrEqual(1);
+  if (formatMetrics.wrap && formatMetrics.label && formatMetrics.color && formatMetrics.bold) {
+    expect(Math.abs(formatMetrics.wrap.h - formatMetrics.bold.h)).toBeLessThanOrEqual(1);
+    expect(Math.abs(formatMetrics.label.cy - formatMetrics.bold.cy)).toBeLessThanOrEqual(1);
     expect(Math.abs(formatMetrics.color.h - formatMetrics.bold.h)).toBeLessThanOrEqual(1);
-    expect(Math.abs(formatMetrics.sel.cy - formatMetrics.bold.cy)).toBeLessThanOrEqual(1);
     expect(Math.abs(formatMetrics.color.cy - formatMetrics.bold.cy)).toBeLessThanOrEqual(1);
   }
   await viewer.locator(".hwp-options .hwp-select").selectOption("16");
   await viewer.locator('[data-hwp-format="bold"]').click();
   await expect(viewer.locator('[data-hwp-format="bold"]')).toHaveAttribute("aria-pressed", "true");
 
-  // Switch to Paragraph tool, verify line-spacing select aligns with align buttons, insert a paragraph.
+  // Switch to Paragraph tool, verify line-spacing select wrapper/label align with buttons, insert a paragraph.
   await viewer.locator('[data-hwp-tool="paragraph"]').click();
   const paraMetrics = await viewer.evaluate((el: VellumViewerElement) => {
-    const sel = el.shadowRoot?.querySelector(".hwp-options .hwp-select");
+    const wrap = el.shadowRoot?.querySelector(".hwp-options .hwp-select-wrap");
+    const label = el.shadowRoot?.querySelector(".hwp-options .hwp-select-label");
     const btn = el.shadowRoot?.querySelector('[data-hwp-align="center"]');
     const rect = (node: Element | null | undefined) => {
       const r = node?.getBoundingClientRect();
       return r ? { h: r.height, cy: r.top + r.height / 2 } : null;
     };
-    return { sel: rect(sel), btn: rect(btn) };
+    return { wrap: rect(wrap), label: rect(label), btn: rect(btn) };
   });
-  expect(paraMetrics.sel).toBeTruthy();
+  expect(paraMetrics.wrap).toBeTruthy();
+  expect(paraMetrics.label).toBeTruthy();
   expect(paraMetrics.btn).toBeTruthy();
-  if (paraMetrics.sel && paraMetrics.btn) {
-    expect(Math.abs(paraMetrics.sel.h - paraMetrics.btn.h)).toBeLessThanOrEqual(1);
-    expect(Math.abs(paraMetrics.sel.cy - paraMetrics.btn.cy)).toBeLessThanOrEqual(1);
+  if (paraMetrics.wrap && paraMetrics.label && paraMetrics.btn) {
+    expect(Math.abs(paraMetrics.wrap.h - paraMetrics.btn.h)).toBeLessThanOrEqual(1);
+    expect(Math.abs(paraMetrics.label.cy - paraMetrics.btn.cy)).toBeLessThanOrEqual(1);
   }
   await viewer.locator('[data-hwp-align="center"]').click();
   await expect(viewer.locator('[data-hwp-align="center"]')).toHaveAttribute("aria-pressed", "true");
@@ -179,6 +183,30 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
       }),
     )
     .toBeGreaterThan(500);
+  const cornerGreenCount = await viewer.evaluate((el: VellumViewerElement) => {
+    const canvas = el.shadowRoot?.querySelector<HTMLCanvasElement>(".page-slot canvas");
+    const ctx = canvas && canvas.width > 0 && canvas.height > 0 ? canvas.getContext("2d") : null;
+    if (!ctx || !canvas) return -1;
+    const { data } = ctx.getImageData(
+      0,
+      0,
+      Math.min(40, canvas.width),
+      Math.min(40, canvas.height),
+    );
+    const matches = (offset: number) =>
+      (data[offset + 3] ?? 0) > 200 &&
+      (data[offset] ?? 0) < 30 &&
+      (data[offset + 1] ?? 0) > 85 &&
+      (data[offset + 1] ?? 0) < 130 &&
+      (data[offset + 2] ?? 0) > 65 &&
+      (data[offset + 2] ?? 0) < 105;
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (matches(i)) count += 1;
+    }
+    return count;
+  });
+  expect(cornerGreenCount, "image should render inline, not at paper (0, 0)").toBe(0);
 
   // Switch to Memo tool, check disabled-when-empty guard, success banner, and localized overlap error.
   await viewer.locator('[data-hwp-tool="memo"]').click();

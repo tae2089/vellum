@@ -175,3 +175,24 @@ export function parseRhwpErrorPayload(raw: unknown): { code?: string; message: s
         : rawStr;
   return typeof rec.code === "string" ? { code: rec.code, message } : { message };
 }
+
+/** Extracts inserted picture coordinates returned by `@rhwp/core` `insertPicture`. */
+export function extractInsertedPictureCoords(
+  raw: unknown,
+): { paraIdx: number; controlIdx: number } | null {
+  if (typeof raw !== "string" || !raw.trim().startsWith("{")) return null;
+  try {
+    const rec = JSON.parse(raw) as { paraIdx?: unknown; controlIdx?: unknown };
+    if (
+      typeof rec.paraIdx === "number" &&
+      Number.isFinite(rec.paraIdx) &&
+      typeof rec.controlIdx === "number" &&
+      Number.isFinite(rec.controlIdx)
+    ) {
+      return { paraIdx: rec.paraIdx, controlIdx: rec.controlIdx };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
