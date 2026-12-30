@@ -15,7 +15,7 @@ import type { ViewMode } from "../components/viewer-toolbar.js";
 import {
   computePageScrollTop,
   estimatePageAtScrollTop,
-  VIEWPORT_PADDING_PX,
+  readViewportMetrics,
 } from "../components/viewer-viewport.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import {
@@ -33,12 +33,9 @@ import {
   handleViewerAnnotStart,
   unbindViewerHostListeners,
 } from "./viewer-annot-lifecycle.js";
+import { syncThumbAfterGoTo } from "./viewer-lifecycle-helpers.js";
 import { createViewerKeyArgs, isInvalidPasswordError } from "./viewer-shell-props.js";
-import {
-  applyZoomWithAnchor,
-  cancelPdfMetadata,
-  extractPdfToolsMetadata,
-} from "./viewer-tools-zoom.js";
+import { applyZoomWithAnchor, extractPdfToolsMetadata } from "./viewer-tools-zoom.js";
 import { alignFittedPage, openViewerSearch, scrollToPageSlot } from "./viewport-dom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";
 import type { ViewportScrollSync } from "./viewport-scroll.js";
@@ -207,7 +204,14 @@ export function syncViewerObserver(
     scrollSync.setEnabled(viewMode !== "single");
     const docPages = viewerState.document.pages;
     const fallback = (scrollTop: number, clientHeight: number) =>
-      estimatePageAtScrollTop(scrollTop, clientHeight, docPages, viewerState, viewMode);
+      estimatePageAtScrollTop(
+        scrollTop,
+        clientHeight,
+        docPages,
+        viewerState,
+        viewMode,
+        readViewportMetrics(viewport),
+      );
     scrollSync.attach(
       viewport,
       (page) => {
@@ -273,9 +277,10 @@ export function triggerViewerRerender(
       const selector = `.page-slot[data-page="${targetPage - 1}"]`;
       const slot = renderRoot.querySelector<HTMLElement>(selector);
       if (slot && align === "fit") alignFittedPage(viewport, slot);
+      const metrics = readViewportMetrics(viewport);
       viewport.scrollTop = slot
-        ? Math.max(0, slot.offsetTop - VIEWPORT_PADDING_PX)
-        : computePageScrollTop(targetPage, doc.pages, st.zoom, st.rotation, viewMode);
+        ? Math.max(0, slot.offsetTop - metrics.paddingTop)
+        : computePageScrollTop(targetPage, doc.pages, st.zoom, st.rotation, viewMode, metrics);
       engine.setCurrentPage(targetPage);
     }
     setupObserver(true);
@@ -283,18 +288,11 @@ export function triggerViewerRerender(
   });
 }
 
-function syncThumbAfterGoTo(
-  renderRoot: DocumentFragment | HTMLElement,
-  engine: VellumEngine,
-  renderer: ViewportRenderController,
-  current: number,
-): void {
-  renderRoot
-    .querySelector<HTMLElement>(`.thumb-item[data-thumb-page="${current - 1}"]`)
-    ?.scrollIntoView({ block: "nearest" });
-  const st = engine.getState();
-  if (st.document) void renderer.renderThumbnails(renderRoot, st.document, engine, st.rotation);
-}
+export {
+  handleViewerSrcChange,
+  resetViewerCaches,
+  runViewerPageMutation,
+} from "./viewer-lifecycle-helpers.js";
 
 export function goToViewerPage(
   pageNumber: number,
@@ -340,60 +338,4 @@ export function goToViewerPage(
   });
 }
 
-export async function runViewerPageMutation(
-  op: () => Promise<unknown>,
-  onSuccess: () => void,
-  onError: (err: unknown) => void,
-): Promise<void> {
-  try {
-    await op();
-    onSuccess();
-  } catch (err) {
-    onError(err);
-    throw err;
-  }
-}
-
-export function resetViewerCaches(
-  renderer: ViewportRenderController,
-  search: { clear: () => void },
-  annotations: AnnotationController,
-  patch: (next: Record<string, unknown>) => void,
-): void {
-  cancelPdfMetadata(renderer);
-  renderer.reset();
-  search.clear();
-  annotations.reset();
-  patch({
-    signatureReport: null,
-    signaturePanelOpen: false,
-    warningsExpanded: false,
-    warningsDismissed: false,
-    pdfLayers: [],
-    pdfLayerLimitExceeded: false,
-    pdfAttachments: [],
-    encryptNotice: null,
-  });
-}
-
 export { scheduleViewerDisconnectDispose } from "./viewer-reconnect.js";
-
-export function handleViewerSrcChange(
-  src: string,
-  prevSrc: unknown,
-  initialSrcLoadedInConnect: string | null,
-  clearInitial: () => void,
-  loadDoc: (src: string) => void,
-  clearDoc: () => void,
-  hasNonStringSource = false,
-): void {
-  clearInitial();
-  if (src && src === initialSrcLoadedInConnect) return;
-  if (src) {
-    loadDoc(src);
-  } else if (typeof prevSrc === "string" && prevSrc.length > 0 && !hasNonStringSource) {
-    // Only clear when transitioning from a non-empty src; initial empty mount or
-    // an imperative non-string loadDocument() must not clear the active document (#306, #506).
-    clearDoc();
-  }
-}

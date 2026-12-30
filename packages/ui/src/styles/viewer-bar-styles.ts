@@ -192,7 +192,7 @@ export const viewerBarStyles = css`
   }
   .page-input::-webkit-inner-spin-button { display: none; }
 
-  @media (max-width: 768px) {
+  @container viewer (max-width: 768px) {
     .toolbar { padding: var(--vellum-space-1) var(--vellum-space-2); min-height: calc(var(--vellum-control-md) + var(--vellum-space-3)); }
     /* The name takes only what the buttons leave, and none of it on a phone. */
     .toolbar > .toolbar-lead { flex: 1 0 auto; }

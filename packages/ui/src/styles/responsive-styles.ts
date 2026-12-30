@@ -5,7 +5,7 @@ export const responsiveStyles = css`
   .viewport.view-facing > :nth-child(odd of .page-slot) {
     justify-self: end;
   }
-  @media (max-width: 768px) {
+  @container viewer (max-width: 768px) {
     .sidebar {
       position: absolute;
       inset: 0 auto 0 0;
@@ -26,10 +26,8 @@ export const responsiveStyles = css`
   }
 
   /* Here the page bar takes two rows, see viewer-bar-styles. */
-  @media (max-width: 768px) {
-    @container body (max-width: 570px) {
-      .body:has(.viewer-dock) .sidebar { bottom: var(--vellum-page-bar-space-2); }
-    }
+  @container body (max-width: 570px) {
+    .body:has(.viewer-dock) .sidebar { bottom: var(--vellum-page-bar-space-2); }
   }
 
   /* A viewer in a split pane can be narrow even on a desktop. */

@@ -11,23 +11,21 @@ import { DEFAULT_MAX_CACHED_PAGES, PageCacheController } from "./page-cache-cont
 import {
   abortAllTracked,
   abortTracked,
+  attachThumbScrollEndGuard,
   attachTiledScrollListener,
+  computeAverageThumbHeight,
   computeTileBoundsKey,
   createThumbObserver,
   fetchAndStorePageMetadata,
   getVisibleSlots,
-  isThumbCanvasCached,
   isTiledRenderActive,
-  MAX_CACHED_THUMBS,
-  pruneThumbMap,
   renderSlotWithEngine,
   scrollThumbListToPage,
   shiftedThumbCenter,
   syncSiblingFormFieldsInMap,
-  thumbnailScale,
-  touchMapKey,
 } from "./viewport-cache-helpers.js";
 import { type RenderHost, ViewportInterruption } from "./viewport-interruption.js";
+import { renderSingleThumbnailItem } from "./viewport-thumb-loader.js";
 
 const EAGER_THUMBNAIL_FALLBACK_COUNT = 12;
 const THUMB_ESTIMATED_HEIGHT_PX = 160;
@@ -47,7 +45,9 @@ export class ViewportRenderController {
   private readonly inflightThumbs = new Map<number, HTMLCanvasElement>();
   private renderEpoch = 0;
   private textEpoch = 0;
-  private ignoreThumbScrollUntil = 0;
+  private ignoreThumbScroll = false;
+  private clearThumbScrollGuard: (() => void) | null = null;
+  private avgThumbHeightPx = THUMB_ESTIMATED_HEIGHT_PX;
   thumbCenterPage: number | null = null;
   locale?: VellumLocale;
   readonly pageTexts = new Map<number, PageTextContent>();
@@ -68,7 +68,14 @@ export class ViewportRenderController {
     this.pageCache.setMemoryBudget(memoryBudgetBytes, this.visiblePages);
   }
 
+  private clearThumbGuard(): void {
+    this.clearThumbScrollGuard?.();
+    this.clearThumbScrollGuard = null;
+    this.ignoreThumbScroll = false;
+  }
+
   disconnect(): void {
+    this.clearThumbGuard();
     this.detachTileScroll?.();
     this.detachTileScroll = null;
     this.observer?.disconnect();
@@ -101,12 +108,12 @@ export class ViewportRenderController {
   }
 
   setThumbScroll(scrollTop: number, clientHeight: number, totalPages: number): boolean {
-    if (totalPages <= 0 || Date.now() < this.ignoreThumbScrollUntil) return false;
+    if (totalPages <= 0 || this.ignoreThumbScroll) return false;
     const center = shiftedThumbCenter(
       scrollTop,
       clientHeight,
       totalPages,
-      THUMB_ESTIMATED_HEIGHT_PX,
+      this.avgThumbHeightPx,
       this.thumbCenterPage,
     );
     if (center === null) return false;
@@ -114,7 +121,7 @@ export class ViewportRenderController {
     return true;
   }
 
-  /** Syncs the virtualized thumbnail sidebar to `pageNumber` without triggering a scroll feedback loop (#406). */
+  /** Syncs the virtualized thumbnail sidebar to `pageNumber` using `scrollend` + bounded fallback (#406, #4077). */
   syncThumbListToPage(
     root: DocumentFragment | HTMLElement,
     doc: DocumentInfo | null,
@@ -123,12 +130,20 @@ export class ViewportRenderController {
     pageNumber: number,
   ): void {
     this.thumbCenterPage = null;
-    this.ignoreThumbScrollUntil = Date.now() + 180;
-    scrollThumbListToPage(root, pageNumber, THUMB_ESTIMATED_HEIGHT_PX);
+    this.avgThumbHeightPx = doc
+      ? computeAverageThumbHeight(doc.pages, rotation)
+      : THUMB_ESTIMATED_HEIGHT_PX;
+    this.clearThumbGuard();
+    this.ignoreThumbScroll = true;
+    const sidebar = root.querySelector<HTMLElement>(".sidebar-content");
+    this.clearThumbScrollGuard = attachThumbScrollEndGuard(sidebar, () => this.clearThumbGuard());
+    scrollThumbListToPage(root, pageNumber, this.avgThumbHeightPx);
     if (doc) void this.renderThumbnails(root, doc, engine, rotation);
   }
 
   reset(): void {
+    this.clearThumbGuard();
+    this.avgThumbHeightPx = THUMB_ESTIMATED_HEIGHT_PX;
     this.interruption.reset();
     this.thumbCenterPage = null;
     this.clearPageCache();
@@ -327,49 +342,26 @@ export class ViewportRenderController {
     void engine.setFormFieldValue(pageIndex, annotIndex, value).catch(onError);
   }
 
-  private async renderSingleThumbnail(
+  private renderSingleThumbnail(
     canvas: HTMLCanvasElement,
     doc: DocumentInfo,
     engine: VellumEngine,
     rotation: Rotation,
   ): Promise<void> {
-    const idx = Number(canvas.dataset.page);
-    const page = doc.pages[idx];
-    if (!page || this.inflightThumbs.get(idx) === canvas) return;
-    if (isThumbCanvasCached(this.renderedThumbs, idx, canvas)) {
-      touchMapKey(this.renderedThumbs, idx);
-      return;
-    }
-    const epoch = this.renderEpoch;
-    const report = this.interruption.forDocument(engine);
-    abortTracked(this.thumbAbortControllers, idx);
-    const controller = new AbortController();
-    this.thumbAbortControllers.set(idx, controller);
-    this.inflightThumbs.set(idx, canvas);
-    try {
-      await engine.renderPage(idx, canvas, {
-        scale: thumbnailScale(page, rotation),
-        rotation,
-        devicePixelRatio: 1,
-        priority: "low",
-        signal: controller.signal,
-        ...(this.locale ? { locale: this.locale } : {}),
-      });
-      if (!controller.signal.aborted && epoch === this.renderEpoch) {
-        canvas.dataset.renderedPage = String(idx);
-        this.renderedThumbs.set(idx, canvas);
-        pruneThumbMap(this.renderedThumbs, MAX_CACHED_THUMBS);
-      }
-    } catch (error) {
-      if (!controller.signal.aborted && epoch === this.renderEpoch) report(error);
-    } finally {
-      if (this.thumbAbortControllers.get(idx) === controller) {
-        this.thumbAbortControllers.delete(idx);
-      }
-      if (epoch === this.renderEpoch && this.inflightThumbs.get(idx) === canvas) {
-        this.inflightThumbs.delete(idx);
-      }
-    }
+    return renderSingleThumbnailItem(
+      {
+        renderedThumbs: this.renderedThumbs,
+        inflightThumbs: this.inflightThumbs,
+        thumbAbortControllers: this.thumbAbortControllers,
+        getEpoch: () => this.renderEpoch,
+        locale: this.locale,
+        interruption: this.interruption,
+      },
+      canvas,
+      doc,
+      engine,
+      rotation,
+    );
   }
 
   async renderThumbnails(
@@ -384,15 +376,15 @@ export class ViewportRenderController {
     const canvases = Array.from(root.querySelectorAll<HTMLCanvasElement>(".thumb-canvas"));
     const sidebarContent = root.querySelector<HTMLElement>(".sidebar-content");
     if (!sidebarContent || typeof IntersectionObserver === "undefined") {
-      for (const canvas of canvases.slice(0, EAGER_THUMBNAIL_FALLBACK_COUNT)) {
-        await this.renderSingleThumbnail(canvas, doc, engine, rotation);
+      for (const c of canvases.slice(0, EAGER_THUMBNAIL_FALLBACK_COUNT)) {
+        await this.renderSingleThumbnail(c, doc, engine, rotation);
       }
       return;
     }
     this.thumbObserver = createThumbObserver(
       sidebarContent,
       canvases,
-      (canvas) => void this.renderSingleThumbnail(canvas, doc, engine, rotation),
+      (c) => void this.renderSingleThumbnail(c, doc, engine, rotation),
       (idx) => abortTracked(this.thumbAbortControllers, idx),
     );
   }

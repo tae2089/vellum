@@ -37,7 +37,17 @@ export function vue(c) {
  onMounted(()=>{
  if(!el.value)return;
  dispose=listen(el.value,{
- ${events.map(({ cb, event }) => `${cb}:(e)=>{const listeners=vm?.vnode.props;if(listeners?.${cb}||listeners?.${cb}Once)emit("${event}",e);},`).join("\n")}
+ ${events
+   .map(({ cb, event }) => {
+     const kebab = event.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+     const kebabCb = `on${kebab[0].toUpperCase()}${kebab.slice(1)}`;
+     const hasKebab = kebabCb !== cb;
+     const check = hasKebab
+       ? `listeners?.["${cb}"]||listeners?.["${cb}Once"]||listeners?.["${kebabCb}"]||listeners?.["${kebabCb}Once"]`
+       : `listeners?.["${cb}"]||listeners?.["${cb}Once"]`;
+     return `${cb}:(e)=>{const listeners=vm?.vnode.props;if(${check})emit("${event}",e);},`;
+   })
+   .join("\n")}
  });
  sync();
  });

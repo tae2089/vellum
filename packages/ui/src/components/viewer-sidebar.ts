@@ -12,7 +12,22 @@ import { html, nothing, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import { handleRovingTabKeyDown } from "../controllers/a11y-controller.js";
 import { handleThumbnailKey, scrollThumbnailPanel } from "../controllers/thumbnail-navigation.js";
-import { thumbnailScale } from "../controllers/viewport-cache-helpers.js";
+import { estimateThumbItemHeight, thumbnailScale } from "../controllers/viewport-cache-helpers.js";
+
+function sumThumbRangeHeight(
+  pages: readonly PageInfo[],
+  from: number,
+  to: number,
+  rotation: Rotation | undefined,
+): number {
+  let total = 0;
+  for (let i = from; i < to; i++) {
+    const p = pages[i];
+    if (p) total += estimateThumbItemHeight(p, rotation);
+  }
+  return total;
+}
+
 import { elementStyle } from "../styles/element-style.js";
 import {
   type AnnotationReviewPanelProps,
@@ -24,7 +39,6 @@ export type SidebarTab = "thumbnails" | "outline" | "comments";
 
 const THUMB_VIRTUALIZE_THRESHOLD = 60;
 const THUMB_WINDOW_RADIUS = 30;
-const THUMB_ESTIMATED_HEIGHT_PX = 160;
 
 export interface ViewerSidebarProps {
   permissions?: import("@vellum/core").EffectiveUiPermissions;
@@ -211,8 +225,8 @@ export function renderViewerSidebar(props: ViewerSidebarProps): TemplateResult {
                     startIdx = Math.max(0, center - THUMB_WINDOW_RADIUS);
                     endIdx = Math.min(total, center + THUMB_WINDOW_RADIUS + 1);
                   }
-                  const topPx = startIdx * THUMB_ESTIMATED_HEIGHT_PX;
-                  const bottomPx = (total - endIdx) * THUMB_ESTIMATED_HEIGHT_PX;
+                  const topPx = sumThumbRangeHeight(doc.pages, 0, startIdx, props.rotation);
+                  const bottomPx = sumThumbRangeHeight(doc.pages, endIdx, total, props.rotation);
                   const items = repeat(
                     doc.pages.slice(startIdx, endIdx),
                     (page) => page.pageIndex,
