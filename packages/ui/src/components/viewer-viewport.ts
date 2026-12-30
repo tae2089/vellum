@@ -12,6 +12,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import type { AnnotationController } from "../controllers/annotation-controller.js";
 import type { AnnotationEdits } from "../controllers/annotation-edits.js";
+import type { DraftHandlers } from "../controllers/annotation-pointer.js";
 import { bindDraftPointer } from "../controllers/annotation-pointer.js";
 import type { SearchController } from "../controllers/search-controller.js";
 import { elementStyle } from "../styles/element-style.js";
@@ -43,9 +44,9 @@ export { readViewportMetrics, VIEWPORT_PADDING_PX, VIEWPORT_PAGE_GAP_PX, type Vi
 
 export interface ViewportAnnotationHandlers {
   onSelectAnnotation: (id: string | null) => void;
-  onPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
+  onPointerStart: DraftHandlers["onPointerStart"];
   onPointerMove: (point: AnnotationPoint, pressure?: number) => void;
-  onPointerEnd: (cancelled?: boolean) => void;
+  onPointerEnd: DraftHandlers["onPointerEnd"];
   actions?: Pick<AnnotationActionsProps, "onDelete" | "onReply">;
 }
 

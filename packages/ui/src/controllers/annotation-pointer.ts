@@ -1,11 +1,16 @@
 import type { AnnotationPoint } from "@vellum/core";
 import type { AnnotationController, DraftAnnotation } from "./annotation-controller.js";
-import { KEYBOARD_POINTER } from "./annotation-cursor.js";
+import { type AnnotationPlacement, KEYBOARD_POINTER } from "./annotation-cursor.js";
 
-interface DraftHandlers {
-  onPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
+export interface DraftHandlers {
+  onPointerStart: (
+    pageIndex: number,
+    point: AnnotationPoint,
+    pressure?: number,
+    onPlaced?: AnnotationPlacement,
+  ) => void;
   onPointerMove: (point: AnnotationPoint, pressure?: number) => void;
-  onPointerEnd: (cancelled?: boolean) => void;
+  onPointerEnd: (cancelled?: boolean, onPlaced?: AnnotationPlacement) => void;
 }
 
 // Events can arrive before a Lit update or after a tool switch. Check the
@@ -27,6 +32,7 @@ export function bindDraftPointer(
       pressure: number | undefined,
       pointerId: number,
       pointerType?: string,
+      onPlaced?: AnnotationPlacement,
     ) {
       const open = currentDraft();
       // A shape the keyboard left open must not keep the mouse, or another page, from drawing.
@@ -36,7 +42,7 @@ export function bindDraftPointer(
       )
         handlers.onPointerEnd(true);
       if (index !== pageIndex || currentDraft()) return false;
-      handlers.onPointerStart(index, point, pressure);
+      handlers.onPointerStart(index, point, pressure, onPlaced);
       const draft = currentDraft();
       if (!draft) return false;
       draft.pointerId = pointerId;
@@ -46,8 +52,8 @@ export function bindDraftPointer(
     onPointerMove(point: AnnotationPoint, pressure: number | undefined, pointerId: number) {
       if (owns(pointerId)) handlers.onPointerMove(point, pressure);
     },
-    onPointerEnd(cancelled: boolean, pointerId: number) {
-      if (owns(pointerId)) handlers.onPointerEnd(cancelled);
+    onPointerEnd(cancelled: boolean, pointerId: number, onPlaced?: AnnotationPlacement) {
+      if (owns(pointerId)) handlers.onPointerEnd(cancelled, onPlaced);
     },
   };
 }

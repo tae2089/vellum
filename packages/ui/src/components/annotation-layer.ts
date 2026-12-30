@@ -17,6 +17,7 @@ import {
   toDisplayPoint,
   toDisplayRect,
 } from "../controllers/annotation-controller.js";
+import type { AnnotationPlacement } from "../controllers/annotation-cursor.js";
 import type { AnnotationEdits } from "../controllers/annotation-edits.js";
 import {
   draftInkWidth,
@@ -65,9 +66,10 @@ export interface AnnotationLayerProps extends PageCursorProps {
     pressure: number | undefined,
     pointerId: number,
     pointerType: string,
+    onPlaced?: AnnotationPlacement,
   ) => boolean | undefined;
   onPointerMove: (point: AnnotationPoint, pressure: number | undefined, pointerId: number) => void;
-  onPointerEnd: (cancelled: boolean, pointerId: number) => void;
+  onPointerEnd: (cancelled: boolean, pointerId: number, onPlaced?: AnnotationPlacement) => void;
 }
 
 function toRgba(color: AnnotationColor, alphaOverride?: number): string {
