@@ -1,3 +1,4 @@
+import { graphemes } from "../graphemes.js";
 import { getXmlAttr, matchTagBlocks } from "./docx/docx-xml.js";
 import { resolvePresetColor } from "./pptx/pptx-color-utils.js";
 import { generalNumber } from "./xlsx/xlsx-exponent.js";
@@ -176,36 +177,63 @@ export function truncateWithEllipsis(
   return out.length > 0 ? `${out.trimEnd()}…` : "…";
 }
 
-/** Splits a label into at most two lines, preferring word boundaries and balanced lengths. */
+type LineBreak = readonly [firstEnd: number, secondStart: number];
+
+function balancedLabelBreak(
+  text: string,
+  breaks: readonly LineBreak[],
+  maxWidth: number,
+  measure: (line: string) => number,
+): [string, string] | null {
+  let low = 0;
+  let high = breaks.length - 1;
+  let best: [string, string] | null = null;
+  let smallestGap = Infinity;
+  // Later breaks move text from the second line to the first. Search near the
+  // width crossover to bound measured substrings even for very long labels.
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const boundary = breaks[middle];
+    if (!boundary) break;
+    const first = text.slice(0, boundary[0]);
+    const second = text.slice(boundary[1]);
+    const firstWidth = measure(first);
+    const secondWidth = measure(second);
+    const gap = Math.abs(firstWidth - secondWidth);
+    if (firstWidth <= maxWidth && secondWidth <= maxWidth && gap < smallestGap) {
+      best = [first, second];
+      smallestGap = gap;
+    }
+    if (firstWidth === secondWidth) break;
+    if (firstWidth < secondWidth) low = middle + 1;
+    else high = middle - 1;
+  }
+  return best;
+}
+
+/** Splits a label into at most two lines, preferring word boundaries and balanced widths. */
 export function wrapLabelTwoLines(
   text: string,
   maxWidth: number,
   fontSize: number,
   ctx?: CanvasRenderingContext2D,
 ): [string, string] | null {
-  if (estimateTextWidth(text, fontSize, ctx) <= maxWidth) return null;
+  const measure = (line: string) => estimateTextWidth(line, fontSize, ctx);
+  if (measure(text) <= maxWidth) return null;
   const trimmed = text.trim();
-  const spaceIdx = trimmed.indexOf(" ");
-  if (spaceIdx > 0) {
-    const l1 = trimmed.slice(0, spaceIdx).trim();
-    const l2 = trimmed.slice(spaceIdx + 1).trim();
-    if (
-      estimateTextWidth(l1, fontSize, ctx) <= maxWidth &&
-      estimateTextWidth(l2, fontSize, ctx) <= maxWidth
-    ) {
-      return [l1, l2];
-    }
+  // Use space separators and tabs while skipping Unicode's nonbreaking space characters.
+  const wordBreaks = Array.from(
+    trimmed.matchAll(/(?:(?![\u00a0\u2007\u202f])[\t\p{Zs}])+/gu),
+    (m) => [m.index, m.index + m[0].length] as const,
+  );
+  const split = balancedLabelBreak(trimmed, wordBreaks, maxWidth, measure);
+  if (split) return split;
+
+  const clusterBreaks: LineBreak[] = [];
+  let offset = 0;
+  for (const cluster of graphemes(trimmed)) {
+    offset += cluster.length;
+    if (offset < trimmed.length) clusterBreaks.push([offset, offset]);
   }
-  const chars = [...trimmed];
-  if (chars.length < 4) return null;
-  const mid = Math.ceil(chars.length / 2);
-  const l1 = chars.slice(0, mid).join("");
-  const l2 = chars.slice(mid).join("");
-  if (
-    estimateTextWidth(l1, fontSize, ctx) <= maxWidth &&
-    estimateTextWidth(l2, fontSize, ctx) <= maxWidth
-  ) {
-    return [l1, l2];
-  }
-  return null;
+  return balancedLabelBreak(trimmed, clusterBreaks, maxWidth, measure);
 }
