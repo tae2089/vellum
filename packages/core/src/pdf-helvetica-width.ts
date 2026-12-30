@@ -23,3 +23,21 @@ const WIDTHS = [
 export function helveticaWidth1000(byte: number): number {
   return WIDTHS[byte - 0x20] ?? 556;
 }
+
+// PDF WinAnsi shares the printable Windows-1252 mappings between 0x80 and 0x9f.
+const WIN_ANSI_EXTENSION = new TextDecoder("windows-1252").decode(
+  Uint8Array.from({ length: 0x20 }, (_, index) => 0x80 + index),
+);
+
+/** Returns a measured Helvetica advance only if the character maps to a printable WinAnsi byte. */
+export function helveticaUnicodeWidth1000(character: string): number | undefined {
+  if (character.length !== 1) return undefined;
+  const code = character.charCodeAt(0);
+  if ((code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff)) {
+    return helveticaWidth1000(code);
+  }
+  // Skip Windows-1252 control characters and undefined mappings.
+  if (code <= 0xff || code === 0xfffd) return undefined;
+  const extension = WIN_ANSI_EXTENSION.indexOf(character);
+  return extension < 0 ? undefined : helveticaWidth1000(0x80 + extension);
+}
