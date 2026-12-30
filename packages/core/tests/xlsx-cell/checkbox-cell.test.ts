@@ -14,4 +14,36 @@ describe("#2756 checkbox cell format", () => {
     expect(cell('r="A1" t="b"')).not.toHaveProperty("checkbox");
     expect(cell('r="A1" s="1"')).not.toHaveProperty("checkbox");
   });
+  it.each([
+    ["<!-- :xfComplement -->", undefined],
+    ['<extLst><ext uri=":xfComplement"/></extLst>', undefined],
+    ["<![CDATA[<xfpb:xfComplement/>]]>", undefined],
+    ["<extLst><ext><xfpb:xfComplementExtra/></ext></extLst>", undefined],
+    ['<extLst><ext><alternate:xfComplement i="0"/></ext></extLst>', true],
+    ['<extLst><ext><xfComplement i="0"></xfComplement></ext></extLst>', true],
+  ])("uses an actual xfComplement element in the cell's style #4237 (%s)", (body, checkbox) => {
+    const styles = parseXlsxStyles(
+      `<styleSheet><cellXfs><xf>${body}</xf><xf/></cellXfs></styleSheet>`,
+    );
+    for (const [raw, value] of [
+      ["1", "TRUE"],
+      ["0", "FALSE"],
+    ]) {
+      const cell = parseXlsxCellBlock('t="b"', `<v>${raw}</v>`, 0, 0, [], styles, false, new Map());
+      expect(cell).toMatchObject({ value });
+      expect(cell?.checkbox).toBe(checkbox);
+    }
+    const otherCell = parseXlsxCellBlock(
+      's="1" t="b"',
+      "<v>1</v>",
+      0,
+      0,
+      [],
+      styles,
+      false,
+      new Map(),
+    );
+    expect(otherCell).toMatchObject({ value: "TRUE" });
+    expect(otherCell).not.toHaveProperty("checkbox");
+  });
 });

@@ -84,6 +84,7 @@ interface Style {
   bold: boolean;
   italic: boolean;
   underline: boolean;
+  doubleUnderline: boolean;
   strike: boolean;
   size: number;
   color: string;
@@ -101,6 +102,7 @@ const PLAIN: Style = {
   bold: false,
   italic: false,
   underline: false,
+  doubleUnderline: false,
   strike: false,
   size: 11,
   color: "#000000",
@@ -110,11 +112,11 @@ const SECTIONS = new Map<string, keyof XlsxHeaderSections>([
   ["C", "center"],
   ["R", "right"],
 ]);
-const TOGGLES = new Map<string, "bold" | "italic" | "underline" | "strike">([
+const TOGGLES = new Map<string, "bold" | "italic" | "underline" | "doubleUnderline" | "strike">([
   ["B", "bold"],
   ["I", "italic"],
   ["U", "underline"],
-  ["E", "underline"],
+  ["E", "doubleUnderline"],
   ["S", "strike"],
 ]);
 /** `&"font,style"`, a color, a size, a page number with an offset, or one letter. */
@@ -158,7 +160,7 @@ export function parseXlsxHeaderCodes(
   let section: keyof XlsxHeaderSections = "center";
   let style = PLAIN;
   const write = (text: string) => {
-    text.split(/\r?\n/).forEach((part, i) => {
+    text.split(/\r\n|\r|\n/).forEach((part, i) => {
       if (i > 0) sections[section].push([]);
       if (part) sections[section].at(-1)?.push({ ...style, text: part });
     });

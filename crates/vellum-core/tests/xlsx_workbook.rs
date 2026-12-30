@@ -191,6 +191,145 @@ fn handles_numfmt_half_up_and_1904_dates() {
 }
 
 #[test]
+fn number_format_separates_only_unconsumed_semicolons() {
+    let render = |value, code: &str| {
+        format_xlsx_number(
+            value,
+            Some(164),
+            &HashMap::from([(164, code.to_string())]),
+            false,
+            &[],
+        )
+    };
+    let escaped = r#"0\;" kg";[Red](0)"#;
+    assert_eq!(render("2", escaped).text, "2; kg");
+    let negative = render("-2", escaped);
+    assert_eq!(negative.text, "(2)");
+    assert_eq!(negative.color.as_deref(), Some("#ff0000"));
+
+    for (code, positive) in [
+        (r"0\\;(0)", "2\\"),
+        (r#"0\";(0)"#, "2\""),
+        (r#"0";";(0)"#, "2;"),
+        ("0_;;(0)", "2"),
+    ] {
+        assert_eq!(render("2", code).text, positive, "{code}");
+        assert_eq!(render("-2", code).text, "(2)", "{code}");
+    }
+    let fill = render("2", "0*;;(0)");
+    assert_eq!(fill.text, "2");
+    assert_eq!(fill.fill.map(|v| (v.at, v.ch)), Some((1, ";".into())));
+    assert_eq!(render("-2", "0*;;(0)").text, "(2)");
+
+    for code in [r#"0\;;(0);"none";"Name: "@"#, r#"0;(0);"none";"Name: "@"#] {
+        assert_eq!(render("-2", code).text, "(2)");
+        assert_eq!(render("0", code).text, "none");
+        let formats = HashMap::from([(164, code.to_string())]);
+        assert_eq!(
+            format_xlsx_text("Ada", Some(164), &formats, &[]).text,
+            "Name: Ada"
+        );
+    }
+}
+
+#[test]
+fn elapsed_date_formats_ignore_quoted_and_escaped_brackets() {
+    for (value, code, shown) in [
+        ("45100", r#"yyyy-mm-dd "[h]""#, "2023-06-23 [h]"),
+        ("2", r#"0 "[h]""#, "2 [h]"),
+        ("2", r"0 \[\h\]", "2 [h]"),
+        ("1.5", "[h]:mm:ss", "36:00:00"),
+        ("1.5", "[M]", "2160"),
+        ("1.5", "[ss]", "129600"),
+        ("1.5", r#"[h] "[m]""#, "36 [m]"),
+    ] {
+        let custom = HashMap::from([(164, code.to_string())]);
+        let actual = format_xlsx_number(value, Some(164), &custom, false, &[]);
+        assert_eq!(actual.text, shown, "{value} with {code}");
+    }
+}
+
+#[test]
+fn dbnum1_localizes_only_generated_numbers() {
+    for (value, code, shown) in [
+        ("2", r#"0 "[DBNum1]""#, "2 [DBNum1]"),
+        ("2", r"0 \[DBNum\1\]", "2 [DBNum1]"),
+        ("2", r#"[DBNum1]0 "100""#, "二 100"),
+        (
+            "2",
+            r#"[dbnum1]"A1:"General "G/標準 100""#,
+            "A1:二 G/標準 100",
+        ),
+        ("123", r#"[DBNum1]0"-42-"00"#, "一-42-二十三"),
+        ("1.5", r#"[DBNum1]# ?/?" 100""#, "一 一/二 100"),
+        (
+            "45100",
+            r#"[DBNum1][$-411]yyyy"年"m"月"d"日 100""#,
+            "二千二十三年六月二十三日 100",
+        ),
+        ("1.5", r#"[DBNum1][h]:mm:ss" 100""#, "三十六:〇:〇 100"),
+    ] {
+        let custom = HashMap::from([(164, code.to_string())]);
+        assert_eq!(
+            format_xlsx_number(value, Some(164), &custom, false, &[]).text,
+            shown,
+            "{value} with {code}",
+        );
+    }
+}
+
+#[test]
+fn date_formats_read_mixed_case_meridiem_tokens() {
+    for (value, code, shown) in [
+        ("0", "h:mm Am/Pm", "12:00 AM"),
+        ("0.5", "h:mm aM/PM", "12:00 PM"),
+        ("0.75", "h:mm Am/Pm", "6:00 PM"),
+        ("0.75", "h:mm AM/pm", "6:00 PM"),
+        ("0.75", "h:mm am/pm", "6:00 pm"),
+        ("0.75", "h:mm a/P", "6:00 P"),
+        ("0.75", "h:mm a/p", "6:00 p"),
+        ("0.75", "[$-412]h:mm Am/Pm", "6:00 오후"),
+        ("0.75", r#"h:mm "Am/Pm""#, "18:00 Am/Pm"),
+    ] {
+        let custom = HashMap::from([(164, code.to_string())]);
+        assert_eq!(
+            format_xlsx_number(value, Some(164), &custom, false, &[]).text,
+            shown,
+            "{value} with {code}",
+        );
+    }
+}
+
+#[test]
+fn date_formats_stop_at_the_last_calendar_day() {
+    for (date1904, next_day) in [(false, 2_958_466.0), (true, 2_957_004.0)] {
+        let show = |serial: f64, code: &str| {
+            let formats = HashMap::from([(164, code.to_string())]);
+            format_xlsx_number(&serial.to_string(), Some(164), &formats, date1904, &[]).text
+        };
+        assert_eq!(show(next_day - 1.0, "yyyy-mm-dd"), "9999-12-31");
+        assert_eq!(
+            show(next_day - 0.75 / 86_400.0, "yyyy-mm-dd hh:mm:ss"),
+            "9999-12-31 23:59:59",
+        );
+        assert_eq!(
+            show(next_day - 0.001 / 86_400.0, "yyyy-mm-dd hh:mm:ss.000"),
+            "9999-12-31 23:59:59.999",
+        );
+        assert_eq!(
+            show(next_day - 0.000_125 / 86_400.0, "yyyy-mm-dd hh:mm:ss.000"),
+            "####"
+        );
+        assert_eq!(show(next_day - 0.000_001, "yyyy-mm-dd hh:mm:ss"), "####");
+        assert_eq!(show(next_day, "yyyy-mm-dd"), "####");
+        if date1904 {
+            assert_eq!(show(-next_day, "yyyy-mm-dd"), "####");
+            assert_eq!(show(next_day, "[h]"), "70968096");
+        }
+    }
+}
+
+#[test]
 fn rejects_invalid_zip_and_limits() {
     let err = parse_xlsx_workbook(b"not-a-zip", "bad.xlsx", &XlsxParseOptions::default())
         .expect_err("invalid zip must fail");

@@ -24,7 +24,7 @@ export function createNumFmtScanStats(): NumFmtScanStats {
   return { checks: 0, rejected: 0, scannedChars: 0 };
 }
 
-function advanceFormatLiteral(code: string, i: number): number | null {
+export function advanceFormatLiteral(code: string, i: number): number | null {
   const ch = code[i] ?? "";
   if (ch === '"') {
     const end = code.indexOf('"', i + 1);

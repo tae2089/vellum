@@ -210,7 +210,7 @@ function buildXfStyle(
     ...(Number.isFinite(numFmtId) && numFmtId > 0 ? { numFmtId } : {}),
     ...(border ? { borders: border } : {}),
     // The only control Excel attaches to a cell format so far is the checkbox.
-    ...(xf.body.includes(":xfComplement") ? { checkbox: true } : {}),
+    ...(matchTagBlocks(xf.body, "xfComplement").length > 0 ? { checkbox: true } : {}),
   };
 }
 
