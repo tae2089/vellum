@@ -79,9 +79,9 @@ export function renderDiffContent(
   if (!textDiff || textDiff.ops.length === 0) {
     return html`<div class="empty">${emptyLabel}</div>`;
   }
-  const isLineMode = textDiff.unit
-    ? textDiff.unit === "line"
-    : !textDiff.ops.some((op) => /^\s+$/.test(op.value));
+  const unit =
+    textDiff.unit ?? (textDiff.ops.some((op) => /^\s+$/.test(op.value)) ? "word" : "line");
+  const isLineMode = unit === "line";
 
   const renderOps = (ops: PageTextDiffResult["ops"]) =>
     isLineMode
@@ -90,7 +90,7 @@ export function renderDiffContent(
 
   if (mode === "overlay") {
     return html`
-      <div class="overlay-diff" data-mode="overlay" data-diff-unit=${isLineMode ? "line" : "word"}>
+      <div class="overlay-diff" data-mode="overlay" data-diff-unit=${unit}>
         ${renderOps(textDiff.ops)}
       </div>
     `;
@@ -100,7 +100,7 @@ export function renderDiffContent(
   const leftOps = aligned ? null : textDiff.ops.filter((op) => op.kind !== "insert");
   const rightOps = aligned ? null : textDiff.ops.filter((op) => op.kind !== "delete");
   return html`
-    <div class="side-by-side" data-mode="side-by-side" data-diff-unit=${isLineMode ? "line" : "word"}>
+    <div class="side-by-side" data-mode="side-by-side" data-diff-unit=${unit}>
       <section class="diff-col" data-side="before">
         <header>${beforeLabel}</header>
         <div class="col-body">${aligned ? renderAlignedLines(aligned.left) : renderOps(leftOps ?? [])}</div>
@@ -245,6 +245,9 @@ export class VellumDiffViewerElement extends LitElement {
       white-space: pre-wrap;
       padding: 1px 2px;
       border-radius: 2px;
+    }
+    [data-diff-unit="grapheme"] .op {
+      padding-inline: 0;
     }
     .word-flow {
       white-space: pre-wrap;
