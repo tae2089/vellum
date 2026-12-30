@@ -61,3 +61,26 @@ describe("XLSX elapsed time token boundaries (#4231)", () => {
     expect(fmt(value, code)).toBe(shown);
   });
 });
+
+describe("XLSX calendar upper bound (#4234)", () => {
+  it.each([
+    { date1904: false, nextDay: 2_958_466 },
+    { date1904: true, nextDay: 2_957_004 },
+  ])("bounds the displayed date with date1904=$date1904", ({ date1904, nextDay }) => {
+    expect(fmt(nextDay - 1, "yyyy-mm-dd", date1904)).toBe("9999-12-31");
+    expect(fmt(nextDay - 0.75 / 86_400, "yyyy-mm-dd hh:mm:ss", date1904)).toBe(
+      "9999-12-31 23:59:59",
+    );
+    expect(fmt(nextDay - 0.001 / 86_400, "yyyy-mm-dd hh:mm:ss.000", date1904)).toBe(
+      "9999-12-31 23:59:59.999",
+    );
+    expect(fmt(nextDay - 0.000_125 / 86_400, "yyyy-mm-dd hh:mm:ss.000", date1904)).toBe("####");
+    expect(fmt(nextDay - 0.000_001, "yyyy-mm-dd hh:mm:ss", date1904)).toBe("####");
+    expect(fmt(nextDay, "yyyy-mm-dd", date1904)).toBe("####");
+  });
+
+  it("keeps the range marker unsigned and elapsed times independent of the calendar", () => {
+    expect(fmt(-2_957_004, "yyyy-mm-dd", true)).toBe("####");
+    expect(fmt(2_957_004, "[h]", true)).toBe("70968096");
+  });
+});

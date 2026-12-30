@@ -165,7 +165,7 @@ function formatAmPm(raw: string, lower: string, hour24: number): string | null {
 }
 
 const DAY_MS = 86_400_000;
-/** The first serial after December 31, 9999, where Excel's dates end. */
+/** The first 1900-system serial after December 31, 9999, used as an early bound. */
 const END_OF_DATES = 2_958_466;
 
 /** `day` and `weekday` are kept apart from `dt` because the 1900 system has days no calendar has. */
@@ -344,16 +344,15 @@ export function parseIsoDateToSerial(rawValue: string, date1904: boolean): numbe
  * literals, weekday/month names, AM/PM 12-hour clocks, seconds, and elapsed time (#706).
  */
 export function formatExcelDate(serial: number, code: string, date1904: boolean): string {
-  if (serial < 0) {
-    // Excel has no negative dates or times in the 1900 system; the 1904 system signs them.
-    return date1904 ? `-${formatExcelDate(-serial, code, date1904)}` : "####";
-  }
-  if (serial >= END_OF_DATES) return "####";
+  const magnitude = Math.abs(serial);
+  if ((!date1904 && serial < 0) || magnitude >= END_OF_DATES) return "####";
+  const sign = serial < 0 ? "-" : "";
   const tokens = tokenizeDateFormat(code);
   const format = numberTextFormatter(hasDbNum1(code));
-  if (hasElapsedToken(tokens)) return formatElapsedTime(serial, tokens, format);
-  const shown = roundToShownSeconds(serial, tokens);
+  if (hasElapsedToken(tokens)) return sign + formatElapsedTime(magnitude, tokens, format);
+  const shown = roundToShownSeconds(magnitude, tokens);
   const date = { ...resolveSerialDate(shown, date1904), names: resolveDateNames(code) };
+  if (date.dt.getUTCFullYear() > 9999) return "####";
   const korean = /\[\$-(?:0*412|ko-KR)\]/i.test(code);
   const japanese =
     /\[\$-(?:0*411|ja-JP)\]/i.test(code) ||
@@ -365,7 +364,7 @@ export function formatExcelDate(serial: number, code: string, date1904: boolean)
     (t) =>
       t.kind === "code" && (t.lower === "am/pm" || t.lower === "a/p" || t.lower === "오전/오후"),
   );
-  return joinNumberParts(
+  const text = joinNumberParts(
     tokens.map((tok, idx) =>
       tok.kind === "lit"
         ? { literal: tok.text }
@@ -375,6 +374,7 @@ export function formatExcelDate(serial: number, code: string, date1904: boolean)
     ),
     format,
   );
+  return sign + text;
 }
 
 const DATE_FMT_IDS = new Set([

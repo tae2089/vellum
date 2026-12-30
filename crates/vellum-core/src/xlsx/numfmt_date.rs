@@ -10,7 +10,7 @@ use crate::xlsx::numfmt_locale::{NumberOutput, era_token, has_db_num1};
 use crate::xlsx::numfmt_round::{civil_from_days, days_from_civil};
 use crate::xlsx::numfmt_section::{Literal, read_literal};
 
-/// The first serial after December 31, 9999, where Excel's dates end.
+/// The first 1900-system serial after December 31, 9999, used as an early bound.
 const END_OF_DATES: f64 = 2_958_466.0;
 const OUT_OF_RANGE: &str = "####";
 
@@ -335,26 +335,23 @@ pub fn format_excel_date_locale(
     date1904: bool,
     fallback_locale: Option<&str>,
 ) -> String {
-    if serial < 0.0 {
-        // Excel has no negative dates or times in the 1900 system; the 1904 system signs them.
-        return if date1904 {
-            format!(
-                "-{}",
-                format_excel_date_locale(-serial, section, date1904, fallback_locale)
-            )
-        } else {
-            OUT_OF_RANGE.to_string()
-        };
-    }
-    if serial >= END_OF_DATES {
+    let magnitude = serial.abs();
+    if (!date1904 && serial < 0.0) || magnitude >= END_OF_DATES {
         return OUT_OF_RANGE.to_string();
     }
+    let sign = if serial < 0.0 { "-" } else { "" };
     let tokens = tokenize(section);
     let ideographic = has_db_num1(section);
     if has_elapsed_token(&tokens) {
-        return format_elapsed_time(serial, &tokens, ideographic);
+        return format!(
+            "{sign}{}",
+            format_elapsed_time(magnitude, &tokens, ideographic)
+        );
     }
-    let parts = resolve_serial(round_to_shown_seconds(serial, &tokens), date1904);
+    let parts = resolve_serial(round_to_shown_seconds(magnitude, &tokens), date1904);
+    if parts.year > 9999 {
+        return OUT_OF_RANGE.to_string();
+    }
     let style = Style {
         names: resolve_date_names_with_fallback(section, fallback_locale),
         korean: asks_for(section, "412", "ko-KR"),
@@ -363,6 +360,7 @@ pub fn format_excel_date_locale(
         twelve_hours: tokens.iter().any(|t| matches!(t, DateToken::AmPm(_))),
     };
     let mut out = NumberOutput::new(ideographic);
+    out.literal(sign);
     for (idx, token) in tokens.iter().enumerate() {
         match token {
             DateToken::Lit(text) => out.literal(text),

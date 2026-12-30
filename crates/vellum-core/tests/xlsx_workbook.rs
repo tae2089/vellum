@@ -301,6 +301,35 @@ fn date_formats_read_mixed_case_meridiem_tokens() {
 }
 
 #[test]
+fn date_formats_stop_at_the_last_calendar_day() {
+    for (date1904, next_day) in [(false, 2_958_466.0), (true, 2_957_004.0)] {
+        let show = |serial: f64, code: &str| {
+            let formats = HashMap::from([(164, code.to_string())]);
+            format_xlsx_number(&serial.to_string(), Some(164), &formats, date1904, &[]).text
+        };
+        assert_eq!(show(next_day - 1.0, "yyyy-mm-dd"), "9999-12-31");
+        assert_eq!(
+            show(next_day - 0.75 / 86_400.0, "yyyy-mm-dd hh:mm:ss"),
+            "9999-12-31 23:59:59",
+        );
+        assert_eq!(
+            show(next_day - 0.001 / 86_400.0, "yyyy-mm-dd hh:mm:ss.000"),
+            "9999-12-31 23:59:59.999",
+        );
+        assert_eq!(
+            show(next_day - 0.000_125 / 86_400.0, "yyyy-mm-dd hh:mm:ss.000"),
+            "####"
+        );
+        assert_eq!(show(next_day - 0.000_001, "yyyy-mm-dd hh:mm:ss"), "####");
+        assert_eq!(show(next_day, "yyyy-mm-dd"), "####");
+        if date1904 {
+            assert_eq!(show(-next_day, "yyyy-mm-dd"), "####");
+            assert_eq!(show(next_day, "[h]"), "70968096");
+        }
+    }
+}
+
+#[test]
 fn rejects_invalid_zip_and_limits() {
     let err = parse_xlsx_workbook(b"not-a-zip", "bad.xlsx", &XlsxParseOptions::default())
         .expect_err("invalid zip must fail");
