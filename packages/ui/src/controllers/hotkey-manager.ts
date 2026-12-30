@@ -105,11 +105,20 @@ export class HotkeyRegistry {
 
   constructor(defaults: readonly HotkeyBinding[] = []) {
     for (const binding of defaults) {
-      this.bindings.set(binding.action, {
-        ...binding,
-        combo: normalizeKeyCombo(binding.combo),
-      });
+      const combo = normalizeKeyCombo(binding.combo);
+      if (combo) this.releaseCombo(binding.action, combo);
+      this.bindings.set(binding.action, { ...binding, combo });
     }
+  }
+
+  private releaseCombo(action: string, combo: string): string | null {
+    for (const [otherAction, binding] of this.bindings) {
+      if (otherAction !== action && binding.combo === combo) {
+        binding.combo = "";
+        return otherAction;
+      }
+    }
+    return null;
   }
 
   register(action: string, combo: string, handler: HotkeyHandler, descriptionKey?: string): void {
@@ -117,6 +126,7 @@ export class HotkeyRegistry {
     if (!normalized) {
       throw new Error(`Invalid hotkey combo "${combo}": a non-modifier key is required.`);
     }
+    this.releaseCombo(action, normalized);
     this.bindings.set(action, {
       action,
       combo: normalized,
@@ -131,14 +141,7 @@ export class HotkeyRegistry {
     if (!normalized) {
       throw new Error(`Invalid hotkey combo "${newCombo}": a non-modifier key is required.`);
     }
-    let conflictAction: string | null = null;
-    for (const [otherAction, binding] of this.bindings.entries()) {
-      if (otherAction !== action && binding.combo === normalized) {
-        conflictAction = otherAction;
-        binding.combo = "";
-        break;
-      }
-    }
+    const conflictAction = this.releaseCombo(action, normalized);
     const existing = this.bindings.get(action);
     this.bindings.set(action, {
       action,
@@ -159,6 +162,7 @@ export class HotkeyRegistry {
 
   getActionForCombo(combo: string): string | null {
     const normalized = normalizeKeyCombo(combo);
+    if (!normalized) return null;
     for (const [action, binding] of this.bindings.entries()) {
       if (binding.combo === normalized) return action;
     }
