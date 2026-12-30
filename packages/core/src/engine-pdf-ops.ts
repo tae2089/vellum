@@ -7,6 +7,8 @@ import { documentWarnings } from "./document-warnings.js";
 import { VellumError } from "./errors.js";
 import type { PdfSignOptions } from "./pdf-signing.js";
 import type { PdfAConvertOptions } from "./pdfa-converter.js";
+import { assertSaveEncryptionSupported, checkedSaveOptions } from "./save-options.js";
+import type { SaveDocumentOptions } from "./save-types.js";
 import { importBundled } from "./trusted-scripts.js";
 import type {
   DocumentAdapter,
@@ -208,6 +210,24 @@ export async function extractWithWarnings(
   const warnings: string[] = [];
   const bytes = await extract(indices, (warning) => warnings.push(warning), options);
   return { bytes, warnings };
+}
+
+export function prepareEngineSaveOptions(
+  options: SaveDocumentOptions | undefined,
+  isPdf: boolean,
+  defaultBlock: boolean | undefined,
+  remainingRedactions: number,
+): SaveDocumentOptions | undefined {
+  const checked = checkedSaveOptions(options);
+  assertSaveEncryptionSupported(checked, isPdf);
+  const block = checked?.blockOnRemainingRedactionLocations ?? defaultBlock;
+  if (block && remainingRedactions > 0) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Redacted information may still exist in unredacted document elements.",
+    );
+  }
+  return checked;
 }
 
 /** Only the last successful extraction describes the copy just returned. */
