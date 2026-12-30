@@ -201,3 +201,58 @@ describe("#4090 XFDF page heights", () => {
     },
   );
 });
+
+describe("#4267 measurement XFDF preserves precision", () => {
+  const distance = {
+    id: "distance",
+    pageIndex: 0,
+    kind: "distance" as const,
+    points: [
+      { x: 0, y: 0 },
+      { x: 0.004, y: 0 },
+    ],
+    scale: { pixelsPerUnit: 0.004, unit: "m" as const },
+  };
+
+  it("preserves a short coordinate delta and its scaled distance", () => {
+    const xfdf = exportMeasurementsXfdf([distance]);
+    const raw = /<vertices>([^<]*)<\/vertices>/.exec(xfdf)?.[1];
+    const coordinates = raw?.split(";").map((vertex) => Number(vertex.split(",")[0]));
+    expect(coordinates).toEqual([0, 0.004]);
+    expect(
+      (Number(coordinates?.[1]) - Number(coordinates?.[0])) / distance.scale.pixelsPerUnit,
+    ).toBe(1);
+    expect(xfdf).toContain('value="1.0000"');
+  });
+
+  it("preserves small distances, area and decimal coordinates", () => {
+    const small = {
+      ...distance,
+      points: [
+        { x: 0, y: 0 },
+        { x: 0.00004, y: 0 },
+      ],
+      scale: { pixelsPerUnit: 1, unit: "m" as const },
+    };
+    const polygon = {
+      ...small,
+      kind: "area" as const,
+      points: [
+        { x: 0, y: 0 },
+        { x: 0.00001, y: 0 },
+        { x: 0, y: 0.00001 },
+      ],
+    };
+    expect(exportMeasurementsXfdf([small])).toContain('value="0.00004"');
+    const area = /value="([0-9.]+)"/.exec(exportMeasurementsXfdf([polygon]))?.[1];
+    expect(Number(area)).toBe((0.00001 * 0.00001) / 2);
+    const tiny = {
+      ...small,
+      points: [
+        { x: 0, y: 0 },
+        { x: -1e-7, y: 0 },
+      ],
+    };
+    expect(exportMeasurementsXfdf([tiny])).toContain(";-0.0000001,792.00");
+  });
+});

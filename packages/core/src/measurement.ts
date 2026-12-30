@@ -187,6 +187,23 @@ function escapeXmlAttr(value: string): string {
     .replaceAll(">", "&gt;");
 }
 
+/** Writes round-trip JavaScript number digits as a plain decimal without display rounding. */
+function formatXfdfNumber(value: number, minDecimals = 0): string {
+  if (!Number.isFinite(value)) {
+    throw new VellumError("ANNOTATION_FAILED", "Measurement XFDF requires finite numbers.");
+  }
+  const [significand = "0", exponent = "0"] = Math.abs(value).toString().split("e");
+  const [whole = "0", fraction = ""] = significand.split(".");
+  const digits = whole + fraction;
+  const point = whole.length + Number(exponent);
+  const integer = point <= 0 ? "0" : digits.slice(0, point).padEnd(point, "0");
+  const decimals = (point <= 0 ? "0".repeat(-point) + digits : digits.slice(point)).padEnd(
+    minDecimals,
+    "0",
+  );
+  return `${value < 0 ? "-" : ""}${integer}${decimals ? `.${decimals}` : ""}`;
+}
+
 /**
  * Exports measurements with bottom-up PDF coordinates. A numeric height applies to every page.
  * A map supplies heights by zero-based page index and must cover every item being exported.
@@ -207,14 +224,14 @@ export function exportMeasurementsXfdf(
         );
       }
       const pts = item.points
-        .map((p) => `${p.x.toFixed(2)},${(pageHeight - p.y).toFixed(2)}`)
+        .map((p) => `${formatXfdfNumber(p.x, 2)},${formatXfdfNumber(pageHeight - p.y, 2)}`)
         .join(";");
       const formatted = escapeXmlAttr(item.label ?? formatMeasurement(item));
       const tag =
         item.kind === "area" ? "polygon" : item.kind === "perimeter" ? "polyline" : "line";
       return [
         `    <${tag} name="${escapeXmlAttr(item.id)}" page="${item.pageIndex}" subject="measurement:${item.kind}" title="${formatted}">`,
-        `      <measure scale="${item.scale.pixelsPerUnit}" unit="${item.scale.unit}" value="${computeMeasurementValue(item).toFixed(4)}"/>`,
+        `      <measure scale="${formatXfdfNumber(item.scale.pixelsPerUnit)}" unit="${item.scale.unit}" value="${formatXfdfNumber(computeMeasurementValue(item), 4)}"/>`,
         `      <vertices>${pts}</vertices>`,
         `    </${tag}>`,
       ].join("\n");
