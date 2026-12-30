@@ -1,3 +1,5 @@
+import { eastAsianWidth } from "get-east-asian-width";
+import { graphemes } from "../graphemes.js";
 import { MAX_EMAIL_PAGES } from "./email-limits.js";
 import type { ParsedEmail, ParsedEmailAttachment } from "./email-parser.js";
 
@@ -15,16 +17,22 @@ export interface EmailDisplayOptions {
   maxPages?: number;
 }
 
-function charDisplayWidth(ch: string): number {
-  const code = ch.codePointAt(0) ?? 0;
-  return code >= 0x1100 ? 1.8 : 1;
+const EMOJI_CLUSTER = /\p{Emoji_Presentation}|\p{Emoji}\uFE0F|\u20E3/u;
+
+function graphemeColumns(cluster: string): number {
+  if (cluster.length === 1 && cluster.charCodeAt(0) < 0x80) return 1;
+  if (EMOJI_CLUSTER.test(cluster)) return 2;
+  return eastAsianWidth(cluster.normalize("NFC").codePointAt(0) ?? 0);
 }
 
-function measureDisplayWidth(text: string): number {
+export function measureEmailColumns(text: string): number {
   let total = 0;
-  for (const ch of text) total += charDisplayWidth(ch);
+  for (const cluster of graphemes(text)) total += graphemeColumns(cluster);
   return total;
 }
+
+type WrappedLineFits = (text: string, firstSegment: boolean) => boolean;
+type EmailLineFits = (text: string, monospace: boolean, isTitle: boolean) => boolean;
 
 export interface WrappedEmailLine {
   text: string;
@@ -40,20 +48,25 @@ function expandTabs(line: string): string {
   if (!line.includes("\t")) return line;
   let out = "";
   let column = 0;
-  for (const ch of line) {
+  for (const cluster of graphemes(line)) {
     const width =
-      ch === "\t" ? TAB_COLUMNS - (column % TAB_COLUMNS) : Math.ceil(charDisplayWidth(ch));
-    out += ch === "\t" ? " ".repeat(width) : ch;
+      cluster === "\t" ? TAB_COLUMNS - (column % TAB_COLUMNS) : graphemeColumns(cluster);
+    out += cluster === "\t" ? " ".repeat(width) : cluster;
     column += width;
   }
   return out;
 }
 
-function wrapBodyLines(email: ParsedEmail): Array<() => WrappedEmailLine[]> {
-  const monospace = new Set(email.monospaceLines);
+function wrapBodyLines(
+  email: ParsedEmail,
+  fitsLine?: EmailLineFits,
+): Array<() => WrappedEmailLine[]> {
+  const monospaceLines = new Set(email.monospaceLines);
   return email.bodyText.split(/\r\n?|\n/).map((line, i) => () => {
-    if (!monospace.has(i)) return wrapEmailLineDetailed(line);
-    return wrapEmailLineDetailed(expandTabs(line)).map((seg) => ({ ...seg, monospace: true }));
+    const monospace = monospaceLines.has(i);
+    const fits = fitsLine && ((text: string) => fitsLine(text, monospace, false));
+    const segments = wrapEmailLineDetailed(monospace ? expandTabs(line) : line, undefined, fits);
+    return monospace ? segments.map((seg) => ({ ...seg, monospace: true })) : segments;
   });
 }
 
@@ -85,20 +98,24 @@ function flushWrappedSegment(
 }
 
 /** Wraps a single line into segments retaining soft-wrap joiners for cross-line search (#1024). */
-export function wrapEmailLineDetailed(line: string, maxUnits = 74): WrappedEmailLine[] {
+export function wrapEmailLineDetailed(
+  line: string,
+  maxUnits = 74,
+  fits?: WrappedLineFits,
+): WrappedEmailLine[] {
   if (line.length === 0) return [{ text: "", joinBefore: "\n" }];
   const out: WrappedEmailLine[] = [];
   let current = "";
   let joinBefore: WrappedEmailLine["joinBefore"] = "\n";
   let width = 0;
   let lastBreakIdx = -1;
-  for (const ch of line) {
-    const cw = charDisplayWidth(ch);
-    if (width + cw > maxUnits && current.length > 0) {
+  for (const ch of graphemes(line)) {
+    const cw = graphemeColumns(ch);
+    if (current && (width + cw > maxUnits || fits?.(current + ch, out.length === 0) === false)) {
       const res = flushWrappedSegment(current, ch, lastBreakIdx, out, joinBefore);
       current = res.next;
       joinBefore = res.nextJoin;
-      width = measureDisplayWidth(current);
+      width = measureEmailColumns(current);
       lastBreakIdx = -1;
     } else {
       if (softWrapSeparator(ch)) lastBreakIdx = current.length;
@@ -156,6 +173,7 @@ export function paginateEmailWithStats(
   email: ParsedEmail,
   linesPerPage: number,
   options?: EmailDisplayOptions,
+  fitsLine?: EmailLineFits,
 ): PaginatedEmailResult {
   const safePerPage = Math.max(1, linesPerPage);
   const maxPages = Math.max(1, options?.maxPages ?? MAX_EMAIL_PAGES);
@@ -164,8 +182,15 @@ export function paginateEmailWithStats(
   let truncated = false;
 
   const sourceLines = [
-    ...buildEmailHeaderLines(email, options).map((line) => () => wrapEmailLineDetailed(line)),
-    ...wrapBodyLines(email),
+    ...buildEmailHeaderLines(email, options).map(
+      (line, index) => () =>
+        wrapEmailLineDetailed(
+          line,
+          undefined,
+          fitsLine && ((text, first) => fitsLine(text, false, index === 0 && first)),
+        ),
+    ),
+    ...wrapBodyLines(email, fitsLine),
   ];
   for (const wrapLine of sourceLines) {
     const segs = wrapLine();

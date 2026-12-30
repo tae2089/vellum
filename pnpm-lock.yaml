@@ -110,6 +110,9 @@ importers:
 
   packages/core:
     dependencies:
+      get-east-asian-width:
+        specifier: 1.7.0
+        version: 1.7.0
       saxes:
         specifier: 6.0.0
         version: 6.0.0

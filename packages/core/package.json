@@ -69,6 +69,7 @@
     "typescript": "^5.8.2"
   },
   "dependencies": {
+    "get-east-asian-width": "1.7.0",
     "saxes": "6.0.0"
   }
 }

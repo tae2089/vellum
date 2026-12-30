@@ -1,3 +1,4 @@
+import { graphemes } from "../graphemes.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -12,6 +13,7 @@ import type {
 import { AdapterLoad } from "./adapter-load.js";
 import { sniffCfbfKind } from "./cfbf-reader.js";
 import { attachmentBytes, attachmentLazyReaders } from "./email-body-parts.js";
+import { measureEmailColumns } from "./email-pagination.js";
 import {
   EMAIL_WARNINGS,
   type EmailDisplayOptions,
@@ -30,6 +32,7 @@ import { parseEmlStream } from "./eml-stream.js";
 import { parseMsgStream } from "./msg-stream.js";
 import { buildOfficeSearchRegex, findPageTextMatches } from "./office-adapter.js";
 import { isStreamingRandomAccessSource } from "./office-media-loader.js";
+import { registerSearchRects } from "./office-search-widths.js";
 
 export type { EmailDisplayOptions, ParsedEmail, ParsedEmailAttachment };
 export {
@@ -99,28 +102,52 @@ const PAGE_H = 842;
 const LINES_PER_PAGE = 42;
 let measureCtx: CanvasRenderingContext2D | null | undefined;
 
-function lineFont(line: WrappedEmailLine, isTitle: boolean): string {
+function lineFont(monospace: boolean | undefined, isTitle: boolean): string {
   if (isTitle) return "700 13px system-ui, sans-serif";
-  if (line.monospace) return "400 11px ui-monospace, Menlo, Consolas, monospace";
+  if (monospace) return "400 11px ui-monospace, Menlo, Consolas, monospace";
   return "400 11px system-ui, sans-serif";
 }
 
-function estimateLineWidthPx(line: WrappedEmailLine, isTitle: boolean): number {
-  const { text } = line;
-  const fontSize = isTitle ? 13 : 11;
-  if (typeof document !== "undefined") {
-    if (measureCtx === undefined) measureCtx = document.createElement("canvas").getContext("2d");
-    if (measureCtx) {
-      measureCtx.font = lineFont(line, isTitle);
-      return Math.min(PAGE_W - 88, Math.max(1, measureCtx.measureText(text).width));
-    }
-  }
-  const narrowEm = line.monospace ? 0.6 : 0.56;
+const EMAIL_CONTENT_WIDTH = PAGE_W - 88;
+
+function measureCanvasTextWidth(text: string, monospace: boolean | undefined, isTitle: boolean) {
+  if (typeof document === "undefined") return undefined;
+  if (measureCtx === undefined) measureCtx = document.createElement("canvas").getContext("2d");
+  if (!measureCtx) return undefined;
+  measureCtx.font = lineFont(monospace, isTitle);
+  return measureCtx.measureText(text).width;
+}
+
+function measureLineWidthPx(
+  text: string,
+  monospace: boolean | undefined,
+  isTitle: boolean,
+): number {
+  const narrowEm = monospace ? 0.6 : 0.56;
+  return (
+    measureCanvasTextWidth(text, monospace, isTitle) ??
+    measureEmailColumns(text) * (isTitle ? 13 : 11) * narrowEm
+  );
+}
+
+function emailGraphemeEdges(text: string, measurePrefix: (text: string) => number) {
+  const left = [0];
+  const right = [0];
+  let end = 0;
   let width = 0;
-  for (const ch of text) {
-    width += ch.charCodeAt(0) > 0xff ? fontSize * 0.95 : fontSize * narrowEm;
+  for (const cluster of graphemes(text)) {
+    const next = end + cluster.length;
+    const advance = Math.max(width, measurePrefix(text.slice(0, next)));
+    for (let index = end + 1; index < next; index++) {
+      left[index] = width;
+      right[index] = advance;
+    }
+    left[next] = advance;
+    right[next] = advance;
+    end = next;
+    width = advance;
   }
-  return Math.min(PAGE_W - 88, Math.max(1, width));
+  return { left, right, width };
 }
 
 export class EmailDocumentAdapter implements DocumentAdapter {
@@ -176,6 +203,8 @@ export class EmailDocumentAdapter implements DocumentAdapter {
         hideAddressHeaders: options.hideAddressHeaders ?? this.hideAddressHeaders,
         showAttachmentCountOnly: this.showAttachmentCountOnly,
       },
+      (text, monospace, isTitle) =>
+        (measureCanvasTextWidth(text, monospace, isTitle) ?? 0) <= EMAIL_CONTENT_WIDTH,
     );
     const warningSet = new Set(email.warnings ?? []);
     if (pagesTruncated) warningSet.add(EMAIL_WARNINGS.pagesTruncated);
@@ -213,7 +242,8 @@ export class EmailDocumentAdapter implements DocumentAdapter {
         cursor += sep.length;
       }
       const isTitle = idx === 0 && pageIndex === 0;
-      const lineW = estimateLineWidthPx(line, isTitle);
+      const measure = (text: string) => measureLineWidthPx(text, line.monospace, isTitle);
+      const lineW = Math.min(EMAIL_CONTENT_WIDTH, Math.max(1, measure(line.text)));
       const span = {
         text: line.text,
         rect: {
@@ -226,6 +256,18 @@ export class EmailDocumentAdapter implements DocumentAdapter {
         charStart: cursor,
         charEnd: cursor + line.text.length,
       };
+      let edges: ReturnType<typeof emailGraphemeEdges> | undefined;
+      registerSearchRects(span.rect, (start, end, wholeSpan) => {
+        if (wholeSpan) return [span.rect];
+        edges ??= emailGraphemeEdges(line.text, measure);
+        const left = edges.left[start];
+        const right = edges.right[end];
+        if (left === undefined || right === undefined || right <= left) return [];
+        const scale = span.rect.width / edges.width;
+        return [
+          { ...span.rect, left: span.rect.left + left * scale, width: (right - left) * scale },
+        ];
+      });
       parts.push(line.text);
       cursor += line.text.length;
       return span;
@@ -279,7 +321,7 @@ export class EmailDocumentAdapter implements DocumentAdapter {
     ctx.fillStyle = "#0f172a";
     ctx.textBaseline = "top";
     lines.forEach((line, idx) => {
-      ctx.font = lineFont(line, idx === 0 && pageIndex === 0);
+      ctx.font = lineFont(line.monospace, idx === 0 && pageIndex === 0);
       ctx.fillText(line.text, 44, 48 + idx * 17);
     });
     ctx.restore();
