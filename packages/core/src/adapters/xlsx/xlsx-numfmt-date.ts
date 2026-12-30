@@ -62,7 +62,7 @@ function readQuotedOrEscaped(section: string, i: number): { text: string; next: 
 
 function readDateWordToken(section: string, i: number): { token: DateToken; next: number } {
   const slice = section.slice(i);
-  const ampm = /^(?:오전\/오후|AM\/PM|am\/pm|A\/P|a\/p)/.exec(slice);
+  const ampm = /^(?:오전\/오후|am\/pm|a\/p)/i.exec(slice);
   if (ampm?.[0]) {
     return {
       token: { kind: "code", raw: ampm[0], lower: ampm[0].toLowerCase() },

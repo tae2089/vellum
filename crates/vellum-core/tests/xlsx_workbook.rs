@@ -279,6 +279,28 @@ fn dbnum1_localizes_only_generated_numbers() {
 }
 
 #[test]
+fn date_formats_read_mixed_case_meridiem_tokens() {
+    for (value, code, shown) in [
+        ("0", "h:mm Am/Pm", "12:00 AM"),
+        ("0.5", "h:mm aM/PM", "12:00 PM"),
+        ("0.75", "h:mm Am/Pm", "6:00 PM"),
+        ("0.75", "h:mm AM/pm", "6:00 PM"),
+        ("0.75", "h:mm am/pm", "6:00 pm"),
+        ("0.75", "h:mm a/P", "6:00 P"),
+        ("0.75", "h:mm a/p", "6:00 p"),
+        ("0.75", "[$-412]h:mm Am/Pm", "6:00 오후"),
+        ("0.75", r#"h:mm "Am/Pm""#, "18:00 Am/Pm"),
+    ] {
+        let custom = HashMap::from([(164, code.to_string())]);
+        assert_eq!(
+            format_xlsx_number(value, Some(164), &custom, false, &[]).text,
+            shown,
+            "{value} with {code}",
+        );
+    }
+}
+
+#[test]
 fn rejects_invalid_zip_and_limits() {
     let err = parse_xlsx_workbook(b"not-a-zip", "bad.xlsx", &XlsxParseOptions::default())
         .expect_err("invalid zip must fail");

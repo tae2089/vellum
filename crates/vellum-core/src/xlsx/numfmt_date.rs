@@ -33,13 +33,27 @@ pub(crate) enum DateToken<'a> {
     AmPm(AmPm),
 }
 
-const AM_PM: [(&str, AmPm); 5] = [
-    ("오전/오후", AmPm::Korean),
-    ("AM/PM", AmPm::Long { lower: false }),
-    ("am/pm", AmPm::Long { lower: true }),
-    ("A/P", AmPm::Short { lower: false }),
-    ("a/p", AmPm::Short { lower: true }),
-];
+fn am_pm_token(rest: &str) -> Option<(usize, AmPm)> {
+    const KOREAN: &str = "오전/오후";
+    if rest.starts_with(KOREAN) {
+        return Some((KOREAN.len(), AmPm::Korean));
+    }
+    for (marker, short) in [("am/pm", false), ("a/p", true)] {
+        if let Some(raw) = rest.get(..marker.len())
+            && raw.eq_ignore_ascii_case(marker)
+        {
+            // Match the whole token irrespective of case. Only all-lowercase stays lowercase.
+            let lower = raw == marker;
+            let kind = if short {
+                AmPm::Short { lower }
+            } else {
+                AmPm::Long { lower }
+            };
+            return Some((marker.len(), kind));
+        }
+    }
+    None
+}
 
 /// The letter and length of `[h]`, `[mm]` and the like.
 fn elapsed_unit(inner: &str) -> Option<DateToken<'_>> {
@@ -67,9 +81,9 @@ pub(crate) fn tokenize(section: &str) -> Vec<DateToken<'_>> {
             }
             continue;
         }
-        if let Some((text, kind)) = AM_PM.iter().find(|(text, _)| rest.starts_with(text)) {
-            tokens.push(DateToken::AmPm(*kind));
-            i += text.len();
+        if let Some((len, kind)) = am_pm_token(rest) {
+            tokens.push(DateToken::AmPm(kind));
+            i += len;
             continue;
         }
         let first = rest.as_bytes()[0];
