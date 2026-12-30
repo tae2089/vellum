@@ -1,3 +1,4 @@
+import { collectPdfReflowLines } from "./pdf-reflow-lines.js";
 import type { PageTextContent } from "./types.js";
 
 function escapeHtml(s: string): string {
@@ -11,9 +12,9 @@ function escapeHtml(s: string): string {
 /** Exports extracted PDF text pages to responsive semantic Reflow HTML (#760). */
 export function extractPdfToReflowHtml(pages: readonly PageTextContent[]): string {
   const sections = pages.map((page) => {
-    const blocks = page.spans
+    const blocks = collectPdfReflowLines(page)
       .map((s) => {
-        const tag = (s.fontSize ?? 12) >= 16 ? "h2" : "p";
+        const tag = s.fontSize >= 16 ? "h2" : "p";
         return `    <${tag}>${escapeHtml(s.text)}</${tag}>`;
       })
       .join("\n");
@@ -32,8 +33,8 @@ function escapeMarkdownBody(text: string): string {
 export function extractPdfToMarkdown(pages: readonly PageTextContent[]): string {
   return pages
     .map((p) => {
-      const lines = p.spans.map((s) =>
-        (s.fontSize ?? 12) >= 16
+      const lines = collectPdfReflowLines(p).map((s) =>
+        s.fontSize >= 16
           ? `## ${s.text.replaceAll("\\", "\\\\").replaceAll("*", "\\*")}`
           : escapeMarkdownBody(s.text),
       );
