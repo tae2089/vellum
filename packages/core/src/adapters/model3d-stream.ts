@@ -138,7 +138,9 @@ function appendObjFace(
   // omitted index would connect neighboring vertices into a different face.
   if (idxs.some((n) => n >= retainedVertexCount && n < declaredVertexCount)) return true;
   const retainedIndices = idxs.filter((n) => n >= 0 && n < retainedVertexCount);
-  for (let i = 1; i + 1 < retainedIndices.length && faces.length < MAX_OBJ_FACES; i++) {
+  for (let i = 1; i + 1 < retainedIndices.length; i++) {
+    // Keep the triangles already emitted from this polygon and report the omitted suffix.
+    if (faces.length >= MAX_OBJ_FACES) return false;
     const a = retainedIndices[0];
     const b = retainedIndices[i];
     const c = retainedIndices[i + 1];

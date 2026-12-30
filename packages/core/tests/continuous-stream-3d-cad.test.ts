@@ -51,6 +51,25 @@ function makeSparseSource(
 }
 
 describe("3D / IFC / DXF continuous streaming (#3993)", () => {
+  it.each(["", "\n"])("warns only for an omitted final OBJ triangle #4284 (%j)", async (ending) => {
+    const faceCap = 500_000;
+    const prefix = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\n" + "f 1 2 3\n".repeat(faceCap - 1);
+    const load = (lastFace: string) => {
+      const bytes = encoder.encode(prefix + lastFace + ending);
+      return streamObjMesh(makeSparseSource(bytes.byteLength, [{ offset: 0, bytes }]).source);
+    };
+
+    const exact = await load("f 1 2 4");
+    expect(exact.faces).toHaveLength(faceCap);
+    expect(exact.faces.at(-1)).toEqual([0, 1, 3]);
+    expect(exact.warnings).toBeUndefined();
+
+    const partial = await load("f 1 2 4 3");
+    expect(partial.faces).toHaveLength(faceCap);
+    expect(partial.faces.at(-1)).toEqual([0, 1, 3]);
+    expect(partial.warnings).toEqual(["3D OBJ truncated to fit streaming memory budget."]);
+  });
+
   it("resolves OBJ relative indices in declaration order beyond the retention cap (#4283)", async () => {
     const vertexCap = 500_000;
     const bytes = encoder.encode(
