@@ -47,3 +47,8 @@ export function assertDiffTokenLimit(beforeCount: number, afterCount: number): v
     );
   }
 }
+
+export function normalizeVisualDiffThreshold(threshold: number | undefined): number {
+  if (threshold === undefined || !Number.isFinite(threshold)) return 16;
+  return Math.max(0, Math.min(255, Math.floor(threshold)));
+}

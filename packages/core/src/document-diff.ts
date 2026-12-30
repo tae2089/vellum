@@ -16,7 +16,7 @@ export interface PageTextDiffResult {
 }
 
 export interface VisualDiffOptions {
-  /** Per-channel threshold (0-255) above which a pixel counts as changed. Default: 16. */
+  /** Per-channel threshold (0-255) above which a pixel counts as changed. Defaults to 16 when omitted or nonfinite. */
   threshold?: number;
 }
 
@@ -39,6 +39,7 @@ import {
   countDiffLines,
   MAX_DIFF_PIXELS,
   MAX_DIFF_TOKENS,
+  normalizeVisualDiffThreshold,
 } from "./document-diff-limits.js";
 import type { TrustedTypesPolicyLike } from "./trusted-scripts.js";
 import { diffRgbaBuffersOffThread } from "./worker/office-worker-client.js";
@@ -302,7 +303,7 @@ export function diffRgbaBuffers(
   const safeW = Math.max(0, Math.floor(width));
   const safeH = Math.max(0, Math.floor(height));
   const totalPixels = assertDiffPixelLimit(safeW, safeH);
-  const threshold = Math.max(0, Math.min(255, Math.floor(options.threshold ?? 16)));
+  const threshold = normalizeVisualDiffThreshold(options.threshold);
   return diffRgbaBuffersWithFallback(before, after, safeW, safeH, threshold, () => {
     const heatmap = new Uint8ClampedArray(totalPixels * 4);
     let changedPixels = 0;
@@ -386,8 +387,9 @@ export async function diffRgbaBuffersAsync(
 ): Promise<VisualDiffResult> {
   const safeW = Math.max(0, Math.floor(width));
   const safeH = Math.max(0, Math.floor(height));
+  const settings = { ...options, threshold: normalizeVisualDiffThreshold(options.threshold) };
   if (assertDiffPixelLimit(safeW, safeH) >= DIFF_WORKER_PIXEL_THRESHOLD) {
-    return diffRgbaBuffersOffThread(before, after, safeW, safeH, options);
+    return diffRgbaBuffersOffThread(before, after, safeW, safeH, settings);
   }
-  return diffRgbaBuffers(before, after, safeW, safeH, options);
+  return diffRgbaBuffers(before, after, safeW, safeH, settings);
 }
