@@ -69,6 +69,48 @@ describe("font-manifest", () => {
     );
   });
 
+  it("returns the same default Korean fallback for canonically equivalent names #4221", () => {
+    const manifest = parseFontManifest({ ...SAMPLE_MANIFEST, fallback: undefined });
+    const pairs = [
+      ["바탕", "NotoSerifKR"],
+      ["맑은 고딕", "NotoSansKR"],
+    ] as const;
+    for (const [name, id] of pairs) {
+      const composed = resolveFontMatch(name, manifest);
+      expect(composed[0]?.id).toBe(id);
+      expect(resolveFontMatch(name.normalize("NFD"), manifest)).toEqual(composed);
+    }
+  });
+
+  it("compares exact and wildcard patterns canonically without rewriting regexes #4221", () => {
+    const decomposed = "바탕".normalize("NFD");
+    expect(matchFontPattern(decomposed, { match: "바탕", type: "exact", target: "a" })).toBe(true);
+    expect(matchFontPattern("바탕체", { match: `${decomposed}*`, target: "a" })).toBe(true);
+    expect(
+      matchFontPattern(decomposed, { match: `^${decomposed}$`, type: "regex", target: "a" }),
+    ).toBe(true);
+    expect(matchFontPattern(decomposed, { match: "^..$", type: "regex", target: "a" })).toBe(false);
+  });
+
+  it("resolves explicit font IDs and families before patterns, preserving their spelling #4221", () => {
+    const id = "가독성".normalize("NFD");
+    const family = "바탕".normalize("NFD");
+    const manifest = parseFontManifest({
+      fontList: [
+        { id, family, file: "body.woff2" },
+        { id: "fallback", file: "fallback.woff2" },
+      ],
+      matchPatterns: [
+        { match: "바탕*", target: "fallback" },
+        { match: "Custom", type: "exact", target: id.normalize("NFC") },
+        { match: "Custom*", target: "fallback" },
+      ],
+    });
+    for (const requested of [id, id.normalize("NFC"), family, family.normalize("NFC"), "Custom"]) {
+      expect(resolveFontMatch(requested, manifest)).toEqual([{ id, family, file: "body.woff2" }]);
+    }
+  });
+
   it("resolves Korean office font names and falls back properly", () => {
     const manifest = parseFontManifest(SAMPLE_MANIFEST);
     expect(resolveFontMatch("Malgun Gothic", manifest).map((e) => e.file)).toEqual([
@@ -123,6 +165,25 @@ describe("WebFontLoader", () => {
       `${base}/fonts.json`,
       ...fontList.map(({ file }) => `${base}/${file}`),
     ]);
+  });
+
+  it("keeps the requested spelling in the document family map #4221", async () => {
+    const font = { id: "NotoSerifKR", file: "serif.woff2", family: "Noto Serif KR" };
+    const base = "https://fonts.example.test/assets";
+    const fetchImpl: typeof fetch = async (url) =>
+      String(url) === `${base}/fonts.json`
+        ? Response.json({ fontList: [font], matchPatterns: DEFAULT_KOREAN_FONT_PATTERNS })
+        : new Response(new Uint8Array([1, 2, 3, 4]));
+    const loader = new WebFontLoader({ fetchImpl });
+    const decomposed = "바탕".normalize("NFD");
+    const result = await loader.loadFontsForDocument([decomposed, "바탕"], base);
+    expect(result.familyMap).toEqual(
+      new Map([
+        [decomposed, font.family],
+        ["바탕", font.family],
+      ]),
+    );
+    expect(result.loadedAssets.map(({ entry }) => entry)).toEqual([font]);
   });
 
   it("fetches only matched font files and caches manifest and binaries", async () => {

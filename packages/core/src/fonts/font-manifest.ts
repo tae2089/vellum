@@ -136,6 +136,10 @@ export function parseFontManifest(raw: unknown): FontManifest {
   return fallback ? { fontList, matchPatterns, fallback } : { fontList, matchPatterns };
 }
 
+function familyComparisonKey(name: string): string {
+  return name.normalize("NFC").toLowerCase();
+}
+
 function wildcardToRegex(pattern: string): RegExp {
   const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
   const regexSource = escaped.replace(/\*/g, ".*").replace(/\?/g, ".");
@@ -147,24 +151,25 @@ export function matchFontPattern(requested: string, pattern: FontMatchPattern): 
   if (!clean) return false;
   const type = pattern.type ?? "wildcard";
   if (type === "exact") {
-    return clean.toLowerCase() === pattern.match.trim().toLowerCase();
+    return familyComparisonKey(clean) === familyComparisonKey(pattern.match.trim());
   }
   if (type === "regex") {
     try {
+      // Regexes may intentionally distinguish composed and decomposed code points.
       return new RegExp(pattern.match, "i").test(clean);
     } catch {
       return false;
     }
   }
-  return wildcardToRegex(pattern.match).test(clean);
+  return wildcardToRegex(pattern.match.normalize("NFC")).test(clean.normalize("NFC"));
 }
 
 function findEntriesByTarget(target: string, fontList: FontManifestEntry[]): FontManifestEntry[] {
-  const needle = normalizeFontFamilyName(target).toLowerCase();
+  const needle = familyComparisonKey(normalizeFontFamilyName(target));
   return fontList.filter(
     (entry) =>
-      entry.id.toLowerCase() === needle ||
-      normalizeFontFamilyName(entry.family).toLowerCase() === needle,
+      familyComparisonKey(entry.id) === needle ||
+      familyComparisonKey(normalizeFontFamilyName(entry.family)) === needle,
   );
 }
 
