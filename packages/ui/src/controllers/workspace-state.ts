@@ -28,7 +28,8 @@ export class WorkspaceState {
     if (!tab || typeof File === "undefined" || !(source instanceof File)) return false;
     const fallback = this.automaticTitles.get(tab);
     if (!fallback) return false;
-    const resolvedMime = (mimeType || source.type || "").toLowerCase();
+    const [mediaType = ""] = (mimeType || source.type).split(";", 1);
+    const resolvedMime = mediaType.trim().toLowerCase();
     const isOfficeOrHwp =
       resolvedMime && resolvedMime !== "application/octet-stream"
         ? NAMED_OFFICE_MIMES.has(resolvedMime)
