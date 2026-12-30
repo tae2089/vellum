@@ -164,6 +164,43 @@ test("brings covered comments back and returns the focus while another panel sta
   await expect(p.locator(".comments-panel")).toBeVisible();
 });
 
+test("closes comments that a tool covers", async ({ page: p }) => {
+  await openBare(p, sample);
+  await run(p, { type: "panel", panel: "comments", open: true });
+  await run(p, { type: "panel", panel: "layers", open: true });
+  await expect.poll(async () => (await state(p)).openPanels).toEqual(["layers"]);
+  await run(p, { type: "panel", panel: "comments", open: false });
+  await run(p, { type: "panel", panel: "layers", open: false });
+  await expect(p.locator("vellum-tools-hub[open]")).toHaveCount(0);
+  await expect(p.locator(".comments-panel").filter({ visible: true })).toHaveCount(0);
+  expect((await state(p)).openPanels).toEqual([]);
+});
+
+test("returns the focus to the button of each open panel", async ({ page: p }) => {
+  await openBare(p, sample);
+  const layers = await ownButton(p, { type: "panel", panel: "layers", open: true });
+  await layers.click();
+  const hub = p.locator("vellum-tools-hub[open]");
+  await expect(hub).toBeVisible();
+  await p.evaluate(() => {
+    const pages = document.createElement("button");
+    pages.textContent = "Own pages";
+    pages.onclick = () =>
+      (
+        document.querySelector("vellum-viewer") as unknown as {
+          runCommand(command: object): boolean;
+        }
+      ).runCommand({ type: "panel", panel: "thumbnails", open: true });
+    document.body.prepend(pages);
+  });
+  await p.getByRole("button", { name: "Own pages" }).click();
+  await expect.poll(async () => (await state(p)).openPanels).toEqual(["thumbnails", "layers"]);
+  await hub.getByRole("button").first().focus();
+  await p.keyboard.press("Escape");
+  await expect(hub).toHaveCount(0);
+  await expect(layers).toBeFocused();
+});
+
 test("closes the signature details with the bars", async ({ page: p }) => {
   await openFile(p, sample);
   await p.locator("vellum-viewer").evaluate((el) => {

@@ -105,7 +105,7 @@ type PanelPlace = "sidebar" | "comments" | "tool";
 export class ViewerCommands implements ReactiveController {
   private hidden = false;
   private last = "";
-  private opener: { element: HTMLElement; place: PanelPlace; opened: boolean } | null = null;
+  private readonly openers = new Map<PanelPlace, { element: HTMLElement; opened: boolean }>();
   private readonly refresh = () => this.host.requestUpdate();
 
   constructor(private readonly host: VellumViewerElement) {
@@ -299,17 +299,21 @@ export class ViewerCommands implements ReactiveController {
 
   private setPanel(props: ViewerShellProps, panel: ViewerPanel, open: boolean): boolean {
     if (!this.panels().includes(panel)) return false;
+    const beside = panel === "comments" && this.isPdf;
+    if (beside && !open) {
+      // Also when a tool covers them, so they stay away when the tool closes.
+      props.onCommentsOpenChange(false);
+      return true;
+    }
     if (this.openPanels().includes(panel) === open) return true;
     const element = open ? focusedElement(this.host) : null;
-    if (element) this.opener = { element, place: this.placeOf(panel), opened: false };
-    if (panel === "comments" && this.isPdf) {
-      if (open) {
-        this.setAnnotating(props, true);
-        // These share one place beside the page.
-        this.hub?.close();
-        props.onCloseSignaturePanel();
-      }
-      props.onCommentsOpenChange(open);
+    if (element) this.openers.set(this.placeOf(panel), { element, opened: false });
+    if (beside) {
+      this.setAnnotating(props, true);
+      // These share one place beside the page.
+      this.hub?.close();
+      props.onCloseSignaturePanel();
+      props.onCommentsOpenChange(true);
     } else if (panel === "thumbnails" || panel === "outline" || panel === "comments") {
       if (open) props.onSelectSidebarTab(panel);
       if (this.host.sidebarOpen !== open) props.onToggleSidebar();
@@ -330,19 +334,20 @@ export class ViewerCommands implements ReactiveController {
 
   /** The default bars have a button to return to. Without them, use what opened the panel. */
   private returnPanelFocus(openPanels: ViewerPanel[]): void {
-    const { opener } = this;
-    if (!opener) return;
-    if (openPanels.some((panel) => this.placeOf(panel) === opener.place)) {
-      opener.opened = true;
-      return;
+    const places = openPanels.map((panel) => this.placeOf(panel));
+    for (const [place, opener] of this.openers) {
+      if (places.includes(place)) opener.opened = true;
+      else if (opener.opened) {
+        this.openers.delete(place);
+        void this.focusIfLost(opener.element);
+      }
     }
-    if (!opener.opened) return;
-    this.opener = null;
-    void (async () => {
-      await this.host.updateComplete;
-      await this.hub?.updateComplete;
-      const focused = focusedElement(this.host);
-      if (opener.element.isConnected && (!focused || focused === this.host)) opener.element.focus();
-    })();
+  }
+
+  private async focusIfLost(element: HTMLElement): Promise<void> {
+    await this.host.updateComplete;
+    await this.hub?.updateComplete;
+    const focused = focusedElement(this.host);
+    if (element.isConnected && (!focused || focused === this.host)) element.focus();
   }
 }
