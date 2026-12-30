@@ -1,3 +1,4 @@
+import { VellumError } from "./errors.js";
 import {
   computeMeasurementValue,
   getMeasurementDisplayUnit,
@@ -20,10 +21,17 @@ export interface MeasurementShareSummary {
 }
 
 function toSummaryItem(item: MeasurementItem): MeasurementShareSummaryItem {
+  const value = computeMeasurementValue(item);
+  if (!Number.isFinite(value)) {
+    throw new VellumError(
+      "ANNOTATION_FAILED",
+      "Measurement value exceeds the finite numeric range.",
+    );
+  }
   // Construct a minimal plain object without spreading so coordinates, labels, IDs, pages, and scale never leak.
   return {
     kind: item.kind,
-    value: computeMeasurementValue(item),
+    value,
     unit: getMeasurementDisplayUnit(item.kind, item.scale.unit),
   };
 }

@@ -149,3 +149,32 @@ describe("Phase 32.5 — CAD snap measurement & DXF SPLINE/HATCH/LEADER", () => 
     expect(snapSegs.length).toBeGreaterThan(20);
   });
 });
+
+it("scales the screen-distance bias without changing the units returned to core callers", () => {
+  const segments = [{ a: { x: 0, y: 0 }, b: { x: 8, y: 0 } }];
+  const cursor = { x: 3, y: 0 };
+  expect(snapPointToSegments(cursor, segments)).toMatchObject({ kind: "midpoint", distance: 1 });
+  expect(snapPointToSegments(cursor, segments, { pixelsPerUnit: 0.5 })).toMatchObject({
+    kind: "endpoint",
+    distance: 3,
+  });
+  expect(snapPointToSegments(cursor, segments, { pixelsPerUnit: 2, tolerancePx: 1 })).toBeNull();
+});
+
+it.each([1e-7, 1, 1e9])("#4264 compares closed segment endpoints at length %s", (length) => {
+  const gap = length * 5e-10;
+  for (const rotate of [false, true]) {
+    const point = (x: number, y: number) => (rotate ? { x: -y + 0, y: x } : { x, y });
+    const segment = { a: point(0, 0), b: point(length, 0) };
+    const reverse = { a: segment.b, b: segment.a };
+    const crossing = (x: number) => ({ a: point(x, 1), b: point(x, -1) });
+    for (const current of [segment, reverse]) {
+      expect(computeSegmentIntersection(current, crossing(length + gap))).toBeNull();
+      expect(computeSegmentIntersection(crossing(-gap), current)).toBeNull();
+      expect(computeSegmentIntersection(current, crossing(length))).toEqual(point(length, 0));
+      expect(computeSegmentIntersection(crossing(length / 2), current)).toEqual(
+        point(length / 2, 0),
+      );
+    }
+  }
+});

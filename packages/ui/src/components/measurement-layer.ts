@@ -108,13 +108,21 @@ export function clientPointToSvgViewBox(
   viewH: number,
 ): MeasurementPoint | null {
   if (!(rect.width > 0 && rect.height > 0 && viewW > 0 && viewH > 0)) return null;
-  const scale = Math.min(rect.width / viewW, rect.height / viewH);
+  const scale = viewBoxScale(rect, viewW, viewH);
   const offsetX = (rect.width - viewW * scale) / 2;
   const offsetY = (rect.height - viewH * scale) / 2;
   return {
     x: (clientX - rect.left - offsetX) / scale,
     y: (clientY - rect.top - offsetY) / scale,
   };
+}
+
+function viewBoxScale(
+  rect: { width: number; height: number },
+  viewW: number,
+  viewH: number,
+): number {
+  return Math.min(rect.width / viewW, rect.height / viewH);
 }
 
 function resolveScaleNotice(
@@ -224,13 +232,13 @@ export class VellumMeasurementLayerElement extends LitElement {
   @property({ attribute: false }) referenceScale: MeasurementScale | null | undefined = undefined;
   @property({ attribute: false }) snapPreview: SnapTarget | null = null;
   @state() private activeSnap: SnapTarget | null = null;
-  private lastPointerPt: MeasurementPoint | null = null;
-  private pendingSnapChangeEmit = false;
+  private lastPointerClient: MeasurementPoint | null = null;
+  private snapResizeObserver?: ResizeObserver;
 
   private snapsEqual(a: SnapTarget | null, b: SnapTarget | null): boolean {
     if (a === b) return true;
     if (!a || !b) return false;
-    return a.kind === b.kind && a.x === b.x && a.y === b.y;
+    return a.kind === b.kind && a.x === b.x && a.y === b.y && a.distance === b.distance;
   }
 
   private emitSnapChange(): void {
@@ -243,46 +251,68 @@ export class VellumMeasurementLayerElement extends LitElement {
     );
   }
 
-  protected override willUpdate(changed: PropertyValues<this>): void {
-    if (changed.has("snapSegments") || changed.has("snapTolerancePx")) {
-      const next = this.lastPointerPt
-        ? snapPointToSegments(this.lastPointerPt, this.snapSegments, {
-            tolerancePx: this.snapTolerancePx,
-          })
-        : null;
-      if (!this.snapsEqual(this.activeSnap, next)) {
-        this.activeSnap = next;
-        this.pendingSnapChangeEmit = true;
-      }
+  override connectedCallback(): void {
+    super.connectedCallback();
+    const svgEl = this.shadowRoot?.querySelector("svg");
+    if (svgEl) this.observeSnapSize(svgEl);
+  }
+
+  override disconnectedCallback(): void {
+    this.snapResizeObserver?.disconnect();
+    this.snapResizeObserver = undefined;
+    this.lastPointerClient = null;
+    this.activeSnap = null;
+    super.disconnectedCallback();
+  }
+
+  protected override updated(changed: PropertyValues<this>): void {
+    const svgEl = this.renderRoot.querySelector("svg");
+    if (!svgEl) return;
+    this.observeSnapSize(svgEl);
+    if (
+      changed.has("width") ||
+      changed.has("height") ||
+      changed.has("snapSegments") ||
+      changed.has("snapTolerancePx")
+    ) {
+      this.refreshSnap(svgEl);
     }
   }
 
-  protected override updated(): void {
-    if (this.pendingSnapChangeEmit) {
-      this.pendingSnapChangeEmit = false;
-      this.emitSnapChange();
-    }
+  private observeSnapSize(svgEl: SVGSVGElement): void {
+    if (this.snapResizeObserver || !this.isConnected) return;
+    this.snapResizeObserver = new ResizeObserver(() => this.refreshSnap(svgEl));
+    this.snapResizeObserver.observe(svgEl);
+  }
+
+  private refreshSnap(svgEl: SVGSVGElement): void {
+    const next = this.snapAtPointer(svgEl);
+    if (this.snapsEqual(this.activeSnap, next)) return;
+    this.activeSnap = next;
+    this.emitSnapChange();
+  }
+
+  private snapAtPointer(svgEl: SVGSVGElement): SnapTarget | null {
+    const pointer = this.lastPointerClient;
+    if (!pointer) return null;
+    const rect = svgEl.getBoundingClientRect();
+    const pt = clientPointToSvgViewBox(pointer.x, pointer.y, rect, this.width, this.height);
+    return pt
+      ? snapPointToSegments(pt, this.snapSegments, {
+          tolerancePx: this.snapTolerancePx,
+          pixelsPerUnit: viewBoxScale(rect, this.width, this.height),
+        })
+      : null;
   }
 
   private handlePointerMove(e: PointerEvent): void {
-    const svgEl = e.currentTarget as SVGSVGElement;
-    const pt = clientPointToSvgViewBox(
-      e.clientX,
-      e.clientY,
-      svgEl.getBoundingClientRect(),
-      this.width,
-      this.height,
-    );
-    if (!pt) return;
-    this.lastPointerPt = pt;
-    this.activeSnap = snapPointToSegments(pt, this.snapSegments, {
-      tolerancePx: this.snapTolerancePx,
-    });
+    this.lastPointerClient = { x: e.clientX, y: e.clientY };
+    this.activeSnap = this.snapAtPointer(e.currentTarget as SVGSVGElement);
     this.emitSnapChange();
   }
 
   private handlePointerLeave(): void {
-    this.lastPointerPt = null;
+    this.lastPointerClient = null;
     if (this.activeSnap !== null) {
       this.activeSnap = null;
       this.emitSnapChange();
@@ -299,7 +329,7 @@ export class VellumMeasurementLayerElement extends LitElement {
     return html`
       ${
         snap
-          ? html`<div class="snap-badge" data-snap-badge>${getSnapLabel(snap.kind, this.locale)} (${Math.round(snap.x)}, ${Math.round(snap.y)})</div>`
+          ? html`<div class="snap-badge" data-snap-badge>${getSnapLabel(snap.kind, this.locale)} (${snap.x}, ${snap.y})</div>`
           : null
       }
       <div class="scale-badge" data-scale-badge>

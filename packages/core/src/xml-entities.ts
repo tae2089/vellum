@@ -1,3 +1,15 @@
+/** Escapes a double-quoted XML attribute, preserving whitespace during XML normalization. */
+export function escapeXmlAttribute(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("\t", "&#x9;")
+    .replaceAll("\r", "&#xD;")
+    .replaceAll("\n", "&#xA;");
+}
+
 const NAMED_XML_ENTITIES: Record<string, string> = {
   amp: "&",
   lt: "<",
