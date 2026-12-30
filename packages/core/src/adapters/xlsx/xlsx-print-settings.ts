@@ -1,5 +1,6 @@
 import { documentWarnings } from "../../document-warnings.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { XLSX_MAX_COLS, XLSX_MAX_ROWS } from "../office-limits.js";
 import { parseCellRef } from "./xlsx-cols.js";
 import {
   hasMissingHeaderPictures,
@@ -8,39 +9,58 @@ import {
 } from "./xlsx-page/header-footer.js";
 import { XLSX_NORMAL_SIDE_MARGIN_INCHES, xlsxPaperStock } from "./xlsx-page/print-paper-stock.js";
 import { parseXlsxDefinedNames } from "./xlsx-range-ref.js";
-import type { XlsxPrintSettings, XlsxSheet } from "./xlsx-types.js";
+import type { XlsxPrintRange, XlsxPrintSettings, XlsxSheet } from "./xlsx-types.js";
 
-const MAX_ROW = 1_048_575;
-const MAX_COL = 16_383;
 const PRINT_AREA_RE = /^([a-z]{0,3})(\d{0,7})(?::([a-z]{0,3})(\d{0,7}))?$/i;
-
-/** Zero-based, inclusive ends. A whole-column area has no `rows`; a whole-row area has no `cols`. */
-interface PrintArea {
-  cols?: [number, number];
-  rows?: [number, number];
-}
 
 const ordered = (a: number, b: number): [number, number] => [Math.min(a, b), Math.max(a, b)];
 
 /** Parses one area such as `Sheet1!$A$5:$B$12`, `$A:$B` or `$1:$2`. */
-function parsePrintArea(ref: string): PrintArea | null {
+function parsePrintArea(ref: string): XlsxPrintRange | null {
+  if ((ref.match(/'/g)?.length ?? 0) % 2 !== 0) return null;
   const m = PRINT_AREA_RE.exec(ref.slice(ref.lastIndexOf("!") + 1).replace(/[$\s]/g, ""));
   if (!m) return null;
   const [, colA = "", rowA = "", colB = colA, rowB = rowA] = m;
-  const area: PrintArea = {};
+  if (Boolean(colA) !== Boolean(colB) || Boolean(rowA) !== Boolean(rowB)) return null;
+  const area: XlsxPrintRange = {};
   if (colA && colB) {
-    area.cols = ordered(parseCellRef(`${colA}1`).col, parseCellRef(`${colB}1`).col);
+    const cols = ordered(parseCellRef(`${colA}1`).col, parseCellRef(`${colB}1`).col);
+    if (cols[1] >= XLSX_MAX_COLS) return null;
+    area.cols = cols;
   }
-  if (Number(rowA) > 0 && Number(rowB) > 0) area.rows = ordered(Number(rowA) - 1, Number(rowB) - 1);
+  if (rowA && rowB) {
+    const rows = ordered(Number(rowA) - 1, Number(rowB) - 1);
+    if (rows[0] < 0 || rows[1] >= XLSX_MAX_ROWS) return null;
+    area.rows = rows;
+  }
   return area.cols || area.rows ? area : null;
 }
 
 /** Splits a reference list on the commas that are not part of a quoted sheet name. */
-function parsePrintAreas(list: string | undefined): PrintArea[] {
-  if (!list) return [];
-  return (list.match(/(?:'[^']*'|[^',])+/g) ?? [])
-    .map(parsePrintArea)
-    .filter((area): area is PrintArea => area !== null);
+function splitPrintRefs(list: string): string[] {
+  const refs: string[] = [];
+  let inQuote = false;
+  let start = 0;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === "'") inQuote = !inQuote;
+    if (list[i] === "," && !inQuote) {
+      if (i > start) refs.push(list.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (start < list.length) refs.push(list.slice(start));
+  return refs;
+}
+
+function parsePrintAreas(refs: string[]): XlsxPrintRange[] {
+  return refs.map(parsePrintArea).filter((area): area is XlsxPrintRange => area !== null);
+}
+
+function printRefOwner(ref: string): string | undefined {
+  const bang = ref.lastIndexOf("!");
+  return bang < 0
+    ? undefined
+    : ref.slice(0, bang).trim().replace(/^'|'$/g, "").replaceAll("''", "'");
 }
 
 /** Reads a built-in name that belongs to this sheet, or to the whole workbook. */
@@ -52,10 +72,19 @@ function builtInName(
   const local = names.get(`${sheetName}!${name}`.toLowerCase());
   if (local !== undefined) return local;
   const shared = names.get(`!${name}`);
-  const bang = shared?.lastIndexOf("!") ?? -1;
-  if (shared === undefined || bang < 0) return shared;
-  const owner = shared.slice(0, bang).replace(/^'|'$/g, "").replaceAll("''", "'");
-  return owner.toLowerCase() === sheetName.toLowerCase() ? shared : undefined;
+  const owner = shared === undefined ? undefined : printRefOwner(shared);
+  return owner === undefined || owner.toLowerCase() === sheetName.toLowerCase()
+    ? shared
+    : undefined;
+}
+
+function printTitleRefs(names: ReadonlyMap<string, string>, sheetName: string): string[] {
+  const sheetKey = sheetName.toLowerCase();
+  const local = names.get(`${sheetKey}!_xlnm.print_titles`);
+  if (local !== undefined) return splitPrintRefs(local);
+  return splitPrintRefs(names.get("!_xlnm.print_titles") ?? "").filter(
+    (ref) => printRefOwner(ref)?.toLowerCase() === sheetKey,
+  );
 }
 
 function manualBreaks(sheetXml: string, tag: "rowBreaks" | "colBreaks"): number[] | undefined {
@@ -116,7 +145,10 @@ function printSizeSettings(setup: string, sheetXml: string): Partial<XlsxPrintSe
   };
 }
 
-function titleAndOptionSettings(titles: PrintArea[], sheetXml: string): Partial<XlsxPrintSettings> {
+function titleAndOptionSettings(
+  titles: XlsxPrintRange[],
+  sheetXml: string,
+): Partial<XlsxPrintSettings> {
   const options = matchTagBlocks(sheetXml, "printOptions")[0]?.header ?? "";
   const titleRows = titles.find((t) => t.rows && !t.cols)?.rows;
   const titleCols = titles.find((t) => t.cols && !t.rows)?.cols;
@@ -177,24 +209,33 @@ export function parseXlsxPrintSettings(
   if (colBreaks) sheet.manualColBreaks = colBreaks;
 
   const names = parseXlsxDefinedNames(wbXml);
-  const areas = parsePrintAreas(builtInName(names, sheet.name, "_xlnm.print_area"));
+  const areaList = builtInName(names, sheet.name, "_xlnm.print_area");
+  const areaRefs = splitPrintRefs(areaList ?? "");
+  const areas = parsePrintAreas(areaRefs);
+  if (
+    areaList &&
+    (!areas.length || areas.length < areaRefs.length) &&
+    !warnings.includes(documentWarnings.xlsxPrintArea)
+  ) {
+    warnings.push(documentWarnings.xlsxPrintArea);
+  }
   const area = areas.at(-1);
   if (area) {
-    const [startRow, endRow] = area.rows ?? [0, MAX_ROW];
-    const [startCol, endCol] = area.cols ?? [0, MAX_COL];
+    const [startRow, endRow] = area.rows ?? [0, XLSX_MAX_ROWS - 1];
+    const [startCol, endCol] = area.cols ?? [0, XLSX_MAX_COLS - 1];
     sheet.printArea = { startRow, startCol, endRow, endCol };
   }
   const pageSetup = matchTagBlocks(sheetXml, "pageSetup")[0]?.header ?? "";
   const orientation = getXmlAttr(pageSetup, "orientation");
   const paperSize = xlsxPaperStock(getXmlAttr(pageSetup, "paperSize"));
-  const titles = parsePrintAreas(builtInName(names, sheet.name, "_xlnm.print_titles"));
+  const titles = parsePrintAreas(printTitleRefs(names, sheet.name));
   const headerFooter = headerFooterSettings(pageSetup, sheetXml, warnings, themeSlots, pictures);
   sheet.printSettings = {
     ...titleAndOptionSettings(titles, sheetXml),
     ...(headerFooter.headerFooter ? { margins: NORMAL_MARGINS } : {}),
     ...printSizeSettings(pageSetup, sheetXml),
     ...headerFooter,
-    // Several areas share one row range today, so no single column range fits all of them.
+    ...(areas.length > 1 ? { areas } : {}),
     ...(areas.length === 1 && area?.cols ? { cols: area.cols } : {}),
     ...(getXmlAttr(pageSetup, "pageOrder") === "overThenDown" ? { overThenDown: true } : {}),
     ...(orientation === "landscape" || orientation === "portrait" ? { orientation } : {}),

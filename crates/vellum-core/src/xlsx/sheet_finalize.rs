@@ -24,6 +24,7 @@ pub struct ParsedSheetResult {
     pub omitted_cells: usize,
     pub omitted_merges: usize,
     pub overlapping_merges: usize,
+    pub invalid_print_area: bool,
     pub raw_links: Vec<RawHyperlink>,
     pub table_part_rids: Vec<String>,
     pub pivot_part_rids: Vec<String>,
@@ -145,13 +146,15 @@ pub(crate) fn finalize_sheet_acc(
         sheet.rows = sheet.rows.max(sp.row + 1);
         sheet.cols = sheet.cols.max(sp.col + 1);
     }
-    apply_print_capture(&a.print, &mut sheet, defined_names, &styles.theme_slots);
+    let invalid_print_area =
+        apply_print_capture(&a.print, &mut sheet, defined_names, &styles.theme_slots);
     ParsedSheetResult {
         hidden_row_count: a.hidden_rows.len(),
         hidden_col_count,
         omitted_cells: a.omitted_cells,
         omitted_merges: merge_res.omitted_merge_count,
         overlapping_merges: merge_res.overlapping_merge_count,
+        invalid_print_area,
         sheet,
         raw_links: a.raw_links,
         table_part_rids: a.table_part_rids,

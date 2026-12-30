@@ -244,9 +244,15 @@ interface SheetPrintSource {
   sheet: XlsxSheet;
   layout: XlsxGridLayout | null;
   sheetIndex?: number;
+  printAreaIndex?: number;
 }
 
-const sheetKey = (source: SheetPrintSource) => source.sheetIndex ?? source.sheet;
+const sheetKey = ({ sheet, sheetIndex, printAreaIndex }: SheetPrintSource) =>
+  sheetIndex === undefined
+    ? sheet
+    : printAreaIndex === undefined
+      ? sheetIndex
+      : `${sheetIndex}:${printAreaIndex}`;
 
 /** Column windows duplicate measured rows; take each row chunk only once. */
 function joinMeasuredRows(layouts: XlsxGridLayout[]): MeasuredRows | undefined {

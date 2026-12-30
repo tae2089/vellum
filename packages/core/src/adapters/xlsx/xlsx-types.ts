@@ -255,6 +255,12 @@ export interface XlsxPrintMargins {
   bottom: number;
 }
 
+/** Zero-based inclusive coordinates, with an absent axis covering the whole sheet. */
+export interface XlsxPrintRange {
+  rows?: [number, number];
+  cols?: [number, number];
+}
+
 /** Print settings that change a page. Ranges are zero-based with inclusive ends. */
 export interface XlsxPrintSettings {
   paperSize?: XlsxPaperStock;
@@ -266,6 +272,8 @@ export interface XlsxPrintSettings {
   fitToPages?: { width: number; height: number };
   /** The four content margins, in inches as stored in the workbook. */
   margins?: XlsxPrintMargins;
+  /** Independent print areas in workbook order, when more than one is defined. */
+  areas?: XlsxPrintRange[];
   /** Columns of the print area; absent when all columns are printed. */
   cols?: [number, number];
   /** Rows and columns to repeat on every later page. */
