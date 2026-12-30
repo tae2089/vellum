@@ -51,7 +51,7 @@ export const annotationStyles = css`
     pointer-events: none;
   }
 
-  .annot-svg polyline {
+  .annot-svg :is(line, polyline, polygon) {
     pointer-events: stroke;
     cursor: pointer;
   }
