@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { LwwAnnotationMap } from "../src/collaboration-crdt.js";
-import { extractMentions, PresenceTracker } from "../src/collaboration-presence.js";
+import {
+  extractMentions,
+  MAX_PRESENCE_NAME_LENGTH,
+  PresenceTracker,
+} from "../src/collaboration-presence.js";
 import {
   createMediaAnnotation,
   exportMediaAnnotationsJson,
@@ -96,6 +100,28 @@ describe("Phase 34.3 — Collaboration CRDT, presence/@mentions & media timecode
       expect(tracker.getUsersOnPage(7)).toEqual([update]);
       expect(tracker.getUsersOnPage(1)).toEqual([]);
       expect(tracker.getUserCountOnPage(7)).toBe(1);
+    },
+  );
+
+  it.each(["😀", "e\u0301", "🇰🇷", "👨‍👩‍👧‍👦"])(
+    "#4132 keeps %s intact when truncating participant names",
+    (cluster) => {
+      const tracker = new PresenceTracker();
+      const fits = "a".repeat(MAX_PRESENCE_NAME_LENGTH - cluster.length);
+      const over = `${fits}b`;
+      const names = [
+        [`${fits}${cluster}`, `${fits}${cluster}`],
+        [`${fits}${cluster}x`, `${fits}${cluster}`],
+        [`${over}${cluster}x`, over],
+        [`  Alex ${cluster}  `, `Alex ${cluster}`],
+      ] as const;
+      for (const [name, expected] of names) {
+        tracker.joinOrUpdate(
+          { userId: "peer", name, color: "#16a34a", pageIndex: 1, lastSeenMs: 100 },
+          100,
+        );
+        expect(tracker.getUsers()[0]?.name).toBe(expected);
+      }
     },
   );
 
