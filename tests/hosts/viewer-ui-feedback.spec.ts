@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import type { VellumEngine } from "../../packages/core/src/engine";
 import { chooseTheme, openTool } from "../more-menu";
 import { lowContrast } from "./contrast";
 import { button, comments, form } from "./edit-fixture";
@@ -48,6 +49,27 @@ function buildPdf(pages: PageSpec[], toUnicode?: string): Buffer {
   pdf += `xref\n0 ${offsets.length}\n${offsets.join("\n")}\n`;
   pdf += `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`;
   return Buffer.from(pdf, "ascii");
+}
+
+function testToUnicode(mappings: string[]): string {
+  return [
+    "/CIDInit /ProcSet findresource begin",
+    "12 dict begin",
+    "begincmap",
+    "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def",
+    "/CMapName /Vellum-Test-UCS def",
+    "/CMapType 2 def",
+    "1 begincodespacerange",
+    "<00> <FF>",
+    "endcodespacerange",
+    `${mappings.length} beginbfchar`,
+    ...mappings,
+    "endbfchar",
+    "endcmap",
+    "CMapName currentdict /CMap defineresource pop",
+    "end",
+    "end",
+  ].join("\n");
 }
 
 async function openPdf(p: Page, pages: PageSpec[], toUnicode?: string) {
@@ -191,24 +213,7 @@ test("whole-word search finds a phrase after a rejected overlapping candidate #4
 test("whole-word PDF search excludes parts of a soft-hyphenated word #4250", async ({
   page: p,
 }) => {
-  const toUnicode = [
-    "/CIDInit /ProcSet findresource begin",
-    "12 dict begin",
-    "begincmap",
-    "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def",
-    "/CMapName /SoftHyphen-UCS def",
-    "/CMapType 2 def",
-    "1 begincodespacerange",
-    "<00> <FF>",
-    "endcodespacerange",
-    "1 beginbfchar",
-    "<AD> <00AD>",
-    "endbfchar",
-    "endcmap",
-    "CMapName currentdict /CMap defineresource pop",
-    "end",
-    "end",
-  ].join("\n");
+  const toUnicode = testToUnicode(["<AD> <00AD>"]);
   await p.setViewportSize({ width: 1000, height: 720 });
   await openPdf(p, [{ size: [520, 240], labels: [["co\\255oper\\255ate", 64, 175]] }], toUnicode);
 
@@ -237,6 +242,56 @@ test("whole-word PDF search excludes parts of a soft-hyphenated word #4250", asy
   await submit.click();
   await expect(status).toHaveText("No results");
   await expect(highlight).toHaveCount(0);
+});
+
+test("whole-word PDF search spans a line separator and respects a paragraph separator #4251", async ({
+  page: p,
+}) => {
+  await p.setViewportSize({ width: 1000, height: 720 });
+  await openPdf(
+    p,
+    [
+      {
+        size: [520, 180],
+        labels: [
+          ["U+2028 LINE SEPARATOR", 64, 135],
+          ["foo\\255bar", 64, 100],
+        ],
+      },
+      {
+        size: [520, 180],
+        labels: [
+          ["U+2029 PARAGRAPH SEPARATOR", 64, 135],
+          ["foo\\256bar", 64, 100],
+        ],
+      },
+    ],
+    testToUnicode(["<AD> <2028>", "<AE> <2029>"]),
+  );
+
+  const texts = await p.locator("vellum-viewer").evaluate(async (viewer) => {
+    const engine = (viewer as HTMLElement & { getEngine(): VellumEngine }).getEngine();
+    const pages = await Promise.all([engine.getPageText(0), engine.getPageText(1)]);
+    return pages.map((page) => page.fullText);
+  });
+  expect(texts[0]).toContain("foo\u2028bar");
+  expect(texts[1]).toContain("foo\u2029bar");
+
+  await button(p, "Search").first().click();
+  await button(p, "Whole Word").click();
+  const input = p.locator(".search-input");
+  await input.fill("foo bar");
+  await input.press("Enter");
+
+  const status = p.locator("#search-status");
+  const highlight = p.locator('.page-slot[data-page="0"] .search-hit.active');
+  if (shots) {
+    await expect(status).toHaveText(/^(No results|1 \/ 1)$/);
+    if ((await status.textContent()) === "1 / 1") await expect(highlight.first()).toBeVisible();
+    await shot(p, "4251-line-separator");
+  }
+  await expect(status).toHaveText("1 / 1");
+  await expect(highlight.first()).toBeVisible();
 });
 
 test("a failed merge is explained and keeps the document #2606", async ({ page: p }) => {

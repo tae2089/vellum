@@ -48,32 +48,40 @@ describe("PDF whole-word search with combining marks (#4249)", () => {
       destroySearchIndex(core, handle);
     }
   });
-  it("checks a supplementary mark beyond a hyphen join on either side", () => {
-    const mark = "\u{1d165}";
-    const left = `${mark}\u00adfoo\nbar`;
-    const right = `foo\nbar-\r\n${mark}`;
-    const handle = createSearchIndex(core);
-    expect(handle).toBeGreaterThan(0);
-    try {
-      expect(setSearchIndexPage(core, handle, 0, left)).toBe(true);
-      expect(setSearchIndexPage(core, handle, 1, right)).toBe(true);
-      for (const [raw, start] of [
-        [left, 3],
-        [right, 0],
-      ] as const) {
-        expect(findCrossLineRanges(raw, /foo bar/gu, true, true)).toEqual([]);
-        expect(findCrossLineRanges(raw, /foo bar/gu, true, false)).toEqual([{ start, length: 7 }]);
+  it.each([
+    { name: "LF", separator: "\n", hyphenBreak: "\r\n" },
+    { name: "U+2028", separator: "\u2028", hyphenBreak: "\u2028" },
+  ])(
+    "checks a supplementary mark beyond a hyphen join across $name",
+    ({ separator, hyphenBreak }) => {
+      const mark = "\u{1d165}";
+      const left = `${mark}\u00adfoo${separator}bar`;
+      const right = `foo${separator}bar-${hyphenBreak}${mark}`;
+      const handle = createSearchIndex(core);
+      expect(handle).toBeGreaterThan(0);
+      try {
+        expect(setSearchIndexPage(core, handle, 0, left)).toBe(true);
+        expect(setSearchIndexPage(core, handle, 1, right)).toBe(true);
+        for (const [raw, start] of [
+          [left, 3],
+          [right, 0],
+        ] as const) {
+          expect(findCrossLineRanges(raw, /foo bar/gu, true, true)).toEqual([]);
+          expect(findCrossLineRanges(raw, /foo bar/gu, true, false)).toEqual([
+            { start, length: 7 },
+          ]);
+        }
+        expect(querySearchIndex(core, handle, "foo bar", { wholeWord: true })).toEqual([]);
+        const complete = `foo bar${mark}`;
+        expect(findCrossLineRanges(right, new RegExp(complete, "gu"), true, true)).toEqual([
+          { start: 0, length: right.length },
+        ]);
+        expect(querySearchIndex(core, handle, complete, { wholeWord: true })).toMatchObject([
+          { pageIndex: 1, startChar: 0, charLen: right.length },
+        ]);
+      } finally {
+        destroySearchIndex(core, handle);
       }
-      expect(querySearchIndex(core, handle, "foo bar", { wholeWord: true })).toEqual([]);
-      const complete = `foo bar${mark}`;
-      expect(findCrossLineRanges(right, new RegExp(complete, "gu"), true, true)).toEqual([
-        { start: 0, length: right.length },
-      ]);
-      expect(querySearchIndex(core, handle, complete, { wholeWord: true })).toMatchObject([
-        { pageIndex: 1, startChar: 0, charLen: right.length },
-      ]);
-    } finally {
-      destroySearchIndex(core, handle);
-    }
-  });
+    },
+  );
 });
