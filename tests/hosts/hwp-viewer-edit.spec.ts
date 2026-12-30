@@ -322,5 +322,27 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
     )
     .toContain(updatedText);
 
+  // Open Comments sidebar tab and verify both review filter selects vertically center their labels.
+  await viewer.locator("button.sidebar-tab").nth(2).click();
+  const reviewMetrics = await viewer.evaluate((el: VellumViewerElement) =>
+    ["type", "status"].map((filter) => {
+      const sel = el.shadowRoot?.querySelector<HTMLSelectElement>(
+        `.review-select[data-filter="${filter}"]`,
+      );
+      const wrap = sel?.closest(".review-select-wrap");
+      const label = wrap?.querySelector(".hwp-select-label");
+      const wr = wrap?.getBoundingClientRect();
+      const lr = label?.getBoundingClientRect();
+      return wr && lr
+        ? { filter, diff: Math.abs(wr.top + wr.height / 2 - (lr.top + lr.height / 2)) }
+        : null;
+    }),
+  );
+  for (const metric of reviewMetrics) {
+    expect(metric).toBeTruthy();
+    if (metric)
+      expect(metric.diff, `${metric.filter} label vertical center`).toBeLessThanOrEqual(1);
+  }
+
   expect(errors, `unexpected browser errors: ${errors.join("\n")}`).toEqual([]);
 });
