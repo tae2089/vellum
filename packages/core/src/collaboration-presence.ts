@@ -1,3 +1,5 @@
+import { truncateToGraphemeBoundary } from "./graphemes.js";
+
 export interface PresenceCursor {
   x: number;
   y: number;
@@ -66,7 +68,7 @@ export class PresenceTracker {
     if (!user || typeof user.userId !== "string" || user.userId.length === 0) return;
     if (!this.users.has(user.userId) && this.users.size >= this.maxUsers) return;
     const rawName = typeof user.name === "string" ? user.name.trim() : "";
-    const name = rawName.slice(0, MAX_PRESENCE_NAME_LENGTH);
+    const name = truncateToGraphemeBoundary(rawName, MAX_PRESENCE_NAME_LENGTH);
     const pageIndex =
       typeof user.pageIndex === "number" && Number.isFinite(user.pageIndex)
         ? Math.max(0, Math.min(MAX_PRESENCE_PAGE_INDEX, Math.trunc(user.pageIndex)))
