@@ -1,6 +1,7 @@
 import { VellumError } from "../errors.js";
 import {
   checkedHwpPageCount,
+  extractInsertedPictureCoords,
   mapHwpCharFormat,
   mapHwpParaFormat,
   parseRhwpErrorPayload,
@@ -146,26 +147,34 @@ function applyInsertPicture(
   command: Extract<HwpEditOperation, { op: "insertPicture" }>,
 ): void {
   const meta = resolveHwpPictureMeta(command.bytes, command.mimeType, command);
-  // @rhwp/core insertPicture takes 13 positional args (#1113).
-  assertRhwpOk(
-    requireMethod(doc, "insertPicture").call(
-      doc,
-      command.sectionIndex,
-      command.paraIndex,
-      command.charOffset ?? 0,
-      "[]",
-      command.bytes,
-      meta.width,
-      meta.height,
-      meta.naturalWidthPx,
-      meta.naturalHeightPx,
-      meta.extension,
-      meta.description,
-      0,
-      0,
-    ),
-    command.op,
+  const offset =
+    command.charOffset ?? doc.getParagraphLength?.(command.sectionIndex, command.paraIndex) ?? 0;
+  // @rhwp/core insertPicture takes 13 positional args (#1113); treatAsChar keeps it inline.
+  const raw = requireMethod(doc, "insertPicture").call(
+    doc,
+    command.sectionIndex,
+    command.paraIndex,
+    offset,
+    "[]",
+    command.bytes,
+    meta.width,
+    meta.height,
+    meta.naturalWidthPx,
+    meta.naturalHeightPx,
+    meta.extension,
+    meta.description,
+    undefined,
+    undefined,
   );
+  assertRhwpOk(raw, command.op);
+  const c = doc.setPictureProperties ? extractInsertedPictureCoords(raw) : null;
+  if (c && doc.setPictureProperties) {
+    const props = JSON.stringify({ treatAsChar: true });
+    assertRhwpOk(
+      doc.setPictureProperties(command.sectionIndex, c.paraIdx, c.controlIdx, props),
+      command.op,
+    );
+  }
 }
 
 function applyInsertParagraph(

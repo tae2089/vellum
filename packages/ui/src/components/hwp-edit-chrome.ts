@@ -156,11 +156,33 @@ function renderTextOptions(state: HwpEditState, messages: VellumUiMessages): Tem
   `;
 }
 
+function renderHwpSelect(
+  displayLabel: string,
+  value: string,
+  options: ReadonlyArray<{ value: string; label: string }>,
+  ariaLabel: string,
+  onChange: (e: Event) => void,
+): TemplateResult {
+  return html`
+    <span class="hwp-select-wrap">
+      <span class="hwp-select-label" aria-hidden="true">${displayLabel}</span>
+      <svg class="hwp-select-chevron" aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 6 7.5 9 4.5"/></svg>
+      <select class="hwp-select" aria-label=${ariaLabel} .value=${value} @change=${onChange}>
+        ${options.map((opt) => html`<option value=${opt.value} ?selected=${opt.value === value}>${opt.label}</option>`)}
+      </select>
+    </span>
+  `;
+}
+
 function renderFormatOptions(state: HwpEditState, messages: VellumUiMessages): TemplateResult {
   return html`
     <div class="tool-options hwp-options" role="group" aria-label=${toolLabel("format", messages)}>
-      <select class="hwp-select" aria-label=${messages.hwpFontSize ?? "Font size"} .value=${String(state.fontSizePt)}
-        @change=${(e: Event) => {
+      ${renderHwpSelect(
+        `${state.fontSizePt}pt`,
+        String(state.fontSizePt),
+        FONT_SIZES.map((pt) => ({ value: String(pt), label: `${pt}pt` })),
+        messages.hwpFontSize ?? "Font size",
+        (e: Event) => {
           const size = Number((e.target as HTMLSelectElement).value);
           void applyHwpCharFormatChange(
             resolveViewerFromNode(e.currentTarget),
@@ -168,9 +190,8 @@ function renderFormatOptions(state: HwpEditState, messages: VellumUiMessages): T
             { fontSizePt: size },
             messages,
           );
-        }}>
-        ${FONT_SIZES.map((pt) => html`<option value=${String(pt)} ?selected=${state.fontSizePt === pt}>${pt}pt</option>`)}
-      </select>
+        },
+      )}
       <label class="hwp-color-wrap" title=${messages.hwpTextColor ?? "Text color"}>
         <span>A</span>
         <input type="color" class="hwp-color" aria-label=${messages.hwpTextColor ?? "Text color"} .value=${state.color}
@@ -212,8 +233,12 @@ function renderParagraphOptions(state: HwpEditState, messages: VellumUiMessages)
           </button>
         `,
       )}
-      <select class="hwp-select" aria-label=${messages.hwpLineSpacing ?? "Line spacing"} .value=${String(state.lineSpacing)}
-        @change=${(e: Event) => {
+      ${renderHwpSelect(
+        `${state.lineSpacing}%`,
+        String(state.lineSpacing),
+        LINE_SPACINGS.map((v) => ({ value: String(v), label: `${v}%` })),
+        messages.hwpLineSpacing ?? "Line spacing",
+        (e: Event) => {
           const lineSpacing = Number((e.target as HTMLSelectElement).value);
           void applyHwpParaFormatChange(
             resolveViewerFromNode(e.currentTarget),
@@ -221,9 +246,8 @@ function renderParagraphOptions(state: HwpEditState, messages: VellumUiMessages)
             { lineSpacing },
             messages,
           );
-        }}>
-        ${LINE_SPACINGS.map((v) => html`<option value=${String(v)} ?selected=${state.lineSpacing === v}>${v}%</option>`)}
-      </select>
+        },
+      )}
       <span class="hwp-divider" aria-hidden="true"></span>
       <button type="button" class="text-btn" data-action="hwp-insert-para"
         @click=${(e: Event) => {

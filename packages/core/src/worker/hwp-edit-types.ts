@@ -145,6 +145,12 @@ export interface RhwpEditableDocument {
     paperOffsetXHu?: number | null,
     paperOffsetYHu?: number | null,
   ): unknown;
+  setPictureProperties?(
+    sectionIndex: number,
+    parentParaIndex: number,
+    controlIndex: number,
+    propsJson: string,
+  ): unknown;
   insertMemo?(
     sectionIndex: number,
     paraIndex: number,
