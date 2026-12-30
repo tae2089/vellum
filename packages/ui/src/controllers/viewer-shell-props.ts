@@ -1,6 +1,5 @@
 import type {
   Annotation,
-  AnnotationPoint,
   AnnotationStatus,
   DocumentSource,
   FormField,
@@ -21,6 +20,7 @@ import type { ViewerTheme } from "../vellum-viewer.js";
 import { canDeleteSelected, canEditAllAnnotations } from "./annotation-access.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import { annotationEdits } from "./annotation-edits.js";
+import type { DraftHandlers } from "./annotation-pointer.js";
 import type { StampPreset } from "./annotation-presets.js";
 import { readSelectedTextFile, takeEditFile, takeSelectedFile } from "./document-io.js";
 import type { ViewerShortcutActions } from "./keyboard-controller.js";
@@ -107,8 +107,8 @@ export interface ViewerShellHost extends ViewerToolsState {
   exportXfdf: () => void;
   importXfdf: (xml: string) => Promise<number>;
   emitError: (err: unknown) => void;
-  handleAnnotPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
-  handleAnnotPointerEnd: (cancelled?: boolean) => void;
+  handleAnnotPointerStart: DraftHandlers["onPointerStart"];
+  handleAnnotPointerEnd: DraftHandlers["onPointerEnd"];
   onJumpToAnnotation: (annot: Annotation) => void;
   onAddWatermark: AddWatermark;
   onSetAnnotationStatus: (id: string, status: AnnotationStatus) => unknown;

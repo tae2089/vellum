@@ -1,9 +1,15 @@
-import type { Annotation, AnnotationPoint, VellumEngine } from "@vellum/core";
+import {
+  type Annotation,
+  type AnnotationPoint,
+  getMessages,
+  type VellumEngine,
+} from "@vellum/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   AnnotationController,
   type AnnotationTool,
 } from "../src/controllers/annotation-controller.js";
+import { KEYBOARD_POINTER } from "../src/controllers/annotation-cursor.js";
 import { bindDraftPointer } from "../src/controllers/annotation-pointer.js";
 import { createViewerAnnotHandlers } from "../src/controllers/viewer-annot-lifecycle.js";
 
@@ -63,6 +69,7 @@ function setup(tool: AnnotationTool) {
     emitMutation,
     addAnnotation,
     requestUpdate,
+    saved,
     settle: () => Promise.all(pending),
     bind: (page: number) => bindDraftPointer(annotations, page, handlers),
   };
@@ -237,5 +244,90 @@ describe("annotation draft pointer ownership (#1253)", () => {
     expect(await annotations.redo(engine)).toBe(true);
     expect(annotations.annotations).toEqual(saved);
     expect(annotations.history).toEqual({ canUndo: true, canRedo: false });
+  });
+});
+
+describe("keyboard annotation placement feedback (#4226)", () => {
+  const messages = getMessages("en").ui;
+
+  it("ignores unrelated additions and announces its own receipt even at the same count", async () => {
+    const { bind, annotations, engine, addAnnotation, saved, settle } = setup("note");
+    const cursor = annotations.cursor;
+    const existing = { id: "existing" } as Annotation;
+    const unrelated = { id: "unrelated" } as Annotation;
+    saved.push(existing);
+    await annotations.syncFromEngine(engine);
+    let complete: (() => void) | undefined;
+    addAnnotation.mockImplementationOnce(
+      (mark) =>
+        new Promise((resolve) => {
+          complete = () => {
+            saved.splice(0, saved.length, mark);
+            resolve(mark.id);
+          };
+        }),
+    );
+    const page = bind(0);
+    page.onPointerStart(0, start, undefined, KEYBOARD_POINTER, "keyboard", cursor.placing());
+    saved.push(unrelated);
+    await annotations.syncFromEngine(engine);
+    expect(cursor.status(messages)).toBe("");
+    complete?.();
+    await settle();
+    expect(annotations.annotations).toHaveLength(1);
+    expect(cursor.status(messages)).toBe(messages.annotationCursorAdded);
+  });
+
+  it("accepts only the latest drawn shape and publishes each success once", async () => {
+    const { bind, annotations, addAnnotation, settle } = setup("rectangle");
+    annotations.keepSelectedTool = true;
+    const cursor = annotations.cursor;
+    let completeFirst: ((id: string) => void) | undefined;
+    addAnnotation.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          completeFirst = resolve;
+        }),
+    );
+    const page = bind(0);
+    page.onPointerStart(0, start, undefined, KEYBOARD_POINTER, "keyboard");
+    page.onPointerMove(end, undefined, KEYBOARD_POINTER);
+    page.onPointerEnd(false, KEYBOARD_POINTER, cursor.placing());
+    page.onPointerStart(0, start, undefined, KEYBOARD_POINTER, "keyboard");
+    page.onPointerMove(outside, undefined, KEYBOARD_POINTER);
+    page.onPointerEnd(false, KEYBOARD_POINTER, cursor.placing());
+    await vi.waitFor(() => expect(cursor.status(messages)).toBe(messages.annotationCursorAdded));
+    const count = cursor.newsCount;
+    completeFirst?.("first");
+    await settle();
+    expect(cursor.newsCount).toBe(count);
+  });
+
+  it("keeps refusals and cancelled drafts out of the success status", async () => {
+    const { bind, annotations, addAnnotation, settle } = setup("note");
+    const cursor = annotations.cursor;
+    const page = bind(0);
+    addAnnotation.mockResolvedValueOnce("");
+    page.onPointerStart(0, start, undefined, KEYBOARD_POINTER, "keyboard", cursor.placing());
+    await settle();
+    expect(cursor.status(messages)).toBe("");
+    annotations.setTool("rectangle");
+    page.onPointerStart(0, start, undefined, KEYBOARD_POINTER, "keyboard");
+    page.onPointerMove(end, undefined, KEYBOARD_POINTER);
+    cursor.tell("cancelled");
+    page.onPointerEnd(true, KEYBOARD_POINTER);
+    expect(cursor.status(messages)).toBe(messages.annotationCursorCancelled);
+    expect(addAnnotation).toHaveBeenCalledTimes(1);
+  });
+  it("leaves a rejected text placement unannounced", async () => {
+    const { bind, annotations, addAnnotation, settle } = setup("note");
+    const cursor = annotations.cursor;
+    const failure = new Error("annotation save failed");
+    addAnnotation.mockRejectedValueOnce(failure);
+    annotations.noteText = "retry this note";
+    bind(0).onPointerStart(0, start, undefined, KEYBOARD_POINTER, "keyboard", cursor.placing());
+    await expect(settle()).rejects.toBe(failure);
+    expect(annotations.noteText).toBe("retry this note");
+    expect(cursor.status(messages)).toBe("");
   });
 });

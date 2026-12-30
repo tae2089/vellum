@@ -4,6 +4,8 @@ import type { AnnotationController } from "./annotation-controller.js";
 /** Stands for the keyboard where a draft names its pointer. Browsers never give a negative id. */
 export const KEYBOARD_POINTER = -1;
 
+export type AnnotationPlacement = (id: string) => void;
+
 type CursorNews = "at" | "started" | "tooSmall" | "cancelled" | "placed";
 
 /** The point on a page where the keyboard places an annotation. */
@@ -11,7 +13,7 @@ export class AnnotationCursor {
   /** `point` is on the page as it is seen, from 0 to 1. */
   at: { pageIndex: number; point: AnnotationPoint } | null = null;
   private news: CursorNews | null = null;
-  private countBefore = 0;
+  private placementEpoch = 0;
   /** Grows with every piece of news, so the same words twice are still announced twice. */
   newsCount = 0;
 
@@ -22,17 +24,26 @@ export class AnnotationCursor {
   }
 
   tell(news: CursorNews): void {
+    this.cancelPlacement();
     this.news = news;
     this.newsCount += 1;
   }
 
-  /** Remembers how many marks there were, so a refused one is never announced as added. */
-  placing(): void {
-    this.countBefore = this.annotations.annotations.length;
-    this.tell("placed");
+  /** Only the latest keyboard gesture may announce its own successful addition. */
+  placing(): AnnotationPlacement {
+    const epoch = ++this.placementEpoch;
+    this.news = null;
+    return (id) => {
+      if (id && epoch === this.placementEpoch) this.tell("placed");
+    };
+  }
+
+  cancelPlacement(): void {
+    this.placementEpoch += 1;
   }
 
   hide(): void {
+    this.cancelPlacement();
     this.at = null;
     this.news = null;
   }
@@ -56,9 +67,7 @@ export class AnnotationCursor {
       case "cancelled":
         return messages.annotationCursorCancelled ?? "";
       case "placed":
-        return this.annotations.annotations.length > this.countBefore
-          ? (messages.annotationCursorAdded ?? "")
-          : "";
+        return messages.annotationCursorAdded ?? "";
       default:
         return "";
     }

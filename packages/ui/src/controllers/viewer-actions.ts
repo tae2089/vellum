@@ -1,5 +1,4 @@
 import {
-  type AnnotationPoint,
   type DocumentSource,
   formatErrorMessage,
   getMessages,
@@ -15,6 +14,7 @@ import { createReviewMutationHandlers } from "../components/annotation-review-ac
 import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { ViewerToolsState, ViewMode } from "../components/viewer-toolbar.js";
 import type { AnnotationController } from "./annotation-controller.js";
+import type { DraftHandlers } from "./annotation-pointer.js";
 import { dispatchXfdfExport, pickViewerFile, runPdfSave } from "./document-io.js";
 import { isAllowBreakingSignaturesError } from "./load-failure.js";
 import { confirmSignedSave } from "./redaction-security-review.js";
@@ -82,8 +82,8 @@ export interface ViewerActionContext {
   setZoomAnchored?: (zoom: number) => void;
   emitError: (err: unknown) => void;
   emitMutation: (promise: Promise<unknown>) => void;
-  handleAnnotStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
-  handleAnnotEnd: (cancelled?: boolean) => void;
+  handleAnnotStart: DraftHandlers["onPointerStart"];
+  handleAnnotEnd: DraftHandlers["onPointerEnd"];
   closeSignatureModal: () => void;
   toggleSignaturePanel: () => void;
   closeSignaturePanel: () => void;

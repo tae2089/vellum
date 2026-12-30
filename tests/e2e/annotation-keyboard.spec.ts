@@ -69,6 +69,38 @@ for (const tool of ["rectangle", "highlight", "underline", "strikeOut", "redact"
   });
 }
 
+test("a pending key gesture announces only its own saved mark (#4226)", async ({ page }) => {
+  const viewer = await open(page);
+  await viewer.evaluate((el) => {
+    const host = el as VellumViewerElement;
+    const engine = host.getEngine();
+    const add = engine.addAnnotation;
+    engine.addAnnotation = async (annotation) => {
+      engine.addAnnotation = add;
+      const release = new Promise<void>((resolve) =>
+        host.addEventListener("release-keyboard-annotation", () => resolve(), { once: true }),
+      );
+      await add({ ...annotation, id: "unrelated-annotation" });
+      await host.syncAnnotations();
+      return release.then(() => add(annotation));
+    };
+  });
+
+  await choose(page, viewer, "rectangle");
+  await expect(layer(viewer)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await press(page, "Shift+ArrowRight", 2);
+  await press(page, "ArrowDown", 4);
+  await page.keyboard.press("Enter");
+
+  await expect.poll(() => marks(viewer)).toHaveLength(1);
+  await expect(layer(viewer).locator('[data-annot-id="unrelated-annotation"]')).toBeAttached();
+  await expect(status(viewer)).toHaveText("");
+  await viewer.dispatchEvent("release-keyboard-annotation");
+  await expect.poll(() => marks(viewer)).toHaveLength(2);
+  await expect(status(viewer)).toHaveText(/추가했습니다|added/i);
+});
+
 for (const tool of ["note", "freeText"]) {
   test(`${tool} takes its text first, then a place`, async ({ page }) => {
     const viewer = await open(page);

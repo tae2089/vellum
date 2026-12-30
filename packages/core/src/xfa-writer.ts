@@ -21,7 +21,11 @@ import {
 } from "./pdf-page-tree-parse.js";
 import { decodeLatin1Fast, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { pdfReferencePairs } from "./pdf-reference-scan.js";
-import { findFirstDataElementSpan, XFA_DATA_NAMESPACE } from "./xfa-data-span.js";
+import {
+  findFirstDataElementSpan,
+  findXdpRootCloseStart,
+  XFA_DATA_NAMESPACE,
+} from "./xfa-data-span.js";
 import {
   assertValidXmlText,
   assertWellFormedXml,
@@ -116,9 +120,9 @@ export function updateXfaDatasetsXml(xfaXml: string, values: Record<string, stri
 
   const inserted = updateDataInner("", values);
   const block = `<xfa:datasets xmlns:xfa="${XFA_DATA_NAMESPACE}"><xfa:data>${inserted}</xfa:data></xfa:datasets>`;
-  const closeXdp = /<\/xdp:xdp>/i.exec(xfaXml);
-  if (closeXdp && closeXdp.index !== undefined) {
-    return xfaXml.slice(0, closeXdp.index) + block + xfaXml.slice(closeXdp.index);
+  const closeStart = findXdpRootCloseStart(xfaXml);
+  if (closeStart !== null) {
+    return xfaXml.slice(0, closeStart) + block + xfaXml.slice(closeStart);
   }
   return `${xfaXml}${block}`;
 }

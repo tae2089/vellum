@@ -196,16 +196,15 @@ function press(layer: HTMLElement, props: AnnotationLayerProps, cursor: Annotati
       cursor.tell("tooSmall");
       return void redraw(layer);
     }
-    cursor.placing();
-    props.onPointerEnd(false, KEYBOARD_POINTER);
+    props.onPointerEnd(false, KEYBOARD_POINTER, cursor.placing());
   } else {
-    cursor.placing();
     const drawing = props.onPointerStart(
       pageIndex,
       cursor.at.point,
       undefined,
       KEYBOARD_POINTER,
       "keyboard",
+      cursor.placing(),
     );
     if (drawing) cursor.tell("started");
   }
@@ -232,6 +231,7 @@ function cancel(event: KeyboardEvent, props: AnnotationLayerProps, cursor: Annot
   const layer = event.currentTarget as HTMLElement;
   // Without an open shape the viewer puts the tool away, as it always has.
   if (props.draft?.pointerId !== KEYBOARD_POINTER) {
+    cursor.cancelPlacement();
     void returnToTool(layer, props.tool);
     return;
   }
