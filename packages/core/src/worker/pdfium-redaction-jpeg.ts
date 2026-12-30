@@ -4,7 +4,17 @@ import type { VellumCoreModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
 const FPDF_COLORSPACE_DEVICEGRAY = 1;
-const DEFAULT_JPEG_QUALITY = 82;
+/**
+ * Encodings to try in order until the blackened boxes verify (#4008). Plain 4:2:0 is the smallest, but
+ * vivid colour next to a box can bleed into it; 4:4:4 with clean black edges (detail 1) stops that.
+ */
+const JPEG_ATTEMPTS = [
+  { detail: 0, quality: 82 },
+  { detail: 1, quality: 82 },
+  { detail: 1, quality: 88 },
+] as const;
+/** Gray scans have no colour to bleed, and `detail` changes nothing in them: only try another quality. */
+const GRAY_JPEG_ATTEMPTS = [JPEG_ATTEMPTS[0], JPEG_ATTEMPTS[2]] as const;
 
 // biome-ignore-start lint/style/useNamingConvention: External PDFium C ABI symbols
 interface JpegPdfiumModule extends PartialRedactPdfiumModule {
@@ -105,6 +115,8 @@ function encodeBlackenedJpeg(
   stride: number,
   bpp: number,
   grayscale: boolean,
+  detail: number,
+  quality: number,
 ): Uint8Array | null {
   const encodeFn = core._vellum_rs_encode_jpeg;
   const freeBytes = core._vellum_rs_free_bytes;
@@ -127,7 +139,8 @@ function encodeBlackenedJpeg(
       stride,
       bpp,
       grayscale ? 1 : 0,
-      DEFAULT_JPEG_QUALITY,
+      quality,
+      detail,
       outLenPtr,
     );
     if (!outPtr) return null;
@@ -243,18 +256,25 @@ export function tryReplaceWithBlackenedJpeg(
   if (!core || !docHandle || !page || (bpp !== 1 && bpp !== 3 && bpp !== 4)) return false;
   if (!isJpegImageObject(pdfium, obj)) return false;
   const grayscale = isGrayscaleImageMetadata(pdfium, obj, page, bpp);
-  const pixels = pdfium.HEAPU8.subarray(copyPtr, copyPtr + stride * h);
-  const jpeg = encodeBlackenedJpeg(core, pixels, w, h, stride, bpp, grayscale);
-  if (!jpeg) return false;
-  return loadJpegIntoFreshImageObj(
-    pdfium as JpegPdfiumModule,
-    docHandle,
-    page,
-    obj,
-    jpeg,
-    mat,
-    verifyFn,
-  );
+  for (const { detail, quality } of grayscale ? GRAY_JPEG_ATTEMPTS : JPEG_ATTEMPTS) {
+    // Take a new view each time: checking an attempt can grow PDFium's memory, which detaches old views.
+    const pixels = pdfium.HEAPU8.subarray(copyPtr, copyPtr + stride * h);
+    const jpeg = encodeBlackenedJpeg(core, pixels, w, h, stride, bpp, grayscale, detail, quality);
+    if (!jpeg) return false;
+    if (
+      loadJpegIntoFreshImageObj(
+        pdfium as JpegPdfiumModule,
+        docHandle,
+        page,
+        obj,
+        jpeg,
+        mat,
+        verifyFn,
+      )
+    )
+      return true;
+  }
+  return false;
 }
 
 function boxPtIn(

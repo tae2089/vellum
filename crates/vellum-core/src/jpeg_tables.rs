@@ -175,6 +175,7 @@ pub(crate) fn write_headers(
     width: u16,
     height: u16,
     grayscale: bool,
+    luma_sampling: u8,
     q_luma: &[u8; 64],
     q_chroma: &[u8; 64],
 ) {
@@ -197,7 +198,7 @@ pub(crate) fn write_headers(
     if grayscale {
         out.extend_from_slice(&[1, 0x11, 0]);
     } else {
-        out.extend_from_slice(&[1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+        out.extend_from_slice(&[1, luma_sampling, 0, 2, 0x11, 1, 3, 0x11, 1]);
     }
     write_dht(out, 0x00, &DC_LUMA_BITS, &DC_LUMA_VALS);
     write_dht(out, 0x10, &AC_LUMA_BITS, &AC_LUMA_VALS);

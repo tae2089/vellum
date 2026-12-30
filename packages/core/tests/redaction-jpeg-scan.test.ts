@@ -5,6 +5,7 @@ import { loadPdfBytesHandle, savePdfDocument } from "../src/worker/pdfium-page-o
 import type { PdfiumRuntime } from "../src/worker/pdfium-runtime.js";
 import type { PdfiumModule, VellumCoreModule } from "../src/worker/pdfium-types.js";
 import { executeWorkerRedactionsAtomic } from "../src/worker/worker-redaction-exec.js";
+import { renderPageRgba } from "./jpeg-redaction-harness.js";
 import { HAS_WASM, loadWasm } from "./xlsx-cell/pdf-annot-helpers.js";
 
 function encodeJpegWithWasm(
@@ -21,7 +22,18 @@ function encodeJpegWithWasm(
   const inPtr = core._malloc(bgra.byteLength);
   const outLenPtr = core._malloc(4);
   core.HEAPU8.set(bgra, inPtr);
-  const outPtr = fn(inPtr, bgra.byteLength, w, h, w * 4, 4, grayscale ? 1 : 0, quality, outLenPtr);
+  const outPtr = fn(
+    inPtr,
+    bgra.byteLength,
+    w,
+    h,
+    w * 4,
+    4,
+    grayscale ? 1 : 0,
+    quality,
+    0,
+    outLenPtr,
+  );
   const len = new DataView(core.HEAPU8.buffer, core.HEAPU8.byteOffset + outLenPtr, 4).getUint32(
     0,
     true,
@@ -205,24 +217,6 @@ function containsBytes(hay: Uint8Array, needle: Uint8Array): boolean {
     return true;
   }
   return false;
-}
-
-function renderPageRgba(
-  pdfium: PdfiumModule,
-  docHandle: number,
-  pageIndex: number,
-  w: number,
-  h: number,
-): Uint8Array {
-  const page = pdfium._FPDF_LoadPage(docHandle, pageIndex);
-  const bmp = pdfium._FPDFBitmap_Create(w, h, 0);
-  pdfium._FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff);
-  pdfium._FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, 0);
-  const ptr = pdfium._FPDFBitmap_GetBuffer(bmp);
-  const out = pdfium.HEAPU8.slice(ptr, ptr + w * h * 4);
-  pdfium._FPDFBitmap_Destroy(bmp);
-  pdfium._FPDF_ClosePage(page);
-  return out;
 }
 
 describe.skipIf(!HAS_WASM)("JPEG scan redaction re-encoding (#3990)", () => {
