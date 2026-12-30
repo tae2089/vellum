@@ -234,7 +234,14 @@ pub(crate) fn parse_sect_pr_full(
     inherited: Option<&DocxPageSetup>,
     settings_xml: Option<&str>,
 ) -> DocxPageSetup {
-    let styles_xml = read_text_opt(bytes, entries, "word/styles.xml", budget).unwrap_or_default();
+    let styles_path = doc_rels
+        .values()
+        .find(|rel| !rel.is_external && rel.rel_type.ends_with("/styles"))
+        .map_or_else(
+            || "word/styles.xml".to_string(),
+            |rel| rel.target.trim_start_matches('/').to_string(),
+        );
+    let styles_xml = read_text_opt(bytes, entries, &styles_path, budget).unwrap_or_default();
     let styles_xml = styles_xml.as_str();
     let mut ps = DocxPageSetup::default();
     // Only positive sizes and margins replace the defaults.

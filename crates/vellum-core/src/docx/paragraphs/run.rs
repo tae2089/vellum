@@ -34,7 +34,14 @@ const RUN_ELEMENTS: [&str; 9] = [
 
 impl Walker<'_, '_> {
     pub fn run(&mut self, body: &str) {
-        let rpr = child_body(body.split("<w:ruby").next().unwrap_or(""), "rPr");
+        let before_ruby = crate::xml_tag_scan::direct_xml_children(body)
+            .into_iter()
+            .find(|(_, local, _)| *local == "ruby")
+            .map_or(body, |(_, _, ruby)| {
+                let off = ruby.as_ptr() as usize - body.as_ptr() as usize;
+                &body[..off]
+            });
+        let rpr = child_body(before_ruby, "rPr");
         let def = self.merged(rpr);
         if def.vanish == Some(true) {
             return;

@@ -41,73 +41,10 @@ pub(crate) enum Node {
 }
 
 pub(crate) fn direct_math_children(xml: &str) -> Vec<(&str, &str)> {
-    let mut out = Vec::new();
-    let mut cursor = 0usize;
-    while cursor < xml.len() {
-        let Some(rel) = xml[cursor..].find('<') else {
-            break;
-        };
-        let start = cursor + rel;
-        if xml[start..].starts_with("</") || xml[start..].starts_with("<?") {
-            cursor = xml[start..].find('>').map_or(xml.len(), |g| start + g + 1);
-            continue;
-        }
-        if xml[start..].starts_with("<!--") {
-            cursor = xml[start..]
-                .find("-->")
-                .map_or(xml.len(), |g| start + g + 3);
-            continue;
-        }
-        let Some(gt) = xml[start..].find('>') else {
-            break;
-        };
-        let head = &xml[start + 1..start + gt];
-        let full = head
-            .split(|c: char| c.is_ascii_whitespace() || c == '/')
-            .next()
-            .unwrap_or("");
-        let local = full.rsplit(':').next().unwrap_or(full);
-        if head.ends_with('/') {
-            out.push((local, &xml[start..=start + gt]));
-            cursor = start + gt + 1;
-            continue;
-        }
-        let open_pat = format!("<{full}");
-        let close_pat = format!("</{full}>");
-        let mut depth = 1usize;
-        let mut scan = start + gt + 1;
-        let mut end = xml.len();
-        while depth > 0 && scan < xml.len() {
-            let next_o = xml[scan..].find(&open_pat).map(|i| scan + i);
-            let next_c = xml[scan..].find(&close_pat).map(|i| scan + i);
-            match (next_o, next_c) {
-                (Some(o), Some(c)) if o < c => {
-                    let after = xml.as_bytes().get(o + open_pat.len()).copied();
-                    if matches!(after, Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')) {
-                        let o_gt = xml[o..].find('>').map_or(xml.len(), |g| o + g);
-                        if !xml[o..o_gt].ends_with('/') {
-                            depth += 1;
-                        }
-                        scan = o_gt + 1;
-                    } else {
-                        scan = o + open_pat.len();
-                    }
-                }
-                (_, Some(c)) => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = c + close_pat.len();
-                        break;
-                    }
-                    scan = c + close_pat.len();
-                }
-                _ => break,
-            }
-        }
-        out.push((local, &xml[start..end]));
-        cursor = end;
-    }
-    out
+    crate::xml_tag_scan::direct_xml_children(xml)
+        .into_iter()
+        .map(|(_, local, slice)| (local, slice))
+        .collect()
 }
 
 fn child<'a>(xml: &'a str, local: &str) -> Option<&'a str> {
@@ -127,13 +64,10 @@ fn val<'a>(properties: &'a str, tag: &str) -> Option<&'a str> {
     find_attr(attrs, "m:val").or_else(|| find_attr(attrs, "val"))
 }
 
-/// Whether the formula holds an element of this qualified name.
+/// Whether the formula holds an element matching this qualified or local name.
 pub(crate) fn has_tag(xml: &str, name: &str) -> bool {
-    xml.match_indices('<').any(|(at, _)| {
-        xml[at + 1..]
-            .strip_prefix(name)
-            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric()))
-    })
+    let target = crate::xml_stream::local_name(name);
+    crate::xml_tag_scan::xml_has_local_tag(xml, target)
 }
 
 fn double_struck(c: char) -> char {

@@ -110,3 +110,23 @@ pub(crate) fn flag(value: Option<&str>) -> Option<bool> {
 pub(crate) fn decode(raw: &str) -> String {
     decode_xml_entities(raw, InvalidXmlCharPolicy::KeepLiteral)
 }
+
+/// Whether every namespace a `mc:Choice` requires is one slide text is read with.
+pub(super) fn supported_choice(choice: &str) -> bool {
+    const KNOWN_URIS: [&str; 5] = [
+        "http://schemas.openxmlformats.org/drawingml/2006/main",
+        "http://schemas.openxmlformats.org/officeDocument/2006/math",
+        "http://schemas.openxmlformats.org/presentationml/2006/main",
+        "http://schemas.openxmlformats.org/drawingml/2006/picture",
+        "http://schemas.microsoft.com/office/drawing/2010/main",
+    ];
+    let head = attrs(choice);
+    attr(choice, "Requires").is_none_or(|required| {
+        required.split_whitespace().all(|prefix| {
+            if let Some(uri) = find_attr(head, &format!("xmlns:{prefix}")) {
+                return KNOWN_URIS.contains(&uri);
+            }
+            ["a", "m", "p", "pic", "a14"].contains(&prefix)
+        })
+    })
+}

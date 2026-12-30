@@ -132,12 +132,12 @@ impl PptxThemeColors {
 }
 
 pub(crate) fn split_block(block: &str) -> (&str, &str) {
-    let Some(gt) = block.find('>') else {
+    let Some(gt) = crate::xml_tag_scan::find_xml_tag_end(block, 0) else {
         return ("", "");
     };
     let head = &block[..gt];
-    let self_close = head.ends_with('/');
-    let head_clean = head.strip_suffix('/').unwrap_or(head);
+    let self_close = head.trim_end().ends_with('/');
+    let head_clean = head.trim_end().strip_suffix('/').unwrap_or(head);
     let attrs = head_clean
         .find(|c: char| c.is_ascii_whitespace())
         .map_or("", |i| &head_clean[i..]);

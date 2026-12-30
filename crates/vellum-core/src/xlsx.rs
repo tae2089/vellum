@@ -82,7 +82,7 @@ use crate::xlsx::styles::parse_xlsx_styles;
 use crate::xlsx::tables::apply_xlsx_tables;
 use crate::xlsx::types::{XlsxHiddenSummary, XlsxParseError, XlsxParseOptions, XlsxWorkbookModel};
 pub use crate::xlsx::workbook_xml::XLSX_MAX_SHEETS;
-use crate::xlsx::workbook_xml::{parse_workbook_rels, parse_workbook_xml};
+use crate::xlsx::workbook_xml::parse_workbook_xml;
 use crate::xlsx::zip::{
     ZIP_MAX_TOTAL_BYTES, ZipEntryMeta, ZipReadBudget, list_zip_entries, read_zip_entry_text,
 };
@@ -110,6 +110,19 @@ fn derive_title(file_name: &str) -> String {
         .to_string()
 }
 
+fn resolve_rels_target(
+    rels: &HashMap<String, links::SheetRel>,
+    type_suffix: &str,
+    fallback: &str,
+) -> String {
+    rels.values()
+        .find(|r| !r.is_external && r.rel_type.ends_with(type_suffix))
+        .map_or_else(
+            || fallback.to_string(),
+            |r| r.target.trim_start_matches('/').to_string(),
+        )
+}
+
 /// Parses an entire `.xlsx` archive from raw bytes into `XlsxWorkbookModel`.
 #[allow(clippy::too_many_lines)]
 pub fn parse_xlsx_workbook(
@@ -125,23 +138,32 @@ pub fn parse_xlsx_workbook(
         read_workbook_media(bytes, &entries, &mut zip_budget)?
     };
 
-    let wb_entry = find_entry(&entries, "xl/workbook.xml").ok_or_else(|| {
+    let root_rels_xml = match find_entry(&entries, "_rels/.rels") {
+        Some(e) => read_zip_entry_text(bytes, e, &mut zip_budget)?,
+        None => String::new(),
+    };
+    let root_rels = parse_sheet_rels(&root_rels_xml, "");
+    let wb_path = resolve_rels_target(&root_rels, "/officeDocument", "xl/workbook.xml");
+    let wb_entry = find_entry(&entries, &wb_path).ok_or_else(|| {
         XlsxParseError::document_open_failed("Missing xl/workbook.xml in XLSX archive.")
     })?;
     let wb_xml = read_zip_entry_text(bytes, wb_entry, &mut zip_budget)?;
     let wb_meta = parse_workbook_xml(&wb_xml)?;
 
-    let rels_xml = match find_entry(&entries, "xl/_rels/workbook.xml.rels") {
+    let (wb_dir, wb_rels_path) = sheet_rels_path(&wb_path);
+    let rels_xml = match find_entry(&entries, &wb_rels_path) {
         Some(e) => read_zip_entry_text(bytes, e, &mut zip_budget)?,
         None => String::new(),
     };
-    let rels = parse_workbook_rels(&rels_xml);
+    let wb_part_rels = parse_sheet_rels(&rels_xml, &wb_dir);
 
-    let theme_xml = match find_entry(&entries, "xl/theme/theme1.xml") {
+    let theme_path = resolve_rels_target(&wb_part_rels, "/theme", "xl/theme/theme1.xml");
+    let theme_xml = match find_entry(&entries, &theme_path) {
         Some(e) => Some(read_zip_entry_text(bytes, e, &mut zip_budget)?),
         None => None,
     };
-    let styles_xml = match find_entry(&entries, "xl/styles.xml") {
+    let styles_path = resolve_rels_target(&wb_part_rels, "/styles", "xl/styles.xml");
+    let styles_xml = match find_entry(&entries, &styles_path) {
         Some(e) => Some(read_zip_entry_text(bytes, e, &mut zip_budget)?),
         None => None,
     };
@@ -150,7 +172,8 @@ pub fn parse_xlsx_workbook(
     let max_ss_chars = options
         .max_shared_strings_chars
         .unwrap_or(XLSX_MAX_SHARED_STRINGS_CHARS);
-    let shared = match find_entry(&entries, "xl/sharedStrings.xml") {
+    let ss_path = resolve_rels_target(&wb_part_rels, "/sharedStrings", "xl/sharedStrings.xml");
+    let shared = match find_entry(&entries, &ss_path) {
         Some(e) => {
             let ss_xml = read_zip_entry_text(bytes, e, &mut zip_budget)?;
             parse_shared_strings_full(
@@ -191,9 +214,11 @@ pub fn parse_xlsx_workbook(
         }
         visible_sheet_count += 1;
         let fallback_target = format!("xl/worksheets/sheet{}.xml", sheet_pos + 1);
-        let target = rels
+        let target = wb_part_rels
             .get(&sref.r_id)
-            .map_or(fallback_target.as_str(), String::as_str);
+            .map_or(fallback_target.as_str(), |r| {
+                r.target.trim_start_matches('/')
+            });
         let Some(sheet_entry) = find_entry(&entries, target) else {
             continue;
         };

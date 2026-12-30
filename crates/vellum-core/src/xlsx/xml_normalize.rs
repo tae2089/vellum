@@ -17,6 +17,7 @@ fn usual_prefix(uri: &str) -> Option<&'static str> {
             "word/2010/wordprocessingShape" => "wps",
             "word/2010/wordprocessingGroup" => "wpg",
             "word/2010/wordprocessingDrawing" => "wp14",
+            "powerpoint/2010/main" => "p14",
             "drawing/2010/main" => "a14",
             "drawing/2007/8/2/chart" => "c14",
             "drawing/2012/chart" => "c15",
@@ -44,6 +45,7 @@ fn usual_prefix(uri: &str) -> Option<&'static str> {
     };
     Some(match role {
         ("wordprocessingml", "main") => "w",
+        ("spreadsheetml", "main") => "",
         ("presentationml", "main") => "p",
         ("drawingml", "main") => "a",
         ("drawingml", "chart") => "c",
@@ -109,7 +111,11 @@ impl<'a> Scope<'a> {
                 && bound(&self.output, usual).is_none()
             {
                 self.output.push((usual, uri.clone()));
-                extras.extend([" xmlns:", usual, "=\"", uri, "\""]);
+                if usual.is_empty() {
+                    extras.extend([" xmlns=\"", uri, "\""]);
+                } else {
+                    extras.extend([" xmlns:", usual, "=\"", uri, "\""]);
+                }
             }
         }
         extras
@@ -125,8 +131,13 @@ impl<'a> Scope<'a> {
         };
         let uri = bound(&self.input, prefix)?;
         let usual = usual_prefix(uri)?;
-        (usual != prefix && bound(&self.output, usual) == Some(uri))
-            .then(|| [usual, ":", local].concat())
+        (usual != prefix && bound(&self.output, usual) == Some(uri)).then(|| {
+            if usual.is_empty() {
+                local.to_string()
+            } else {
+                [usual, ":", local].concat()
+            }
+        })
     }
 }
 
