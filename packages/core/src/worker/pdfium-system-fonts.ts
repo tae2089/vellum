@@ -72,6 +72,8 @@ function copyToHeap(
 }
 
 const hangulCharset = 129;
+const cjkCharsets = new Set([128, 129, 130, 134, 136]);
+
 function bindMapper(
   pdfium: PdfiumModule,
   catalog: PdfiumFontSet | undefined,
@@ -84,7 +86,8 @@ function bindMapper(
   const lookup = (facePtr: number, charset: number) => {
     const name = requestedName(pdfium, facePtr);
     const isKorean = charset === hangulCharset || charset === 130 || isKoreanFamily(name);
-    const font = catalog?.match(name, isKorean, onSubstitution);
+    const allowFallback = isKorean || cjkCharsets.has(charset);
+    const font = catalog?.match(name, allowFallback, onSubstitution);
     const handle = font ? faces.findIndex((f) => f.font === font) + 1 : 0;
     const { missing } = diagnostics;
     // Vellum's exports draw this text as images; the font only carries its characters (#2536).
@@ -115,14 +118,13 @@ function bindMapper(
     slots.push(
       add((_self, mapper) => {
         if (mapper && pdfium._FPDF_AddInstalledFont) {
-          for (const { font, hangul } of faces) {
-            withWasmBuffers(pdfium, ({ utf8 }) =>
-              pdfium._FPDF_AddInstalledFont?.(
-                mapper,
-                utf8(font.family),
-                hangul ? hangulCharset : 0,
-              ),
-            );
+          for (const { font, charsets } of faces) {
+            withWasmBuffers(pdfium, ({ utf8 }) => {
+              const familyPtr = utf8(font.family);
+              for (const cs of charsets) {
+                pdfium._FPDF_AddInstalledFont?.(mapper, familyPtr, cs);
+              }
+            });
           }
         }
         return 0;
@@ -150,7 +152,13 @@ function bindMapper(
         "iiiii",
       ),
     );
-    slots.push(add((_self, handle) => (faces[handle - 1]?.hangul ? hangulCharset : 0), "iii"));
+    slots.push(
+      add((_self, handle) => {
+        const face = faces[handle - 1];
+        if (!face) return 0;
+        return face.hangul ? hangulCharset : (face.charsets[0] ?? 0);
+      }, "iii"),
+    );
     slots.push(add(() => 0, "vii"));
     struct = checkedMalloc(pdfium, slots.length * 4, "system font info");
     pdfium.HEAP32.set(slots, struct >> 2);

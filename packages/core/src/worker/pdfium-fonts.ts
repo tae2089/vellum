@@ -27,6 +27,7 @@ export interface MountedCustomFont {
   family: string;
   fileName: string;
   bytes: Uint8Array;
+  charsets?: readonly number[];
 }
 
 export interface PdfiumFontSet {
@@ -80,6 +81,34 @@ function sanitizeFontFileName(name: string): string {
   return base.replace(/[^a-zA-Z0-9._-]/g, "_");
 }
 
+function registerFontCharsets(
+  pdfium: PdfiumFontHost,
+  mapperPtr: number,
+  font: MountedCustomFont,
+): boolean {
+  if (
+    !Number.isInteger(mapperPtr) ||
+    mapperPtr <= 0 ||
+    !pdfium._FPDF_AddInstalledFont ||
+    !pdfium._malloc ||
+    !pdfium.HEAPU8 ||
+    !pdfium._free
+  ) {
+    return false;
+  }
+  const facePtr = allocUtf8Checked(pdfium as WasmHeapModule, font.family, "pdfium-font-face");
+  try {
+    // Default to HANGEUL_CHARSET = 129 when caller does not specify OS/2 charsets.
+    const charsets = font.charsets?.length ? font.charsets : [129];
+    for (const charset of charsets) {
+      pdfium._FPDF_AddInstalledFont(mapperPtr, facePtr, charset);
+    }
+    return true;
+  } finally {
+    pdfium._free(facePtr);
+  }
+}
+
 /**
  * Writes custom font binaries into Emscripten's virtual FS (`/vellum-fonts/*`) and,
  * only with a mapper supplied by PDFium, registers each face via `_FPDF_AddInstalledFont`.
@@ -109,23 +138,7 @@ export function mountCustomFontsInPdfium(
       pdfium.FS.writeFile(vpath, font.bytes);
       mountedPaths.push(vpath);
     }
-    if (
-      Number.isInteger(mapperPtr) &&
-      mapperPtr > 0 &&
-      pdfium._FPDF_AddInstalledFont &&
-      pdfium._malloc &&
-      pdfium.HEAPU8 &&
-      pdfium._free
-    ) {
-      const facePtr = allocUtf8Checked(pdfium as WasmHeapModule, font.family, "pdfium-font-face");
-      try {
-        // HANGEUL_CHARSET = 129
-        pdfium._FPDF_AddInstalledFont(mapperPtr, facePtr, 129);
-        registeredCount += 1;
-      } finally {
-        pdfium._free(facePtr);
-      }
-    }
+    if (registerFontCharsets(pdfium, mapperPtr, font)) registeredCount += 1;
   }
   return { mountedPaths, registeredCount };
 }

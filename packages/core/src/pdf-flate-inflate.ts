@@ -303,6 +303,25 @@ function validHeader(data: Uint8Array) {
   return (cmf & 0x0f) === 8 && ((cmf << 8) | flg) % 31 === 0 && (flg & 0x20) === 0;
 }
 
+/**
+ * Pure-TS synchronous raw Deflate decoder (RFC 1951, no zlib header/checksum) with `maxBytes` cap.
+ */
+export function zlibInflateRawSync(
+  data: Uint8Array,
+  maxBytes = 16 * 1024 * 1024,
+): Uint8Array | null {
+  if (data.length === 0) return null;
+  const br = new BitReader(data, 0);
+  const out = new OutputBuf(Math.min(data.length * 4, maxBytes), maxBytes);
+  let bfinal = 0;
+  while (bfinal === 0) {
+    bfinal = br.read(1);
+    const btype = br.read(2);
+    if (bfinal < 0 || !inflateOneBlock(br, out, btype)) return null;
+  }
+  return out.buf.slice(0, out.len);
+}
+
 /** Inline images have no separate stream /Length. Only accept a complete
  * zlib stream, returning its exact byte boundary including the checksum. */
 export function zlibInflatePrefix(data: Uint8Array, maxBytes: number) {

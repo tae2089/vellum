@@ -138,7 +138,8 @@ export function readTextPageBulkString(pdfium: PdfiumModule, textPage: number): 
   }
   let out = "";
   for (let i = 0; i < count; i++) {
-    out += String.fromCharCode(pdfium._FPDFText_GetUnicode(textPage, i));
+    const code = pdfium._FPDFText_GetUnicode(textPage, i);
+    out += code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "\uFFFD";
   }
   return out;
 }

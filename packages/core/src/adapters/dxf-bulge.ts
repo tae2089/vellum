@@ -129,21 +129,53 @@ export function expandPolylineBulges(
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 
 const CODEPAGE_MAP = new Map<string, string>([
-  ["ANSI_949", "euc-kr"],
+  ["ANSI_874", "windows-874"],
   ["ANSI_932", "shift_jis"],
   ["ANSI_936", "gbk"],
+  ["ANSI_949", "euc-kr"],
   ["ANSI_950", "big5"],
-  ["ANSI_1252", "windows-1252"],
-  ["ANSI_1251", "windows-1251"],
   ["ANSI_1250", "windows-1250"],
+  ["ANSI_1251", "windows-1251"],
+  ["ANSI_1252", "windows-1252"],
+  ["ANSI_1253", "windows-1253"],
+  ["ANSI_1254", "windows-1254"],
+  ["ANSI_1255", "windows-1255"],
+  ["ANSI_1256", "windows-1256"],
+  ["ANSI_1257", "windows-1257"],
+  ["ANSI_1258", "windows-1258"],
+  ["ISO8859_1", "iso-8859-1"],
+  ["ISO8859-1", "iso-8859-1"],
+  ["ISO8859_2", "iso-8859-2"],
+  ["ISO8859-2", "iso-8859-2"],
+  ["ISO8859_5", "iso-8859-5"],
+  ["ISO8859-5", "iso-8859-5"],
+  ["ISO8859_7", "iso-8859-7"],
+  ["ISO8859-7", "iso-8859-7"],
+  ["ISO8859_8", "iso-8859-8"],
+  ["ISO8859-8", "iso-8859-8"],
+  ["ISO8859_9", "iso-8859-9"],
+  ["ISO8859-9", "iso-8859-9"],
   ["UTF8", "utf-8"],
   ["UTF-8", "utf-8"],
+  ["US_ASCII", "utf-8"],
+  ["ASCII", "utf-8"],
+  ["MAC_ROMAN", "macintosh"],
 ]);
+
+const MAX_DXF_HEADER_SCAN_BYTES = 128 * 1024;
+
+function extractDxfHeaderSlice(bytes: Uint8Array): string {
+  const head = decodeRawLatin1(
+    bytes.subarray(0, Math.min(bytes.length, MAX_DXF_HEADER_SCAN_BYTES)),
+  );
+  const endsec = /(?:^|[\r\n])\s*0[\r\n]+\s*ENDSEC\b/i.exec(head);
+  return endsec ? head.slice(0, endsec.index + endsec[0].length) : head;
+}
 
 /** Decodes raw DXF bytes: AutoCAD 2007+ (`AC1021`+) always uses UTF-8; older versions respect `$DWGCODEPAGE` (#481, #594). */
 export function decodeDxfBytes(bytes: Uint8Array): { text: string; warnings: string[] } {
   const warnings: string[] = [];
-  const asciiHead = decodeRawLatin1(bytes.subarray(0, Math.min(bytes.length, 8192)));
+  const asciiHead = extractDxfHeaderSlice(bytes);
   const verMatch = /\$ACADVER[\r\n]+\s*1[\r\n]+AC(\d{4})/i.exec(asciiHead);
   const verNum = verMatch?.[1] ? Number.parseInt(verMatch[1], 10) : 0;
   if (verNum >= 1021) {

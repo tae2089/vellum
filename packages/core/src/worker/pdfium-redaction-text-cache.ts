@@ -62,7 +62,7 @@ function prefixKeyAt(text: string, index: number, length: number): string {
 
 function readCodePointAsUnit(pdfium: PartialRedactPdfiumModule, tp: number, index: number): string {
   const code = pdfium._FPDFText_GetUnicode(tp, index);
-  return code <= 0xffff ? String.fromCharCode(code) : String.fromCharCode(0xfffd);
+  return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "\uFFFD";
 }
 
 /**
@@ -79,6 +79,7 @@ export class PageTextCache {
   private version = 0;
   private readonly prefix1 = new Map<string, number[]>();
   private readonly prefix2 = new Map<string, number[]>();
+  private readonly utf16ToCharIndex: number[] = [];
   private readonly spatialByKey = new Map<string, SpatialPrefixIndex>();
   private readonly centerCache = new Map<number, CharCenter | null>();
 
@@ -111,6 +112,7 @@ export class PageTextCache {
     this.budget.invalidations += 1;
     this.prefix1.clear();
     this.prefix2.clear();
+    this.utf16ToCharIndex.length = 0;
     this.spatialByKey.clear();
     this.centerCache.clear();
   }
@@ -122,16 +124,23 @@ export class PageTextCache {
     const total = this.textPage ? this.pdfium._FPDFText_CountChars(this.textPage) : 0;
     chargeWork(this.budget, total);
     const units = new Array<string>(total);
+    this.utf16ToCharIndex.length = 0;
+    let utf16Pos = 0;
     for (let i = 0; i < total; i++) {
       const unit = readCodePointAsUnit(this.pdfium, this.textPage, i);
       units[i] = unit;
       const k1 = prefixKeyAt(unit, 0, 1);
       const list1 = this.prefix1.get(k1);
-      if (list1) list1.push(i);
-      else this.prefix1.set(k1, [i]);
+      if (list1) list1.push(utf16Pos);
+      else this.prefix1.set(k1, [utf16Pos]);
+      this.utf16ToCharIndex[utf16Pos] = i;
+      if (unit.length === 2) this.utf16ToCharIndex[utf16Pos + 1] = i;
+      utf16Pos += unit.length;
     }
     const text = units.join("");
-    for (let i = 0; i + 1 < total; i++) {
+    for (let i = 0; i + 1 < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code >= 0xdc00 && code <= 0xdfff) continue;
       const k2 = prefixKeyAt(text, i, 2);
       const list2 = this.prefix2.get(k2);
       if (list2) list2.push(i);
@@ -158,26 +167,26 @@ export class PageTextCache {
     const existing = this.spatialByKey.get(key);
     if (existing) return existing;
     const cells = new Map<string, number[]>();
-    for (const idx of indices) {
-      const pt = this.getCharCenter(idx);
+    for (const utf16Idx of indices) {
+      const pt = this.getCharCenter(this.utf16ToCharIndex[utf16Idx] ?? utf16Idx);
       if (!pt) continue;
       const gx = Math.floor(pt.cx / SPATIAL_GRID_SIZE);
       const gy = Math.floor(pt.cy / SPATIAL_GRID_SIZE);
       const cellKey = `${gx},${gy}`;
       const bucket = cells.get(cellKey);
-      if (bucket) bucket.push(idx);
-      else cells.set(cellKey, [idx]);
+      if (bucket) bucket.push(utf16Idx);
+      else cells.set(cellKey, [utf16Idx]);
     }
     const built = { cells };
     this.spatialByKey.set(key, built);
     return built;
   }
 
-  private matchesAt(pageText: string, objText: string, idx: number, objBox: PdfBox): boolean {
-    if (idx < 0 || idx + objText.length > pageText.length) return false;
+  private matchesAt(pageText: string, objText: string, utf16Idx: number, objBox: PdfBox): boolean {
+    if (utf16Idx < 0 || utf16Idx + objText.length > pageText.length) return false;
     chargeWork(this.budget, 1);
-    if (!pageText.startsWith(objText, idx)) return false;
-    const pt = this.getCharCenter(idx);
+    if (!pageText.startsWith(objText, utf16Idx)) return false;
+    const pt = this.getCharCenter(this.utf16ToCharIndex[utf16Idx] ?? utf16Idx);
     if (!pt) return false;
     return (
       pt.cx >= objBox.left - MATCH_TOLERANCE_PT &&
@@ -226,11 +235,14 @@ export class PageTextCache {
       const cellCount = (maxGx - minGx + 1) * (maxGy - minGy + 1);
       if (cellCount <= candidates.length * 4) {
         const spatial = this.getOrBuildSpatialIndex(key, candidates);
-        return this.findInSpatialCells(pageText, objText, objBox, spatial);
+        const found = this.findInSpatialCells(pageText, objText, objBox, spatial);
+        return found >= 0 ? (this.utf16ToCharIndex[found] ?? found) : -1;
       }
     }
     for (const idx of candidates) {
-      if (this.matchesAt(pageText, objText, idx, objBox)) return idx;
+      if (this.matchesAt(pageText, objText, idx, objBox)) {
+        return this.utf16ToCharIndex[idx] ?? idx;
+      }
     }
     return -1;
   }

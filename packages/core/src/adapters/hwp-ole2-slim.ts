@@ -5,8 +5,12 @@ import { openCfbfStream } from "./cfbf-stream.js";
 const FREESECT = 0xffffffff;
 const ENDOFCHAIN = 0xfffffffe;
 const FATSECT = 0xfffffffd;
+const DIFSECT = 0xfffffffc;
 const NOSTREAM = 0xffffffff;
 const SECTOR_SIZE = 512;
+const INTS_PER_SECTOR = SECTOR_SIZE / 4;
+const DIFAT_ENTRIES_PER_SECTOR = INTS_PER_SECTOR - 1;
+const HEADER_DIFAT_COUNT = 109;
 const MINI_SECTOR_CUTOFF = 4096;
 const MAX_STRUCT_BYTES = 64 * 1024 * 1024;
 const MAX_BINDATA_TOTAL_BYTES = 64 * 1024 * 1024;
@@ -68,24 +72,69 @@ function buildDirectoryBuffer(nodes: readonly CfbfNode[]): Uint8Array {
   return dirBuf;
 }
 
-function appendFatSectors(fat: number[], sectors: Uint8Array[]): number[] {
-  const fatSectorCount = Math.max(1, Math.ceil((fat.length + 1) / (SECTOR_SIZE / 4)));
-  const finalFatCount = Math.ceil((fat.length + fatSectorCount) / (SECTOR_SIZE / 4));
-  const fatSectorIds: number[] = [];
-  for (let i = 0; i < finalFatCount; i++) {
-    fatSectorIds.push(sectors.length);
-    sectors.push(new Uint8Array(SECTOR_SIZE));
-    fat.push(FATSECT);
+function computeFatAndDifatCounts(baseCount: number): { fatCount: number; difatCount: number } {
+  let fatCount = Math.max(1, Math.ceil((baseCount + 1) / INTS_PER_SECTOR));
+  let difatCount = 0;
+  for (let pass = 0; pass < 8; pass++) {
+    const nextDifat =
+      fatCount > HEADER_DIFAT_COUNT
+        ? Math.ceil((fatCount - HEADER_DIFAT_COUNT) / DIFAT_ENTRIES_PER_SECTOR)
+        : 0;
+    const nextFat = Math.max(1, Math.ceil((baseCount + fatCount + nextDifat) / INTS_PER_SECTOR));
+    if (nextFat === fatCount && nextDifat === difatCount) break;
+    fatCount = nextFat;
+    difatCount = nextDifat;
   }
-  for (let s = 0; s < finalFatCount; s++) {
+  return { fatCount, difatCount };
+}
+
+function writeDifatSectorContents(
+  sectors: Uint8Array[],
+  difatSectorIds: readonly number[],
+  fatSectorIds: readonly number[],
+): void {
+  for (let d = 0; d < difatSectorIds.length; d++) {
+    const sec = sectors[difatSectorIds[d] ?? -1];
+    if (!sec) continue;
+    const dv = new DataView(sec.buffer);
+    const startIdx = HEADER_DIFAT_COUNT + d * DIFAT_ENTRIES_PER_SECTOR;
+    for (let j = 0; j < DIFAT_ENTRIES_PER_SECTOR; j++) {
+      dv.setUint32(j * 4, fatSectorIds[startIdx + j] ?? FREESECT, true);
+    }
+    dv.setUint32(DIFAT_ENTRIES_PER_SECTOR * 4, difatSectorIds[d + 1] ?? ENDOFCHAIN, true);
+  }
+}
+
+function appendFatAndDifatSectors(
+  fat: number[],
+  sectors: Uint8Array[],
+): { fatSectorIds: number[]; firstDifatSector: number; difatSectorCount: number } {
+  const { fatCount, difatCount } = computeFatAndDifatCounts(fat.length);
+  const allocMarked = (count: number, marker: number): number[] => {
+    const ids: number[] = [];
+    for (let i = 0; i < count; i++) {
+      ids.push(sectors.length);
+      sectors.push(new Uint8Array(SECTOR_SIZE));
+      fat.push(marker);
+    }
+    return ids;
+  };
+  const fatSectorIds = allocMarked(fatCount, FATSECT);
+  const difatSectorIds = allocMarked(difatCount, DIFSECT);
+  writeDifatSectorContents(sectors, difatSectorIds, fatSectorIds);
+  for (let s = 0; s < fatCount; s++) {
     const sec = sectors[fatSectorIds[s] ?? -1];
     if (!sec) continue;
     const sv = new DataView(sec.buffer);
-    for (let j = 0; j < SECTOR_SIZE / 4; j++) {
-      sv.setUint32(j * 4, fat[s * (SECTOR_SIZE / 4) + j] ?? FREESECT, true);
+    for (let j = 0; j < INTS_PER_SECTOR; j++) {
+      sv.setUint32(j * 4, fat[s * INTS_PER_SECTOR + j] ?? FREESECT, true);
     }
   }
-  return fatSectorIds;
+  return {
+    fatSectorIds,
+    firstDifatSector: difatSectorIds[0] ?? ENDOFCHAIN,
+    difatSectorCount: difatCount,
+  };
 }
 
 /** Builds a valid 512-byte-sector OLE2 CFBF v3 archive. */
@@ -116,7 +165,10 @@ function packCfbfV3(root: CfbfNode): Uint8Array {
     node.startSector = node.type === 2 ? allocChain(node.data) : ENDOFCHAIN;
   }
   const firstDirSector = allocChain(buildDirectoryBuffer(nodes));
-  const fatSectorIds = appendFatSectors(fat, sectors);
+  const { fatSectorIds, firstDifatSector, difatSectorCount } = appendFatAndDifatSectors(
+    fat,
+    sectors,
+  );
 
   const header = new Uint8Array(SECTOR_SIZE);
   header.set(CFBF_SIG, 0);
@@ -130,8 +182,11 @@ function packCfbfV3(root: CfbfNode): Uint8Array {
   hv.setUint32(48, firstDirSector, true);
   hv.setUint32(56, MINI_SECTOR_CUTOFF, true);
   hv.setUint32(60, ENDOFCHAIN, true);
-  hv.setUint32(68, ENDOFCHAIN, true);
-  for (let i = 0; i < 109; i++) hv.setUint32(76 + i * 4, fatSectorIds[i] ?? FREESECT, true);
+  hv.setUint32(68, firstDifatSector, true);
+  hv.setUint32(72, difatSectorCount, true);
+  for (let i = 0; i < HEADER_DIFAT_COUNT; i++) {
+    hv.setUint32(76 + i * 4, fatSectorIds[i] ?? FREESECT, true);
+  }
 
   const out = new Uint8Array(SECTOR_SIZE + sectors.length * SECTOR_SIZE);
   out.set(header, 0);
