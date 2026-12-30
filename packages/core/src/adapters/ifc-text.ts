@@ -52,7 +52,7 @@ export function truncateIfcString(
   if (value.length <= maxChars) return { value, truncated: false };
   let end = maxChars;
   const lastCode = value.charCodeAt(end - 1);
-  if (lastCode >= 0xd800 && lastCode <= 0xdbff && end > 1) end -= 1;
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) end -= 1;
   return { value: value.slice(0, end), truncated: true };
 }
 
