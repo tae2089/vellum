@@ -28,6 +28,25 @@ fn color_alias(name: &str) -> &str {
 pub(crate) struct DocxTheme {
     colors: HashMap<String, String>,
     fonts: HashMap<String, String>,
+    script_fonts: HashMap<(String, String), String>,
+}
+
+fn lang_to_ooxml_script(lang: &str) -> Option<&'static str> {
+    let lower = lang.trim().to_ascii_lowercase();
+    if lower.starts_with("ko") {
+        Some("Hang")
+    } else if lower.starts_with("ja") {
+        Some("Jpan")
+    } else if lower.starts_with("zh-tw")
+        || lower.starts_with("zh-hk")
+        || lower.starts_with("zh-hant")
+    {
+        Some("Hant")
+    } else if lower.starts_with("zh") {
+        Some("Hans")
+    } else {
+        None
+    }
 }
 
 fn pick_typeface(xml: &str, tag: &str) -> Option<String> {
@@ -78,16 +97,26 @@ pub(crate) fn parse_docx_theme(theme_xml: &str) -> DocxTheme {
             theme.fonts.insert(format!("{kind}Ascii"), latin.clone());
             theme.fonts.insert(format!("{kind}HAnsi"), latin);
         }
-        let ea = pick_typeface(body, "ea").or_else(|| {
-            find_tag_blocks(body, "font").into_iter().find_map(|f| {
-                let a = split_block(f).0;
-                (find_attr(a, "script") == Some("Hang"))
-                    .then(|| find_attr(a, "typeface").map(str::trim))
-                    .flatten()
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-            })
-        });
+        let mut script_ea: Option<String> = None;
+        for f in find_tag_blocks(body, "font") {
+            let a = split_block(f).0;
+            if let (Some(script), Some(tf)) = (
+                find_attr(a, "script")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
+                find_attr(a, "typeface")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
+            ) {
+                theme
+                    .script_fonts
+                    .insert((kind.to_string(), script.to_string()), tf.to_string());
+                if script == "Hang" {
+                    script_ea = Some(tf.to_string());
+                }
+            }
+        }
+        let ea = pick_typeface(body, "ea").or(script_ea);
         if let Some(e) = ea {
             theme.fonts.insert(format!("{kind}EastAsia"), e);
         }
@@ -178,8 +207,21 @@ fn apply_themed_color(
     replace_attr(attrs, lit_attr, &val)
 }
 
+fn resolve_theme_font<'a>(theme: &'a DocxTheme, key: &str, lang: Option<&str>) -> Option<&'a str> {
+    if let Some(script) = lang.and_then(lang_to_ooxml_script)
+        && let Some(kind) = key.strip_suffix("EastAsia")
+        && let Some(f) = theme
+            .script_fonts
+            .get(&(kind.to_string(), script.to_string()))
+    {
+        return Some(f.as_str());
+    }
+    theme.fonts.get(key).map(String::as_str)
+}
+
 fn apply_themed_fonts(attrs: &str, theme: &DocxTheme) -> String {
     let mut out = attrs.to_string();
+    let lang = find_attr(attrs, "w:lang");
     for (ref_a, lit_a) in [
         ("w:asciiTheme", "w:ascii"),
         ("w:hAnsiTheme", "w:hAnsi"),
@@ -187,7 +229,7 @@ fn apply_themed_fonts(attrs: &str, theme: &DocxTheme) -> String {
         ("w:cstheme", "w:cs"),
     ] {
         if let Some(key) = find_attr(&out, ref_a)
-            && let Some(font) = theme.fonts.get(key)
+            && let Some(font) = resolve_theme_font(theme, key, lang)
         {
             out = replace_attr(&out, lit_a, &font.replace('"', "&quot;"));
         }
@@ -299,4 +341,26 @@ pub(crate) fn apply_docx_theme(xml: &str, theme: &DocxTheme) -> String {
     }
     out.push_str(&xml[cursor..]);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_docx_theme_east_asia_font_by_lang() {
+        let theme_xml = r#"<a:theme><a:themeElements><a:fontScheme>
+          <a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/>
+            <a:font script="Jpan" typeface="MS Mincho"/>
+            <a:font script="Hang" typeface="Malgun Gothic"/>
+          </a:minorFont></a:fontScheme></a:themeElements></a:theme>"#;
+        let theme = parse_docx_theme(theme_xml);
+        let out_ja = apply_docx_theme(
+            r#"<w:rFonts w:eastAsiaTheme="minorEastAsia" w:lang="ja-JP"/>"#,
+            &theme,
+        );
+        assert!(out_ja.contains(r#"w:eastAsia="MS Mincho""#));
+        let out_def = apply_docx_theme(r#"<w:rFonts w:eastAsiaTheme="minorEastAsia"/>"#, &theme);
+        assert!(out_def.contains(r#"w:eastAsia="Malgun Gothic""#));
+    }
 }
