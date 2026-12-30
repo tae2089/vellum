@@ -160,6 +160,8 @@ describe.skipIf(!HAS_WASM)("JPEG scan redaction retries (#4008)", () => {
     ["a white dot in an ordinary box", ORDINARY, middle, 3, 255],
     ["a white dot in a 3pt high sliver", LOW, middle, 3, 255],
     ["a white dot in a 3pt wide sliver", NARROW, middle, 3, 255],
+    ["a faint patch in a 3pt high sliver", LOW, middle, 3, 60],
+    ["a faint patch in a 3pt wide sliver", NARROW, middle, 3, 60],
     ["a faint patch in the middle", ORDINARY, middle, 16, 48],
     ["a bright line at the edge", ORDINARY, topEdge, 0, 190],
     ["an even haze over the box", ORDINARY, everywhere, 0, 14],
