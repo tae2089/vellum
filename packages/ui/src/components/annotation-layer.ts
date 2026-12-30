@@ -23,8 +23,17 @@ import {
   markupLine,
   signatureRotation,
 } from "../controllers/annotation-geometry.js";
+import { penPressure, pointerToNormalized } from "../controllers/annotation-pointer.js";
 import { isWorksheetComment } from "../controllers/worksheet-comment.js";
 import { elementStyle, rectStyle } from "../styles/element-style.js";
+import {
+  cursorLabel,
+  drawByKey,
+  leaveCursor,
+  type PageCursorProps,
+  renderCursor,
+  showCursor,
+} from "./annotation-keyboard.js";
 import {
   editByClick,
   moveByKey,
@@ -35,7 +44,7 @@ import {
 } from "./annotation-movement.js";
 import { renderExtendedShape } from "./annotation-shapes.js";
 
-export interface AnnotationLayerProps {
+export interface AnnotationLayerProps extends PageCursorProps {
   mimeType?: string;
   pageIndex: number;
   pageRotation?: Rotation;
@@ -64,17 +73,6 @@ export interface AnnotationLayerProps {
 function toRgba(color: AnnotationColor, alphaOverride?: number): string {
   const alpha = alphaOverride ?? color.a / 255;
   return `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha.toFixed(2)})`;
-}
-
-function pointerToNormalized(event: PointerEvent): AnnotationPoint {
-  const target = event.currentTarget as HTMLElement;
-  const bounds = target.getBoundingClientRect();
-  const width = bounds.width > 0 ? bounds.width : 1;
-  const height = bounds.height > 0 ? bounds.height : 1;
-  return {
-    x: (event.clientX - bounds.left) / width,
-    y: (event.clientY - bounds.top) / height,
-  };
 }
 
 function renderInk(
@@ -335,13 +333,11 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
   const visibleAnnotations = annotations.filter((annot) => !annot.inReplyTo);
   const isDrawing = tool !== "select";
 
-  const penPressure = (event: PointerEvent): number | undefined =>
-    event.pointerType === "pen" && event.pressure > 0 ? event.pressure : undefined;
-
   const onPointerDown = (event: PointerEvent) => {
     if (!isDrawing) return startMove(event, props);
     if (tool === "ink" && event.button !== 0) return;
     event.preventDefault();
+    props.cursor?.hide();
     const target = event.currentTarget as HTMLElement;
     const drawing = props.onPointerStart(
       pageIndex,
@@ -365,16 +361,22 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
     props.onPointerEnd(event.type !== "pointerup", event.pointerId);
   };
 
+  const label = cursorLabel(props);
   return html`
     <div
       class="annotation-layer ${isDrawing ? "drawing" : ""}"
       part="annotation-layer"
       data-page=${pageIndex}
       data-tool=${tool}
-      tabindex="-1"
+      tabindex=${label && props.isCurrentPage ? "0" : "-1"}
+      role=${label ? "application" : nothing}
+      aria-label=${label ?? nothing}
       ${movementLifetime(props)}
       @dblclick=${(event: MouseEvent) => editByClick(event, props)}
-      @keydown=${(event: KeyboardEvent) => moveByKey(event, props)}
+      @keydown=${(event: KeyboardEvent) =>
+        isDrawing ? drawByKey(event, props) : moveByKey(event, props)}
+      @focus=${(event: FocusEvent) => showCursor(event, props)}
+      @blur=${(event: FocusEvent) => leaveCursor(event, props)}
       @pointerdown=${onPointerDown}
       @pointermove=${onPointerMove}
       @pointerup=${onPointerEnd}
@@ -384,6 +386,7 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
       ${visibleAnnotations.map((annot) => renderAnnotationItem(annot, props))}
       ${moveHandle(props)}
       ${draft && draft.pageIndex === pageIndex ? renderDraft(draft, props) : nothing}
+      ${renderCursor(props)}
     </div>
   `;
 }

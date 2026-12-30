@@ -21,6 +21,7 @@ import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-
 import { shellAccess } from "../controllers/viewer-permissions.js";
 import { elementStyle } from "../styles/element-style.js";
 import { annotationChrome } from "./annotation-chrome.js";
+import { renderCursorStatus } from "./annotation-keyboard.js";
 import { buildShellReviewPanelProps } from "./annotation-review-panel.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
 import {
@@ -37,6 +38,7 @@ import { pageViewItems, renderViewerDock } from "./viewer-dock.js";
 import { type ViewerModuleOptions, viewerModule } from "./viewer-module.js";
 import { computeLiveStatus, renderLoadErrorBanner, resolveEmptyHint } from "./viewer-notices.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
+import { renderViewerSignature } from "./viewer-signature.js";
 import {
   renderFilePicker,
   renderViewerToolbar,
@@ -183,6 +185,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       aria-atomic="true"
       aria-label=${messages.a11yStatusRegion}
     >${computeLiveStatus(st, messages)}</div>
+    ${renderCursorStatus(props.annotations.cursor, messages)}
     ${bar(
       props,
       renderViewerToolbar({
@@ -362,17 +365,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
     ${bar(props, chrome.phoneBar)}
     ${
       props.signatureModalOpen
-        ? viewerModule(
-            "signature",
-            props,
-            html`<vellum-signature-modal
-              .messages=${messages}
-              @signature-apply=${(e: CustomEvent<{ dataUrl: string }>) =>
-                props.onSignatureApply(e.detail.dataUrl)}
-              @signature-close=${props.onSignatureClose}
-            ></vellum-signature-modal>`,
-            props.onSignatureClose,
-          )
+        ? viewerModule("signature", props, renderViewerSignature(props), props.onSignatureClose)
         : nothing
     }
     ${
