@@ -14,6 +14,11 @@ AI 에이전트가 이 저장소에서 작업할 때 반드시 지켜야 할 핵
 - `packages/core`: 헤드리스 SDK, `DocumentAdapter`, **전용 Web Worker 브릿지**, 뷰포트/상태 관리. UI 프레임워크 의존 금지.
 - `packages/ui`, `packages/react`, `packages/vue`: Shadow DOM UI 및 얇은 래퍼 전용. 엔진 핵심 로직 직접 구현 금지.
 - **네이밍 & 모듈 분리**: `TS/JS` 파일은 `kebab-case`(함수 `camelCase`, 타입/컴포넌트 `PascalCase`), `Rust/C++` 파일·함수는 `snake_case`로 유지합니다. UI는 `components/`·`styles/`·`controllers/`로 분리하고 모든 소스 파일은 `400줄` 이하를 유지합니다(`pnpm verify`에서 자동 차단).
+- **범용·표준 기반 구현 원칙 (테스트 맞춤·경험적 해킹 금지)**:
+  - 특정 테스트 입력·파일명·단일 로케일·고정 픽셀값에 맞춘 하드코딩이나 임시 분기(heuristic)를 추가하지 마세요.
+  - PDF·OOXML·CFBF·ZIP·MIME·XML 등 구조화된 포맷은 Ad-hoc 정규식 대신 기존 공용 구조적 파서(`scanPdfDictEntries`, `resolveLatestPdfTrailer`, `parseAllPdfObjects`, `xml_tag_scan`, `stream_filters` 등)를 재사용하고, 표준 명세(ISO/ECMA/RFC) 기준으로 처리하세요.
+  - 언어·Charset·레이아웃 수치·썸네일 높이·타이밍은 고정 상수 대신 문서 메타데이터·`getComputedStyle`·종횡비·표준 이벤트(`scrollend` 등)에서 동적으로 계산하세요.
+  - 미지원 기능·파싱 실패는 조용히 추측하지 말고 명시적 에러(`VellumError`) 또는 경고로 처리하세요.
 
 ## 3. 스레딩 & 실행 모델 (필수)
 
