@@ -342,3 +342,22 @@ export function buildXlsxErrorCorpus(): XlsxErrorSample[] {
     },
   ];
 }
+
+export function buildIsoDateCellWorkbook(
+  date1904: boolean,
+  styles: string,
+  cells: readonly string[],
+) {
+  const rows = cells
+    .map((cell, i) => `<row r="${i + 1}"><c r="A${i + 1}" t="d"><v>${cell}</v></c></row>`)
+    .join("");
+  return zipXml({
+    "xl/workbook.xml": baseWorkbookXml(
+      [{ name: "Dates", sheetId: 1, rId: "rId1" }],
+      `<workbookPr date1904="${date1904 ? 1 : 0}"/>`,
+    ),
+    "xl/_rels/workbook.xml.rels": baseRelsXml([{ id: "rId1", target: "worksheets/sheet1.xml" }]),
+    "xl/styles.xml": styles,
+    "xl/worksheets/sheet1.xml": `<worksheet><sheetData>${rows}</sheetData></worksheet>`,
+  });
+}

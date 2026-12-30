@@ -311,28 +311,6 @@ function formatElapsedTime(serial: number, code: string): string {
     .join("");
 }
 
-/** Parses an OOXML ISO-8601 date cell (`t="d"`) into an Excel serial number (#1458). */
-export function parseIsoDateToSerial(rawValue: string, date1904: boolean): number | null {
-  const m =
-    /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:Z)?)?$/i.exec(
-      rawValue.trim(),
-    );
-  if (!m) return null;
-  const ms = m[7] ? Number.parseInt(m[7].padEnd(3, "0").slice(0, 3), 10) : 0;
-  const utcMs = Date.UTC(
-    Number(m[1]),
-    Number(m[2]) - 1,
-    Number(m[3]),
-    Number(m[4] ?? "0"),
-    Number(m[5] ?? "0"),
-    Number(m[6] ?? "0"),
-    ms,
-  );
-  if (date1904) return (utcMs - Date.UTC(1904, 0, 1)) / 86_400_000;
-  const days = (utcMs - Date.UTC(1900, 0, 1)) / 86_400_000 + 1;
-  return days >= 60 ? days + 1 : days;
-}
-
 /**
  * Token-driven Excel date/time formatter preserving token order, localized quoted
  * literals, weekday/month names, AM/PM 12-hour clocks, seconds, and elapsed time (#706).
