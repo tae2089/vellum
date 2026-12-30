@@ -1,7 +1,8 @@
 import type { Annotation } from "../annotation-types.js";
 import { patchHistoryBase } from "./annotation-history-journal.js";
 import { listStoreAnnotations, updateStoreAnnotation } from "./annotation-store-bridge.js";
-import { borderStyleReader } from "./pdfium-annot-border.js";
+import { type ApplyBorderStyle, borderStyleReader } from "./pdfium-annot-border.js";
+import { hasUnreadColor } from "./pdfium-annot-import.js";
 import { readAnnotInteriorColor, readAnnotStrokeWidth } from "./pdfium-annot-read.js";
 import { getImportedPdfAnnotations } from "./pdfium-annot-sync.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
@@ -20,9 +21,23 @@ function untouched(pdfium: PdfiumModule, annot: number, kind: Annotation["kind"]
   return JSON.stringify(kind.fill) === JSON.stringify(readAnnotInteriorColor(pdfium, annot));
 }
 
+/** The mark with what its dictionary says, except for what somebody has changed since. */
+function reread(
+  pdfium: PdfiumModule,
+  annot: number,
+  mark: Annotation,
+  pageWidth: number,
+  apply: ApplyBorderStyle,
+): Annotation {
+  const kind = { ...mark.kind };
+  if (untouched(pdfium, annot, mark.kind)) apply(annot, kind, pageWidth);
+  const color = hasUnreadColor(pdfium, annot, mark.color) ? apply.color(annot) : null;
+  return { ...mark, kind, color: color ?? mark.color } as Annotation;
+}
+
 /**
- * A progressive open imports marks before the file's bytes are there, so `/BS` widths and empty
- * `/IC` arrays are unknown. With the whole file loaded they are read once more (#3475). Marks
+ * A progressive open imports marks before the file's bytes are there, so `/BS` widths, empty
+ * `/IC` arrays and the `/C` of marks with an appearance stream are unknown. With the whole file loaded they are read once more (#3475). Marks
  * edited since, and marks that cannot be matched, are left as they are.
  */
 export function rereadImportedMarks(
@@ -37,16 +52,14 @@ export function rereadImportedMarks(
   for (const entry of tracker.entries.values()) {
     const mark = marks.get(entry.id);
     const info = pages.find((page) => page.pageIndex === entry.pageIndex);
-    if (!mark || !info || !("strokeWidth" in mark.kind)) continue;
+    if (!mark || !info) continue;
     const page = pdfium._FPDF_LoadPage(docHandle, entry.pageIndex);
     if (!page) continue;
     const annot = pdfium._FPDFPage_GetAnnot(page, entry.annotIndex);
     try {
-      if (!annot || !untouched(pdfium, annot, mark.kind)) continue;
-      const kind = { ...mark.kind };
-      apply(annot, kind, info.width);
-      if (JSON.stringify(kind) === JSON.stringify(mark.kind)) continue;
-      const read = { ...mark, kind } as Annotation;
+      if (!annot) continue;
+      const read = reread(pdfium, annot, mark, info.width, apply);
+      if (JSON.stringify(read) === JSON.stringify(mark)) continue;
       updateStoreAnnotation(core, storeHandle, read);
       patchHistoryBase(storeHandle, read);
     } finally {
