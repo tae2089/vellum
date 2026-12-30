@@ -1,0 +1,31 @@
+{
+  "scenario": "The unrelated annotation is added before the keyboard annotation save is released.",
+  "before": {
+    "chromium": {
+      "whilePending": "- status: Annotation added",
+      "afterOwnSave": "- status: Annotation added"
+    },
+    "firefox": {
+      "whilePending": "- status: Annotation added",
+      "afterOwnSave": "- status: Annotation added"
+    },
+    "webkit": {
+      "whilePending": "- status: Annotation added",
+      "afterOwnSave": "- status: Annotation added"
+    }
+  },
+  "after": {
+    "chromium": {
+      "whilePending": "- status",
+      "afterOwnSave": "- status: Annotation added"
+    },
+    "firefox": {
+      "whilePending": "- status",
+      "afterOwnSave": "- status: Annotation added"
+    },
+    "webkit": {
+      "whilePending": "- status",
+      "afterOwnSave": "- status: Annotation added"
+    }
+  }
+}
