@@ -1,0 +1,17 @@
+{
+  "hamchorom_batang": {
+    "same_pixels": false,
+    "before": "a818cc27233bbfc40e34590385dccb6d660bccffe5d30714f4e0aad71ffaee89",
+    "after": "739887c18a647ccabec5c0b3b5b7ba9bc51ccde046d72bc3424bfc58b2643970"
+  },
+  "hcr_batang": {
+    "same_pixels": false,
+    "before": "2a635f124985fb67801aa4ed36bfe18f4e7ef7c9096d90a4533a626b76622ba4",
+    "after": "a06fc7662ad0d99c75a4b09a71bf45e8b4248bdc68d4b40638e2379003202d1b"
+  },
+  "hamchorom_dotum": {
+    "same_pixels": true,
+    "before": "a2300f5627c3e90ec219bcdd2fe5d833066d103fdda620d8c6f82851bda596bb",
+    "after": "a2300f5627c3e90ec219bcdd2fe5d833066d103fdda620d8c6f82851bda596bb"
+  }
+}
