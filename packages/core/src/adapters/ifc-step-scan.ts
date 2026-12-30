@@ -135,7 +135,7 @@ function skipWs(text: string, idx: number): number {
   return i;
 }
 
-function readStepHeader(
+export function readStepHeader(
   text: string,
   hashIdx: number,
 ): { id: number; type: string; argsStart: number } | "incomplete" | null {
