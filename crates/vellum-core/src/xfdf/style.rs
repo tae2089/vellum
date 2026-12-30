@@ -135,19 +135,28 @@ fn parse_css_rgb_color(raw: &str) -> Option<Color> {
     })
 }
 
-fn parse_css_font_size(val: &str) -> Option<f32> {
+fn parse_css_font_size(val: &str, allow_unitless: bool) -> Option<f32> {
+    const POINTS_PER_CSS_PIXEL: f32 = 72.0 / 96.0;
     let trimmed = val.trim();
-    let num_str = trimmed
-        .strip_suffix("pt")
-        .or_else(|| trimmed.strip_suffix("PT"))
-        .or_else(|| trimmed.strip_suffix("px"))
-        .or_else(|| trimmed.strip_suffix("PX"))
-        .unwrap_or(trimmed)
-        .trim();
-    num_str
-        .parse::<f32>()
-        .ok()
-        .filter(|&v| v.is_finite() && v > 0.0)
+    let (number, points_per_unit) = match trimmed.split_at_checked(trimmed.len().saturating_sub(2))
+    {
+        Some((number, unit)) if unit.eq_ignore_ascii_case("pt") => (number, 1.0),
+        Some((number, unit)) if unit.eq_ignore_ascii_case("px") => (number, POINTS_PER_CSS_PIXEL),
+        // Older XFDF producers also use bare point sizes in font-size declarations.
+        _ if allow_unitless => {
+            let points = trimmed.parse::<f32>().ok()?;
+            return (points.is_finite() && points > 0.0).then_some(points);
+        }
+        _ => return None,
+    };
+    if number
+        .split_once('.')
+        .is_some_and(|(_, fraction)| !fraction.as_bytes().first().is_some_and(u8::is_ascii_digit))
+    {
+        return None;
+    }
+    let points = number.parse::<f32>().ok()? * points_per_unit;
+    (points.is_finite() && points > 0.0).then_some(points)
 }
 
 /// Parses font size and text color from an XFDF `defaultstyle` CSS string.
@@ -159,13 +168,10 @@ pub(crate) fn parse_default_style(ds: &str) -> (Option<f32>, Option<Color>) {
         };
         let (key, val) = (k.trim().to_ascii_lowercase(), v.trim());
         if key == "font-size" {
-            font_size = parse_css_font_size(val).or(font_size);
+            font_size = parse_css_font_size(val, true).or(font_size);
         } else if key == "font" {
             for tok in val.split_whitespace() {
-                let low = tok.to_ascii_lowercase();
-                if low.ends_with("pt") {
-                    font_size = parse_css_font_size(&low).or(font_size);
-                }
+                font_size = parse_css_font_size(tok, false).or(font_size);
             }
         } else if key == "color" {
             color =
