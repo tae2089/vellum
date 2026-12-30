@@ -42,6 +42,26 @@ fn is_col_hidden(sh: &XlsxSheetModel, col: u32) -> bool {
         .is_some_and(|rs| rs.iter().any(|r| col >= r.min_col && col <= r.max_col))
 }
 
+/// The cells of a range row by row, each with whether its row or column is hidden.
+pub(crate) fn range_cells(
+    sh: &XlsxSheetModel,
+    sr: u32,
+    sc: u32,
+    er: u32,
+    ec: u32,
+) -> impl Iterator<Item = (Option<&XlsxCell>, bool)> {
+    (sr..=er).flat_map(move |r| {
+        let row_hidden = sh.hidden_rows.as_ref().is_some_and(|hr| hr.contains(&r));
+        (sc..=ec).map(move |c| {
+            let cell = sh
+                .cells
+                .get_rc(r, c)
+                .or_else(|| sh.hidden_cells.as_ref().and_then(|h| h.get_rc(r, c)));
+            (cell, row_hidden || is_col_hidden(sh, c))
+        })
+    })
+}
+
 fn read_range_slots(
     sh: &XlsxSheetModel,
     sr: u32,
@@ -50,26 +70,13 @@ fn read_range_slots(
     ec: u32,
     display_hidden: bool,
 ) -> Vec<Value> {
-    let mut out = Vec::new();
-    for r in sr..=er {
-        if !display_hidden && sh.hidden_rows.as_ref().is_some_and(|hr| hr.contains(&r)) {
-            continue;
-        }
-        for c in sc..=ec {
-            if !display_hidden && is_col_hidden(sh, c) {
-                continue;
-            }
-            let cell = sh
-                .cells
-                .get_rc(r, c)
-                .or_else(|| sh.hidden_cells.as_ref().and_then(|h| h.get_rc(r, c)));
-            out.push(cell_numeric(cell));
-        }
-    }
-    out
+    range_cells(sh, sr, sc, er, ec)
+        .filter(|(_, hidden)| display_hidden || !hidden)
+        .map(|(cell, _)| cell_numeric(cell))
+        .collect()
 }
 
-fn resolve_source_range(
+pub(crate) fn resolve_source_range(
     source: &str,
     sheet_name: &str,
     defined_names: &HashMap<String, String>,
