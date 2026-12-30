@@ -29,4 +29,27 @@ describe("DOCX text of a vertically merged cell (#2853)", () => {
     expect(pages).toHaveLength(2);
     expect(pages[1]?.lines).toHaveLength(10);
   });
+
+  const filler = `<w:tr>${xmlCell("x")}${xmlCell("y")}</w:tr>`;
+  const more = `<w:tr>${next}${xmlCell("c")}</w:tr>`;
+
+  it("breaks between merged rows once the text of the merged cell has its room (#4536)", () => {
+    const rows = `${filler.repeat(6)}<w:tr>${tall(2, restart)}${xmlCell("b")}</w:tr>${more.repeat(5)}`;
+    const { pages, end } = layoutRows(xmlTable(rows), 100);
+    // Four merged rows fill the first page and the other two go on, with the merged box on both.
+    expect(pages).toHaveLength(2);
+    expect(end).toBe(20);
+    const merged = pages.map((page) => page.cells.filter((c) => c.x === 0).at(-1));
+    expect(merged.map((c) => [c?.y, c?.height])).toEqual([
+      [60, 40],
+      [0, 20],
+    ]);
+  });
+
+  it("moves the merge when the rows its text needs do not fit (#4536)", () => {
+    const rows = `${filler.repeat(8)}<w:tr>${tall(3, restart)}${xmlCell("b")}</w:tr>${more.repeat(5)}`;
+    const { pages } = layoutRows(xmlTable(rows), 100);
+    expect(pages[0]?.cells).toHaveLength(16);
+    expect(pages[1]?.cells[0]).toMatchObject({ y: 0, height: 60 });
+  });
 });
