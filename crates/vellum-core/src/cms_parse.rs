@@ -6,6 +6,8 @@ pub(crate) const OID_SHA512: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04,
 const OID_MESSAGE_DIGEST: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x04];
 
 pub(crate) const OID_RSA_ENC: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01];
+pub(crate) const OID_MGF1: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x08];
+pub(crate) const OID_RSASSA_PSS: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0A];
 pub(crate) const OID_RSA_SHA256: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0B];
 pub(crate) const OID_RSA_SHA384: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0C];
 pub(crate) const OID_RSA_SHA512: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0D];
@@ -48,10 +50,11 @@ pub(crate) struct ParsedSignerInfo<'a> {
     pub(crate) signed_attrs_raw: Option<&'a [u8]>,
     pub(crate) message_digest: Option<&'a [u8]>,
     pub(crate) sig_alg_oid: &'a [u8],
+    pub(crate) sig_alg_params: &'a [u8],
     pub(crate) signature: &'a [u8],
 }
 
-fn parse_digest_alg(alg_id_der: &[u8]) -> Option<DigestAlg> {
+pub(crate) fn parse_digest_alg(alg_id_der: &[u8]) -> Option<DigestAlg> {
     let oid = read_tlv(alg_id_der)?;
     if oid.tag != 0x06 {
         return None;
@@ -270,6 +273,7 @@ fn parse_signer_info(si_value: &[u8]) -> Option<ParsedSignerInfo<'_>> {
         signed_attrs_raw,
         message_digest,
         sig_alg_oid: sig_alg_oid.value,
+        sig_alg_params: sig_alg_oid.rest,
         signature: sig_octet.value,
     })
 }

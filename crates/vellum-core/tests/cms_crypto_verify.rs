@@ -323,3 +323,78 @@ fn verifies_real_rsa_cms_signature() {
         "invalid_digest"
     );
 }
+
+#[test]
+fn verifies_rsassa_pss_cms_signature_and_rejects_bad_params() {
+    use rsa::pss::BlindedSigningKey;
+    use signature::RandomizedSigner;
+    const OID_MGF1: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x08];
+    const OID_RSASSA_PSS: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0A];
+    const OID_SHA1: &[u8] = &[0x2B, 0x0E, 0x03, 0x02, 0x1A];
+    let mut rng = ChaCha20Rng::seed_from_u64(99);
+    let priv_key = RsaPrivateKey::new(&mut rng, 1024).expect("rsa key");
+    let pk = RsaPublicKey::from(&priv_key);
+    let spki = der_seq(&[
+        der_seq(&[der_oid(OID_RSA_ENC), der_tlv(0x05, &[])]),
+        der_bit_string(&der_seq(&[
+            der_int_be(&pk.n().to_bytes_be()),
+            der_int_be(&pk.e().to_bytes_be()),
+        ])),
+    ]);
+    let cert = build_x509_cert(&[0x33], "Vellum PSS Signer", spki, OID_RSA_SHA256);
+    let pss_key = BlindedSigningKey::<Sha256>::new(priv_key);
+    let digest = Sha256::new()
+        .chain_update(b"part1")
+        .chain_update(b"part2")
+        .finalize();
+    let attrs = [
+        der_seq(&[der_oid(OID_CONTENT_TYPE), der_set(&[der_oid(OID_DATA)])]),
+        der_seq(&[
+            der_oid(OID_MESSAGE_DIGEST),
+            der_set(&[der_tlv(0x04, &digest)]),
+        ]),
+    ]
+    .concat();
+    let mut make_pss_cms = |hash_oid: &[u8], salt_len: u8, flip_sig: bool| {
+        let mut sig = pss_key
+            .sign_with_rng(&mut rng, &der_tlv(0x31, &attrs))
+            .to_vec();
+        if flip_sig {
+            *sig.last_mut().expect("sig") ^= 0xFF;
+        }
+        let ha = der_seq(&[der_oid(hash_oid)]);
+        let pss = der_seq(&[
+            der_tlv(0xA0, &ha),
+            der_tlv(0xA1, &der_seq(&[der_oid(OID_MGF1), ha.clone()])),
+            der_tlv(0xA2, &der_int_be(&[salt_len])),
+        ]);
+        let si = der_seq(&[
+            der_int_be(&[1]),
+            der_seq(&[der_name_cn("Vellum PSS Signer"), der_int_be(&[0x33])]),
+            der_seq(&[der_oid(OID_SHA256)]),
+            der_tlv(0xA0, &attrs),
+            der_seq(&[der_oid(OID_RSASSA_PSS), pss]),
+            der_tlv(0x04, &sig),
+        ]);
+        let sd = der_seq(&[
+            der_int_be(&[1]),
+            der_set(&[der_seq(&[der_oid(OID_SHA256)])]),
+            der_seq(&[der_oid(OID_DATA)]),
+            der_tlv(0xA0, &cert),
+            der_set(&[si]),
+        ]);
+        der_seq(&[der_oid(OID_SIGNED_DATA), der_tlv(0xA0, &sd)])
+    };
+    assert_eq!(
+        verify_cms_signature(&make_pss_cms(OID_SHA256, 32, false), b"part1", b"part2"),
+        CmsVerifyOutcome::Verified
+    );
+    assert_eq!(
+        verify_cms_signature(&make_pss_cms(OID_SHA256, 32, true), b"part1", b"part2"),
+        CmsVerifyOutcome::SignatureInvalid
+    );
+    assert_eq!(
+        verify_cms_signature(&make_pss_cms(OID_SHA1, 20, false), b"part1", b"part2"),
+        CmsVerifyOutcome::Unverified
+    );
+}
