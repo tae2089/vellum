@@ -1,11 +1,25 @@
 let segmenter: Intl.Segmenter | undefined;
 
-export function* graphemes(token: string): Iterable<string> {
-  // Avoid segmenter overhead for ASCII words. Older runtimes still keep code points intact.
-  if (/^[ -~]+$/.test(token) || typeof Intl === "undefined" || !Intl.Segmenter) {
-    yield* token;
+function segmentGraphemes(text: string) {
+  // Avoid segmenter overhead for printable ASCII. Older runtimes keep code points intact.
+  if (/^[ -~]+$/.test(text) || typeof Intl === "undefined" || !Intl.Segmenter) return undefined;
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  return segmenter.segment(text);
+}
+
+export function* graphemes(text: string): Iterable<string> {
+  const segments = segmentGraphemes(text);
+  if (!segments) {
+    yield* text;
     return;
   }
-  segmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  for (const { segment } of segmenter.segment(token)) yield segment;
+  for (const { segment } of segments) yield segment;
+}
+
+/** Tests UTF-16 offsets without first collecting every grapheme on a page. */
+export function graphemeBoundaryTest(text: string): ((offset: number) => boolean) | undefined {
+  const segments = segmentGraphemes(text);
+  return segments
+    ? (offset) => offset === text.length || segments.containing(offset)?.index === offset
+    : undefined;
 }

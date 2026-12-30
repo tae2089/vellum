@@ -5,7 +5,7 @@ import type { RegexReply, RegexRequest } from "./worker/regex-worker.js";
 import { workerScriptUrl } from "./worker/script-approval.js";
 
 export interface RegexSession {
-  match(text: string): Promise<Array<{ start: number; length: number }>>;
+  match(text: string, wholeGraphemes?: boolean): Promise<Array<{ start: number; length: number }>>;
   check(): void;
 }
 
@@ -105,12 +105,12 @@ export async function withRegexSession<T>(
   };
   const session: RegexSession = {
     check,
-    async match(text) {
+    async match(text, wholeGraphemes) {
       check();
       if (!thread || resolveMatch) throw failure();
       const reply = await new Promise<RegexReply>((resolve) => {
         resolveMatch = resolve;
-        thread?.postMessage({ text, regex, remaining });
+        thread?.postMessage({ text, regex, remaining, wholeGraphemes });
       });
       resolveMatch = undefined;
       check();
