@@ -35,19 +35,20 @@ export function resolvePrintPageIndices(
   if (selectedPages.length === 0) {
     throw new Error("Print page selection cannot be empty.");
   }
-  for (const idx of selectedPages) {
+  const uniquePages = [...new Set(selectedPages)];
+  for (const idx of uniquePages) {
     if (!Number.isInteger(idx) || idx < 0 || idx >= pageCount) {
       throw new Error(`Invalid print page index: ${idx} (valid range: 0..${pageCount - 1}).`);
     }
   }
-  if (!printPages) return [...selectedPages];
+  if (!printPages) return uniquePages;
   const byScreenPage = new Map<number, number[]>();
   for (const { sourcePageIndex, pageIndex } of printPages) {
     const indices = byScreenPage.get(sourcePageIndex);
     if (indices) indices.push(pageIndex);
     else byScreenPage.set(sourcePageIndex, [pageIndex]);
   }
-  return [...new Set(selectedPages.flatMap((index) => byScreenPage.get(index) ?? []))];
+  return [...new Set(uniquePages.flatMap((index) => byScreenPage.get(index) ?? []))];
 }
 
 export interface PrintRangeOptions {

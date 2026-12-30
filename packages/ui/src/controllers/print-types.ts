@@ -8,7 +8,7 @@ export type PrintResultStatus =
 export interface PrintBudgetDecision {
   strategy: "downscale" | "range" | "cap-pages" | "cancel";
   scale?: number;
-  /** Zero-based indices in the print layout, as shown in the pixel budget estimate. */
+  /** Zero-based print-layout indices in first-occurrence order. Repeated indices are ignored. */
   pageIndices?: readonly number[];
 }
 
@@ -23,6 +23,7 @@ export interface PrintProgressEvent {
 export interface PrintResult {
   status: PrintResultStatus;
   printedPages: number;
+  /** Number of distinct print pages requested before budget restrictions. */
   requestedPages: number;
   documentPageCount: number;
   isPartial: boolean;
@@ -43,7 +44,11 @@ export interface PrintDocumentOptions {
   scale?: number;
   rotation?: Rotation;
   includeAnnotations?: boolean;
-  /** Optional 0-based screen page indices to render and print in the given order (#934). */
+  /**
+   * Optional zero-based screen page indices. Each screen page is selected once,
+   * in the order it first appears. All paper pages for a selected screen page
+   * are included in their layout order.
+   */
   pageIndices?: readonly number[];
   /** Optional total / per-page pixel budget guard (#1534). */
   pixelBudget?: PrintPixelBudgetOptions;
