@@ -1,0 +1,98 @@
+{
+  "chromium": {
+    "before": {
+      "text": "홍길동@example.com café@example.fr a.b+1@corp.co.kr @café @김민수 @jane.doe.",
+      "mentions": [
+        "example.com",
+        "example.fr",
+        "cafe",
+        "김민수",
+        "jane.doe"
+      ],
+      "fromAnnotation": [
+        "example.com",
+        "example.fr",
+        "cafe",
+        "김민수",
+        "jane.doe"
+      ]
+    },
+    "after": {
+      "text": "홍길동@example.com café@example.fr a.b+1@corp.co.kr @café @김민수 @jane.doe.",
+      "mentions": [
+        "café",
+        "김민수",
+        "jane.doe"
+      ],
+      "fromAnnotation": [
+        "café",
+        "김민수",
+        "jane.doe"
+      ]
+    }
+  },
+  "firefox": {
+    "before": {
+      "text": "홍길동@example.com café@example.fr a.b+1@corp.co.kr @café @김민수 @jane.doe.",
+      "mentions": [
+        "example.com",
+        "example.fr",
+        "cafe",
+        "김민수",
+        "jane.doe"
+      ],
+      "fromAnnotation": [
+        "example.com",
+        "example.fr",
+        "cafe",
+        "김민수",
+        "jane.doe"
+      ]
+    },
+    "after": {
+      "text": "홍길동@example.com café@example.fr a.b+1@corp.co.kr @café @김민수 @jane.doe.",
+      "mentions": [
+        "café",
+        "김민수",
+        "jane.doe"
+      ],
+      "fromAnnotation": [
+        "café",
+        "김민수",
+        "jane.doe"
+      ]
+    }
+  },
+  "webkit": {
+    "before": {
+      "text": "홍길동@example.com café@example.fr a.b+1@corp.co.kr @café @김민수 @jane.doe.",
+      "mentions": [
+        "example.com",
+        "example.fr",
+        "cafe",
+        "김민수",
+        "jane.doe"
+      ],
+      "fromAnnotation": [
+        "example.com",
+        "example.fr",
+        "cafe",
+        "김민수",
+        "jane.doe"
+      ]
+    },
+    "after": {
+      "text": "홍길동@example.com café@example.fr a.b+1@corp.co.kr @café @김민수 @jane.doe.",
+      "mentions": [
+        "café",
+        "김민수",
+        "jane.doe"
+      ],
+      "fromAnnotation": [
+        "café",
+        "김민수",
+        "jane.doe"
+      ]
+    }
+  }
+}
