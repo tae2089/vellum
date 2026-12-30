@@ -69,6 +69,29 @@ describe("PDFium font preparation (#1150)", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(4);
   });
 
+  it("selects Hamchorom serif and sans faces in PDFium's default mapper #4223", async () => {
+    const fontList = [
+      { id: "NotoSansKR", family: "Noto Sans KR", file: "sans.ttf" },
+      { id: "NotoSerifKR", family: "Noto Serif KR", file: "serif.ttf" },
+      { id: "Host", family: "Custom Family", file: "host.ttf" },
+    ];
+    const fetchImpl = fontServer({
+      fontList,
+      matchPatterns: [{ type: "exact", match: "HCR Batang Ext", target: "Host" }],
+    });
+    const { match } = await loadPdfiumFonts(base, fetchImpl);
+    expect(match("ABCDEF+HCRBatang-Bold", false)?.id).toBe("NotoSerifKR");
+    expect(match("함초롬바탕".normalize("NFD"), false)?.id).toBe("NotoSerifKR");
+    expect(match("HCR Dotum", false)?.id).toBe("NotoSansKR");
+    expect(match("HCR Batang Ext", false)?.id).toBe("Host");
+
+    const { match: sansOnly } = await loadPdfiumFonts(
+      base,
+      fontServer({ fontList: [fontList[0]] }),
+    );
+    expect(sansOnly("HCR Batang", false)?.id).toBe("NotoSansKR");
+  });
+
   it("matches aliases without fetching the same file twice or loading web-only formats", async () => {
     const fetchImpl = fontServer({
       fontList: [

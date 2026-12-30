@@ -128,13 +128,60 @@ describe("font-manifest", () => {
     }
   });
 
+  it("distinguishes Hamchorom serif and sans fallback families #4223", () => {
+    const manifest = parseFontManifest(SAMPLE_MANIFEST);
+    for (const name of [
+      "함초롬바탕",
+      "함초롬바탕".normalize("NFD"),
+      "함초롬바탕 확장 B",
+      "HCR Batang",
+      "HCR Batang ExtB Bold",
+      "HCRBatang-Bold",
+    ]) {
+      expect(
+        resolveFontMatch(name, manifest).map(({ id }) => id),
+        name,
+      ).toEqual(["NotoSerifKR"]);
+    }
+    for (const name of ["함초롬돋움", "HCR Dotum", "HCRDotum-Bold"]) {
+      expect(
+        resolveFontMatch(name, manifest).map(({ id }) => id),
+        name,
+      ).toEqual(["NotoSansKR", "NotoSansKR"]);
+    }
+  });
+
+  it("respects explicit Hamchorom entries and rules and falls back if the serif face is missing #4223", () => {
+    const manifest = parseFontManifest({
+      ...SAMPLE_MANIFEST,
+      fontList: [
+        { id: "Installed", family: "함초롬바탕", file: "installed.woff2" },
+        ...SAMPLE_MANIFEST.fontList,
+      ],
+      matchPatterns: [
+        { type: "exact", match: "HCR Batang", target: "UnusedFont" },
+        ...DEFAULT_KOREAN_FONT_PATTERNS,
+      ],
+    });
+    expect(resolveFontMatch("함초롬바탕", manifest)[0]?.id).toBe("Installed");
+    expect(resolveFontMatch("HCR Batang", manifest)[0]?.id).toBe("UnusedFont");
+    const withoutSerif = {
+      ...manifest,
+      fontList: manifest.fontList.filter(({ id }) => id !== "NotoSerifKR"),
+      fallback: undefined,
+    };
+    expect(resolveFontMatch("HCRBatang-Bold", withoutSerif)[0]?.id).toBe("NotoSansKR");
+    const hostFallback = {
+      ...withoutSerif,
+      fontList: withoutSerif.fontList.filter(({ id }) => id !== "NotoSansKR"),
+      fallback: "UnusedFont",
+    };
+    expect(resolveFontMatch("HCRBatang-Bold", hostFallback)[0]?.id).toBe("UnusedFont");
+  });
+
   it("resolves Korean office font names and falls back properly", () => {
     const manifest = parseFontManifest(SAMPLE_MANIFEST);
     expect(resolveFontMatch("Malgun Gothic", manifest).map((e) => e.file)).toEqual([
-      "noto-sans-kr.woff2",
-      "noto-sans-kr-bold.woff2",
-    ]);
-    expect(resolveFontMatch("함초롬바탕", manifest).map((e) => e.file)).toEqual([
       "noto-sans-kr.woff2",
       "noto-sans-kr-bold.woff2",
     ]);
