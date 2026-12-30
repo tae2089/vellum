@@ -207,14 +207,17 @@ function appendQrOps(ops: string[], opts: BarcodeStampOptions): void {
   const qr = encodeQrCode(opts.payload);
   const quiet = 2;
   const total = qr.size + quiet * 2;
-  const cellW = opts.width / total;
-  const cellH = opts.height / total;
+  const side = Math.min(opts.width, opts.height);
+  const cell = side / total;
+  const x = opts.x + (opts.width - side) / 2;
+  const y = opts.y + (opts.height - side) / 2;
+  const cellSize = cell.toFixed(2);
   for (let r = 0; r < qr.size; r++) {
     for (let c = 0; c < qr.size; c++) {
       if (qr.matrix[r]?.[c]) {
-        const rx = opts.x + (c + quiet) * cellW;
-        const ry = opts.y + (total - 1 - (r + quiet)) * cellH;
-        ops.push(`${rx.toFixed(2)} ${ry.toFixed(2)} ${cellW.toFixed(2)} ${cellH.toFixed(2)} re f`);
+        const rx = x + (c + quiet) * cell;
+        const ry = y + (total - 1 - (r + quiet)) * cell;
+        ops.push(`${rx.toFixed(2)} ${ry.toFixed(2)} ${cellSize} ${cellSize} re f`);
       }
     }
   }
@@ -237,6 +240,8 @@ function buildVectorOps(opts: BarcodeStampOptions): string {
  * Stamps a crisp vector Code 128B barcode or QR Code onto `options.pageIndex`
  * in page-tree order, isolating prior graphics transforms and preserving indirect
  * `/Contents` arrays via an incremental PDF update (#788, #789, #790, #797).
+ * QR codes, including their quiet zone, occupy the largest square centered
+ * within the supplied rectangle. The white stamp backing fills the rectangle.
  * @throws {VellumError} PAGE_OPERATION_FAILED if the stamp bounds are not
  * finite or its width or height is not positive.
  */
