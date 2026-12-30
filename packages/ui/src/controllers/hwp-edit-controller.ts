@@ -184,11 +184,19 @@ export function resolveViewerFromNode(node: EventTarget | null): VellumViewerEle
 }
 
 export function syncHwpDraftFromPageText(state: HwpEditState, pageText: string): void {
-  if (state.dirty) return;
+  if (state.dirty || state.snapshot?.paragraphTexts) return;
   if (!state.committedText && pageText) {
     state.committedText = pageText;
     state.draftText = pageText;
   }
+}
+
+export function syncHwpDraftFromSnapshot(state: HwpEditState, force = false): void {
+  const text = state.snapshot?.paragraphTexts?.[state.paraIndex];
+  if (text === undefined || (!force && state.dirty)) return;
+  state.committedText = text;
+  state.draftText = text;
+  state.dirty = false;
 }
 
 export function runHwpEditCommand(
@@ -208,6 +216,13 @@ export function runHwpEditCommand(
         const res = await viewer.getEngine().applyHwpEdit(command);
         syncHwpSnapshot(state, res.snapshot);
         onAfter?.();
+        const forceTextSync =
+          command.op === "undo" ||
+          command.op === "redo" ||
+          command.op === "insertParagraph" ||
+          command.op === "deleteParagraph" ||
+          command.op === "replaceParagraphText";
+        syncHwpDraftFromSnapshot(state, forceTextSync);
         if (command.op === "inspectDocument") {
           viewer.requestUpdate();
         } else {

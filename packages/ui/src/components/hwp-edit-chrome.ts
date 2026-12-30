@@ -1,5 +1,6 @@
 import type { HwpParaFormat, VellumUiMessages } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
 import {
   applyHwpCharFormatChange,
   applyHwpParaFormatChange,
@@ -64,7 +65,7 @@ function renderTextOptions(state: HwpEditState, messages: VellumUiMessages): Tem
       }
       <input type="text" class="note-input hwp-inline-input"
         aria-label=${messages.hwpParagraphEditorLabel ?? "Paragraph text"}
-        .value=${state.draftText}
+        .value=${live(state.draftText)}
         @input=${(e: Event) => {
           state.draftText = (e.target as HTMLInputElement).value;
           state.dirty = state.draftText !== state.committedText;
@@ -91,6 +92,9 @@ function renderTextOptions(state: HwpEditState, messages: VellumUiMessages): Tem
             () => {
               state.committedText = state.draftText;
               state.dirty = false;
+              state.banners = [
+                { kind: "success", message: messages.hwpTextApplied ?? "Text applied." },
+              ];
             },
             messages,
           );
@@ -215,7 +219,7 @@ function renderInlineEditor(state: HwpEditState, messages: VellumUiMessages): Te
       ${renderParagraphSelect(state, messages)}
       <input type="text" class="note-input hwp-inline-input"
         aria-label=${messages.hwpParagraphEditorLabel ?? "Paragraph text"}
-        .value=${state.draftText}
+        .value=${live(state.draftText)}
         @input=${(e: Event) => {
           state.draftText = (e.target as HTMLInputElement).value;
           state.dirty = state.draftText !== state.committedText;
@@ -242,6 +246,9 @@ function renderInlineEditor(state: HwpEditState, messages: VellumUiMessages): Te
             () => {
               state.committedText = state.draftText;
               state.dirty = false;
+              state.banners = [
+                { kind: "success", message: messages.hwpTextApplied ?? "Text applied." },
+              ];
             },
             messages,
           );

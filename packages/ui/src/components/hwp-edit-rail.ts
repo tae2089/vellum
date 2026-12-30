@@ -7,6 +7,7 @@ import {
   inspectHwpDocument,
   resolveViewerFromNode,
   runHwpEditCommand,
+  syncHwpDraftFromSnapshot,
 } from "../controllers/hwp-edit-controller.js";
 import { type IconName, icon } from "./icons.js";
 import { renderStyledSelect } from "./styled-select.js";
@@ -63,7 +64,7 @@ export function renderParagraphSelect(
     dataFilter: "hwp-para",
     onChange: (e: Event) => {
       state.paraIndex = Number((e.target as HTMLSelectElement).value) || 0;
-      state.dirty = false;
+      syncHwpDraftFromSnapshot(state, true);
       resolveViewerFromNode(e.currentTarget)?.requestUpdate();
     },
   });

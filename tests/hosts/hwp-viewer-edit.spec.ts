@@ -143,8 +143,21 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
   await viewer.locator('[data-action="hwp-insert-para"]').click();
   const paraSelect = viewer.locator('[data-filter="hwp-para"]').first();
   await expect(paraSelect).toBeAttached();
+  const inlineInput = viewer.locator(".hwp-inline-input");
   await paraSelect.selectOption("1");
+  await expect(inlineInput).toHaveValue("");
   await paraSelect.selectOption("0");
+  await expect(inlineInput).toHaveValue(updatedText);
+  await paraSelect.selectOption("1");
+  await expect(inlineInput).toHaveValue("");
+  await inlineInput.fill("두 번째 문단 동기화 테스트");
+  await viewer.locator("[data-hwp-inline-editor] .primary-btn").click();
+  await expect(viewer.locator("[data-hwp-banners] .hwp-banner.success")).toBeVisible();
+  await expect(viewer.locator('[data-action="hwp-undo"]')).toBeEnabled();
+  await viewer.locator('[data-action="hwp-undo"]').click();
+  await expect(inlineInput).toHaveValue("");
+  await paraSelect.selectOption("0");
+  await expect(inlineInput).toHaveValue(updatedText);
 
   // Switch to Table tool, insert a 2x2 table, verify target selector + row/col add/delete.
   await viewer.locator('[data-hwp-tool="table"]').click();
