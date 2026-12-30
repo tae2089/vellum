@@ -14,13 +14,8 @@ export interface AcroFormNumberResult {
 
 const CURRENCY_CODES = new Set(["USD", "EUR", "KRW", "JPY", "GBP", "CNY", "AUD", "CAD", "CHF"]);
 
-function isWordChar(code: number): boolean {
-  return (
-    (code >= 48 && code <= 57) ||
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122) ||
-    code === 95
-  );
+function isIdentifierLetter(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
 }
 
 function isDigit(code: number): boolean {
@@ -69,8 +64,8 @@ function readDigits(raw: string, start: number, tick: () => void): { end: number
 
 function matchCurrencyCode(text: string, pos: number): boolean {
   if (pos + 3 > text.length) return false;
-  if (pos > 0 && isWordChar(text.charCodeAt(pos - 1))) return false;
-  if (pos + 3 < text.length && isWordChar(text.charCodeAt(pos + 3))) return false;
+  if (pos > 0 && isIdentifierLetter(text.charCodeAt(pos - 1))) return false;
+  if (pos + 3 < text.length && isIdentifierLetter(text.charCodeAt(pos + 3))) return false;
   return CURRENCY_CODES.has(text.slice(pos, pos + 3).toUpperCase());
 }
 
