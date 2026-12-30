@@ -13,13 +13,15 @@ import {
 } from "./xfa-dataset-index.js";
 import { extractXfaChoiceOptions, parseXfaFieldGeometry } from "./xfa-template-meta.js";
 import {
+  createXfaAttributeReader,
   extractXfaFieldMeta,
   findFieldBodyEnd,
   readXmlTagHeader,
   skipSpecialNodeNonThrowing,
+  type XfaAttributeReader,
+  type XfaAttributes,
   type XmlTagHeader,
 } from "./xfa-template-scan.js";
-import { decodeXmlEntities } from "./xml-entities.js";
 
 export const MAX_XFA_FIELDS = 10_000;
 export { MAX_XFA_VALUES };
@@ -44,15 +46,6 @@ export interface XfaDocumentResult {
   isXfa: boolean;
   fields: XfaFieldItem[];
   warning?: string;
-}
-
-function unescapeXml(raw: string): string {
-  return decodeXmlEntities(raw).trim();
-}
-
-function readAttrName(attrs: string): string {
-  const m = /\bname\s*=\s*"([^"]+)"|\bname\s*=\s*'([^']+)'/i.exec(attrs);
-  return unescapeXml(m?.[1] ?? m?.[2] ?? "");
 }
 
 interface TemplateField {
@@ -82,7 +75,7 @@ interface SubformFrame {
 
 function buildTemplateField(
   name: string,
-  attrs: string,
+  attrs: XfaAttributes,
   body: string,
   subformStack: readonly SubformFrame[],
   fieldIndex: number,
@@ -114,12 +107,12 @@ function buildTemplateField(
 }
 
 function pushSubform(
-  attrs: string,
+  attrs: XfaAttributes,
   selfClosing: boolean,
   subformStack: SubformFrame[],
   rootCounts: Map<string, number>,
 ): void {
-  const name = readAttrName(attrs);
+  const name = attrs.name?.trim() ?? "";
   const parent = subformStack.at(-1);
   const counts = parent?.childCounts ?? rootCounts;
   const idx = name ? (counts.get(name) ?? 0) : 0;
@@ -138,14 +131,14 @@ function pushSubform(
 }
 
 function pushParsedField(
-  attrs: string,
+  attrs: XfaAttributes,
   body: string,
   subformStack: readonly SubformFrame[],
   rootCounts: Map<string, number>,
   pageIndex: number | undefined,
   fields: TemplateField[],
 ): void {
-  const name = readAttrName(attrs);
+  const name = attrs.name?.trim() ?? "";
   if (!name) return;
   checkPdfDataLimit("xfa-fields", fields.length + 1, MAX_XFA_FIELDS);
   const counts = subformStack.at(-1)?.childCounts ?? rootCounts;
@@ -154,60 +147,65 @@ function pushParsedField(
   fields.push(buildTemplateField(name, attrs, body, subformStack, idx, pageIndex));
 }
 
+interface TemplateScanState {
+  fields: TemplateField[];
+  subformStack: SubformFrame[];
+  rootCounts: Map<string, number>;
+  pageAreaCount: number;
+  explicitPageIndex?: number;
+  readAttributes: XfaAttributeReader;
+}
+
 function consumeFieldTag(
   xml: string,
-  header: { attrs: string; selfClosing: boolean; next: number },
-  subformStack: readonly SubformFrame[],
-  rootCounts: Map<string, number>,
-  pageIndex: number | undefined,
-  fields: TemplateField[],
+  header: XmlTagHeader,
+  state: TemplateScanState,
 ): number | null {
   if (header.selfClosing) return header.next;
   const end = findFieldBodyEnd(xml, header.next);
   if (!end) return null;
   const body = xml.slice(header.next, end.bodyEnd);
-  pushParsedField(header.attrs, body, subformStack, rootCounts, pageIndex, fields);
+  pushParsedField(
+    state.readAttributes(header.attrs),
+    body,
+    state.subformStack,
+    state.rootCounts,
+    state.explicitPageIndex,
+    state.fields,
+  );
   return end.next;
 }
 
 function applyTemplateTag(
   xml: string,
   header: XmlTagHeader,
-  state: {
-    fields: TemplateField[];
-    subformStack: SubformFrame[];
-    rootCounts: Map<string, number>;
-    pageAreaCount: number;
-    explicitPageIndex: number | undefined;
-  },
+  state: TemplateScanState,
 ): number | null {
-  if (header.lowerName === "field" && !header.isClose) {
-    return consumeFieldTag(
-      xml,
-      header,
-      state.subformStack,
-      state.rootCounts,
-      state.explicitPageIndex,
-      state.fields,
-    );
-  }
+  if (header.lowerName === "field" && !header.isClose) return consumeFieldTag(xml, header, state);
   if (header.lowerName === "pagearea" && !header.isClose) {
     state.explicitPageIndex = state.pageAreaCount;
     state.pageAreaCount += 1;
   } else if (header.lowerName === "subform") {
     if (header.isClose) state.subformStack.pop();
-    else pushSubform(header.attrs, header.selfClosing, state.subformStack, state.rootCounts);
+    else {
+      pushSubform(
+        state.readAttributes(header.attrs),
+        header.selfClosing,
+        state.subformStack,
+        state.rootCounts,
+      );
+    }
   }
   return header.next;
 }
 
 function parseTemplateFields(xml: string): TemplateField[] {
-  const state = {
-    fields: [] as TemplateField[],
-    subformStack: [] as SubformFrame[],
+  const state: TemplateScanState = {
+    fields: [],
+    subformStack: [],
     rootCounts: new Map<string, number>(),
     pageAreaCount: 0,
-    explicitPageIndex: undefined as number | undefined,
+    readAttributes: createXfaAttributeReader(),
   };
   let i = 0;
 
