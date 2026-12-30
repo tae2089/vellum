@@ -9,6 +9,7 @@ import {
 } from "../src/pdf-encryption-inspect.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../src/pdf-raw-latin1.js";
 import { resolveScrubReEncryptOptions } from "../src/worker/pdf-worker-save.js";
+import { readPermissionInfo, resolveReloadPermissionInfo } from "../src/worker/pdfium-document.js";
 
 function buildMinimalPdf(): Uint8Array {
   const header = "%PDF-1.4\n";
@@ -215,5 +216,50 @@ describe("PDF permission summary 3-state access level (#1331)", () => {
         rawPermissionFlags: expect.any(Number),
       });
     }
+  });
+
+  it("populates declarative encryption & canPreserveEncryption and preserves advisory UI restrictions on reload (#4040)", () => {
+    const base = buildMinimalPdf();
+    expect(readPermissionInfo(base, undefined)).toBeUndefined();
+
+    const enc = encryptPdfBytes(base, {
+      userPassword: "user-pass",
+      ownerPassword: "owner-pass",
+      algorithm: "aes-256",
+      permissions: RESTRICTED,
+    });
+    const userInfo = readPermissionInfo(enc.bytes, "user-pass");
+    expect(userInfo?.canPreserveEncryption).toBe(true);
+    expect(userInfo?.encryption).toEqual({
+      algorithm: "aes-256",
+      permissionFlags: enc.permissionFlags,
+      permissions: RESTRICTED,
+      hasRestrictions: true,
+    });
+
+    const ownerInfo = readPermissionInfo(enc.bytes, "owner-pass");
+    expect(ownerInfo?.canPreserveEncryption).toBe(false);
+    expect(ownerInfo?.encryption?.algorithm).toBe("aes-256");
+
+    const free = encryptPdfBytes(base, {
+      userPassword: "",
+      ownerPassword: "owner-only",
+      algorithm: "aes-128",
+      permissions: RESTRICTED,
+    });
+    const freeInfo = readPermissionInfo(free.bytes, undefined);
+    expect(freeInfo?.canPreserveEncryption).toBe(false);
+    expect(freeInfo?.encryption?.algorithm).toBe("aes-128");
+
+    // In-memory redaction decryption reload keeps advisory permissions while clearing encryption metadata.
+    const reloaded = resolveReloadPermissionInfo(base, undefined, userInfo, null);
+    expect(reloaded).toEqual({
+      permissions: RESTRICTED,
+      openedWithOwnerPassword: false,
+      permissionAccessLevel: "user",
+    });
+    expect(resolveReloadPermissionInfo(base, undefined, userInfo, undefined)).toBe(userInfo);
+    expect(resolveReloadPermissionInfo(base, undefined, userInfo, "")).toBeUndefined();
+    expect(resolveReloadPermissionInfo(base, undefined, undefined, undefined)).toBeUndefined();
   });
 });

@@ -16,8 +16,10 @@ import {
   type PdfDocumentHandle,
   type PermissionInfo,
   preparePdfDocument,
+  readEngineVersion,
   readPdfDocumentInfo,
   readPermissionInfo,
+  resolveReloadPermissionInfo,
 } from "./pdfium-document.js";
 import { loadPdfiumModule, loadVellumCoreModule } from "./pdfium-loader.js";
 import { loadPdfBytesHandle } from "./pdfium-page-ops.js";
@@ -41,7 +43,6 @@ import {
 import { checkedMalloc } from "./wasm-memory.js";
 
 const FORM_INFO_BYTES = 160;
-const PDFIUM_BUILD_TAG = "chromium/8230";
 
 export class PdfiumRuntime {
   private pdfium: PdfiumModule | null = null;
@@ -324,7 +325,8 @@ export class PdfiumRuntime {
     const { pdfium } = this.requireModules();
     const pwd = nextPassword === null ? undefined : (nextPassword ?? this.docPassword);
     const candidate = loadPdfBytesHandle(pdfium, bytes, pwd, true);
-    const { info } = preparePdfDocument(pdfium, candidate, this.title, this.permissionInfo);
+    const nextPerm = resolveReloadPermissionInfo(bytes, pwd, this.permissionInfo, nextPassword);
+    const { info } = preparePdfDocument(pdfium, candidate, this.title, nextPerm);
     this.destroyFormHandle();
     releaseCachedSecurityBytes(this.core);
     enableSecurityBytesCache(this.core);
@@ -334,22 +336,21 @@ export class PdfiumRuntime {
     this.docBytesPtr = candidate.dataPtr;
     this.docBytesLength = bytes.byteLength;
     this.docPassword = pwd;
+    this.permissionInfo = nextPerm;
     this.corrupted = false;
     this.indexedPages.clear();
     this.rotationLoaded.clear();
     this.pages = info.pages;
     return info;
   }
-  markCorrupted(): void {
+  markCorrupted = (): void => {
     this.corrupted = true;
-  }
+  };
   isCorrupted = (): boolean => this.corrupted;
   assertNotCorrupted(operation: string): void {
-    if (this.corrupted)
-      throw new VellumError(
-        "PAGE_OPERATION_FAILED",
-        `Cannot ${operation}: document state could not be restored after an error. Please reopen the document.`,
-      );
+    if (!this.corrupted) return;
+    const msg = `Cannot ${operation}: document state could not be restored after an error. Please reopen the document.`;
+    throw new VellumError("PAGE_OPERATION_FAILED", msg);
   }
   requirePdfiumModule = (): PdfiumModule => this.requireModules().pdfium;
   hasFullDocBytes = (): boolean => this.docBytesPtr !== 0 && this.docBytesLength > 0;
@@ -384,15 +385,5 @@ export class PdfiumRuntime {
     if (!this.pdfium || !this.core)
       throw new VellumError("WASM_LOAD_FAILED", "Dual-WASM runtime is not initialized.");
     return { pdfium: this.pdfium, core: this.core };
-  }
-}
-
-function readEngineVersion(core: VellumCoreModule): string {
-  const ptr = core._vellum_rs_version();
-  if (!ptr) return "unknown";
-  try {
-    return `${core.UTF8ToString(ptr)}+pdfium-wasm(${PDFIUM_BUILD_TAG})`;
-  } finally {
-    core._vellum_rs_free_string(ptr);
   }
 }

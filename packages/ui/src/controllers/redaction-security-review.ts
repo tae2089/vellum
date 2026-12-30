@@ -1,10 +1,8 @@
 import {
-  type PdfEncryptionAlgorithm,
   type PendingRedactionExportKind,
   type RedactionRemovedSecurityInfo,
   type SaveDocumentOptions,
   toVellumError,
-  VellumError,
   type VellumUiMessages,
 } from "@vellum/core";
 import {
@@ -21,27 +19,6 @@ export type SecurityExportDecision =
   | { kind: "none" }
   | { kind: "cancel" }
   | { kind: "apply"; options: Pick<SaveDocumentOptions, "encryption" | "removeSecurity"> };
-
-function parseRemovedSecurityFromDetails(
-  details: Record<string, string | number> | undefined,
-): RedactionRemovedSecurityInfo {
-  const algRaw = String(details?.algorithm ?? "aes-256");
-  const algorithm: PdfEncryptionAlgorithm =
-    algRaw === "rc4-128" || algRaw === "aes-128" || algRaw === "aes-256" ? algRaw : "aes-256";
-  const parsedFlags = Number.parseInt(String(details?.permissionFlags ?? "-4"), 10);
-  const permissionFlags = Number.isFinite(parsedFlags) ? parsedFlags | 0 : -4;
-  return {
-    algorithm,
-    permissionFlags,
-    permissions: {
-      print: (permissionFlags & 4) !== 0,
-      modify: (permissionFlags & 8) !== 0,
-      copy: (permissionFlags & 16) !== 0,
-      annotate: (permissionFlags & 32) !== 0,
-    },
-    hasRestrictions: details?.hasRestrictions === "true" || (permissionFlags & 0x0f3c) !== 0x0f3c,
-  };
-}
 
 async function promptForSecurityInfo(args: {
   host: VellumViewerElement;
@@ -87,7 +64,8 @@ async function promptForSecurityInfo(args: {
 
 /**
  * Prompts sequentially after `remaining-redaction-dialog` whenever a PDF whose existing
- * security was removed during redaction is about to be saved, flattened, or extracted (#3977, #4003).
+ * security was removed during redaction is about to be saved, flattened, or extracted,
+ * or when an encrypted PDF whose session cannot auto-preserve encryption is extracted (#3977, #4003, #4040).
  */
 export async function resolveRedactionSecurityExport(args: {
   host: VellumViewerElement;
@@ -102,73 +80,30 @@ export async function resolveRedactionSecurityExport(args: {
   if (skipPrompt || (action !== "save" && action !== "flatten" && action !== "extract")) {
     return { kind: "none" };
   }
+  const root = host.shadowRoot;
   const removed = host.getEngine().getRemovedRedactionSecurity();
-  if (!removed) return { kind: "none" };
-  const root = host.shadowRoot;
-  if (!root) return { kind: "cancel" };
-  return promptForSecurityInfo({ host, props, root, info: removed, trigger, signal, unchanged });
-}
-
-/**
- * Extracts a page from an encrypted PDF whose session has no redaction-removed state (#4004).
- * User-password sessions extract automatically with preserved encryption/`/P`; password-free
- * restricted and owner-password sessions prompt for a new password or unprotected extraction.
- */
-export async function tryEncryptedPageExtract(args: {
-  host: VellumViewerElement;
-  props: ViewerShellProps;
-  trigger: HTMLButtonElement;
-  signal: AbortSignal;
-  unchanged: () => boolean;
-  pageIndex: number;
-  generic: boolean;
-}): Promise<boolean> {
-  const { host, props, trigger, signal, unchanged, pageIndex, generic } = args;
-  const engine = host.getEngine();
-  const root = host.shadowRoot;
-  if (!root) return true;
-  try {
-    const bytes = await engine.extractPages([pageIndex]);
-    if (!unchanged()) return true;
-    await runPdfSave(
-      { host, getEngine: () => engine, getViewerState: () => engine.getState() },
-      async () => bytes,
-      { pageIndex },
-      (err) => dispatchOperationError(host, err),
-      generic,
-    );
-    return true;
-  } catch (err) {
-    if (!(err instanceof VellumError) || err.details?.requiresOwnerPasswordDecision !== "true") {
-      dispatchOperationError(host, err);
-      return true;
-    }
-    if (!unchanged()) return true;
-    const info = parseRemovedSecurityFromDetails(err.details);
-    const decision = await promptForSecurityInfo({
-      host,
-      props,
-      root,
-      info,
-      trigger,
-      signal,
-      unchanged,
-      title: props.messages.extractSecurityRemovedTitle,
-      message: props.messages.extractSecurityRemovedMessage,
-    });
-    if (decision.kind === "apply") {
-      await runExportWithSecurityDecision({
+  if (removed) {
+    if (!root) return { kind: "cancel" };
+    return promptForSecurityInfo({ host, props, root, info: removed, trigger, signal, unchanged });
+  }
+  if (action === "extract") {
+    const doc = props.viewerState.document;
+    if (doc?.encryption && doc.canPreserveEncryption === false) {
+      if (!root) return { kind: "cancel" };
+      return promptForSecurityInfo({
         host,
-        messages: props.messages,
-        action: "extract",
-        decision: decision.options,
-        includeAnnotations: false,
-        generic,
-        pageIndex,
+        props,
+        root,
+        info: doc.encryption,
+        trigger,
+        signal,
+        unchanged,
+        title: props.messages.extractSecurityRemovedTitle,
+        message: props.messages.extractSecurityRemovedMessage,
       });
     }
-    return true;
   }
+  return { kind: "none" };
 }
 
 async function saveWithSigConfirm(

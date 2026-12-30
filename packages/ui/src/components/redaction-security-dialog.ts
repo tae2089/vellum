@@ -16,7 +16,6 @@ export interface RedactionSecurityDialogOptions {
   trigger: HTMLElement;
   signal: AbortSignal;
   trustedTypesPolicy?: TrustedTypesPolicyLike;
-  loadEncryptionDialog?: (policy?: TrustedTypesPolicyLike) => Promise<void>;
   title?: string;
   message?: string;
 }
@@ -214,7 +213,7 @@ export async function requestModalEncryptionOptions(
   info: RedactionRemovedSecurityInfo,
   options: RedactionSecurityDialogOptions,
 ): Promise<PdfEncryptionOptions | null> {
-  const { messages: ui, trigger, signal, trustedTypesPolicy, loadEncryptionDialog } = options;
+  const { messages: ui, trigger, signal, trustedTypesPolicy } = options;
   const doc = root.ownerDocument;
   if (!root.isConnected || signal.aborted || pending.has(root)) {
     return null;
@@ -222,8 +221,7 @@ export async function requestModalEncryptionOptions(
 
   pending.add(root);
   try {
-    const loader = loadEncryptionDialog ?? loadEncryptionDialogModule;
-    await loader(trustedTypesPolicy);
+    await loadEncryptionDialogModule(trustedTypesPolicy);
   } catch (cause) {
     pending.delete(root);
     throw new VellumError(
