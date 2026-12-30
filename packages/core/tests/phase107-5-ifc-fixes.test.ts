@@ -374,3 +374,24 @@ describe("Phase 107-5 (#1661, #1664, #1662, #1663, #1660) — parser correctness
     expect(badPrefix.lengthUnit).toBeUndefined();
   });
 });
+
+describe("#4173 independent IFC property fields", () => {
+  it("decodes nominal values only from position three", () => {
+    const doc = parseIfcStepDocument(
+      wrapIfc([
+        "#1=IFCPROPERTYSINGLEVALUE('IFCLABEL(fake)',$,IFCLABEL('real'),$);",
+        "#2=IFCPROPERTYSINGLEVALUE('Label, it''s (fine)','IFCTEXT(other)',IFCTEXT('Value (a,b), it''s real'),$);",
+        "#3=IFCPROPERTYSINGLEVALUE('IFCLABEL(fake)','IFCTEXT(other)',$,$);",
+        "#4=IFCPROPERTYSINGLEVALUE($,'IFCLABEL(description)',$,$);",
+        "#5=IFCPROPERTYSINGLEVALUE('Numeric','IFCLABEL(fake)',IFCREAL(12.5),$);",
+      ]),
+    );
+    expect(doc.properties).toEqual([
+      { name: "IFCLABEL(fake)", value: "real" },
+      { name: "Label, it's (fine)", value: "Value (a,b), it's real" },
+      { name: "IFCLABEL(fake)", value: "" },
+      { name: "prop_4", value: "" },
+      { name: "Numeric", value: "12.5" },
+    ]);
+  });
+});
