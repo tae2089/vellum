@@ -61,6 +61,25 @@ describe("IFC streaming metadata (#4140)", () => {
     expect(source.readAll).not.toHaveBeenCalled();
   });
 
+  it.each([
+    {
+      type: "IFCRELAGGREGATES",
+      args: "'rel',#61,'Level (A)','Unrelated (#71) and ''quoted'' commas, here',#1,(#2)",
+    },
+    {
+      type: "IFCRELCONTAINEDINSPATIALSTRUCTURE",
+      args: "'rel',#61,'Level (#71)','Unrelated (#72) and ''quoted'' commas, here',(#2),#1",
+    },
+  ])(
+    "reads $type by argument position even when descriptions contain parentheses (#4172)",
+    async ({ type, args }) => {
+      const text = [header, building, wall, `#3=${type}(${args});`, footer].join("\n");
+      const expected = [{ type, parentId: 1, childIds: [2] }];
+      expect(parseIfcStepDocument(text).relations).toEqual(expected);
+      expect((await streamIfcStepDocument(streamSource(text))).relations).toEqual(expected);
+    },
+  );
+
   it("keeps complete diagnostics when the final unsupported record is incomplete", async () => {
     const text = [header, wall, metadata, "#9=IFCROOF("].join("\n");
     const regular = parseIfcStepDocument(text);
