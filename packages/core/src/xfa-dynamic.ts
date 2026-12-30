@@ -240,15 +240,21 @@ class SafeExprParser {
     this.next(); // consume '('
     this.enterDepth();
     try {
+      if (this.peek().kind === "rparen") {
+        this.next();
+        return applyAggregate(fnName, []);
+      }
       const inputs: NumericOperand[] = [];
-      while (this.peek().kind !== "rparen" && this.peek().kind !== "eof") {
+      while (this.peek().kind !== "eof") {
         const arg = this.parseAdd();
         if (typeof arg === "object") inputs.push(...resolveRefValues(arg.field, this.state));
         else inputs.push(arg);
-        if (this.peek().kind === "comma") this.next();
-        else if (this.peek().kind !== "rparen") {
+        const separator = this.peek().kind;
+        if (separator === "rparen") break;
+        if (separator !== "comma") {
           throw new VellumError("PAGE_OPERATION_FAILED", "Missing comma or ')' in XFA call.");
         }
+        this.next();
       }
       if (this.peek().kind !== "rparen") {
         throw new VellumError("PAGE_OPERATION_FAILED", `Unclosed call to "${fnName}".`);

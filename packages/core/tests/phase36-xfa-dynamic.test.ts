@@ -78,6 +78,23 @@ describe("phase 36.2 XFA dynamic runtime & AcroForm conversion", () => {
     expect(safe.errors.out).toBeTruthy();
   });
 
+  it("rejects missing aggregate arguments without overwriting calculated fields", () => {
+    const result = evaluateXfaRules({ values: { out: 77, nestedOut: 88, amount: 4 } }, [
+      { targetField: "out", kind: "calculate", expression: "Sum(1,)" },
+      { targetField: "nestedOut", kind: "calculate", expression: "Sum(Max(amount, ), 2)" },
+      { targetField: "leadingMissing", kind: "calculate", expression: "Sum(,)" },
+      { targetField: "normal", kind: "calculate", expression: "Sum(1,2)" },
+      { targetField: "nested", kind: "calculate", expression: "Sum(Max(amount, 3), 2)" },
+    ]);
+    expect(result.values).toMatchObject({ out: 77, nestedOut: 88, normal: 3, nested: 6 });
+    expect(result.values.leadingMissing).toBeUndefined();
+    expect(result.errors.out).toMatch(/Missing operand/);
+    expect(result.errors.nestedOut).toMatch(/Missing operand/);
+    expect(result.errors.leadingMissing).toMatch(/Missing operand/);
+    expect(result.errors.normal).toBeUndefined();
+    expect(result.errors.nested).toBeUndefined();
+  });
+
   it("converts an XFA PDF to a standard static AcroForm PDF without /XFA", () => {
     const xfaPdf = makeXfaSamplePdf();
     const res = convertXfaToAcroFormPdf(xfaPdf, { total: "2500" });
