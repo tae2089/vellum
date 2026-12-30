@@ -24,7 +24,7 @@ it("checks registered file names in SDK runtime branches and expires exact excep
     write(
       "tests/fixtures/MANIFEST.json",
       JSON.stringify({
-        fixtures: [{ file: "samples/Korean-Sample.pdf" }],
+        fixtures: [{ file: "samples/Korean-Sample.pdf" }, { file: "samples/Second-Sample.pdf" }],
       }),
     );
     const fixtureBranch = [
@@ -80,10 +80,20 @@ it("checks registered file names in SDK runtime branches and expires exact excep
           issue: 4313,
           reason: "Temporary migration",
           rule: "runtime-fixture-filename",
+          fixture: "korean-sample.pdf",
         },
       ]),
     );
     expect(lint(bad).stdout).toContain("4 findings");
+    write(bad, fixtureBranch.replace("other/KOREAN-SAMPLE.PDF", "other/SECOND-SAMPLE.PDF"));
+    const anotherFixture = lint(bad);
+    expect(anotherFixture.status).toBe(1);
+    expect(anotherFixture.stderr).toContain(
+      `${bad}:1:5: runtime-fixture-filename SDK behavior depends on fixture "second-sample.pdf"`,
+    );
+    expect(anotherFixture.stderr).toContain(
+      `${bad}:1:5: runtime-fixture-filename stale exception for #4313`,
+    );
     write(bad, "// The exception no longer suppresses a finding.\n");
     const stale = lint();
     expect(stale.status).toBe(1);
@@ -102,13 +112,14 @@ it("checks registered file names in SDK runtime branches and expires exact excep
           issue: 4313,
           reason: "",
           rule: "runtime-fixture-filename",
+          fixture: "korean-sample.pdf",
         },
       ]),
     );
     const invalid = lint(bad);
     expect(invalid.status).toBe(1);
     expect(invalid.stderr).toContain(
-      "requires an SDK path, positive line/column/issue, rule and reason",
+      "requires an SDK path, positive line/column/issue, rule, reason and normalized fixture name",
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
