@@ -1,0 +1,146 @@
+{
+  "chromium": {
+    "before": {
+      "nullContext": [
+        24,
+        24
+      ],
+      "missingCanvas": [
+        24,
+        24
+      ],
+      "cluster": [
+        88,
+        88
+      ],
+      "measured": [
+        20.5615234375,
+        82.24609375
+      ],
+      "requestedContext": 2,
+      "hasCanvas": true,
+      "bitmapHash": "3163b9c7231c90a1d1402e24ed9eef54428479acf6ae302713a42aed7defa419",
+      "svgHash": "6e5cebb6a5f0f3ebe9d7713487a9b73277655ec9bbbcad841c1df74804998a9e"
+    },
+    "after": {
+      "nullContext": [
+        20.560000000000002,
+        82.24000000000001
+      ],
+      "missingCanvas": [
+        20.560000000000002,
+        82.24000000000001
+      ],
+      "cluster": [
+        10,
+        40
+      ],
+      "measured": [
+        20.5615234375,
+        82.24609375
+      ],
+      "requestedContext": 2,
+      "hasCanvas": true,
+      "bitmapHash": "3163b9c7231c90a1d1402e24ed9eef54428479acf6ae302713a42aed7defa419",
+      "svgHash": "6e5cebb6a5f0f3ebe9d7713487a9b73277655ec9bbbcad841c1df74804998a9e"
+    },
+    "sameNormalCanvasScreenshot": true,
+    "sameSourceSvg": true
+  },
+  "firefox": {
+    "before": {
+      "nullContext": [
+        24,
+        24
+      ],
+      "missingCanvas": [
+        24,
+        24
+      ],
+      "cluster": [
+        88,
+        88
+      ],
+      "measured": [
+        17.616666793823242,
+        70.43333435058594
+      ],
+      "requestedContext": 2,
+      "hasCanvas": true,
+      "bitmapHash": "a1b97ae14b6ee4eea8cb5ea50a6fe434178d2addc9dc4a33cbdd12954cbb076a",
+      "svgHash": "6e5cebb6a5f0f3ebe9d7713487a9b73277655ec9bbbcad841c1df74804998a9e"
+    },
+    "after": {
+      "nullContext": [
+        20.560000000000002,
+        82.24000000000001
+      ],
+      "missingCanvas": [
+        20.560000000000002,
+        82.24000000000001
+      ],
+      "cluster": [
+        10,
+        40
+      ],
+      "measured": [
+        17.616666793823242,
+        70.43333435058594
+      ],
+      "requestedContext": 2,
+      "hasCanvas": true,
+      "bitmapHash": "a1b97ae14b6ee4eea8cb5ea50a6fe434178d2addc9dc4a33cbdd12954cbb076a",
+      "svgHash": "6e5cebb6a5f0f3ebe9d7713487a9b73277655ec9bbbcad841c1df74804998a9e"
+    },
+    "sameNormalCanvasScreenshot": true,
+    "sameSourceSvg": true
+  },
+  "webkit": {
+    "before": {
+      "nullContext": [
+        24,
+        24
+      ],
+      "missingCanvas": [
+        24,
+        24
+      ],
+      "cluster": [
+        88,
+        88
+      ],
+      "measured": [
+        20.5615234375,
+        82.24609375
+      ],
+      "requestedContext": 2,
+      "hasCanvas": true,
+      "bitmapHash": "7302fef8d7e6515983854444fe3ecf787d490e9216cbf0aa27d53c8009bbe89d",
+      "svgHash": "6e5cebb6a5f0f3ebe9d7713487a9b73277655ec9bbbcad841c1df74804998a9e"
+    },
+    "after": {
+      "nullContext": [
+        20.560000000000002,
+        82.24000000000001
+      ],
+      "missingCanvas": [
+        20.560000000000002,
+        82.24000000000001
+      ],
+      "cluster": [
+        10,
+        40
+      ],
+      "measured": [
+        20.5615234375,
+        82.24609375
+      ],
+      "requestedContext": 2,
+      "hasCanvas": true,
+      "bitmapHash": "7302fef8d7e6515983854444fe3ecf787d490e9216cbf0aa27d53c8009bbe89d",
+      "svgHash": "6e5cebb6a5f0f3ebe9d7713487a9b73277655ec9bbbcad841c1df74804998a9e"
+    },
+    "sameNormalCanvasScreenshot": true,
+    "sameSourceSvg": true
+  }
+}
