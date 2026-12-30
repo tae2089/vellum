@@ -118,3 +118,32 @@ describe("RGBA PDF input validation (#4146)", () => {
     expect(new TextDecoder().decode(pdf)).toContain("/SMask ");
   });
 });
+
+describe.each([
+  { format: "Markdown", input: "Sample text", convert: createPdfFromMarkdown, defaultSize: 11 },
+  { format: "HTML", input: "<p>Sample text</p>", convert: createPdfFromHtml, defaultSize: 11 },
+  { format: "CSV", input: "Sample text", convert: createPdfFromCsv, defaultSize: 10 },
+])("#4145 $format PDF font size", ({ input, convert, defaultSize }) => {
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 0, -1])(
+    "rejects fontSize %s even for an empty document",
+    (fontSize) => {
+      for (const source of [input, ""]) {
+        const generate = () => convert(source, { fontSize });
+        expect(generate).toThrow(VellumError);
+        expect(generate).toThrow(expect.objectContaining({ code: "RENDER_FAILED" }));
+      }
+    },
+  );
+
+  it("keeps the format default when fontSize is omitted", () => {
+    const pdf = convert(input);
+    expect(new TextDecoder().decode(pdf)).toContain(`/F1 ${defaultSize} Tf`);
+    expect(pdf).toEqual(convert(input, { fontSize: defaultSize }));
+  });
+
+  it.each([0.5, 12.375])("preserves the positive fractional point size %s", (fontSize) => {
+    const out = new TextDecoder().decode(convert(input, { fontSize }));
+    expect(out).toContain(`/F1 ${fontSize} Tf`);
+    expect(out).toContain("(Sample text) Tj");
+  });
+});
