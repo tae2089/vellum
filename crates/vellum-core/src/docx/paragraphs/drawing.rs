@@ -9,7 +9,7 @@ use crate::docx::types::{DocxBlock, DocxImageBlock, DocxInlineMedia, DocxRun};
 use crate::xlsx::drawing_anchor::tags;
 use crate::xml_stream::find_attr;
 
-const EMU_PER_PT: f64 = 12_700.0;
+pub(super) const EMU_PER_PT: f64 = 12_700.0;
 
 fn is_absolute(xml: &str) -> bool {
     xml.split("position:")

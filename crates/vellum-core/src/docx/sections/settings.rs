@@ -34,6 +34,32 @@ pub(crate) fn measure_pt(attrs: &str, key: &str) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
+/// Page dimensions and margins shared by section rendering and floating-table placement.
+pub(crate) fn section_page_geometry(sect: &str) -> DocxPageSetup {
+    let mut ps = DocxPageSetup::default();
+    let positive = |a: &str, key| measure_pt(a, key).filter(|v| *v > 0.0);
+    if let Some((a, _)) = first(sect, "pgSz") {
+        ps.width_pt = positive(a, "w").unwrap_or(ps.width_pt);
+        ps.height_pt = positive(a, "h").unwrap_or(ps.height_pt);
+        if w_attr(a, "orient").is_some_and(|o| o.eq_ignore_ascii_case("landscape"))
+            && ps.width_pt < ps.height_pt
+        {
+            std::mem::swap(&mut ps.width_pt, &mut ps.height_pt);
+        }
+    }
+    if let Some((a, _)) = first(sect, "pgMar") {
+        ps.margin_top = positive(a, "top").unwrap_or(ps.margin_top);
+        ps.margin_right = positive(a, "right").unwrap_or(ps.margin_right);
+        ps.margin_bottom = positive(a, "bottom").unwrap_or(ps.margin_bottom);
+        ps.margin_left = positive(a, "left").unwrap_or(ps.margin_left);
+        ps.gutter_pt = positive(a, "gutter");
+        ps.margin_left += ps.gutter_pt.unwrap_or(0.0);
+        ps.header_distance = measure_pt(a, "header").filter(|&v| v >= 0.0);
+        ps.footer_distance = measure_pt(a, "footer").filter(|&v| v >= 0.0);
+    }
+    ps
+}
+
 /// `w:cols` with `w:equalWidth="0"`: each column's width and the space after it.
 pub(crate) fn unequal_columns(cols: &str) -> Option<Vec<DocxColumn>> {
     let (attrs, body) = split_block(cols);
