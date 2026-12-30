@@ -224,6 +224,7 @@ export const enMessages: VellumMessages = {
     toolMeasurements: "Measurements",
     toolDiff: "Diff",
     toolSecurity: "Security",
+    toolHwpEdit: "HWP Edit",
     formBuilderTitle: "Form Builder",
     addField: "Add Field",
     fieldName: "Field Name",

@@ -31,6 +31,8 @@ function loadModule(name: ModuleName, policy?: TrustedTypesPolicyLike) {
         load("./encryption-dialog.js", () => import("./encryption-dialog.js")),
         load("./signer-workflow-panel.js", () => import("./signer-workflow-panel.js")),
       ]);
+    case "hwp-edit":
+      return load("./hwp-editor.js", () => import("./hwp-editor.js"));
   }
 }
 
