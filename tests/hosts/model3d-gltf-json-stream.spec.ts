@@ -53,3 +53,26 @@ test("a glTF JSON file opened from a random-access Blob renders its embedded tri
   );
   await expect(canvas).toHaveAttribute("data-gltf-faces", "[[0,1,2]]");
 });
+
+test("the engine reports glTF JSON MIME for a file with an empty MIME #4127", async ({ page }) => {
+  await page.goto("/");
+  const modulePath = path.resolve("packages/core/dist/index.js");
+  const mimeType = await page.locator("vellum-viewer").evaluate(
+    async (viewer, { url, json, paddingBytes }) => {
+      const { Model3dDocumentAdapter } = (await import(
+        url
+      )) as typeof import("../../packages/core/src/index");
+      const engine = (viewer as HTMLElement & { getEngine(): VellumEngine }).getEngine();
+      engine.registerAdapter(new Model3dDocumentAdapter());
+      const file = new File([json, " ".repeat(paddingBytes)], "triangle.gltf");
+      const doc = await engine.load(file);
+      return doc.mimeType;
+    },
+    {
+      url: `/@fs/${modulePath}`,
+      json: makeTriangleGltf(),
+      paddingBytes: LOCAL_CHUNK_STREAM_THRESHOLD_BYTES,
+    },
+  );
+  expect(mimeType).toBe("model/gltf+json");
+});

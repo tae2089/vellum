@@ -1,7 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { makeTriangleGltf } from "../../../tests/fixtures/model3d-gltf-json-fixture.js";
 import { Model3dDocumentAdapter } from "../src/adapters/model3d-adapter.js";
 import { documentWarnings } from "../src/document-warnings.js";
+import { createBytesRandomAccessSource } from "../src/random-access-source.js";
 
 const WASM_ASSETS_DIR = fileURLToPath(new URL("../assets/wasm", import.meta.url));
 const ENC = new TextEncoder();
@@ -208,4 +210,70 @@ describe("3D Worker WASM load (`model3d-load`, #3938)", () => {
     expect(ctx.stroke).toHaveBeenCalled();
     adapter.dispose();
   });
+});
+
+describe("3D document MIME metadata (#4127)", () => {
+  const triangle = [
+    [0, 0, 0],
+    [1, 0, 0],
+    [0, 1, 0],
+  ] as const;
+  const positions = new Uint8Array(new Float32Array(triangle.flat()).buffer);
+  const glb = makeGlb(
+    {
+      asset: { version: "2.0" },
+      buffers: [{ byteLength: positions.byteLength }],
+      bufferViews: [{ buffer: 0, byteLength: positions.byteLength }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3" }],
+      meshes: [{ primitives: [{ attributes: { ["POSITION"]: 0 } }] }],
+    },
+    positions,
+  );
+
+  it.each([
+    {
+      fileName: "triangle.obj",
+      expected: "model/obj",
+      bytes: ENC.encode("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3"),
+    },
+    { fileName: "triangle.stl", expected: "model/stl", bytes: makeBinaryStl([triangle]) },
+    {
+      fileName: "triangle.gltf",
+      expected: "model/gltf+json",
+      bytes: ENC.encode(makeTriangleGltf()),
+    },
+    { fileName: "triangle.glb", expected: "model/gltf-binary", bytes: glb },
+    { fileName: "triangle", expected: "model/gltf-binary", bytes: glb },
+  ])(
+    "reports $expected for $fileName in the local, Worker and random-access paths",
+    async ({ fileName, expected, bytes }) => {
+      const declared = expected.toUpperCase();
+      for (const access of ["local", "worker", "random-access"] as const) {
+        const adapter = new Model3dDocumentAdapter({ preferWorker: access === "worker" });
+        const randomAccess = createBytesRandomAccessSource(bytes);
+        const source =
+          access === "random-access"
+            ? { bytes: bytes.subarray(0, 20), fileName, randomAccess }
+            : { bytes, fileName };
+        try {
+          for (const [mimeType, expectedMimeType] of [
+            ["", expected],
+            ["   ", expected],
+            [declared, declared],
+          ] as const) {
+            const info = await adapter.load(
+              { ...source, mimeType },
+              { assetsPath: WASM_ASSETS_DIR },
+            );
+            expect(info.mimeType, `${access} and declared MIME ${JSON.stringify(mimeType)}`).toBe(
+              expectedMimeType,
+            );
+            expect(adapter.getMesh()?.faces).toEqual([[0, 1, 2]]);
+          }
+        } finally {
+          adapter.dispose();
+        }
+      }
+    },
+  );
 });
