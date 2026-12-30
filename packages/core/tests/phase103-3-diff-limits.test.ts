@@ -180,6 +180,31 @@ describe("Phase 103-3 unified WASM/TS document diff limits (#1405)", () => {
     expect(tsFallback).not.toHaveBeenCalled();
   });
 
+  it("matches Rust line splitting for final terminators and blank lines in the TS fallback", () => {
+    setBinaryWasmModule(null);
+    for (const after of ["A\n", "A\r\n"]) {
+      expect(diffPageTexts("A", after)).toMatchObject({
+        unit: "line",
+        ops: [{ kind: "equal", value: "A" }],
+        changeRatio: 0,
+      });
+    }
+    expect(diffPageTexts("A\n", "A\n\n")).toMatchObject({
+      ops: [
+        { kind: "equal", value: "A" },
+        { kind: "insert", value: "" },
+      ],
+      changeRatio: 0.5,
+    });
+    expect(diffPageTexts("A\r\nB", "A\r\n\r\nB").ops).toEqual([
+      { kind: "equal", value: "A" },
+      { kind: "insert", value: "" },
+      { kind: "equal", value: "B" },
+    ]);
+    expect(diffPageTexts("", "\n").ops).toEqual([{ kind: "insert", value: "" }]);
+    expect(diffPageTexts("A\r", "A\r\r\n").changeRatio).toBe(0);
+  });
+
   it("enforces MAX_DIFF_TOKENS just at/below and above limit on TS path (line and word modes)", () => {
     setBinaryWasmModule(null);
     const underLines = "line\n".repeat(MAX_DIFF_TOKENS - 1);
@@ -193,7 +218,11 @@ describe("Phase 103-3 unified WASM/TS document diff limits (#1405)", () => {
     );
 
     expect(diffPageTexts(underLines, underLines).unit).toBe("line");
-    expect(diffPageTexts(atLines, atLines).unit).toBe("line");
+    expect(diffPageTexts(atLines, atLines.slice(0, -1))).toMatchObject({
+      unit: "line",
+      unchangedCount: MAX_DIFF_TOKENS,
+      changeRatio: 0,
+    });
     expect(() => diffPageTexts(overLines, "a\nb")).toThrow(
       expect.objectContaining({
         code: "OFFICE_FALLBACK_LIMIT",
