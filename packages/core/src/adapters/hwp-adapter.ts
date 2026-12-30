@@ -51,6 +51,7 @@ export interface HwpWorkerClientLike {
   renderPageSvg(pageIndex: number): Promise<string>;
   getPageText(pageIndex: number): Promise<PageTextContent>;
   search(query: string, options?: SearchOptions): Promise<SearchResult>;
+  configureTimeouts?(timeouts?: { initTimeoutMs?: number; requestTimeoutMs?: number }): void;
   applyEdit?(command: HwpEditOperation): Promise<HwpEditResult>;
   exportDocument?(options: HwpExportOptions): Promise<HwpExportResult>;
   dispose(): void;
@@ -159,6 +160,10 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
       options,
       this.workerClient,
       async (worker, check) => {
+        worker.configureTimeouts?.({
+          initTimeoutMs: options.hwpInitTimeoutMs,
+          requestTimeoutMs: options.hwpRequestTimeoutMs,
+        });
         const wasmBaseUrl = resolveSafeWasmBaseUrl(
           options.assetsPath ?? "/vellum-assets",
           options.allowedAssetOrigins,

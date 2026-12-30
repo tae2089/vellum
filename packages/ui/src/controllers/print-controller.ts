@@ -152,23 +152,55 @@ async function printInHiddenIframe(args: {
     frameDoc.close();
     await waitForFrameImages(frameDoc, options?.signal);
 
+    const PRINT_CLEANUP_FALLBACK_MS = 60_000;
     await new Promise<void>((resolve) => {
-      setTimeout(() => {
+      let finished = false;
+      let printing = false;
+      let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+      let startTimer: ReturnType<typeof setTimeout> | undefined;
+      const cleanup = () => {
+        if (finished) return;
+        finished = true;
+        if (startTimer !== undefined) clearTimeout(startTimer);
+        if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
+        frameWin.removeEventListener?.("afterprint", cleanup);
+        options?.signal?.removeEventListener("abort", onAbort);
+        removeIframeOnce();
+        releasedAssets = releasePrintImages(images, options?.onAssetsReleased);
+        resolve();
+      };
+      const onAbort = () => {
+        if (!printing) status = "cancelled";
+        cleanup();
+      };
+      options?.signal?.addEventListener("abort", onAbort, { once: true });
+      startTimer = setTimeout(() => {
+        if (finished) return;
         try {
           if (options?.signal?.aborted) {
             status = "cancelled";
+            cleanup();
             return;
           }
           if (!isSameDoc()) {
             status = "aborted-doc-changed";
+            cleanup();
             return;
           }
-          frameWin.focus();
-          frameWin.print();
-        } finally {
-          removeIframeOnce();
-          releasedAssets = releasePrintImages(images, options?.onAssetsReleased);
-          resolve();
+          printing = true;
+          if (typeof frameWin.addEventListener === "function") {
+            frameWin.addEventListener("afterprint", cleanup, { once: true });
+            fallbackTimer = setTimeout(cleanup, PRINT_CLEANUP_FALLBACK_MS);
+            frameWin.focus();
+            frameWin.print();
+          } else {
+            frameWin.focus();
+            frameWin.print();
+            cleanup();
+          }
+        } catch {
+          status = "aborted-doc-changed";
+          cleanup();
         }
       }, 50);
     });

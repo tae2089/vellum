@@ -72,6 +72,7 @@ export class PdfiumRuntime {
     integrity?: AssetIntegrityMap,
     customFontUrl?: string,
     fontIntegrity?: FontIntegrity,
+    fontFetchTimeoutMs?: number,
   ): Promise<string> {
     this.guard?.assertActive();
     const base = wasmBaseUrl.replace(/\/+$/, "");
@@ -83,7 +84,7 @@ export class PdfiumRuntime {
           loadPdfiumModule(base, integrity, undefined, this.guard),
           loadVellumCoreModule(base, integrity, this.guard),
         ]);
-        await installPdfFonts(pdfium, customFontUrl, fontIntegrity);
+        await installPdfFonts(pdfium, customFontUrl, fontIntegrity, fontFetchTimeoutMs);
         this.pdfium = pdfium;
         this.core = core;
         return readEngineVersion(core);

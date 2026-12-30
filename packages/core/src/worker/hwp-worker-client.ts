@@ -15,6 +15,18 @@ const INIT_TIMEOUT_MS = 45_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 const CLOSE_TIMEOUT_MS = 1_000;
 
+export interface HwpWorkerTimeoutOptions {
+  initTimeoutMs?: number;
+  requestTimeoutMs?: number;
+  closeTimeoutMs?: number;
+}
+
+function validTimeout(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isInteger(value) && value > 0 && value <= 2_147_483_647
+    ? value
+    : fallback;
+}
+
 interface PendingRequest {
   type: RequestPayload["type"];
   timer: ReturnType<typeof setTimeout>;
@@ -36,6 +48,21 @@ export class HwpWorkerClient {
   private worker: Worker | null = null;
   private nextId = 1;
   private pending = new Map<number, PendingRequest>();
+  private initTimeoutMs: number;
+  private requestTimeoutMs: number;
+  private closeTimeoutMs: number;
+
+  constructor(timeouts?: HwpWorkerTimeoutOptions) {
+    this.initTimeoutMs = validTimeout(timeouts?.initTimeoutMs, INIT_TIMEOUT_MS);
+    this.requestTimeoutMs = validTimeout(timeouts?.requestTimeoutMs, REQUEST_TIMEOUT_MS);
+    this.closeTimeoutMs = validTimeout(timeouts?.closeTimeoutMs, CLOSE_TIMEOUT_MS);
+  }
+
+  configureTimeouts(timeouts?: HwpWorkerTimeoutOptions): void {
+    this.initTimeoutMs = validTimeout(timeouts?.initTimeoutMs, INIT_TIMEOUT_MS);
+    this.requestTimeoutMs = validTimeout(timeouts?.requestTimeoutMs, REQUEST_TIMEOUT_MS);
+    this.closeTimeoutMs = validTimeout(timeouts?.closeTimeoutMs, CLOSE_TIMEOUT_MS);
+  }
 
   private policy?: TrustedTypesPolicyLike;
   private createWorker(): Worker {
@@ -91,7 +118,11 @@ export class HwpWorkerClient {
     const message = { ...payload, id } as HwpWorkerRequest;
     const { type } = payload;
     const timeoutMs =
-      type === "init" ? INIT_TIMEOUT_MS : type === "close" ? CLOSE_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+      type === "init"
+        ? this.initTimeoutMs
+        : type === "close"
+          ? this.closeTimeoutMs
+          : this.requestTimeoutMs;
     return new Promise<HwpWorkerSuccessResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (!this.pending.has(id)) return;

@@ -144,6 +144,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           request.assetIntegrity,
           request.customFontUrl,
           request.fontIntegrity,
+          request.fontFetchTimeoutMs,
         );
         workerSelf.postMessage({ id: request.id, ok: true, type: "init", engineVersion });
         return;
@@ -371,13 +372,12 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         );
         return;
       }
-      case "close": {
+      case "close":
         runtime.close();
         progressive.close();
         clearRedactionSets();
         workerSelf.postMessage({ id: request.id, ok: true, type: "close" });
         return;
-      }
     }
   } catch (err) {
     workerSelf.reportError(request.id, err);

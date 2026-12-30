@@ -12,10 +12,17 @@ const TIMEOUT_MS = 15_000;
 type Timer = ReturnType<typeof setTimeout>;
 type BuildRequest = (id: number) => { req: OfficeWorkerRequest; transfer: Transferable[] };
 
+function resolveWorkerTimeoutMs(value?: number): number {
+  return value !== undefined && Number.isInteger(value) && value > 0 && value <= 2_147_483_647
+    ? value
+    : TIMEOUT_MS;
+}
+
 interface OfficeAssets {
   trustedTypesPolicy?: EngineOptions["trustedTypesPolicy"];
   wasmBaseUrl?: string;
   assetIntegrity?: EngineOptions["assetIntegrity"];
+  timeoutMs?: EngineOptions["officeWorkerTimeoutMs"];
 }
 
 interface Task {
@@ -81,10 +88,15 @@ class OfficeSession {
     return this.warmup !== undefined && this.assets.assetIntegrity !== undefined;
   }
 
-  matches({ wasmBaseUrl, assetIntegrity, trustedTypesPolicy }: OfficeAssets) {
+  private get timeoutMs() {
+    return resolveWorkerTimeoutMs(this.assets.timeoutMs);
+  }
+
+  matches({ wasmBaseUrl, assetIntegrity, trustedTypesPolicy, timeoutMs }: OfficeAssets) {
     return (
       this.assets.wasmBaseUrl === wasmBaseUrl &&
       this.assets.trustedTypesPolicy === trustedTypesPolicy &&
+      this.assets.timeoutMs === timeoutMs &&
       this.assets.assetIntegrity?.["vellum_core.mjs"] === assetIntegrity?.["vellum_core.mjs"] &&
       this.assets.assetIntegrity?.["vellum_core.wasm"] === assetIntegrity?.["vellum_core.wasm"]
     );
@@ -127,7 +139,7 @@ class OfficeSession {
       return;
     }
     this.worker = worker;
-    this.startup = setTimeout(() => this.startupFailed(), TIMEOUT_MS);
+    this.startup = setTimeout(() => this.startupFailed(), this.timeoutMs);
     worker.setHandlers({
       onMessage: (data) => {
         if (worker === this.worker) this.reply(data);
@@ -192,7 +204,7 @@ class OfficeSession {
       this.warmup = undefined;
       if (this.active) this.retireAfterTask = true;
       else this.stop();
-    }, TIMEOUT_MS);
+    }, this.timeoutMs);
     this.warmup = { id, timer };
     try {
       worker.postMessage({ id, kind: "init-wasm", wasmBaseUrl, assetIntegrity });
@@ -241,12 +253,13 @@ class OfficeSession {
     if (!task) return;
     worker.ref?.();
     const id = nextId++;
+    const timeoutMs = this.timeoutMs;
     const timer = setTimeout(() => {
       if (this.active?.id !== id) return;
       this.interrupt(
-        new VellumError("OFFICE_WORKER_TIMEOUT", "Office Worker timed out after 15000ms."),
+        new VellumError("OFFICE_WORKER_TIMEOUT", `Office Worker timed out after ${timeoutMs}ms.`),
       );
-    }, TIMEOUT_MS);
+    }, timeoutMs);
     this.active = { id, timer, task };
     try {
       const { req, transfer } = task.build(id);

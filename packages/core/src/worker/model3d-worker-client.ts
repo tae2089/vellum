@@ -8,7 +8,11 @@ import { dispatchOfficeTask } from "./office-worker-session.js";
 
 export type Model3dAssetOptions = Pick<
   EngineOptions,
-  "assetsPath" | "allowedAssetOrigins" | "assetIntegrity" | "trustedTypesPolicy"
+  | "assetsPath"
+  | "allowedAssetOrigins"
+  | "assetIntegrity"
+  | "trustedTypesPolicy"
+  | "officeWorkerTimeoutMs"
 >;
 
 const OFFICE_ASSET_NAMES = ["vellum_core.wasm", "vellum_core.mjs"] as const;
@@ -27,7 +31,12 @@ function resolveModel3dAssets(options: Model3dAssetOptions) {
   const wasmBaseUrl = useNodeWorker
     ? resolveNodeWasmBaseUrl(options.assetsPath, options.allowedAssetOrigins, true)
     : resolveSafeWasmBaseUrl(options.assetsPath ?? "/vellum-assets", options.allowedAssetOrigins);
-  return { wasmBaseUrl, assetIntegrity, trustedTypesPolicy: options.trustedTypesPolicy };
+  return {
+    wasmBaseUrl,
+    assetIntegrity,
+    trustedTypesPolicy: options.trustedTypesPolicy,
+    timeoutMs: options.officeWorkerTimeoutMs,
+  };
 }
 
 export function canUseModel3dWorker(): boolean {
