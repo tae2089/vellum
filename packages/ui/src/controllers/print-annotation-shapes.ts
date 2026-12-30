@@ -1,4 +1,9 @@
-import type { Annotation, AnnotationColor, Rotation } from "@vellum/core";
+import {
+  type Annotation,
+  type AnnotationColor,
+  type Rotation,
+  resolveStrokeWidthPt,
+} from "@vellum/core";
 import { toDisplayPoint, toDisplayRect } from "./annotation-geometry.js";
 
 export function rgba(color: AnnotationColor, alphaOverride?: number): string {
@@ -140,12 +145,25 @@ function drawArrowHead(
   ctx.fill();
 }
 
+function normalizedShapeLineWidth(
+  strokeWidth: number,
+  w: number,
+  h: number,
+  rotation: Rotation,
+  scale: number,
+): number {
+  const safeScale = scale > 0 ? scale : 1;
+  const pageWidth = (rotation === 90 || rotation === 270 ? h : w) / safeScale;
+  return Math.max(1.5, resolveStrokeWidthPt(strokeWidth, pageWidth) * safeScale);
+}
+
 export function drawArrowAnnotation(
   ctx: CanvasRenderingContext2D,
   annot: Annotation,
   w: number,
   h: number,
   rotation: Rotation,
+  scale = 1,
 ): void {
   if (annot.kind.type !== "arrow") return;
   const s = toDisplayPoint(annot.kind.start, rotation);
@@ -155,7 +173,7 @@ export function drawArrowAnnotation(
   const ex = e.x * w;
   const ey = e.y * h;
   const color = rgba(annot.color);
-  const lineW = Math.max(1.5, annot.kind.strokeWidth * w);
+  const lineW = normalizedShapeLineWidth(annot.kind.strokeWidth, w, h, rotation, scale);
   ctx.strokeStyle = color;
   ctx.lineWidth = lineW;
   ctx.lineCap = "round";
@@ -172,10 +190,11 @@ export function drawPolygonAnnotation(
   w: number,
   h: number,
   rotation: Rotation,
+  scale = 1,
 ): void {
   if (annot.kind.type !== "polygon" || annot.kind.vertices.length < 2) return;
   ctx.strokeStyle = rgba(annot.color);
-  ctx.lineWidth = Math.max(1.5, annot.kind.strokeWidth * w);
+  ctx.lineWidth = normalizedShapeLineWidth(annot.kind.strokeWidth, w, h, rotation, scale);
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   ctx.beginPath();
@@ -222,6 +241,7 @@ export function drawCloudAnnotation(
   w: number,
   h: number,
   rotation: Rotation,
+  scale = 1,
 ): void {
   if (annot.kind.type !== "cloud") return;
   const r = toDisplayRect(annot.rect, rotation);
@@ -231,7 +251,7 @@ export function drawCloudAnnotation(
   const rh = r.height * h;
   const step = Math.max(8, Math.min(20, Math.min(rw, rh) * 0.25));
   ctx.strokeStyle = rgba(annot.color);
-  ctx.lineWidth = Math.max(1.5, annot.kind.strokeWidth * w);
+  ctx.lineWidth = normalizedShapeLineWidth(annot.kind.strokeWidth, w, h, rotation, scale);
   ctx.lineJoin = "round";
   ctx.beginPath();
   ctx.moveTo(x, y);

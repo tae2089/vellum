@@ -194,6 +194,7 @@ function drawRectOrRedact(
   w: number,
   h: number,
   rotation: Rotation,
+  scale: number,
 ): void {
   const r = toDisplayRect(annot.rect, rotation);
   if (annot.kind.type === "rectangle") {
@@ -201,8 +202,9 @@ function drawRectOrRedact(
       ctx.fillStyle = rgba(annot.kind.fill, 0.25);
       ctx.fillRect(r.x * w, r.y * h, r.width * w, r.height * h);
     }
+    const pageWidth = (rotation === 90 || rotation === 270 ? h : w) / scale;
     ctx.strokeStyle = rgba(annot.color);
-    ctx.lineWidth = Math.max(1.5, annot.kind.strokeWidth * w);
+    ctx.lineWidth = Math.max(1.5, resolveStrokeWidthPt(annot.kind.strokeWidth, pageWidth) * scale);
     ctx.strokeRect(r.x * w, r.y * h, r.width * w, r.height * h);
     return;
   }
@@ -235,19 +237,19 @@ async function drawSingleAnnotation(
       return true;
     case "rectangle":
     case "redact":
-      drawRectOrRedact(ctx, annot, w, h, rotation);
+      drawRectOrRedact(ctx, annot, w, h, rotation, scale);
       return true;
     case "ink":
       drawInkAnnotation(ctx, annot, w, h, rotation, scale);
       return true;
     case "arrow":
-      drawArrowAnnotation(ctx, annot, w, h, rotation);
+      drawArrowAnnotation(ctx, annot, w, h, rotation, scale);
       return true;
     case "polygon":
-      drawPolygonAnnotation(ctx, annot, w, h, rotation);
+      drawPolygonAnnotation(ctx, annot, w, h, rotation, scale);
       return true;
     case "cloud":
-      drawCloudAnnotation(ctx, annot, w, h, rotation);
+      drawCloudAnnotation(ctx, annot, w, h, rotation, scale);
       return true;
     case "note":
       drawNoteAnnotation(ctx, annot, w, h, rotation);

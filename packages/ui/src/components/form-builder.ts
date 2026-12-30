@@ -162,7 +162,14 @@ export class VellumFormBuilderElement extends LitElement {
       type,
       name: `${type}_${seq}`,
       rect,
-      ...(type === "select" ? { options: ["Option 1", "Option 2"] } : {}),
+      ...(type === "select"
+        ? {
+            options: [
+              `${this.messages.formBuilderOptionLabel ?? "Option"} 1`,
+              `${this.messages.formBuilderOptionLabel ?? "Option"} 2`,
+            ],
+          }
+        : {}),
     });
     this.selectedId = draft.id;
     return draft;

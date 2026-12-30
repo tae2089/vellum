@@ -1,6 +1,7 @@
 import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   formatErrorMessage,
+  getMessages,
   isSandboxFrameMessage,
   isSandboxHostMessage,
   isTrustedSandboxOrigin,
@@ -280,7 +281,7 @@ export class VellumSandboxedViewerElement extends LitElement {
       this.target,
       html`<iframe
       ${ref(this.target.frame)}
-      title="Vellum Sandboxed Document Viewer"
+      title=${getMessages(this.locale).ui.sandboxFrameTitle ?? "Vellum Sandboxed Document Viewer"}
       sandbox="allow-scripts allow-same-origin allow-downloads allow-modals"
       allow="cross-origin-isolated"
       src=${this.target.src}

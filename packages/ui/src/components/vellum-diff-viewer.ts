@@ -13,6 +13,7 @@ export type DiffViewMode = "side-by-side" | "overlay";
 export function formatDiffSummary(
   textDiff: PageTextDiffResult | null,
   visualDiff: VisualDiffResult | null,
+  messages: VellumUiMessages = enMessages.ui,
 ): string {
   const parts: string[] = [];
   if (textDiff) {
@@ -21,7 +22,7 @@ export function formatDiffSummary(
   if (visualDiff) {
     parts.push(`${(visualDiff.changeRatio * 100).toFixed(1)}% px changed`);
   }
-  return parts.join(" · ") || "No diff loaded";
+  return parts.join(" · ") || (messages.diffNoDiffLoaded ?? "No diff loaded");
 }
 
 export interface AlignedSideBySideLines {
@@ -73,9 +74,10 @@ export function renderDiffContent(
   textDiff: PageTextDiffResult | null,
   beforeLabel: string,
   afterLabel: string,
+  emptyLabel = enMessages.ui.diffNoTextDifferences ?? "No text differences to display.",
 ) {
   if (!textDiff || textDiff.ops.length === 0) {
-    return html`<div class="empty">No text differences to display.</div>`;
+    return html`<div class="empty">${emptyLabel}</div>`;
   }
   const isLineMode = textDiff.unit
     ? textDiff.unit === "line"
@@ -263,8 +265,8 @@ export class VellumDiffViewerElement extends LitElement {
   ];
 
   @property({ type: String, reflect: true }) mode: DiffViewMode = "side-by-side";
-  @property({ type: String, attribute: "before-label" }) beforeLabel = "Original";
-  @property({ type: String, attribute: "after-label" }) afterLabel = "Revised";
+  @property({ type: String, attribute: "before-label" }) beforeLabel = "";
+  @property({ type: String, attribute: "after-label" }) afterLabel = "";
   @property({ attribute: false }) textDiff: PageTextDiffResult | null = null;
   @property({ attribute: false }) visualDiff: VisualDiffResult | null = null;
   @property({ attribute: false }) messages: VellumUiMessages = enMessages.ui;
@@ -312,7 +314,13 @@ export class VellumDiffViewerElement extends LitElement {
           </button>
         </div>
       </div>
-      ${renderDiffContent(this.mode, this.textDiff, this.beforeLabel, this.afterLabel)}
+      ${renderDiffContent(
+        this.mode,
+        this.textDiff,
+        this.beforeLabel || this.messages.diffBeforeLabel || "Original",
+        this.afterLabel || this.messages.diffAfterLabel || "Revised",
+        this.messages.diffNoTextDifferences,
+      )}
     `;
   }
 }

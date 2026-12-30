@@ -11,38 +11,17 @@ import {
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { createAttachmentDownloadGuard } from "../controllers/attachment-download-guard.js";
+import { triggerBlobDownload } from "../controllers/blob-download.js";
 import { actionConfirmationStyles } from "../styles/action-confirmation-styles.js";
 import { attachmentPanelStyles } from "../styles/attachment-panel-styles.js";
 import { touchTargetStyles } from "../styles/touch-target-styles.js";
 import { requestActionConfirmation } from "./action-confirmation.js";
 
-const ATTACHMENT_REVOKE_DELAY_MS = 30_000;
-
 export function triggerAttachmentDownload(attachment: PdfAttachment): boolean {
-  if (typeof document === "undefined" || typeof URL === "undefined") return false;
   const blob = new Blob([attachment.data.slice()], {
     type: attachment.mimeType || "application/octet-stream",
   });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = splitFileNameExtension(attachment.fileName).fullName;
-  link.style.display = "none";
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  let revoked = false;
-  const win = typeof window !== "undefined" ? window : null;
-  const revoke = () => {
-    if (revoked) return;
-    revoked = true;
-    clearTimeout(timer);
-    win?.removeEventListener?.("pagehide", revoke);
-    URL.revokeObjectURL(url);
-  };
-  const timer = setTimeout(revoke, ATTACHMENT_REVOKE_DELAY_MS);
-  win?.addEventListener?.("pagehide", revoke, { once: true });
-  return true;
+  return triggerBlobDownload(blob, splitFileNameExtension(attachment.fileName).fullName);
 }
 
 export function renderAttachmentList(

@@ -16,12 +16,14 @@ import {
   measurementKoUi,
 } from "./i18n-measurement.js";
 import { type MergeUiMessages, mergeEnUi, mergeKoUi } from "./i18n-merge.js";
+import { type PrintBundleUiMessages, printEnUi, printKoUi } from "./i18n-print.js";
 import {
   type SignatureReviewUiMessages,
   signatureReviewEnUi,
   signatureReviewKoUi,
 } from "./i18n-signature-review.js";
 import type { SignerWorkflowUiMessages } from "./i18n-signer-workflow.js";
+import { type PanelsUiMessages, panelsEnUi, panelsKoUi } from "./i18n-ui-panels.js";
 
 export type { HwpEncryptionUiMessages } from "./i18n-hwp-encryption.js";
 export type { ImageUiMessages } from "./i18n-image.js";
@@ -39,6 +41,8 @@ export const enMessages: VellumMessages = {
     ...controlEnUi,
     ...editsEnUi,
     ...signatureReviewEnUi,
+    ...panelsEnUi,
+    ...printEnUi,
   },
 };
 export const koMessages: VellumMessages = {
@@ -52,6 +56,8 @@ export const koMessages: VellumMessages = {
     ...controlKoUi,
     ...editsKoUi,
     ...signatureReviewKoUi,
+    ...panelsKoUi,
+    ...printKoUi,
     documentWarningMessages: {
       ...baseKoMessages.ui.documentWarningMessages,
       ...imageKoWarnings,
@@ -69,7 +75,9 @@ export interface VellumUiMessages
     MergeUiMessages,
     ControlUiMessages,
     EditUiMessages,
-    SignatureReviewUiMessages {
+    SignatureReviewUiMessages,
+    PanelsUiMessages,
+    PrintBundleUiMessages {
   openFile: string;
   hidePanel: string;
   showPanel: string;
