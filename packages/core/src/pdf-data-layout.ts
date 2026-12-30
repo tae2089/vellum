@@ -12,7 +12,36 @@ interface GroupedCell extends CellBounds {
 
 export interface GroupedRow {
   pageIndex: number;
+  top: number;
+  bottom: number;
   cells: GroupedCell[];
+}
+
+function blankGap(previous: GroupedRow | undefined, next: GroupedRow | undefined): number {
+  if (!previous || !next || previous.pageIndex !== next.pageIndex) return 0;
+  return Math.max(0, next.top - previous.bottom);
+}
+
+export function startsSeparateTable(
+  rows: readonly GroupedRow[],
+  index: number,
+  maxRowGap: number | undefined,
+): boolean {
+  const previous = rows[index - 1];
+  const next = rows[index];
+  if (!previous || !next || previous.pageIndex !== next.pageIndex) return false;
+  const gap = blankGap(previous, next);
+  if (maxRowGap !== undefined) return gap > maxRowGap;
+
+  const height = Math.max(previous.bottom - previous.top, next.bottom - next.top);
+  if (!(height > 0)) return false;
+  const nearbyGap = Math.max(
+    height,
+    blankGap(rows[index - 2], previous),
+    blankGap(next, rows[index + 1]),
+  );
+  // Permit a missing row at the neighboring pitch (row height plus blank gap).
+  return gap > nearbyGap + (height + nearbyGap);
 }
 
 function boxHeight(span: TextSpanBox): number {
@@ -72,7 +101,9 @@ export function groupSpansIntoRows(
       else buckets.push([span]);
     }
     for (const bucket of buckets) {
-      rows.push({ pageIndex, cells: mergeBucketCells(bucket, colGapThreshold) });
+      const top = bucket[0]?.y ?? 0;
+      const bottom = bucket.reduce((end, span) => Math.max(end, span.y + boxHeight(span)), top);
+      rows.push({ pageIndex, top, bottom, cells: mergeBucketCells(bucket, colGapThreshold) });
     }
   }
   return rows;
