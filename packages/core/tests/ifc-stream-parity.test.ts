@@ -4,7 +4,6 @@ import { type IfcDocument, parseIfcStepDocument } from "../src/adapters/ifc-pars
 import { streamIfcStepDocument } from "../src/adapters/ifc-stream.js";
 import * as textLineStream from "../src/adapters/text-line-stream.js";
 import { assertStreamParity, runStreamPair, trackStreamSource } from "./helpers/stream-parity.js";
-import { diffJsonValues, formatParityDiffs, type ParityDiff } from "./xlsx-wasm-parity/diff.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -62,44 +61,9 @@ function snapshotById({ entities, ...document }: IfcDocument) {
   return { ...document, entitiesById };
 }
 
-interface KnownIfcDifference {
-  readonly issue: number;
-  readonly reason: string;
-  readonly difference: ParityDiff;
+function assertIfcParity(buffered: IfcDocument, streamed: IfcDocument): void {
+  assertStreamParity(snapshotById(buffered), snapshotById(streamed));
 }
-
-function assertIfcParity(
-  buffered: IfcDocument,
-  streamed: IfcDocument,
-  known: readonly KnownIfcDifference[] = [],
-): void {
-  const expected = snapshotById(buffered);
-  const actual = snapshotById(streamed);
-  if (known.length === 0) {
-    assertStreamParity(expected, actual);
-    return;
-  }
-  const observed = diffJsonValues(expected, actual);
-  const recorded = known.map(({ difference }) => difference);
-  expect(
-    observed,
-    [
-      "IFC streaming exceptions must match exactly. Remove any resolved exception.",
-      ...known.map(({ issue, reason, difference }) => `#${issue} ${difference.path} ${reason}`),
-      formatParityDiffs(observed),
-    ].join("\n"),
-  ).toStrictEqual(recorded);
-}
-
-const relationDifference: KnownIfcDifference = {
-  issue: 4140,
-  reason: "The streaming selector currently omits IFCRELAGGREGATES.",
-  difference: {
-    path: "$.relations[0]",
-    expected: { type: "IFCRELAGGREGATES", parentId: 20, childIds: [21] },
-    actual: undefined,
-  },
-};
 
 describe("IFC buffered and streaming parity (#4308)", () => {
   it("matches headers, wall IDs, names, nested placements and parse status", async () => {
@@ -139,11 +103,11 @@ describe("IFC buffered and streaming parity (#4308)", () => {
     expect(input.slice(size - 1, size + 1)).toEqual(
       encoder.encode(split.marker.slice(split.splitAt - 1, split.splitAt + 1)),
     );
-    const readTextLines = textLineStream.streamTextLines;
+    const readTextChunks = textLineStream.streamTextChunks;
     const override = vi
-      .spyOn(textLineStream, "streamTextLines")
-      .mockImplementation((source, onLine, options) =>
-        readTextLines(source, onLine, { ...options, chunkBytes: size }),
+      .spyOn(textLineStream, "streamTextChunks")
+      .mockImplementation((source, onChunk, options) =>
+        readTextChunks(source, onChunk, { ...options, chunkBytes: size }),
       );
     try {
       const { buffered, streamed, readSlice } = await runStreamPair(
@@ -214,19 +178,19 @@ describe("IFC buffered and streaming parity (#4308)", () => {
     },
   );
 
-  it("records the currently unsupported relation as an exact field difference", async () => {
+  it("matches aggregate relations in the streaming path #4140", async () => {
     const { buffered, streamed } = await runStreamPair(
       buildIfc({ addRelation: true }),
       chunkBytes,
       parseBuffered,
       streamIfcStepDocument,
     );
-    assertIfcParity(buffered, streamed, [relationDifference]);
-    expect(() =>
-      assertIfcParity(buffered, { ...streamed, schema: "IFC2X3" }, [relationDifference]),
-    ).toThrow('$.schema: expected="IFC4", actual="IFC2X3"');
-    expect(() => assertIfcParity(buffered, buffered, [relationDifference])).toThrow(
-      "Remove any resolved exception",
+    expect(buffered.relations).toEqual([
+      { type: "IFCRELAGGREGATES", parentId: 20, childIds: [21] },
+    ]);
+    assertIfcParity(buffered, streamed);
+    expect(() => assertIfcParity(buffered, { ...streamed, relations: [] })).toThrow(
+      "$.relations[0]",
     );
   });
 });
