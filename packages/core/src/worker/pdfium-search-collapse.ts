@@ -82,10 +82,32 @@ function consumeLineBreakRun(raw: string, start: number): number {
   return end;
 }
 
+function joinedHyphenBefore(text: string, end: number): number | undefined {
+  let start = end - 1;
+  if (text[start] === "\n" && text[start - 1] === "\r") start--;
+  if (text[start] === "\r" || text[start] === "\n") start--;
+  return start >= 0 && skipHyphenLengthAt(text, start) === end - start ? start : undefined;
+}
+
 export function isWholeWordBoundary(text: string, start: number, end: number): boolean {
-  const leftOk = start <= 0 || !WORD_CHAR_RE.test(text[start - 1]);
-  const rightOk = end >= text.length || !WORD_CHAR_RE.test(text[end]);
-  return leftOk && rightOk;
+  // The cross-line supplement must check the same joins as the Rust index.
+  let left = start;
+  for (
+    let hyphen = joinedHyphenBefore(text, left);
+    hyphen !== undefined;
+    hyphen = joinedHyphenBefore(text, left)
+  ) {
+    left = hyphen;
+  }
+  if (left > 0 && WORD_CHAR_RE.test(text[left - 1])) return false;
+
+  let right = end;
+  while (right < text.length) {
+    const skip = skipHyphenLengthAt(text, right);
+    if (skip === 0) break;
+    right += skip;
+  }
+  return right >= text.length || !WORD_CHAR_RE.test(text[right]);
 }
 
 export function hasLineBreakOrSoftHyphen(text: string): boolean {

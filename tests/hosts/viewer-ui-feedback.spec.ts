@@ -15,12 +15,14 @@ interface PageSpec {
 }
 
 /** ASCII only, so each character is one byte in the xref offsets. */
-function buildPdf(pages: PageSpec[]): Buffer {
+function buildPdf(pages: PageSpec[], toUnicode?: string): Buffer {
   const kids = pages.map((_, i) => `${4 + i * 2} 0 R`).join(" ");
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`,
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    toUnicode
+      ? `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /ToUnicode ${4 + pages.length * 2} 0 R >>`
+      : "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
   ];
   for (const {
     size: [width, height],
@@ -35,6 +37,7 @@ function buildPdf(pages: PageSpec[]): Buffer {
       `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
     );
   }
+  if (toUnicode) objects.push(`<< /Length ${toUnicode.length} >>\nstream\n${toUnicode}\nendstream`);
   let pdf = "%PDF-1.4\n";
   const offsets = ["0000000000 65535 f "];
   for (const [i, object] of objects.entries()) {
@@ -47,12 +50,12 @@ function buildPdf(pages: PageSpec[]): Buffer {
   return Buffer.from(pdf, "ascii");
 }
 
-async function openPdf(p: Page, pages: PageSpec[]) {
+async function openPdf(p: Page, pages: PageSpec[], toUnicode?: string) {
   await p.goto("/");
   await p.locator("#file-picker").setInputFiles({
     name: "feedback.pdf",
     mimeType: "application/pdf",
-    buffer: buildPdf(pages),
+    buffer: buildPdf(pages, toUnicode),
   });
   await expect(button(p, "Page 1")).toBeVisible();
 }
@@ -183,6 +186,57 @@ test("whole-word search finds a phrase after a rejected overlapping candidate #4
   await expect(status).toHaveText("1 / 1");
   await expect(highlight).toHaveCount(1);
   await expect(highlight).toBeVisible();
+});
+
+test("whole-word PDF search excludes parts of a soft-hyphenated word #4250", async ({
+  page: p,
+}) => {
+  const toUnicode = [
+    "/CIDInit /ProcSet findresource begin",
+    "12 dict begin",
+    "begincmap",
+    "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def",
+    "/CMapName /SoftHyphen-UCS def",
+    "/CMapType 2 def",
+    "1 begincodespacerange",
+    "<00> <FF>",
+    "endcodespacerange",
+    "1 beginbfchar",
+    "<AD> <00AD>",
+    "endbfchar",
+    "endcmap",
+    "CMapName currentdict /CMap defineresource pop",
+    "end",
+    "end",
+  ].join("\n");
+  await p.setViewportSize({ width: 1000, height: 720 });
+  await openPdf(p, [{ size: [520, 240], labels: [["co\\255oper\\255ate", 64, 175]] }], toUnicode);
+
+  await button(p, "Search").first().click();
+  await button(p, "Whole Word").click();
+  const input = p.locator(".search-input");
+  const submit = p.getByRole("search").getByRole("button", { name: "Search", exact: true });
+  const status = p.locator("#search-status");
+  const highlight = p.locator(".search-hit.active");
+  await input.fill("operate");
+  await submit.click();
+  if (shots) {
+    await expect(status).toHaveText(/^(No results|1 \/ 1)$/);
+    if ((await status.textContent()) === "1 / 1") await expect(highlight.first()).toBeVisible();
+    await shot(p, "4250-joined-word-fragment");
+  }
+  await expect(status).toHaveText("No results");
+  await expect(highlight).toHaveCount(0);
+
+  await input.fill("cooperate");
+  await submit.click();
+  await expect(status).toHaveText("1 / 1");
+  await expect(highlight.first()).toBeVisible();
+
+  await input.fill("co");
+  await submit.click();
+  await expect(status).toHaveText("No results");
+  await expect(highlight).toHaveCount(0);
 });
 
 test("a failed merge is explained and keeps the document #2606", async ({ page: p }) => {
