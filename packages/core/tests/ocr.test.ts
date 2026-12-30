@@ -9,6 +9,60 @@ import {
 } from "../src/index.js";
 
 describe("OCR plugin interface & text layer merge", () => {
+  const blankPage: PageTextContent = {
+    pageIndex: 0,
+    pageWidth: 600,
+    pageHeight: 800,
+    fullText: "",
+    spans: [],
+  };
+
+  it.each([
+    ["left", { left: -0.1, top: 0.3, width: 0.2, height: 0.2 }, 0, 0.3, 0.1, 0.2],
+    ["top", { left: 0.3, top: -0.1, width: 0.2, height: 0.2 }, 0.3, 0, 0.2, 0.1],
+    ["right", { left: 0.9, top: 0.3, width: 0.2, height: 0.2 }, 0.9, 0.3, 0.1, 0.2],
+    ["bottom", { left: 0.3, top: 0.9, width: 0.2, height: 0.2 }, 0.3, 0.9, 0.2, 0.1],
+    ["corner", { left: -0.1, top: -0.1, width: 0.2, height: 0.2 }, 0, 0, 0.1, 0.1],
+    ["both ends", { left: -0.1, top: -0.1, width: 1.2, height: 1.2 }, 0, 0, 1, 1],
+  ])(
+    "uses only the intersection for an OCR word crossing the %s #4120",
+    (_, rect, left, top, width, height) => {
+      const merged = mergeOcrWithPageText(blankPage, {
+        pageIndex: 0,
+        words: [{ text: "Edge", rect }],
+      });
+      expect(merged.fullText).toBe("Edge");
+      const hit = searchMergedPages([merged], "Edge").matches[0]?.rects[0];
+      expect(hit).toMatchObject({ left, top });
+      expect(hit?.width).toBeCloseTo(width);
+      expect(hit?.height).toBeCloseTo(height);
+    },
+  );
+
+  it("keeps a valid word and drops OCR words without a page intersection #4120", () => {
+    const valid = { left: 0.3, top: 0.3, width: 0.2, height: 0.2 };
+    const merged = mergeOcrWithPageText(blankPage, {
+      pageIndex: 0,
+      words: [
+        { text: "Offpage", rect: { left: -0.3, top: 0.1, width: 0.2, height: 0.2 } },
+        { text: "Offpage", rect: { ...valid, top: -0.3 } },
+        { text: "Offpage", rect: { ...valid, left: 1.1 } },
+        { text: "Offpage", rect: { ...valid, top: 1.1 } },
+        { text: "Offpage", rect: { ...valid, left: -0.2 } },
+        { text: "Offpage", rect: { ...valid, top: 1 } },
+        { text: "Offpage", rect: { ...valid, width: 0 } },
+        { text: "Offpage", rect: { ...valid, height: -0.2 } },
+        { text: "Offpage", rect: { ...valid, width: Number.POSITIVE_INFINITY } },
+        { text: "Offpage", rect: { ...valid, top: Number.NaN } },
+        { text: "Visible", rect: valid },
+      ],
+    });
+    expect(merged.fullText).toBe("Visible");
+    expect(merged.spans).toHaveLength(1);
+    expect(merged.spans[0]).toMatchObject({ rect: valid, charStart: 0, charEnd: 7 });
+    expect(searchMergedPages([merged], "Offpage").matches).toHaveLength(0);
+  });
+
   it("merges OCR words into scanned page while skipping overlapping native text and low confidence", () => {
     const existing: PageTextContent = {
       pageIndex: 0,

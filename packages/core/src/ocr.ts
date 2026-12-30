@@ -87,6 +87,7 @@ export interface DocumentOcrPageTask {
 /**
  * Merges OCR bounding-box words into an existing `PageTextContent` without duplicating
  * regions that already have selectable native PDF text or duplicate detections in the same batch.
+ * Words must have a non-empty intersection with the page to be included.
  */
 export function mergeOcrWithPageText(
   existing: PageTextContent,
@@ -118,6 +119,7 @@ export function mergeOcrWithPageText(
     }
     const rect = normalizeOcrRect(word.rect);
     if (
+      !rect ||
       overlapsExistingSpans(rect, existing.spans, overlapThreshold) ||
       isDuplicateAcceptedSpan(rect, trimmed, acceptedSpans, overlapThreshold)
     ) {
