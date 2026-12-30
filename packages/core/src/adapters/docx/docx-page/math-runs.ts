@@ -1,7 +1,7 @@
 import { encodeItems, hasFraction, items } from "../../office-math/items.js";
 import { formatOmmlToPlainText, parseOmmlMath, SEQUENCE_TAGS } from "../../office-omml.js";
 import { getXmlAttr } from "../../office-xml-attributes.js";
-import { matchBalancedTags } from "../../office-xml-balance.js";
+import { extractFirstBalancedBody, matchBalancedTags } from "../../office-xml-balance.js";
 import { decodeXmlTextWithCdata, escapeXml } from "../docx-xml-utils.js";
 
 // biome-ignore-start lint/style/useNamingConvention: the keys are the letters being mapped
@@ -58,12 +58,12 @@ const textRun = (rPr: string, text: string) =>
  * fraction carrying how to stack it (#3406). Their texts join to the same linear text.
  */
 function stacked(math: string): string {
-  const body = math.replace(/^<m:oMath[^>]*>|<\/m:oMath>$/g, "");
+  const body = extractFirstBalancedBody(math, "m:oMath") ?? math;
   return matchBalancedTags(body, SEQUENCE_TAGS)
     .map((part) => {
       const nodes = parseOmmlMath(part.full);
       const text = formatOmmlToPlainText(nodes);
-      const own = /<m:r>[\s\S]*?<\/m:r>/.exec(part.full)?.[0] ?? "";
+      const own = matchBalancedTags(part.full, ["m:r"])[0]?.full ?? "";
       const rPr = runProperties(own);
       if (!text) return "";
       if (!hasFraction(nodes)) return textRun(rPr, text);
@@ -72,7 +72,7 @@ function stacked(math: string): string {
     .join("");
 }
 
-function formula(math: string): string {
+function prepareMath(math: string) {
   const runs: { text: string; rPr: string }[] = [];
   const prepared: string[] = [];
   let cursor = 0;
@@ -94,7 +94,11 @@ function formula(math: string): string {
     runs.push({ text: runText, rPr: runProperties(run.full) });
   }
   prepared.push(math.slice(cursor));
-  const linear = formatOmmlToPlainText(parseOmmlMath(prepared.join(""))).trim();
+  return { xml: prepared.join(""), runs };
+}
+
+function formula({ xml, runs }: ReturnType<typeof prepareMath>): string {
+  const linear = formatOmmlToPlainText(parseOmmlMath(xml)).trim();
   return segments(linear, runs)
     .map(({ rPr, text }) => textRun(rPr, text))
     .join("");
@@ -108,7 +112,9 @@ export function styleMathRuns(xml: string): string {
   // Only this file writes the element; one in the document means nothing.
   const clean = xml.replace(/<w:vellumMath\b[^>]*>/g, "");
   return clean.replace(/<m:oMath(?:\s[^>]*)?>[\s\S]*?<\/m:oMath>/g, (math) => {
-    if (/<m:f[\s>/]/.test(math)) return stacked(math) || math;
-    return /<(?:w:color|w:sz|m:nor|m:scr|m:sty)\b/.test(math) ? formula(math) || math : math;
+    const hasStack = /<m:f[\s>/]/.test(math);
+    if (!hasStack && !/<(?:w:color|w:sz|m:nor|m:scr|m:sty)\b/.test(math)) return math;
+    const prepared = prepareMath(math);
+    return (hasStack ? stacked(prepared.xml) : formula(prepared)) || math;
   });
 }

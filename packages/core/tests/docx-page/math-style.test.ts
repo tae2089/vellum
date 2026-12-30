@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { styleMathRuns } from "../../src/adapters/docx/docx-page/math-runs.js";
+import { decodeItems } from "../../src/adapters/office-math/items.js";
+import { getXmlAttr } from "../../src/adapters/office-xml-attributes.js";
+import { matchBalancedTags } from "../../src/adapters/office-xml-balance.js";
 
 const run = (text: string, mPr = "", wPr = "") =>
   `<m:r>${mPr ? `<m:rPr>${mPr}</m:rPr>` : ""}${wPr ? `<w:rPr>${wPr}</w:rPr>` : ""}<m:t>${text}</m:t></m:r>`;
@@ -48,6 +51,24 @@ describe("#2651 math run formatting", () => {
       ["a&amp;", "<w:i/>"],
       ["&amp;", `${red}<w:i/>`],
       ["&amp;b", "<w:i/>"],
+    ]);
+  });
+
+  it("keeps double-struck characters beside and inside a stacked fraction", () => {
+    const red = '<w:color w:val="FF0000"/>';
+    const fraction = `<m:f><m:num>${run("&#x43;", doubleStruck)}</m:num><m:den>${run("b")}</m:den></m:f>`;
+    const contents = run("R", doubleStruck, red) + fraction + run("N", doubleStruck) + run("R");
+    expect(convert(contents)).toEqual([
+      ["ℝ", `${red}<w:i/>`],
+      ["(ℂ/b)", "<w:i/>"],
+      ["ℕ", "<w:i/>"],
+      ["R", "<w:i/>"],
+    ]);
+    const styled = styleMathRuns(`<m:oMath>${contents}</m:oMath>`);
+    const layout = matchBalancedTags(styled, ["w:vellumMath"]);
+    expect(layout).toHaveLength(1);
+    expect(decodeItems(getXmlAttr(layout[0]?.attrs ?? "", "w:val") ?? "")).toEqual([
+      { num: ["ℂ"], den: ["b"], bar: true },
     ]);
   });
 
