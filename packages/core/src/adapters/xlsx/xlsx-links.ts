@@ -234,7 +234,10 @@ function assignDestination(
   const idx = index.get(name);
   if (idx === undefined) return;
   if (/^[a-z]{1,3}[1-9]\d{0,6}(:[a-z]{1,3}[1-9]\d{0,6})?$/.test(address)) {
+    const [startRef = "", endRef] = address.split(":");
+    const start = validLinkCell(startRef);
+    if (!start || (endRef !== undefined && !validLinkCell(endRef))) return;
     cell.hyperlinkSheetIndex = idx;
-    cell.hyperlinkCell = parseCellRef(address.split(":")[0] ?? address);
+    cell.hyperlinkCell = start;
   } else if (bang < 0 && index.has(target)) cell.hyperlinkSheetIndex = index.get(target);
 }

@@ -6,6 +6,7 @@ use crate::xlsx::links::try_parse_cell_ref;
 use crate::xlsx::types::{XlsxCell, XlsxSheetModel};
 use crate::xlsx::types_extra::XlsxCellRef;
 use crate::xlsx::workbook_xml::defined_name_key;
+use crate::xlsx_stream::{XLSX_MAX_COLS, XLSX_MAX_ROWS};
 
 const MAX_NAME_HOPS: usize = 8;
 
@@ -38,9 +39,18 @@ fn parse_direct_range_ref(text: &str) -> Option<(Option<String>, u32, u32)> {
     } else {
         (None, s.to_string())
     };
-    let first = cell_part.split(':').next()?;
-    let cleaned: String = first.chars().filter(|&c| c != '$').collect();
-    let (row, col) = try_parse_cell_ref(&cleaned)?;
+    let bounded_cell = |reference: &str| {
+        let (row, col) = try_parse_cell_ref(&reference.replace('$', ""))?;
+        (row < XLSX_MAX_ROWS && col < XLSX_MAX_COLS).then_some((row, col))
+    };
+    let mut refs = cell_part.split(':');
+    let (row, col) = bounded_cell(refs.next()?)?;
+    if let Some(end) = refs.next() {
+        bounded_cell(end)?;
+    }
+    if refs.next().is_some() {
+        return None;
+    }
     Some((sheet, row, col))
 }
 
@@ -132,6 +142,32 @@ pub fn resolve_workbook_internal_links(
             if !kept.is_empty() {
                 sh.link_only_cells = Some(kept);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_direct_range_ref;
+
+    #[test]
+    fn validates_both_internal_link_range_endpoints() {
+        assert_eq!(
+            parse_direct_range_ref("'Table'!$XFD$1048576"),
+            Some((Some("Table".into()), 1_048_575, 16_383))
+        );
+        assert_eq!(
+            parse_direct_range_ref("Table!$XFC$1048575:$XFD$1048576"),
+            Some((Some("Table".into()), 1_048_574, 16_382))
+        );
+        for location in [
+            "Table!XFE1",
+            "Table!XFD1048577",
+            "Table!A1:$XFE$1",
+            "Table!A1:XFD1048577",
+            "Table!A1:B2:C3",
+        ] {
+            assert!(parse_direct_range_ref(location).is_none(), "{location}");
         }
     }
 }
