@@ -45,7 +45,7 @@ export function* fallbackGraphemes(text: string): Generator<string, void> {
   }
 }
 
-export function* graphemes(token: string): Iterable<string> {
+export function* graphemes(token: string): Generator<string, void> {
   if (/^[ -~]*$/.test(token)) {
     yield* token;
     return;

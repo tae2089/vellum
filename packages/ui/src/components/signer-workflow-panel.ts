@@ -1,5 +1,6 @@
 import {
   enMessages,
+  graphemes,
   type Pkcs7SignerHook,
   type SignatureFieldType,
   type SignerField,
@@ -23,12 +24,12 @@ function defaultFieldValue(signer: SignerRole, type: SignatureFieldType): string
     return formatLocalDate();
   }
   if (type === "initial") {
-    return signer.name
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((part) => part[0]?.toUpperCase() ?? "")
-      .join("")
-      .slice(0, 3);
+    const initials = signer.name
+      .trim()
+      .split(/\s+/, 3)
+      .map((word) => graphemes(word).next().value?.toUpperCase() ?? "")
+      .join("");
+    return [...graphemes(initials)].slice(0, 3).join("");
   }
   return signer.name;
 }
