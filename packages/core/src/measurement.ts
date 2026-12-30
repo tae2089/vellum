@@ -1,3 +1,4 @@
+import { VellumError } from "./errors.js";
 import { normalizeMeasurementIds } from "./measurement-identity.js";
 
 export type MeasurementUnit = "mm" | "cm" | "m" | "in" | "ft" | "px";
@@ -80,18 +81,38 @@ export function measurePolygonArea(
   return pxArea / (ppu * ppu);
 }
 
+/**
+ * Computes pixels per unit from a reference segment and its known real length.
+ * @throws {VellumError} INVALID_MEASUREMENT_CALIBRATION if the length or scale is
+ * not finite and positive, or if the endpoints are invalid or coincident.
+ */
 export function calibrateScaleFromReference(
   a: MeasurementPoint,
   b: MeasurementPoint,
   knownRealLength: number,
   unit: MeasurementUnit,
 ): MeasurementScale {
-  const px = Math.hypot(b.x - a.x, b.y - a.y);
-  const safeReal = knownRealLength > 0 && Number.isFinite(knownRealLength) ? knownRealLength : 1;
-  return {
-    pixelsPerUnit: px > 0 ? px / safeReal : 1,
-    unit,
-  };
+  if (!Number.isFinite(knownRealLength) || knownRealLength <= 0) {
+    throw new VellumError(
+      "INVALID_MEASUREMENT_CALIBRATION",
+      "Known reference length must be a finite positive number.",
+    );
+  }
+  if (!isValidPoint(a) || !isValidPoint(b)) {
+    throw new VellumError(
+      "INVALID_MEASUREMENT_CALIBRATION",
+      "Reference points must have finite coordinates.",
+    );
+  }
+  const pixels = Math.hypot(b.x - a.x, b.y - a.y);
+  const pixelsPerUnit = pixels / knownRealLength;
+  if (!Number.isFinite(pixelsPerUnit) || pixelsPerUnit <= 0) {
+    throw new VellumError(
+      "INVALID_MEASUREMENT_CALIBRATION",
+      "The reference segment and length must produce a finite positive scale.",
+    );
+  }
+  return { pixelsPerUnit, unit };
 }
 
 export function computeMeasurementValue(item: MeasurementItem): number {
