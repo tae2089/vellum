@@ -3,11 +3,15 @@ import { createServer as createHttpServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { createServer as createViteServer } from "vite";
 
-export async function startBenchmarkDemo() {
+export function startBenchmarkDemo() {
   const root = fileURLToPath(new URL("../apps/demo-react/", import.meta.url));
+  return startBenchmarkServer({ root });
+}
+
+export async function startBenchmarkServer(config) {
   const vite = await createViteServer({
-    root,
-    server: { middlewareMode: true, hmr: false },
+    ...config,
+    server: { ...config.server, middlewareMode: true, hmr: false },
   });
   const http = createHttpServer(vite.middlewares);
 

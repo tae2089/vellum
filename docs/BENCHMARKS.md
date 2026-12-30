@@ -58,7 +58,7 @@ Measured on `2026-12-29` (macOS, Node.js, 5 warmups + 15 rounds, realistic 20,00
 | **Pre-cutover hybrid WASM** (`sheetXml` JSON FFI + TS ZIP/styles/numfmt) |                      83.70 |               100.0% (1.00×) |                             — | Removed in `#3875`.                                                                   |
 | **Rust full XLSX (`VXW1` binary + direct `Map` hydrate)**                |    **39.25** _(min 36.16)_ |   **46.9% (`2.13×` faster)** | **12.7%** _(`1.16 MB` frame)_ | Single FFI call from ZIP bytes; zero-allocation `CellStyleKey` dedup; no TS fallback. |
 
-- End-to-end `pnpm bench:office` (cold Node `worker_threads` spawn + WASM init + render + search): XLSX 20k-cell CJK wrap (`775 KB`, 5 pages) render p0 `26 ms`, search `21 ms`, `1` hit.
+- End-to-end `pnpm bench:office` (cold Node `worker_threads` spawn + WASM init + mock Canvas calls + search): XLSX 20k-cell CJK wrap (`775 KB`, 5 pages) mock Canvas p0 `26 ms`, search `21 ms`, `1` hit.
 
 ### Large-Sheet XLSX Optimization (`2026-12-29`, `perf/xlsx-wasm-large-sheet-opt`)
 
@@ -115,7 +115,11 @@ Default `100 MiB` cap cleanly rejects `109.88 MB` with `VellumError("FETCH_FAILE
 
 ### Office Benchmarks (`pnpm bench:office` & Phase 43 Real Rust `vellum_core.wasm` Deflate Stress Suite)
 
-- `pnpm bench:office` (TS fallback): XLSX (20k cells, 775 KB) **`42 ms`** (← `62 ms`), DOCX (69 KB) **`8 ms`** (← `27 ms`), PPTX (47 KB) **`5 ms`** (← `9 ms`).
+Run `pnpm --filter @vellum/core build` before either Office benchmark. Both modes use the same XLSX, DOCX and PPTX fixtures and validate the search hit against the fixture's laid-out text.
+
+- `pnpm bench:office` reports `mockCanvasPage0Ms` in Node.js. The timer covers the adapter's first-page layout and drawing calls. The mock estimates text width as seven units per UTF-16 code unit and skips rasterization, image drawing and compositing.
+- `pnpm bench:office --browser` reports `browserCanvasPage0WithReadbackMs` in headless Chromium. Install the browser with `pnpm exec playwright install chromium` and make the WASM assets available under `packages/core/assets/wasm`. The timer covers actual Canvas 2D drawing and full pixel readback at scale 1 on page 0, excluding browser startup, viewer UI and display compositing. The run reports its Chromium version.
+- Historical `pnpm bench:office` timings from the Node mock Canvas (TS fallback): XLSX (20k cells, 775 KB) **`42 ms`** (← `62 ms`), DOCX (69 KB) **`8 ms`** (← `27 ms`), PPTX (47 KB) **`5 ms`** (← `9 ms`).
 - **Deflate-compressed ZIP (`method = 8`, `zlib.deflateRawSync`) — Pure TS vs real Rust `vellum_core.wasm` (`896 KB`, only `+7 KB` over pre-Phase 43 `889 KB`; `512 MiB` max heap, warm runs, `node --expose-gc`, WASM heap `32 MB`)**:
 - **Phase 43 (`#1204`–`#1207`) Result**: **5/5 Office stress cases run on Rust WASM** (`counts = { xlsx: 1, docx: 2, pptx: 170 }`).
 
