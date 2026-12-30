@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseEmailBytes } from "../src/adapters/email-adapter.js";
+import { parseMsgStream } from "../src/adapters/msg-stream.js";
+import { createBytesRandomAccessSource } from "../src/random-access-source.js";
 import { buildSyntheticMsg, encodeUtf16LeZ } from "./helpers/synthetic-msg.js";
 
 const SUBMIT = 0x00390040;
@@ -70,6 +72,34 @@ describe("MSG date (#2527)", () => {
         [DELIVERY, delivered],
       ]),
     ).toBe("Tue, 03 Feb 2026 04:05:06 GMT");
+  });
+});
+
+describe("MSG FILETIME around the Unix epoch (#4129)", () => {
+  const epoch = filetime("1970-01-01T00:00:00Z");
+  const later = filetime("1970-01-02T00:00:00Z");
+
+  it.each([
+    [filetime("1969-12-31T00:00:00Z"), "Wed, 31 Dec 1969 00:00:00 GMT"],
+    [epoch - 1n, "Wed, 31 Dec 1969 23:59:59 GMT"],
+    [epoch, "Thu, 01 Jan 1970 00:00:00 GMT"],
+    [later, "Fri, 02 Jan 1970 00:00:00 GMT"],
+    [0n, "Fri, 02 Jan 1970 00:00:00 GMT"],
+  ])("renders FILETIME %s in buffered and streamed MSGs", async (submitTime, date) => {
+    const bytes = buildSyntheticMsg([
+      text("0037", "Demo"),
+      {
+        name: "__properties_version1.0",
+        data: properties(32, [
+          [DELIVERY, later],
+          [SUBMIT, submitTime],
+        ]),
+      },
+    ]);
+    expect(parseEmailBytes(bytes, "mail.msg").date).toBe(date);
+    expect((await parseMsgStream(createBytesRandomAccessSource(bytes), "mail.msg")).date).toBe(
+      date,
+    );
   });
 });
 
