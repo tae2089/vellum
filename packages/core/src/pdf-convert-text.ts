@@ -234,7 +234,8 @@ export function parseCsvRows(csv: string): string[][] {
     wasQuoted: false,
     rowHasExplicitDelimiter: false,
   };
-  for (let i = 0; i < csv.length; i++) {
+  // Skip the file signature before parsing the first field's quotes.
+  for (let i = csv.startsWith("\uFEFF") ? 1 : 0; i < csv.length; i++) {
     i = stepCsvChar(csv, i, st);
   }
   flushCsvRow(st);
