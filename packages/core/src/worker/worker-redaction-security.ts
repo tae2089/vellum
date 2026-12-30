@@ -6,7 +6,8 @@ import {
   isOpenedWithOwnerPassword,
   type OriginalEncryptionInfo,
 } from "../pdf-encryption-inspect.js";
-import { detectPdfEncryptionState, hasPdfByteToken } from "../pdf-object-parser.js";
+import { detectPdfEncryptionState } from "../pdf-object-parser.js";
+import { pdfHasSignatureByteRange } from "../pdf-trailer-resolve.js";
 import type { SaveDocumentOptions } from "../save-types.js";
 import type { PdfiumRuntime } from "./pdfium-runtime.js";
 
@@ -108,7 +109,7 @@ export function capturePreRedactSecurityContext(
       beforePassword,
       origEnc: prevState.removedSecurity,
       canAutoReEncrypt: false,
-      hadSigs: prevState.hadOriginalSignatures || hasPdfByteToken(beforeBytes, "/ByteRange"),
+      hadSigs: prevState.hadOriginalSignatures || pdfHasSignatureByteRange(beforeBytes),
       prevState,
     };
   }
@@ -121,7 +122,7 @@ export function capturePreRedactSecurityContext(
     beforePassword,
     origEnc,
     canAutoReEncrypt,
-    hadSigs: hasPdfByteToken(beforeBytes, "/ByteRange"),
+    hadSigs: pdfHasSignatureByteRange(beforeBytes),
     prevState,
   };
 }

@@ -227,13 +227,37 @@ pub(super) fn has_entry(entries: &[(&[u8], &[u8])], key: &[u8]) -> bool {
 
 fn find_obj_end(gap: &[u8], body_start: usize) -> Option<usize> {
     let mut scan = body_start;
-    while let Some(end_pos) = find_subslice(gap, b"endobj", scan) {
-        if let Some(stream_pos) = find_subslice(&gap[..end_pos], b"stream", scan) {
-            let es = find_subslice(gap, b"endstream", stream_pos + 6)?;
-            scan = es + 9;
+    while scan < gap.len() {
+        if gap[scan] == b'(' {
+            scan = crate::pdf_type3_redact::pdf_parse::skip_pdf_literal(gap, scan)?;
             continue;
         }
-        return Some(end_pos);
+        if gap[scan..].starts_with(b"stream")
+            && (scan == body_start || is_ws(gap[scan - 1]) || gap[scan - 1] == b'>')
+            && matches!(gap.get(scan + 6), Some(b'\r' | b'\n'))
+        {
+            let mut ds = scan + 6 + usize::from(gap.get(scan + 6) == Some(&b'\r'));
+            if gap.get(ds) == Some(&b'\n') {
+                ds += 1;
+            }
+            let dict = &gap[body_start..scan];
+            let from = find_subslice(dict, b"/Length", 0)
+                .and_then(|p| parse_uint(dict, skip_ws_and_comments(dict, p + 7)))
+                .filter(|&(_, q)| !dict[q..].starts_with(b" 0 R"))
+                .and_then(|(len, _)| ds.checked_add(len as usize))
+                .filter(|&end| end <= gap.len())
+                .unwrap_or(ds);
+            scan = find_subslice(gap, b"endstream", from)
+                .or_else(|| find_subslice(gap, b"endstream", ds))?
+                + 9;
+            continue;
+        }
+        if gap[scan..].starts_with(b"endobj")
+            && (scan == body_start || is_boundary(Some(gap[scan - 1])))
+        {
+            return Some(scan);
+        }
+        scan += 1;
     }
     None
 }

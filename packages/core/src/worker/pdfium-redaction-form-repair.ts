@@ -1,6 +1,7 @@
 import { VellumError } from "../errors.js";
 import { parseIndirectObjects } from "../pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { resolveLatestPdfTrailer } from "../pdf-trailer-resolve.js";
 import { loadPdfBytesHandle, savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
@@ -150,21 +151,20 @@ export function repairFormXObjectContents(bytes: Uint8Array): {
 } {
   if (bytes.byteLength === 0) return { bytes, repairedCount: 0 };
   const raw = decodeRawLatin1(bytes);
+  const trailer = resolveLatestPdfTrailer(bytes);
   if (
     !/\/Subtype\s*\/Form\b/.test(raw) ||
     !/\/Contents\s+\d+\s+\d+\s+R\b/.test(raw) ||
-    /\/Encrypt\b/.test(raw)
+    trailer?.encrypted
   ) {
     return { bytes, repairedCount: 0 };
   }
   const parsed = parseIndirectObjects(bytes);
   const { replacements, dropNums } = collectFormContentReplacements(parsed);
   if (replacements.size === 0) return { bytes, repairedCount: 0 };
-  const rootMatch = /\/Root\s+(\d+)\s+\d+\s+R\b/.exec(raw);
-  if (!rootMatch) return { bytes, repairedCount: 0 };
-  const rootNum = Number.parseInt(rootMatch[1] ?? "0", 10);
-  const infoMatch = /\/Info\s+(\d+)\s+\d+\s+R\b/.exec(raw);
-  const infoNum = infoMatch ? Number.parseInt(infoMatch[1] ?? "0", 10) : null;
+  const rootNum = trailer?.rootObjNum ?? 0;
+  if (!rootNum) return { bytes, repairedCount: 0 };
+  const infoNum = trailer?.infoObjNum ?? null;
   const nextObjects = parsed.map((o) => {
     const rep = replacements.get(o.objectNumber);
     if (rep) return { ...o, bodyBytes: rep };

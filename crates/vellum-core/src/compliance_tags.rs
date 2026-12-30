@@ -129,7 +129,7 @@ fn scan_tokens(tokens: &mut Tokens<'_>) -> Option<Tags> {
         let key = match stack.last_mut() {
             Some(Frame::Dictionary(dict)) => {
                 let key = dict.pending_key.take();
-                dict.alt |= key == Some(b"/Alt") && token != b">>";
+                dict.alt |= key == Some(b"/Alt") && !matches!(token, b">>" | b"()" | b"<>");
                 key
             }
             _ => None,

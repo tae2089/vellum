@@ -4,6 +4,7 @@ import { concatBytes } from "../pdf-crypto.js";
 import { isPdfEncryptedOrUnknown, parseIndirectObjects } from "../pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { pdfReferenceNumbers } from "../pdf-reference-scan.js";
+import { resolveLatestPdfTrailer } from "../pdf-trailer-resolve.js";
 import { MAX_PDF_TREE_DEPTH } from "../pdf-traversal.js";
 import { resolveOrderedPages } from "../searchable-pdf-writer.js";
 
@@ -211,11 +212,11 @@ export function pruneOrphanAcroFormFields(
 ): Uint8Array {
   const fullText = decodeRawLatin1(pdfBytes);
   if (isPdfEncryptedOrUnknown(pdfBytes) || !/\/AcroForm\b/.test(fullText)) return pdfBytes;
+  const trailer = resolveLatestPdfTrailer(pdfBytes);
   const objects = parseIndirectObjects(pdfBytes);
-  const rootMatch = /\/Root\s+(\d+)\s+0\s+R/.exec(fullText);
-  if (objects.length === 0 || !rootMatch?.[1]) return pdfBytes;
-  const rootObjNum = Number.parseInt(rootMatch[1], 10);
-  const infoMatch = /\/Info\s+(\d+\s+\d+\s+R)/.exec(fullText);
+  if (objects.length === 0 || !trailer?.rootObjNum) return pdfBytes;
+  const rootObjNum = trailer.rootObjNum;
+  const infoMatch = trailer.infoRef ? [trailer.infoRef, trailer.infoRef] : null;
 
   const byNum = new Map<number, string>();
   for (const obj of objects) byNum.set(obj.objectNumber, decodeRawLatin1(obj.bodyBytes));

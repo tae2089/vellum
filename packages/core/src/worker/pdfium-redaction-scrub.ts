@@ -10,6 +10,7 @@ import {
   splitObjectStream,
 } from "../pdf-object-parser.js";
 import { decodeLatin1Fast, decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { pdfHasAcroFormXfa, resolveLatestPdfTrailer } from "../pdf-trailer-resolve.js";
 import {
   buildFieldMetaMap,
   collectFieldEntryRefs,
@@ -164,11 +165,10 @@ function loadScrubObjects(pdfBytes: Uint8Array) {
 
 function resolveTrailerRefs(
   unpacked: ReturnType<typeof unpackPdfForRedactionScrub> | null,
-  fullText: string,
+  pdfBytes: Uint8Array,
 ): { rootRef: string; infoRef: string | undefined } {
-  const rootRef = unpacked
-    ? `${unpacked.rootObjNum} 0 R`
-    : /\/Root\s+(\d+\s+\d+\s+R)/.exec(fullText)?.[1];
+  const trailer = unpacked ? null : resolveLatestPdfTrailer(pdfBytes);
+  const rootRef = unpacked ? `${unpacked.rootObjNum} 0 R` : trailer?.rootRef;
   if (!rootRef) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
@@ -179,7 +179,7 @@ function resolveTrailerRefs(
     ? unpacked.infoObjNum > 0
       ? `${unpacked.infoObjNum} 0 R`
       : undefined
-    : /\/Info\s+(\d+\s+\d+\s+R)/.exec(fullText)?.[1];
+    : trailer?.infoRef;
   return { rootRef, infoRef };
 }
 
@@ -209,14 +209,13 @@ export function scrubRedactedFieldValuesDetailed(
     };
   }
   assertCanScrubEncryption(pdfBytes);
-  if (hasPdfByteToken(pdfBytes, "/XFA")) {
+  if (pdfHasAcroFormXfa(pdfBytes)) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       "Cannot verify redaction scrub for AcroForm /XFA form data.",
     );
   }
 
-  const fullText = decodeRawLatin1(pdfBytes);
   const { hasCompressed, unpacked, objects } = loadScrubObjects(pdfBytes);
   if (objects.length === 0) {
     return {
@@ -307,7 +306,7 @@ export function scrubRedactedFieldValuesDetailed(
     };
   }
 
-  const { rootRef, infoRef } = resolveTrailerRefs(unpacked, fullText);
+  const { rootRef, infoRef } = resolveTrailerRefs(unpacked, pdfBytes);
   const rebuilt = rebuildPdfWithObjects(finalObjects, rootRef, infoRef);
   verifyNoResidualValueKeys(rebuilt, matchedObjNums, FORM_VALUE_KEYS);
   return {

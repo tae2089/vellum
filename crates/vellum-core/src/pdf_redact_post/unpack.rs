@@ -7,9 +7,9 @@ use crate::pdf_type3_redact::pdf_parse::{
     find_dict_end, find_subslice, is_delim, is_ws, latin1_to_string, parse_ref_num,
     skip_pdf_literal, skip_ws_comments, split_object_stream,
 };
-use crate::zlib_inflate::{unfilter_png_predictor, zlib_inflate};
 
 use super::dict_scan::{get_dict_entry_value, scan_dict_spans};
+use super::stream_filters::decode_pdf_stream;
 
 const MAX_OBJSTM_INFLATE: usize = 32 * 1024 * 1024;
 const TRAILER_SCAN_WINDOW: usize = 65_536;
@@ -60,7 +60,21 @@ fn find_endobj(bytes: &[u8], body_start: usize) -> Option<usize> {
     if let Some(dict_end) = find_dict_end(bytes, body_start, 0) {
         let kw = skip_ws_comments(bytes, dict_end);
         if bytes.get(kw..kw + 6) == Some(b"stream") {
-            let s_end = find_subslice(bytes, b"endstream", kw + 6)?;
+            let mut data_start = kw + 6;
+            if bytes.get(data_start) == Some(&b'\r') {
+                data_start += 1;
+            }
+            if bytes.get(data_start) == Some(&b'\n') {
+                data_start += 1;
+            }
+            let dict_str = latin1_to_string(&bytes[body_start..dict_end]);
+            let search_from = get_dict_entry_value(&dict_str, "/Length")
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .and_then(|len| data_start.checked_add(len))
+                .filter(|&end| end <= bytes.len())
+                .unwrap_or(data_start);
+            let s_end = find_subslice(bytes, b"endstream", search_from)
+                .or_else(|| find_subslice(bytes, b"endstream", data_start))?;
             return find_subslice(bytes, b"endobj", s_end + 9);
         }
     }
@@ -137,24 +151,61 @@ pub(crate) fn parse_top_level_objects(bytes: &[u8]) -> Vec<PdfObjEntry> {
     out
 }
 
+fn parse_trailer_dict_at(slice: &[u8], pos: usize) -> Option<(u32, u32, bool, usize)> {
+    let d_start = skip_ws_comments(slice, pos + 7);
+    let d_end = find_dict_end(slice, d_start, 0)?;
+    let dict = latin1_to_string(&slice[d_start..d_end]);
+    let r = get_dict_entry_value(&dict, "/Root")
+        .and_then(|v| parse_ref_num(&v))
+        .unwrap_or(0);
+    let inf = get_dict_entry_value(&dict, "/Info")
+        .and_then(|v| parse_ref_num(&v))
+        .unwrap_or(0);
+    Some((
+        r,
+        inf,
+        get_dict_entry_value(&dict, "/Encrypt").is_some(),
+        d_end,
+    ))
+}
+
+fn find_last_startxref(pdf_bytes: &[u8]) -> Option<usize> {
+    let tail = &pdf_bytes[pdf_bytes.len().saturating_sub(2048)..];
+    let (mut found, mut from) = (None, 0usize);
+    while let Some(pos) = find_subslice(tail, b"startxref", from) {
+        let s = skip_ws_comments(tail, pos + 9);
+        let p = s + tail[s..].iter().take_while(|b| b.is_ascii_digit()).count();
+        if let Some(off) = std::str::from_utf8(&tail[s..p])
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            && off < pdf_bytes.len()
+        {
+            found = Some(off);
+        }
+        from = pos + 9;
+    }
+    found
+}
+
 pub(crate) fn read_trailer_refs_from_bytes(pdf_bytes: &[u8]) -> (u32, u32, bool) {
-    let tail_start = pdf_bytes.len().saturating_sub(TRAILER_SCAN_WINDOW);
-    let tail = &pdf_bytes[tail_start..];
-    let (mut root, mut info, mut encrypt) = (0u32, 0u32, false);
-    let mut search = 0usize;
+    if let Some(off) = find_last_startxref(pdf_bytes)
+        && let Some(pos) = find_subslice(&pdf_bytes[off..], b"trailer", 0)
+        && let Some((r, inf, enc, _)) = parse_trailer_dict_at(&pdf_bytes[off..], pos)
+        && r > 0
+    {
+        return (r, inf, enc);
+    }
+    let tail = &pdf_bytes[pdf_bytes.len().saturating_sub(TRAILER_SCAN_WINDOW)..];
+    let (mut root, mut info, mut encrypt, mut search) = (0u32, 0u32, false, 0usize);
     while let Some(pos) = find_subslice(tail, b"trailer", search) {
-        let d_start = skip_ws_comments(tail, pos + 7);
-        let Some(d_end) = find_dict_end(tail, d_start, 0) else {
+        let Some((r, inf, enc, d_end)) = parse_trailer_dict_at(tail, pos) else {
             break;
         };
-        let dict = latin1_to_string(&tail[d_start..d_end]);
-        if get_dict_entry_value(&dict, "/Encrypt").is_some() {
-            encrypt = true;
-        }
-        if let Some(r) = get_dict_entry_value(&dict, "/Root").and_then(|v| parse_ref_num(&v)) {
+        encrypt |= enc;
+        if r > 0 {
             root = r;
         }
-        if let Some(inf) = get_dict_entry_value(&dict, "/Info").and_then(|v| parse_ref_num(&v)) {
+        if inf > 0 {
             info = inf;
         }
         search = d_end;
@@ -208,28 +259,8 @@ fn decode_objstm_strict(
     let first = get_dict_entry_value(&entry.dict, "/First")
         .and_then(|v| v.parse::<usize>().ok())
         .ok_or_else(fail)?;
-    let filter = get_dict_entry_value(&entry.dict, "/Filter");
-    let inflated = match filter.as_deref() {
-        None => raw.to_vec(),
-        Some(f) if f == "/FlateDecode" || f == "[/FlateDecode]" || f == "/Fl" => {
-            let mut v = zlib_inflate(raw, MAX_OBJSTM_INFLATE).map_err(|_| fail())?;
-            if let Some(dp) = get_dict_entry_value(&entry.dict, "/DecodeParms")
-                && let Some(pred) =
-                    get_dict_entry_value(&dp, "/Predictor").and_then(|s| s.parse::<u32>().ok())
-                && pred > 1
-            {
-                let cols = get_dict_entry_value(&dp, "/Columns")
-                    .and_then(|s| s.parse::<usize>().ok())
-                    .ok_or_else(fail)?;
-                if !(10..=15).contains(&pred) {
-                    return Err(fail());
-                }
-                v = unfilter_png_predictor(&v, cols).map_err(|_| fail())?;
-            }
-            v
-        }
-        _ => return Err(fail()),
-    };
+    let inflated =
+        decode_pdf_stream(&entry.dict, raw, None, MAX_OBJSTM_INFLATE).ok_or_else(fail)?;
     if first > inflated.len() {
         return Err(fail());
     }
@@ -298,9 +329,10 @@ pub(crate) fn unpack_pdf_for_redaction_scrub(
     let mut entries = BTreeMap::new();
     let mut order = Vec::new();
     let mut objstm_entries = Vec::new();
+    let mut top_seq: BTreeMap<u32, usize> = BTreeMap::new();
     let mut xref_ids = Vec::new();
 
-    for obj in top_level {
+    for (seq, obj) in top_level.into_iter().enumerate() {
         if obj.stream.is_none() && is_container_type(&obj.dict) {
             return Err(fail());
         }
@@ -321,21 +353,30 @@ pub(crate) fn unpack_pdf_for_redaction_scrub(
             }
             Some("/ObjStm") => {
                 was_compressed = true;
-                objstm_entries.push(obj);
+                objstm_entries.push((seq, obj));
             }
             _ => {
-                order.push(obj.obj_num);
+                if !top_seq.contains_key(&obj.obj_num) {
+                    order.push(obj.obj_num);
+                }
+                top_seq.insert(obj.obj_num, seq);
                 entries.insert(obj.obj_num, obj);
             }
         }
     }
     if was_compressed {
-        for stm in &objstm_entries {
+        for (stm_seq, stm) in &objstm_entries {
             for (inner_id, inner_entry) in decode_objstm_strict(stm, label)? {
-                entries.entry(inner_id).or_insert_with(|| {
-                    order.push(inner_id);
-                    inner_entry
-                });
+                let is_newer = top_seq
+                    .get(&inner_id)
+                    .is_none_or(|&prev_seq| *stm_seq > prev_seq);
+                if is_newer {
+                    if !top_seq.contains_key(&inner_id) && !entries.contains_key(&inner_id) {
+                        order.push(inner_id);
+                    }
+                    top_seq.insert(inner_id, *stm_seq);
+                    entries.insert(inner_id, inner_entry);
+                }
             }
         }
     }

@@ -156,6 +156,47 @@ fn check_pdfa_metadata(
     )
 }
 
+fn resolve_mark_info_indirect(dict_bytes: &[u8]) -> bool {
+    let mut from = 0usize;
+    while let Some(pos) = find_subslice(dict_bytes, b"/MarkInfo", from) {
+        let after = dict_bytes[pos + 9..].trim_ascii_start();
+        let mut num_len = 0usize;
+        while num_len < after.len() && after[num_len].is_ascii_digit() {
+            num_len += 1;
+        }
+        if num_len > 0
+            && let Ok(id_str) = std::str::from_utf8(&after[..num_len])
+            && let Ok(obj_id) = id_str.parse::<u32>()
+        {
+            let rest = after[num_len..].trim_ascii_start();
+            let mut gen_len = 0usize;
+            while gen_len < rest.len() && rest[gen_len].is_ascii_digit() {
+                gen_len += 1;
+            }
+            if gen_len > 0 && rest[gen_len..].trim_ascii_start().starts_with(b"R") {
+                let needle = format!("{obj_id} ");
+                let mut o = 0usize;
+                while let Some(op) = find_subslice(dict_bytes, needle.as_bytes(), o) {
+                    let tail = &dict_bytes[op + needle.len()..];
+                    if let Some(obj_kw) = find_subslice(&tail[..tail.len().min(16)], b"obj", 0) {
+                        let body = &tail[obj_kw + 3..];
+                        let window = &body[..body.len().min(256)];
+                        if find_subslice(window, b"/Marked", 0).is_some()
+                            && find_subslice(window, b"true", 0).is_some()
+                            && find_subslice(window, b"false", 0).is_none()
+                        {
+                            return true;
+                        }
+                    }
+                    o = op + needle.len();
+                }
+            }
+        }
+        from = pos + 9;
+    }
+    false
+}
+
 fn check_pdfua_structure(
     pdf: &[u8],
     tags: compliance_tags::Tags,
@@ -163,10 +204,11 @@ fn check_pdfua_structure(
 ) -> (bool, bool, bool, usize, usize) {
     let has_struct_tree_root = contains_pdf_name(pdf, b"/StructTreeRoot");
     let compliance_tags::Tags {
-        is_marked,
+        is_marked: direct_marked,
         figure_count,
         figure_missing_alt_count,
     } = tags;
+    let is_marked = direct_marked || resolve_mark_info_indirect(pdf);
     let has_document_lang = contains_pdf_name(pdf, b"/Lang");
 
     if !has_struct_tree_root {

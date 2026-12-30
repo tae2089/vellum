@@ -1,9 +1,10 @@
 import { layoutFreeText } from "../annotation-text-layout.js";
 import type { Annotation } from "../annotation-types.js";
 import { zlibDeflateSync } from "../pdf-flate.js";
-import { hasPdfByteToken } from "../pdf-object-parser.js";
+import { detectPdfEncryptionState, hasPdfByteToken } from "../pdf-object-parser.js";
 import { parseAllPdfObjects } from "../pdf-objstm.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { resolveLatestPdfTrailer } from "../pdf-trailer-resolve.js";
 import type { PageInfo } from "../types.js";
 import { isNonAsciiText } from "./pdfium-annot-appearance.js";
 import { displayFrame } from "./pdfium-display-frame.js";
@@ -137,14 +138,14 @@ function findMark(
 
 /** Appends the objects, their cross-reference table and a trailer to the file. */
 function append(bytes: Uint8Array, update: Update): Uint8Array | null {
-  const text = decodeRawLatin1(bytes.subarray(Math.max(0, bytes.length - 4096)));
-  const previous = [...text.matchAll(/startxref\s+(\d+)/g)].at(-1)?.[1];
-  const trailer = text.slice(text.lastIndexOf("trailer"));
-  const root = /\/Root\s+\d+\s+\d+\s+R/.exec(trailer)?.[0];
-  if (previous === undefined || !root) return null;
-  const keep = [/\/Info\s+\d+\s+\d+\s+R/, /\/ID\s*\[[^\]]*\]/]
-    .map((part) => part.exec(trailer)?.[0])
-    .filter(Boolean);
+  const trailer = resolveLatestPdfTrailer(bytes);
+  if (trailer?.startXref === undefined || !trailer.rootRef) return null;
+  const keep = [
+    trailer.infoRef ? `/Info ${trailer.infoRef}` : null,
+    trailer.idRaw ? `/ID ${trailer.idRaw}` : null,
+  ].filter(Boolean);
+  const previous = String(trailer.startXref);
+  const root = `/Root ${trailer.rootRef}`;
   const parts: Uint8Array[] = [bytes, encodeRawLatin1("\n")];
   let length = bytes.length + 1;
   const rows: string[] = [];
@@ -185,7 +186,7 @@ export function withFreeTextAppearances(
     const turned = turnedMarks(pdfium, docHandle, pages, annotations);
     const bytes = new Uint8Array(saved);
     // An encrypted file would need its new objects encrypted too.
-    if (!turned.length || hasPdfByteToken(bytes, "/Encrypt")) return saved;
+    if (!turned.length || detectPdfEncryptionState(bytes) !== "unencrypted") return saved;
     const objects = parseAllPdfObjects(bytes);
     const update = new Update(1 + objects.reduce((max, o) => Math.max(max, o.objectNumber), 0));
     let helvetica = 0;

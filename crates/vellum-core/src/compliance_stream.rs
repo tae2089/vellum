@@ -98,8 +98,31 @@ pub(crate) fn extract_dict_and_xmp_bytes(pdf: &[u8]) -> (Vec<u8>, Vec<u8>) {
         let is_xml_meta = (find_subslice(dict_chunk, b"/Subtype", 0).is_some()
             && find_subslice(dict_chunk, b"/XML", 0).is_some())
             || find_subslice(dict_chunk, b"/Metadata", 0).is_some();
-        if is_xml_meta {
-            xmp_bytes.extend_from_slice(&pdf[data_start..end_pos]);
+        let is_objstm = find_subslice(dict_chunk, b"/ObjStm", 0).is_some();
+        let is_flate = find_subslice(dict_chunk, b"/FlateDecode", 0).is_some()
+            || find_subslice(dict_chunk, b"/Fl", 0).is_some();
+        let stream_slice = &pdf[data_start..end_pos];
+        if is_objstm {
+            let decoded = if is_flate {
+                crate::zlib_inflate::zlib_inflate(stream_slice, 16 * 1024 * 1024).ok()
+            } else {
+                Some(stream_slice.to_vec())
+            };
+            if let Some(d) = decoded {
+                dict_bytes.extend_from_slice(&d);
+                dict_bytes.push(b'\n');
+            }
+        } else if is_xml_meta {
+            let decoded = if is_flate {
+                crate::zlib_inflate::zlib_inflate(stream_slice, 16 * 1024 * 1024).ok()
+            } else {
+                None
+            };
+            if let Some(d) = decoded {
+                xmp_bytes.extend_from_slice(&d);
+            } else {
+                xmp_bytes.extend_from_slice(stream_slice);
+            }
             xmp_bytes.push(b'\n');
         }
         pos = end_pos + b"endstream".len();
