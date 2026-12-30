@@ -216,16 +216,16 @@ or account for missing font glyphs.
 
 ## Monorepo Packages
 
-| Package / Crate      | Description                                                                                                                                                                 |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crates/vellum-core` | Pure Rust domain IR (documents, pages, annotations, HWPX/DOCX), XFDF/JSON, Undo/Redo, inverted-index/regex search, SHA-256 signature verification, content-stream redaction |
-| `crates/vellum-wasm` | C ABI FFI staticlib compiled for `wasm32-unknown-emscripten` (`vellum_core.wasm`)                                                                                           |
-| `@vellum-sdk/core`       | Headless TS SDK, `DocumentAdapter`, Dedicated Web Worker bridge, `VellumEngine`, i18n & errors                                                                              |
-| `@vellum-sdk/ui`         | Lit Shadow DOM `<vellum-viewer>` component, controllers, ARIA & keyboard shortcuts                                                                                          |
-| `@vellum-sdk/react`      | Thin React wrapper around `<vellum-viewer>`                                                                                                                                 |
-| `@vellum-sdk/angular`    | Standalone Angular 21 and 22 components                                                                                                                                     |
-| `@vellum-sdk/svelte`     | Svelte 5 components                                                                                                                                                         |
-| `@vellum-sdk/vue`        | Thin Vue 3 wrapper around `<vellum-viewer>`                                                                                                                                 |
+| Package / Crate       | Description                                                                                                                                                                 |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crates/vellum-core`  | Pure Rust domain IR (documents, pages, annotations, HWPX/DOCX), XFDF/JSON, Undo/Redo, inverted-index/regex search, SHA-256 signature verification, content-stream redaction |
+| `crates/vellum-wasm`  | C ABI FFI staticlib compiled for `wasm32-unknown-emscripten` (`vellum_core.wasm`)                                                                                           |
+| `@vellum-sdk/core`    | Headless TS SDK, `DocumentAdapter`, Dedicated Web Worker bridge, `VellumEngine`, i18n & errors                                                                              |
+| `@vellum-sdk/ui`      | Lit Shadow DOM `<vellum-viewer>` component, controllers, ARIA & keyboard shortcuts                                                                                          |
+| `@vellum-sdk/react`   | Thin React wrapper around `<vellum-viewer>`                                                                                                                                 |
+| `@vellum-sdk/angular` | Standalone Angular 21 and 22 components                                                                                                                                     |
+| `@vellum-sdk/svelte`  | Svelte 5 components                                                                                                                                                         |
+| `@vellum-sdk/vue`     | Thin Vue 3 wrapper around `<vellum-viewer>`                                                                                                                                 |
 
 ## Host Security Headers (`SharedArrayBuffer` — Optional)
 

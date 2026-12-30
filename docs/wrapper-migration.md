@@ -4,8 +4,8 @@
 
 ## 패키지와 참조
 
-| 환경                 | 설치할 패키지     | Viewer              | Workspace                   | 참조                          |
-| -------------------- | ----------------- | ------------------- | --------------------------- | ----------------------------- |
+| 환경                 | 설치할 패키지         | Viewer                  | Workspace                       | 참조                          |
+| -------------------- | --------------------- | ----------------------- | ------------------------------- | ----------------------------- |
 | Web Component        | `@vellum-sdk/ui`      | `@vellum-sdk/ui/viewer` | `@vellum-sdk/ui/workspace`      | DOM 요소                      |
 | React 18·19          | `@vellum-sdk/react`   | `@vellum-sdk/react`     | `@vellum-sdk/react/workspace`   | `ref.current`                 |
 | Vue 3.4 이상 3.x     | `@vellum-sdk/vue`     | `@vellum-sdk/vue`       | `@vellum-sdk/vue/workspace`     | 템플릿 ref의 `value`          |
