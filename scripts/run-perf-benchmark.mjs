@@ -5,7 +5,10 @@ import { performance } from "node:perf_hooks";
 import { chromium, firefox, webkit } from "@playwright/test";
 import { buildHighResImagePdf, buildTextPdf, startRangeServer } from "./perf-bench-fixtures.mjs";
 import { summarizePageJumps } from "./perf-bench-samples.mjs";
+import { checkBenchmarkSearch } from "./perf-bench-search.mjs";
 import { startBenchmarkDemo } from "./perf-bench-server.mjs";
+
+const PDF_BENCH_PAGE_COUNT = 500;
 
 async function readHeapMb(page) {
   return page.evaluate(() => {
@@ -105,16 +108,29 @@ async function benchBrowser(
     return count;
   });
 
-  const searchStats = await page.evaluate(async () => {
+  const { plainPages, regexPages, plainMs, regexMs } = await page.evaluate(async (lastPage) => {
     const engine = document.querySelector("vellum-viewer").getEngine();
     const t0 = performance.now();
-    const plain = await engine.search("Page 500");
+    const plain = await engine.search(`Page ${lastPage}`);
     const plainMs = Math.round(performance.now() - t0);
     const t1 = performance.now();
-    const regex = await engine.search("token-500", { regex: true });
+    const regex = await engine.search(`token-${lastPage}`, { regex: true });
     const regexMs = Math.round(performance.now() - t1);
-    return { plainMs, plainHits: plain.matches.length, regexMs, regexHits: regex.matches.length };
-  });
+    return {
+      plainMs,
+      plainPages: plain.matches.map(({ pageIndex }) => pageIndex),
+      regexMs,
+      regexPages: regex.matches.map(({ pageIndex }) => pageIndex),
+    };
+  }, PDF_BENCH_PAGE_COUNT);
+  const searchVerification = {
+    plain: checkBenchmarkSearch(PDF_BENCH_PAGE_COUNT - 1, plainPages),
+    regex: checkBenchmarkSearch(PDF_BENCH_PAGE_COUNT - 1, regexPages),
+  };
+  if (!searchVerification.plain.valid || !searchVerification.regex.valid) {
+    await browser.close();
+    return { browser: name, invalidSearch: true, searchVerification };
+  }
   const heap500Mb = await readHeapMb(page);
   await s1.context.close();
 
@@ -149,7 +165,11 @@ async function benchBrowser(
       ttfpMs: ttfp500Ms,
       ...summarizePageJumps(jumpSamples),
       activeCanvases,
-      ...searchStats,
+      plainMs,
+      plainHits: plainPages.length,
+      regexMs,
+      regexHits: regexPages.length,
+      searchVerification,
       heapMb: heap500Mb,
     },
     highRes: {
@@ -166,7 +186,7 @@ async function benchBrowser(
 async function main() {
   const outIdx = process.argv.indexOf("--out");
   const outPath = outIdx >= 0 ? process.argv[outIdx + 1] : null;
-  const pdf500 = buildTextPdf(500);
+  const pdf500 = buildTextPdf(PDF_BENCH_PAGE_COUNT);
   const highResPdf = buildHighResImagePdf(6, 1200, 1000);
   const tmpDir = mkdtempSync(join(tmpdir(), "vellum-bench-"));
   const pdf500Path = join(tmpDir, "perf-500p.pdf");
@@ -210,6 +230,10 @@ async function main() {
     );
     console.log("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
     for (const r of results) {
+      if (r.invalidSearch) {
+        console.log(`| ${r.browser} | invalid search result | - | - | - | - | - | - |`);
+        continue;
+      }
       if (r.unavailable) {
         console.log(
           `| ${r.browser} | unavailable (${r.unavailable.split("\n")[0]}) | - | - | - | - | - | - |`,

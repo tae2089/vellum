@@ -5,6 +5,7 @@ import {
   PptxDocumentAdapter,
   XlsxDocumentAdapter,
 } from "../packages/core/dist/index.js";
+import { checkBenchmarkSearch, locateBenchmarkSearchPage } from "./perf-bench-search.mjs";
 
 const enc = new TextEncoder();
 const TINY_PNG = Uint8Array.from([
@@ -169,28 +170,39 @@ function buildBenchPptx() {
 }
 
 async function benchAdapter(label, adapter, bytes, fileName, mimeType, searchQuery) {
-  const t0 = performance.now();
-  const info = await adapter.load({ bytes, fileName, mimeType }, {});
-  const loadMs = Math.round(performance.now() - t0);
+  try {
+    const t0 = performance.now();
+    const info = await adapter.load({ bytes, fileName, mimeType }, {});
+    const loadMs = Math.round(performance.now() - t0);
 
-  const canvas = makeMockCanvas();
-  const t1 = performance.now();
-  await adapter.renderPage(0, canvas, { scale: 1, rotation: 0 });
-  const renderPage0Ms = Math.round(performance.now() - t1);
+    const canvas = makeMockCanvas();
+    const t1 = performance.now();
+    await adapter.renderPage(0, canvas, { scale: 1, rotation: 0 });
+    const renderPage0Ms = Math.round(performance.now() - t1);
 
-  const t2 = performance.now();
-  const search = await adapter.search(searchQuery, {});
-  const searchMs = Math.round(performance.now() - t2);
-  adapter.dispose?.();
-  return {
-    format: label,
-    sizeKb: Math.round(bytes.byteLength / 1024),
-    pages: info.pageCount,
-    loadMs,
-    renderPage0Ms,
-    searchMs,
-    searchHits: search.matches.length,
-  };
+    const t2 = performance.now();
+    const search = await adapter.search(searchQuery, {});
+    const searchMs = Math.round(performance.now() - t2);
+    const expectedPageIndex = await locateBenchmarkSearchPage(adapter, info.pageCount, searchQuery);
+    const searchVerification = checkBenchmarkSearch(
+      expectedPageIndex,
+      search.matches.map(({ pageIndex }) => pageIndex),
+    );
+    if (!searchVerification.valid)
+      return { format: label, invalidSearch: true, searchVerification };
+    return {
+      format: label,
+      sizeKb: Math.round(bytes.byteLength / 1024),
+      pages: info.pageCount,
+      loadMs,
+      renderPage0Ms,
+      searchMs,
+      searchHits: search.matches.length,
+      searchVerification,
+    };
+  } finally {
+    await adapter.dispose?.();
+  }
 }
 
 async function main() {
@@ -224,6 +236,10 @@ async function main() {
   console.log("\n| Format | Size (KB) | Pages | Load (ms) | Render p0 (ms) | Search (ms) | Hits |");
   console.log("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
   for (const r of results) {
+    if (r.invalidSearch) {
+      console.log(`| ${r.format} | - | - | - | - | invalid search result | - |`);
+      continue;
+    }
     console.log(
       `| ${r.format} | ${r.sizeKb} | ${r.pages} | ${r.loadMs} | ${r.renderPage0Ms} | ${r.searchMs} | ${r.searchHits} |`,
     );

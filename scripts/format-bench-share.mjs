@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+function failureStatus(result) {
+  if (result.invalidSearch) return "invalid_search";
+  return result.unavailable ? "unavailable" : null;
+}
+
 /**
  * Formats benchmark results into a privacy-safe shareable object containing only
  * scenario IDs, metric names, units, numeric values, and pass/fail status (#992).
@@ -10,8 +15,9 @@ export function formatShareableBenchReport(rawReport) {
   const entries = [];
   for (const r of rawReport.results ?? []) {
     const scenario = String(r.browser ?? "unknown");
-    if (r.unavailable) {
-      entries.push({ scenario, metric: "status", unit: "flag", value: 0, status: "unavailable" });
+    const status = failureStatus(r);
+    if (status) {
+      entries.push({ scenario, metric: "status", unit: "flag", value: 0, status });
       continue;
     }
     if (r.pdf500) {
