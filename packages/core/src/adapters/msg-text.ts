@@ -1,3 +1,11 @@
+import { extractHeaderParamLinear } from "./email-headers.js";
+import {
+  findTagEnd,
+  isAsciiWs,
+  isHtmlTagStart,
+  readTagAttribute,
+  startsWithAsciiCaseInsensitive,
+} from "./email-html-entities.js";
 import { MAX_MSG_PROPERTY_CHARS } from "./email-limits.js";
 
 export interface MsgTextCleanResult {
@@ -56,30 +64,53 @@ export function cleanMsgTextWithStats(
   return { text: raw.slice(start, end), truncated, steps };
 }
 
-/**
- * HTML allows whitespace around the attribute's equals sign (#2566). Adjacent quantifiers match
- * disjoint characters, so this stays linear (#1657).
- */
-const META_CHARSET_RE = /charset\s*=[\s"']*([\w.-]+)/i;
+function isMetaTagStart(html: string, start: number): boolean {
+  const boundary = html.charCodeAt(start + 5);
+  return (
+    (isAsciiWs(boundary) || boundary === 47) && startsWithAsciiCaseInsensitive(html, start, "<meta")
+  );
+}
 
-/** Detects `<meta charset=...>` in strict linear time without regex backtracking (#1657). */
+function readMetaCharset(attrs: string, step: () => void): string | undefined {
+  const direct = readTagAttribute(attrs, "charset", step);
+  if (direct !== undefined) return direct.trim();
+  if (readTagAttribute(attrs, "http-equiv", step)?.trim().toLowerCase() !== "content-type") {
+    return undefined;
+  }
+  const content = readTagAttribute(attrs, "content", step);
+  if (!content) return undefined;
+  // A meta pragma may start with the charset parameter instead of a media type.
+  const charset = extractHeaderParamLinear(`;${content}`, "charset", step);
+  return charset?.replace(/^(["'])(.*)\1$/, "$2").trim();
+}
+
+/** Prescans bounded HTML bytes for a meta charset or content-type pragma (#4130). */
 export function detectMsgHtmlCharset(
   raw: Uint8Array,
   fallback: string,
   onStep?: () => void,
 ): string {
   const head = asciiDecoder.decode(raw.subarray(0, Math.min(raw.byteLength, 2048)));
-  const lower = head.toLowerCase();
+  const step = onStep ?? (() => {});
   let pos = 0;
-  while (pos < lower.length) {
-    onStep?.();
-    const metaIdx = lower.indexOf("<meta", pos);
-    if (metaIdx < 0) break;
-    const gtIdx = lower.indexOf(">", metaIdx + 5);
-    if (gtIdx < 0) break;
-    const found = META_CHARSET_RE.exec(head.slice(metaIdx + 5, gtIdx))?.[1];
+  while (pos < head.length) {
+    step();
+    const tag = head.indexOf("<", pos);
+    if (tag < 0) break;
+    pos = tag + 1;
+    if (head.startsWith("<!--", tag)) {
+      const end = head.indexOf("-->", tag + 2);
+      if (end < 0) break;
+      pos = end + 3;
+      continue;
+    }
+    if (!isHtmlTagStart(head.charCodeAt(pos))) continue;
+    const end = findTagEnd(head, pos, head.length, step);
+    if (end >= head.length) break;
+    pos = end + 1;
+    if (!isMetaTagStart(head, tag)) continue;
+    const found = readMetaCharset(head.slice(tag + 5, end), step);
     if (found) return found;
-    pos = gtIdx + 1;
   }
   return fallback;
 }

@@ -57,6 +57,29 @@ export function isAsciiWs(code: number): boolean {
   return code === 32 || code === 9 || code === 10 || code === 13 || code === 12;
 }
 
+export function isHtmlTagStart(code: number): boolean {
+  return code === 47 || code === 33 || code === 63 || isAsciiLetter(code);
+}
+
+/** Finds the `>` that ends a tag, ignoring any inside quoted attribute values. */
+export function findTagEnd(html: string, start: number, limit: number, step: () => void): number {
+  let j = start;
+  let quote = 0;
+  while (j < limit) {
+    step();
+    const tc = html.charCodeAt(j);
+    if (quote !== 0) {
+      if (tc === quote) quote = 0;
+    } else if (tc === 34 || tc === 39) {
+      quote = tc;
+    } else if (tc === 62) {
+      break;
+    }
+    j += 1;
+  }
+  return j;
+}
+
 function decodeSingleEntity(entity: string): string | null {
   if (entity.startsWith("#x") || entity.startsWith("#X")) {
     const hex = entity.slice(2);
