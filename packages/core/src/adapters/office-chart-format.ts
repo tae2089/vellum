@@ -1,6 +1,8 @@
+import { generalNumber } from "./xlsx/xlsx-exponent.js";
 import { formatXlsxNumber, isXlsxDateFormatCode } from "./xlsx/xlsx-numfmt.js";
 
 const CHART_FORMAT_ID = 164;
+const MAX_TICK_DECIMALS = 6;
 const NO_BUILTIN_FORMATS = new Map<number, string>();
 
 const PRESET_COLOR_MAP: Record<string, string> = {
@@ -89,7 +91,17 @@ function requiredDecimalsForStep(step: number): number {
   const needed = Math.ceil(-Math.log10(abs));
   const scaled = abs * 10 ** needed;
   const extra = Math.abs(scaled - Math.round(scaled)) > 0.05 ? 1 : 0;
-  return Math.min(6, needed + extra);
+  return Math.min(MAX_TICK_DECIMALS, needed + extra);
+}
+
+/** Preserve the displayed interval's precision while allowing compact exponent notation. */
+function formatFineTick(value: number, step: number): string {
+  // Use Excel's significant digits to avoid exposing floating-point noise from display-unit division.
+  const [mantissa, exponent = "0"] = generalNumber(step).split("E");
+  const fractionalDigits = mantissa?.split(".")[1]?.length ?? 0;
+  const decimals = Math.max(-Math.floor(Math.log10(step)), fractionalDigits - Number(exponent));
+  // Beyond toFixed's supported precision, the shortest round-trip string still distinguishes numbers.
+  return decimals <= 100 ? String(Number(value.toFixed(decimals))) : String(value);
 }
 
 /** Ticks can be closer than the precision of their simple number format. */
@@ -118,9 +130,11 @@ export function formatChartNumber(
     return `${formatTrimmedDecimal(value, Math.max(1, decimals))}%`;
   }
   if (!formatCode || formatCode.toLowerCase() === "general") {
+    const step = options?.step;
+    if (step !== undefined && step > 0 && step < 10 ** -MAX_TICK_DECIMALS)
+      return formatFineTick(value, step);
     const auto = Math.abs(value) > 0 && Math.abs(value) < 1 ? 2 : 1;
-    const decimals =
-      options?.step !== undefined ? Math.max(1, requiredDecimalsForStep(options.step)) : auto;
+    const decimals = step !== undefined ? Math.max(1, requiredDecimalsForStep(step)) : auto;
     return formatTrimmedDecimal(value, decimals);
   }
   // The cell formatter drops accounting padding; on a chart it aligns isolated tick labels.

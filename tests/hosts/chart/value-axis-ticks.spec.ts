@@ -37,3 +37,32 @@ test("#2516 shows major gridlines, a zero baseline and headroom above the talles
   expect(marks.barsAtTop).toBe(0);
   await captureSlide(page, info, 2516);
 });
+
+test("#4095 distinguishes tiny signed General ticks after applying display units", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const original = CanvasRenderingContext2D.prototype.fillText;
+    const labels = new Set<string>();
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
+      labels.add(text);
+      return original.call(this, text, x, y, maxWidth);
+    };
+    Object.assign(window, { tinyTickLabels: labels });
+  });
+  await openChart(
+    page,
+    `<c:barChart>${chartSeries([-0.0001, 0.0002], "2C70CC")}</c:barChart>
+    <c:valAx><c:scaling><c:min val="-0.0001"/><c:max val="0.0002"/></c:scaling>
+    <c:majorGridlines/><c:majorUnit val="0.0001"/><c:dispUnits><c:builtInUnit val="thousands"/></c:dispUnits></c:valAx>`,
+    590,
+    330,
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(() => [
+        ...(window as unknown as { tinyTickLabels: Set<string> }).tinyTickLabels,
+      ]),
+    )
+    .toEqual(expect.arrayContaining(["-1e-7", "0", "1e-7", "2e-7"]));
+});
