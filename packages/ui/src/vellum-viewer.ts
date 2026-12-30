@@ -204,12 +204,8 @@ export class VellumViewerElement extends ViewerApi {
     this.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null });
     this.engine.clear();
   }
-  protected implGetLastLoadedSource(): DocumentSource | null {
-    return this.mountRt.lastLoaded?.source ?? null;
-  }
-  protected implGetLastLoadedOptions(): LoadDocumentOptions | undefined {
-    return this.mountRt.lastLoaded?.options;
-  }
+  protected implGetLastLoadedSource = () => this.mountRt.lastLoaded?.source ?? null;
+  protected implGetLastLoadedOptions = () => this.mountRt.lastLoaded?.options;
   private updateUi<T>(fn: () => T): T {
     const out = fn();
     this.requestUpdate();
