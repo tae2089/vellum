@@ -1,6 +1,7 @@
 import { sanitizeDisplayName } from "../display-name-policy.js";
 import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
+import type { RandomAccessSource } from "../random-access-source.js";
 import type { Mesh3d, RgbColor, TriFace, Vec3 } from "./model3d-adapter.js";
 import { validateGltfExtensions } from "./model3d-gltf-accessors.js";
 import { GLTF_UNSUPPORTED_MATERIAL_WARNING, type GltfMaterial } from "./model3d-gltf-material.js";
@@ -146,6 +147,18 @@ export function parseGlbMesh(bytes: Uint8Array): Mesh3d {
   }
   if (!doc) throw new Error("Invalid GLB file: JSON chunk not found.");
   return buildMeshFromGltf(doc, binChunk);
+}
+
+/** Materializes standalone glTF JSON within the same input cap as buffered 3D parsing. */
+export async function readBoundedGltfJsonBytes(source: RandomAccessSource): Promise<Uint8Array> {
+  if (source.size > MAX_3D_BYTES) {
+    throw new VellumError(
+      "STREAMING_MEMORY_LIMIT_EXCEEDED",
+      `glTF JSON (${source.size} bytes) exceeds the ${MAX_3D_BYTES}-byte materialization budget.`,
+      { details: { sizeBytes: source.size, maxDocumentBytes: MAX_3D_BYTES } },
+    );
+  }
+  return source.readAll({ maxBytes: MAX_3D_BYTES });
 }
 
 /** Parses a glTF 2.0 JSON (`.gltf`) asset supporting embedded base64 data URIs or external buffers. */
