@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import http from "node:http";
 
 export function buildTextPdf(pageCount) {
@@ -114,14 +115,34 @@ export function buildHighResImagePdf(pageCount = 6, width = 1200, height = 1000)
   return Buffer.concat(chunks);
 }
 
-export function startRangeServer(pdfBuffer) {
-  return new Promise((resolve) => {
+function resolveBenchRange(range, length) {
+  const match = /^bytes=(\d+)-(\d*)$/i.exec(range ?? "");
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = match[2] ? Math.min(length - 1, Number(match[2])) : length - 1;
+  return start <= end ? { start, end } : null;
+}
+
+export function startRangeServer(pdfBuffer, { advertiseVersion = true } = {}) {
+  const etag = `"${randomUUID()}"`;
+  let traffic = [];
+  function takeTraffic() {
+    const snapshot = traffic;
+    traffic = [];
+    return snapshot;
+  }
+  return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const commonHeaders = {
         "access-control-allow-origin": "*",
+        "access-control-allow-methods": "GET, HEAD, OPTIONS",
+        "access-control-allow-headers": "Range, If-Range",
+        "access-control-expose-headers": "Accept-Ranges, Content-Range, ETag",
         "cross-origin-resource-policy": "cross-origin",
         "accept-ranges": "bytes",
         "content-type": "application/pdf",
+        "cache-control": "no-store",
+        ...(advertiseVersion ? { etag } : {}),
       };
       if (req.method === "OPTIONS") {
         res.writeHead(204, commonHeaders);
@@ -134,26 +155,53 @@ export function startRangeServer(pdfBuffer) {
         return;
       }
       const range = req.headers.range;
-      if (range?.startsWith("bytes=")) {
-        const [rawStart, rawEnd] = range.slice(6).split("-");
-        const start = Number.parseInt(rawStart, 10) || 0;
-        const end = rawEnd
-          ? Math.min(pdfBuffer.length - 1, Number.parseInt(rawEnd, 10))
-          : pdfBuffer.length - 1;
+      const ifRange = req.headers["if-range"];
+      const versionMatched = advertiseVersion && ifRange === etag;
+      const record = (status) => {
+        traffic.push({
+          method: req.method,
+          range: range ?? null,
+          ifRange: ifRange ?? null,
+          status,
+          versionMatched,
+        });
+      };
+      const resolved = resolveBenchRange(range, pdfBuffer.length);
+      if (req.method === "GET" && resolved && (ifRange === undefined || versionMatched)) {
+        const { start, end } = resolved;
         res.writeHead(206, {
           ...commonHeaders,
           "content-range": `bytes ${start}-${end}/${pdfBuffer.length}`,
           "content-length": String(end - start + 1),
         });
+        record(206);
         res.end(pdfBuffer.subarray(start, end + 1));
         return;
       }
       res.writeHead(200, { ...commonHeaders, "content-length": String(pdfBuffer.length) });
+      record(200);
       res.end(pdfBuffer);
     });
+    server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       const addr = server.address();
-      resolve({ server, url: `http://127.0.0.1:${addr.port}/highres.pdf` });
+      resolve({ server, url: `http://127.0.0.1:${addr.port}/highres.pdf`, takeTraffic });
     });
   });
+}
+
+export function reportRangeTiming(ttfpMs, traffic) {
+  const requests = traffic.filter(({ method }) => method === "GET");
+  const partialRequests = requests.filter(({ status }) => status === 206);
+  const fullRequests = requests.filter(({ status }) => status === 200);
+  const verified =
+    partialRequests.length > 0 &&
+    fullRequests.length === 0 &&
+    partialRequests.every(({ versionMatched }) => versionMatched);
+  return {
+    rangeTtfpMs: verified ? ttfpMs : null,
+    urlTtfpMs: ttfpMs,
+    urlLoadMode: fullRequests.length > 0 ? "full-download" : verified ? "range" : "unverified",
+    requests,
+  };
 }
