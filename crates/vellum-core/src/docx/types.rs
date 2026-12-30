@@ -50,6 +50,15 @@ pub use crate::docx::table_types::{
     DocxTableBorders, DocxTableCell,
 };
 
+pub(crate) const DEFAULT_DOCX_TEXT_COLOR: &str = "#111827";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DocxRunColorSource {
+    Explicit,
+    Shape,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(clippy::struct_excessive_bools)]
@@ -92,6 +101,9 @@ pub struct DocxRunStyle {
     pub position_pt: Option<f64>,
     pub font_size: f64,
     pub color: String,
+    /// Resolves ambiguity when an authored color equals the default, or comes from a shape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_source: Option<DocxRunColorSource>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_lit: Option<bool>,
     pub highlight: Option<String>,
@@ -124,6 +136,13 @@ pub struct DocxRunStyle {
     pub small_caps: Option<bool>,
 }
 
+impl DocxRunStyle {
+    pub(crate) fn uses_automatic_color(&self) -> bool {
+        self.color_source.is_none()
+            && (self.color.is_empty() || self.color.eq_ignore_ascii_case(DEFAULT_DOCX_TEXT_COLOR))
+    }
+}
+
 impl Default for DocxRunStyle {
     fn default() -> Self {
         Self {
@@ -148,7 +167,8 @@ impl Default for DocxRunStyle {
             char_scale_pct: None,
             position_pt: None,
             font_size: 10.0,
-            color: "#111827".to_string(),
+            color: DEFAULT_DOCX_TEXT_COLOR.to_string(),
+            color_source: None,
             page_lit: None,
             highlight: None,
             font_family: "sans-serif".to_string(),

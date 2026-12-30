@@ -58,7 +58,11 @@ export interface ThemedShape {
   themeSource?: { spPr: string; wsp: string };
   fill?: string;
   stroke?: string;
-  textbox?: { paragraphs: Array<{ runs: Array<{ style: { color: string } }> }> };
+  textbox?: {
+    paragraphs: Array<{
+      runs: Array<{ style: { color: string; colorSource?: "auto" | "explicit" | "shape" } }>;
+    }>;
+  };
 }
 
 function recolor(shape: ThemedShape, theme: Theme) {
@@ -69,7 +73,9 @@ function recolor(shape: ThemedShape, theme: Theme) {
   shape.stroke = after.stroke;
   if (!before.text || !after.text) return;
   for (const run of shape.textbox?.paragraphs.flatMap((p) => p.runs) ?? [])
-    if (run.style.color === before.text) run.style.color = after.text;
+    if (run.style.colorSource === "shape" && run.style.color === before.text) {
+      run.style.color = after.text;
+    }
 }
 
 /** Recolors every shape below `blocks` with the colors of `theme1.xml` (#2555). */

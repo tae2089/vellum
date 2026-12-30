@@ -29,10 +29,6 @@ fn is_dark_hex(hex: &str) -> bool {
     (channel(0) * 0.299 + channel(2) * 0.587 + channel(4) * 0.114) / 255.0 < 0.4
 }
 
-fn is_default_auto_color(color: &str) -> bool {
-    color.is_empty() || color.eq_ignore_ascii_case("#111827")
-}
-
 /// What a paragraph lies on: its own or its cell's fill, else the page.
 #[derive(Clone, Copy)]
 struct Behind {
@@ -56,7 +52,7 @@ fn maybe_lighten_style(st: &mut DocxRunStyle, under: Behind) {
         .into_iter()
         .find_map(|fill| fill.as_deref().filter(|f| !f.is_empty()));
     let dark = own.map_or(under.dark, is_dark_hex);
-    if dark && is_default_auto_color(&st.color) {
+    if dark && st.uses_automatic_color() {
         st.color = "#ffffff".to_string();
         if own.is_none() && under.page {
             st.page_lit = Some(true);

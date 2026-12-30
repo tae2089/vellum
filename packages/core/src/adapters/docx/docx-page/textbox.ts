@@ -84,7 +84,10 @@ function paragraph(
   const fields: ParagraphFieldFrame[] = [];
   for (const run of matchTagBlocks(xml, "w:r")) {
     const rPr = matchTagBlocks(run.body, "w:rPr")[0]?.body ?? "";
-    const style = parseRunStyle(rPr, color ? { headingLevel: null, color } : undefined);
+    const style = parseRunStyle(
+      rPr,
+      color ? { headingLevel: null, color, colorSource: "shape" } : undefined,
+    );
     parseSingleRunBody(run.body, style, boxLink(run.body, rels), () => runs, [], fields);
     const picture = run.body.includes("<a:blip") ? readPicture?.(run.full) : null;
     if (picture) runs.push({ text: "", style: { ...style, inline: picture } });

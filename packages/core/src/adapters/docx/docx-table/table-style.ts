@@ -108,6 +108,7 @@ function regionRunProps(region: DocxTableStyleRegion | undefined): Partial<DocxS
     ...(region.bold !== undefined ? { bold: region.bold } : {}),
     ...(region.italic !== undefined ? { italic: region.italic } : {}),
     ...(region.color ? { color: region.color } : {}),
+    ...(region.colorSource ? { colorSource: region.colorSource } : {}),
     ...(region.fontSize !== undefined ? { fontSize: region.fontSize } : {}),
   };
 }

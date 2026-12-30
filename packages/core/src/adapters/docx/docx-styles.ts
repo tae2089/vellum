@@ -56,7 +56,8 @@ function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
   const colorBlock = matchTagBlocks(rPr, "w:color")[0];
   const rawColor = colorBlock ? getXmlAttr(colorBlock.header, "w:val") : null;
   // "auto" is a setting of its own: it replaces an inherited colour.
-  const color = rawColor === "auto" ? DEFAULT_RUN_STYLE.color : normalizeHexColor(rawColor);
+  const automatic = rawColor?.toLowerCase() === "auto";
+  const color = automatic ? DEFAULT_RUN_STYLE.color : normalizeHexColor(rawColor);
   const bold = readToggle(rPr, "w:b");
   const italic = readToggle(rPr, "w:i");
   const vaBlock = matchTagBlocks(rPr, "w:vertAlign")[0];
@@ -70,6 +71,7 @@ function parseRunStyleProps(rPr: string): Partial<DocxStyleDef> {
     ...(bold !== undefined ? { bold } : {}),
     ...(italic !== undefined ? { italic } : {}),
     ...(color ? { color } : {}),
+    ...(color === DEFAULT_RUN_STYLE.color ? { colorSource: automatic ? "auto" : "explicit" } : {}),
     ...parseStyleFonts(rPr),
     ...parseKerning(rPr),
     ...(vertAlign ? { vertAlign } : {}),
@@ -240,6 +242,7 @@ function parseTableStyleRegion(xml: string): DocxTableStyleRegion {
     ...(runProps.bold !== undefined ? { bold: runProps.bold } : {}),
     ...(runProps.italic !== undefined ? { italic: runProps.italic } : {}),
     ...(runProps.color ? { color: runProps.color } : {}),
+    ...(runProps.colorSource ? { colorSource: runProps.colorSource } : {}),
     ...(runProps.fontSize !== undefined ? { fontSize: runProps.fontSize } : {}),
     ...border,
   };

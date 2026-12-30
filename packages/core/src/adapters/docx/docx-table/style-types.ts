@@ -27,6 +27,7 @@ export interface DocxTableStyleRegion extends DocxTableStyleFormat {
   bold?: boolean;
   italic?: boolean;
   color?: string;
+  colorSource?: DocxStyleDef["colorSource"];
   fontSize?: number;
   borderColor?: string;
   borderSizePt?: number;

@@ -15,6 +15,12 @@ pub struct DocxStyleTab {
     pub stop: DocxTabStop,
 }
 
+#[derive(Debug, Clone)]
+pub enum DocxTextColor {
+    Automatic,
+    Rgb(String),
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DocxStyleDef {
     pub based_on: Option<String>,
@@ -45,7 +51,7 @@ pub struct DocxStyleDef {
     pub caps: Option<bool>,
     pub small_caps: Option<bool>,
     pub font_size: Option<f64>,
-    pub color: Option<String>,
+    pub color: Option<DocxTextColor>,
     pub font_family: Option<String>,
     pub h_ansi_font: Option<String>,
     pub east_asia_font: Option<String>,

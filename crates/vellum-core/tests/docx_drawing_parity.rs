@@ -242,3 +242,29 @@ fn a_paragraph_does_not_take_the_properties_of_its_text_box() {
     assert_eq!(outer.align, "left");
     assert!(outer.line_spacing.is_none());
 }
+
+#[test]
+fn text_box_theme_color_only_applies_to_automatic_text() {
+    let styles = br#"<w:styles xmlns:w="w"><w:style w:type="paragraph" w:styleId="DarkInk">
+      <w:rPr><w:color w:val="111827"/></w:rPr>
+    </w:style></w:styles>"#;
+    let body = r#"<w:p><w:r><w:drawing><wp:anchor><wp:extent cx="1270000" cy="635000"/>
+      <wps:wsp><wps:spPr><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="000000"/></a:solidFill></wps:spPr>
+        <wps:style><a:fontRef idx="minor"><a:srgbClr val="FFFFFF"/></a:fontRef></wps:style>
+        <wps:txbx><w:txbxContent><w:p><w:pPr><w:pStyle w:val="DarkInk"/></w:pPr>
+          <w:r><w:t>Inherited</w:t></w:r>
+          <w:r><w:rPr><w:color w:val="auto"/></w:rPr><w:t>Automatic</w:t></w:r>
+          <w:r><w:rPr><w:color w:val="111827"/></w:rPr><w:t>Explicit</w:t></w:r>
+        </w:p></w:txbxContent></wps:txbx>
+      </wps:wsp>
+    </wp:anchor></w:drawing></w:r></w:p>"#;
+    let doc = model(body, &[("word/styles.xml", styles)]);
+    let shape = find_kind(&doc["blocks"], "shape").expect("textbox shape");
+    let runs = shape["textbox"]["paragraphs"][0]["runs"]
+        .as_array()
+        .expect("textbox runs");
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[0]["style"]["color"], "#111827");
+    assert_eq!(runs[1]["style"]["color"], "#ffffff");
+    assert_eq!(runs[2]["style"]["color"], "#111827");
+}
