@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { VellumEngine } from "../src/engine.js";
 import type { DocumentAdapter, DocumentInfo } from "../src/types.js";
-import type { HwpEditResult } from "../src/worker/hwp-edit-ops.js";
+import {
+  applyHwpEditOperation,
+  type HwpEditResult,
+  type RhwpEditableDocument,
+} from "../src/worker/hwp-edit-ops.js";
 import type { HwpExportResult } from "../src/worker/hwp-export-ops.js";
 
 function createInfo(pageCount = 1): DocumentInfo {
@@ -118,5 +122,28 @@ describe("VellumEngine HWP editing and export", () => {
       code: "PAGE_OPERATION_FAILED",
     });
     await expect(engine.exportHwpPdf()).rejects.toMatchObject({ code: "PAGE_OPERATION_FAILED" });
+  });
+
+  it("normalizes thrown raw JSON errors from @rhwp/core into VellumError", () => {
+    const doc = {
+      pageCount: () => 1,
+      getPageInfo: () => "{}",
+      renderPageSvg: () => "",
+      getPageText: () => "",
+      getParagraphLength: () => 5,
+      insertMemo: () => {
+        throw JSON.stringify({ ok: false, code: "memo_overlap", message: "이미 메모가 있는 범위" });
+      },
+    } as unknown as RhwpEditableDocument;
+
+    expect(() =>
+      applyHwpEditOperation(doc, {
+        op: "insertMemo",
+        sectionIndex: 0,
+        paraIndex: 0,
+        author: "검토자",
+        text: "중복 메모",
+      }),
+    ).toThrow(/\[memo_overlap\]/);
   });
 });

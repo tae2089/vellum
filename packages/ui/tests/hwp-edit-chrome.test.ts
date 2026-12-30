@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { hwpEditChrome } from "../src/components/hwp-edit-chrome.js";
 import type { ViewerShellProps } from "../src/components/viewer-shell.js";
 import {
+  formatHwpEditError,
   getHwpEditState,
   isHwpMimeType,
   syncHwpDraftFromPageText,
@@ -57,9 +58,35 @@ describe("Option D hwpEditChrome", () => {
     expect(editMode.active).toBe(true);
     expect(editMode.rail).not.toBeTypeOf("symbol");
     expect(editMode.options).not.toBeTypeOf("symbol");
-    expect(editMode.inlineEditor).not.toBeTypeOf("symbol");
-    expect(getHwpEditState(props.annotations, props.viewerState.document).draftText).toBe(
-      "원본 문장",
+    // Text mode renders a single unified bar inside options instead of duplicating inlineEditor.
+    expect(editMode.inlineEditor).toBeTypeOf("symbol");
+    const state = getHwpEditState(props.annotations, props.viewerState.document);
+    expect(state.draftText).toBe("원본 문장");
+
+    state.tool = "format";
+    expect(hwpEditChrome(props).inlineEditor).not.toBeTypeOf("symbol");
+  });
+
+  it("formats raw and normalized memo_overlap errors into localized text", () => {
+    const raw = JSON.stringify({
+      ok: false,
+      code: "memo_overlap",
+      message: "이미 메모가 있는 범위",
+    });
+    expect(formatHwpEditError(new Error(raw), enMessages.ui)).toBe(
+      "A memo already exists on this paragraph.",
+    );
+    expect(formatHwpEditError(new Error(raw), koMessages.ui)).toBe(
+      "이 문단에는 이미 메모가 있습니다.",
+    );
+    expect(
+      formatHwpEditError(new Error('HWP "insertMemo" failed [memo_overlap]: dup'), enMessages.ui),
+    ).toBe("A memo already exists on this paragraph.");
+    expect(
+      formatHwpEditError(new Error('{"ok":false,"message":"custom failure"}'), enMessages.ui),
+    ).toBe("custom failure");
+    expect(formatHwpEditError(new Error('{"ok":false}'), enMessages.ui)).toBe(
+      "Could not apply edit.",
     );
   });
 

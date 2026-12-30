@@ -8,6 +8,8 @@ import {
 import { runHwpExportAction } from "../controllers/hwp-export-actions.js";
 import { icon } from "./icons.js";
 
+const HWPUNIT_PER_PX = 75;
+
 const EXPORT_FORMATS: ReadonlyArray<{
   id: HwpEditState["exportFormat"];
   label: (m: VellumUiMessages) => string;
@@ -52,34 +54,52 @@ export function renderTableOptions(
       </label>
       <button type="button" class="text-btn primary-btn" data-action="hwp-insert-table"
         @click=${(e: Event) => {
-          void runHwpEditCommand(resolveViewerFromNode(e.currentTarget), state, {
-            op: "createTable",
-            sectionIndex: state.sectionIndex,
-            paraIndex: state.paraIndex,
-            rows: state.tableRows,
-            cols: state.tableCols,
-          });
+          void runHwpEditCommand(
+            resolveViewerFromNode(e.currentTarget),
+            state,
+            {
+              op: "createTable",
+              sectionIndex: state.sectionIndex,
+              paraIndex: state.paraIndex,
+              rows: state.tableRows,
+              cols: state.tableCols,
+            },
+            undefined,
+            messages,
+          );
         }}>${messages.hwpInsertTable ?? "+Table"}</button>
       <span class="hwp-divider" aria-hidden="true"></span>
       <button type="button" class="text-btn" data-action="hwp-delete-row"
         @click=${(e: Event) => {
-          void runHwpEditCommand(resolveViewerFromNode(e.currentTarget), state, {
-            op: "deleteTableRow",
-            tableIndex: 0,
-            rowIndex: 0,
-            sectionIndex: state.sectionIndex,
-            paraIndex: state.paraIndex,
-          });
+          void runHwpEditCommand(
+            resolveViewerFromNode(e.currentTarget),
+            state,
+            {
+              op: "deleteTableRow",
+              tableIndex: 0,
+              rowIndex: 0,
+              sectionIndex: state.sectionIndex,
+              paraIndex: state.paraIndex,
+            },
+            undefined,
+            messages,
+          );
         }}>${messages.hwpDeleteRow ?? "Delete Row"}</button>
       <button type="button" class="text-btn" data-action="hwp-delete-col"
         @click=${(e: Event) => {
-          void runHwpEditCommand(resolveViewerFromNode(e.currentTarget), state, {
-            op: "deleteTableColumn",
-            tableIndex: 0,
-            colIndex: 0,
-            sectionIndex: state.sectionIndex,
-            paraIndex: state.paraIndex,
-          });
+          void runHwpEditCommand(
+            resolveViewerFromNode(e.currentTarget),
+            state,
+            {
+              op: "deleteTableColumn",
+              tableIndex: 0,
+              colIndex: 0,
+              sectionIndex: state.sectionIndex,
+              paraIndex: state.paraIndex,
+            },
+            undefined,
+            messages,
+          );
         }}>${messages.hwpDeleteCol ?? "Delete Col"}</button>
     </div>
   `;
@@ -134,16 +154,22 @@ export function renderImageOptions(
       <button type="button" class="text-btn primary-btn" data-action="hwp-insert-image" ?disabled=${!state.imageBytes}
         @click=${(e: Event) => {
           if (!state.imageBytes) return;
-          void runHwpEditCommand(resolveViewerFromNode(e.currentTarget), state, {
-            op: "insertPicture",
-            sectionIndex: state.sectionIndex,
-            paraIndex: state.paraIndex,
-            bytes: state.imageBytes,
-            mimeType: state.imageMimeType,
-            width: state.imageWidth,
-            height: state.imageHeight,
-            description: state.imageAlt || undefined,
-          });
+          void runHwpEditCommand(
+            resolveViewerFromNode(e.currentTarget),
+            state,
+            {
+              op: "insertPicture",
+              sectionIndex: state.sectionIndex,
+              paraIndex: state.paraIndex,
+              bytes: state.imageBytes,
+              mimeType: state.imageMimeType,
+              width: Math.round(state.imageWidth * HWPUNIT_PER_PX),
+              height: Math.round(state.imageHeight * HWPUNIT_PER_PX),
+              description: state.imageAlt || undefined,
+            },
+            undefined,
+            messages,
+          );
         }}>${messages.hwpInsertImage ?? "Insert image"}</button>
     </div>
   `;
@@ -165,10 +191,22 @@ export function renderMemoOptions(state: HwpEditState, messages: VellumUiMessage
         .value=${state.memoText}
         @input=${(e: Event) => {
           state.memoText = (e.target as HTMLInputElement).value;
+          rerender(e);
         }} />
       <button type="button" class="text-btn primary-btn" data-action="hwp-insert-memo"
+        ?disabled=${!state.memoText.trim()}
         @click=${(e: Event) => {
-          const text = state.memoText.trim() || "Memo";
+          const text = state.memoText.trim();
+          if (!text) {
+            state.banners = [
+              {
+                kind: "warning",
+                message: messages.hwpMemoEmptyError ?? "Enter memo text before adding.",
+              },
+            ];
+            rerender(e);
+            return;
+          }
           const author = state.memoAuthor.trim() || messages.aliasReviewer || "Reviewer";
           void runHwpEditCommand(
             resolveViewerFromNode(e.currentTarget),
@@ -182,7 +220,11 @@ export function renderMemoOptions(state: HwpEditState, messages: VellumUiMessage
             },
             () => {
               state.memoText = "";
+              state.banners = [
+                { kind: "success", message: messages.hwpMemoAdded ?? "Memo added." },
+              ];
             },
+            messages,
           );
         }}>${messages.hwpInsertMemo ?? "+Memo"}</button>
     </div>

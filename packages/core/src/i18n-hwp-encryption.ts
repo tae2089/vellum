@@ -54,6 +54,10 @@ export interface HwpEncryptionUiMessages {
   hwpInsertImage?: string;
   hwpMemoAuthor?: string;
   hwpMemoContent?: string;
+  hwpMemoAdded?: string;
+  hwpMemoEmptyError?: string;
+  hwpMemoOverlapError?: string;
+  hwpEditFailed?: string;
   hwpExportAction?: string;
   hwpExportPdfNotice?: string;
 }
@@ -96,6 +100,10 @@ export const hwpEncryptionKoUi: HwpEncryptionUiMessages = {
   hwpInsertImage: "이미지 삽입",
   hwpMemoAuthor: "작성자",
   hwpMemoContent: "메모 내용",
+  hwpMemoAdded: "메모를 추가했습니다.",
+  hwpMemoEmptyError: "메모 내용을 입력해 주세요.",
+  hwpMemoOverlapError: "이 문단에는 이미 메모가 있습니다.",
+  hwpEditFailed: "편집을 적용하지 못했습니다.",
   hwpExportAction: "내보내기",
   hwpExportPdfNotice: "PDF로 변환해 내보냈습니다.",
 };
@@ -138,6 +146,10 @@ export const hwpEncryptionEnUi: HwpEncryptionUiMessages = {
   hwpInsertImage: "Insert image",
   hwpMemoAuthor: "Author",
   hwpMemoContent: "Memo text",
+  hwpMemoAdded: "Memo added.",
+  hwpMemoEmptyError: "Enter memo text before adding.",
+  hwpMemoOverlapError: "A memo already exists on this paragraph.",
+  hwpEditFailed: "Could not apply edit.",
   hwpExportAction: "Export",
   hwpExportPdfNotice: "Exported as PDF.",
 };
