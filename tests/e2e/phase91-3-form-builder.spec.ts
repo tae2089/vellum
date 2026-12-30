@@ -247,6 +247,37 @@ test("#1356 keyboard enters field list via Tab, selects field with ArrowUp, edit
   );
 });
 
+test("#4153 import review counts match the applied field bounds", async ({ page }) => {
+  const { builder, dialog } = await mountBuilder(page, "en");
+  await builder.evaluate((el) => {
+    (el as VellumFormBuilderElement).controller.addField({
+      id: "field",
+      pageIndex: 0,
+      type: "text",
+      name: "Field",
+      rect: { left: 0.2, top: 0.2, width: 0.01, height: 0.05 },
+    });
+  });
+
+  for (const [width, appliedWidth, changed] of [
+    [0.004, 0.01, 0],
+    [0.1, 0.1, 1],
+  ] as const) {
+    const pending = builder.evaluate((el, width) => {
+      const host = el as VellumFormBuilderElement;
+      const field = host.controller.getField("field");
+      if (!field) throw new Error("Expected a field to import");
+      field.rect.width = width;
+      return host.requestImportJson(JSON.stringify([field]));
+    }, width);
+    await expect(dialog.locator("#confirm-message")).toContainText(`changed ${changed}, removed 0`);
+    await dialog.locator('[data-action="confirm"]').click();
+    const result = await pending;
+    expect(result.applied).toBe(true);
+    expect(result.drafts[0]?.rect.width).toBe(appliedWidth);
+  }
+});
+
 test("#1369 backspacing Option 2 preserves comma/space and typing Cherry produces two options", async ({
   page,
 }) => {
