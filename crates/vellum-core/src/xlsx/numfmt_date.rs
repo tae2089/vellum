@@ -6,7 +6,7 @@ use crate::xlsx::numfmt_date_names::{
     DateNames, locale_tag, pick, resolve_date_names_with_fallback,
 };
 use crate::xlsx::numfmt_elapsed::{format_elapsed_time, has_elapsed_token};
-use crate::xlsx::numfmt_locale::era_token;
+use crate::xlsx::numfmt_locale::{NumberOutput, era_token, has_db_num1};
 use crate::xlsx::numfmt_round::{civil_from_days, days_from_civil};
 use crate::xlsx::numfmt_section::{Literal, read_literal};
 
@@ -336,8 +336,9 @@ pub fn format_excel_date_locale(
         return OUT_OF_RANGE.to_string();
     }
     let tokens = tokenize(section);
+    let ideographic = has_db_num1(section);
     if has_elapsed_token(&tokens) {
-        return format_elapsed_time(serial, &tokens);
+        return format_elapsed_time(serial, &tokens, ideographic);
     }
     let parts = resolve_serial(round_to_shown_seconds(serial, &tokens), date1904);
     let style = Style {
@@ -347,23 +348,26 @@ pub fn format_excel_date_locale(
             || tokens.iter().any(|t| matches!(t, DateToken::Code(b'g', _))),
         twelve_hours: tokens.iter().any(|t| matches!(t, DateToken::AmPm(_))),
     };
-    let mut out = String::new();
+    let mut out = NumberOutput::new(ideographic);
     for (idx, token) in tokens.iter().enumerate() {
         match token {
-            DateToken::Lit(text) => out.push_str(text),
-            DateToken::AmPm(kind) => write_am_pm(&mut out, *kind, parts.hour < 12, style.korean),
+            DateToken::Lit(text) => out.literal(text),
+            DateToken::AmPm(kind) => {
+                write_am_pm(out.number(), *kind, parts.hour < 12, style.korean);
+            }
             DateToken::Fraction(digits) => {
-                out.push('.');
-                out.push_str(&format!("{:03}", parts.millis)[..*digits]);
+                let number = out.number();
+                number.push('.');
+                number.push_str(&format!("{:03}", parts.millis)[..*digits]);
             }
             DateToken::Elapsed(..) => {}
             DateToken::Code(letter, len) => {
                 let minute = *letter == b'm' && is_minute_context(&tokens, idx);
-                write_code(&mut out, &style, &parts, (*letter, *len), minute);
+                write_code(out.number(), &style, &parts, (*letter, *len), minute);
             }
         }
     }
-    out
+    out.finish()
 }
 
 #[must_use]

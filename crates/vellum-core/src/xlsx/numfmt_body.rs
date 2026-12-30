@@ -1,5 +1,6 @@
 //! Digits of a number format: decimals, scientific notation, fractions and digit masks (#706, #2402).
 
+use crate::xlsx::numfmt_locale::{NumberOutput, db_number};
 use crate::xlsx::numfmt_round::{round_decimal_half_up, to_exponential};
 use crate::xlsx::numfmt_section::{affix_text, read_affix, read_literal};
 
@@ -228,7 +229,7 @@ fn digit_mask(section: &str) -> Option<Vec<Slot<'_>>> {
 }
 
 /// Fills masks such as `000-0000-0000` from the right; digits beyond the mask go in front.
-fn fill_mask(integer: &str, slots: &[Slot<'_>]) -> String {
+fn fill_mask(integer: &str, slots: &[Slot<'_>], ideographic: bool) -> String {
     let masks: Vec<u8> = slots
         .iter()
         .filter_map(|s| match s {
@@ -245,22 +246,23 @@ fn fill_mask(integer: &str, slots: &[Slot<'_>]) -> String {
     let mut extra = &digits[..digits.len().saturating_sub(masks.len())];
     let mut missing = masks.len().saturating_sub(digits.len());
     let mut rest = digits[extra.len()..].chars();
-    let mut out = String::new();
+    let mut out = NumberOutput::new(ideographic);
     for slot in slots {
         match slot {
-            Slot::Literal(text) => out.push_str(text),
+            Slot::Literal(text) => out.literal(text),
             Slot::Digit(mask) => {
-                out.push_str(std::mem::take(&mut extra));
+                let output = out.number();
+                output.push_str(std::mem::take(&mut extra));
                 if missing > 0 {
                     missing -= 1;
-                    out.push_str(if *mask == b'?' { " " } else { "" });
+                    output.push_str(if *mask == b'?' { " " } else { "" });
                 } else {
-                    out.extend(rest.next());
+                    output.extend(rest.next());
                 }
             }
         }
     }
-    out
+    out.finish()
 }
 
 fn decimal(value: f64, stripped: &str, scale: usize) -> String {
@@ -293,7 +295,13 @@ fn decimal(value: f64, stripped: &str, scale: usize) -> String {
 }
 
 /// Formats the size of a number with a section that has digit placeholders.
-pub(crate) fn format_body(value: f64, section: &str, stripped: &str, sign: &str) -> String {
+pub(crate) fn format_body(
+    value: f64,
+    section: &str,
+    stripped: &str,
+    sign: &str,
+    ideographic: bool,
+) -> String {
     let (prefix, suffix) = placeholder_bounds(section)
         .map_or_default(|(first, last)| (&section[..first], &section[last + 1..]));
     let scale = scale_commas(stripped);
@@ -307,13 +315,17 @@ pub(crate) fn format_body(value: f64, section: &str, stripped: &str, sign: &str)
         scientific(value, stripped, at, decimal_bounds(stripped).1)
     } else if let Some(slots) = digit_mask(section) {
         let integer = round_decimal_half_up(value, 0).0;
-        return format!("{sign}{}", fill_mask(&integer, &slots));
+        return format!("{sign}{}", fill_mask(&integer, &slots, ideographic));
     } else if let Some((before, after)) = fraction_affixes(section, prefix.len())
         && let Some(text) = fraction(value, stripped)
     {
-        return format!("{sign}{before}{text}{after}");
+        return format!("{sign}{before}{}{after}", db_number(text, ideographic));
     } else {
         decimal(value, stripped, scale)
     };
-    format!("{sign}{}{body}{suffix}", affix_text(prefix))
+    format!(
+        "{sign}{}{}{suffix}",
+        affix_text(prefix),
+        db_number(body, ideographic)
+    )
 }

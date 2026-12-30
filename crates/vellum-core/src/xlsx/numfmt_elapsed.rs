@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::xlsx::numfmt_date::DateToken;
+use crate::xlsx::numfmt_locale::NumberOutput;
 use crate::xlsx::numfmt_round::days_from_civil;
 
 /// Whether a section counts hours, minutes or seconds past their usual limit.
@@ -43,17 +44,21 @@ fn elapsed_parts(seconds: f64, tokens: &[DateToken<'_>]) -> (u64, u64) {
     )
 }
 
-pub(crate) fn format_elapsed_time(serial: f64, tokens: &[DateToken<'_>]) -> String {
+pub(crate) fn format_elapsed_time(
+    serial: f64,
+    tokens: &[DateToken<'_>],
+    ideographic: bool,
+) -> String {
     let (seconds, fraction) = elapsed_parts(serial * 86_400.0, tokens);
-    let mut out = String::new();
+    let mut out = NumberOutput::new(ideographic);
     for token in tokens {
         let (value, width) = match token {
             DateToken::Lit(text) => {
-                out.push_str(text);
+                out.literal(text);
                 continue;
             }
             DateToken::Fraction(digits) => {
-                out.push('.');
+                out.number().push('.');
                 (fraction, *digits)
             }
             DateToken::Elapsed(b'h', len) => (seconds / 3600, *len),
@@ -63,14 +68,15 @@ pub(crate) fn format_elapsed_time(serial: f64, tokens: &[DateToken<'_>]) -> Stri
             DateToken::Code(b'm', len) => (seconds / 60 % 60, (*len).min(2)),
             DateToken::Code(b's', len) => (seconds % 60, (*len).min(2)),
             DateToken::Code(letter, len) => {
-                out.extend(std::iter::repeat_n(char::from(*letter), *len));
+                out.number()
+                    .extend(std::iter::repeat_n(char::from(*letter), *len));
                 continue;
             }
             DateToken::AmPm(_) => continue,
         };
-        let _ = write!(out, "{value:0width$}");
+        let _ = write!(out.number(), "{value:0width$}");
     }
-    out
+    out.finish()
 }
 
 fn two_digits(text: &str, separator: Option<char>) -> Option<(u32, &str)> {

@@ -250,6 +250,35 @@ fn elapsed_date_formats_ignore_quoted_and_escaped_brackets() {
 }
 
 #[test]
+fn dbnum1_localizes_only_generated_numbers() {
+    for (value, code, shown) in [
+        ("2", r#"0 "[DBNum1]""#, "2 [DBNum1]"),
+        ("2", r"0 \[DBNum\1\]", "2 [DBNum1]"),
+        ("2", r#"[DBNum1]0 "100""#, "二 100"),
+        (
+            "2",
+            r#"[dbnum1]"A1:"General "G/標準 100""#,
+            "A1:二 G/標準 100",
+        ),
+        ("123", r#"[DBNum1]0"-42-"00"#, "一-42-二十三"),
+        ("1.5", r#"[DBNum1]# ?/?" 100""#, "一 一/二 100"),
+        (
+            "45100",
+            r#"[DBNum1][$-411]yyyy"年"m"月"d"日 100""#,
+            "二千二十三年六月二十三日 100",
+        ),
+        ("1.5", r#"[DBNum1][h]:mm:ss" 100""#, "三十六:〇:〇 100"),
+    ] {
+        let custom = HashMap::from([(164, code.to_string())]);
+        assert_eq!(
+            format_xlsx_number(value, Some(164), &custom, false, &[]).text,
+            shown,
+            "{value} with {code}",
+        );
+    }
+}
+
+#[test]
 fn rejects_invalid_zip_and_limits() {
     let err = parse_xlsx_workbook(b"not-a-zip", "bad.xlsx", &XlsxParseOptions::default())
         .expect_err("invalid zip must fail");

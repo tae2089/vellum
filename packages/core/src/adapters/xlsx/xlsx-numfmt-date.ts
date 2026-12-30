@@ -1,5 +1,6 @@
-import { eraToken } from "./xlsx-locale.js";
+import { eraToken, hasDbNum1, numberTextFormatter } from "./xlsx-locale.js";
 import { type DateNames, resolveDateNames } from "./xlsx-numfmt-date-names.js";
+import { joinNumberParts } from "./xlsx-numfmt-special.js";
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
@@ -41,6 +42,7 @@ const KO_DAY_SHORT = ["일", "월", "화", "수", "목", "금", "토"];
 const KO_DAY_LONG = ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"];
 
 type DateToken = { kind: "lit"; text: string } | { kind: "code"; raw: string; lower: string };
+type NumberText = ReturnType<typeof numberTextFormatter>;
 
 function readQuotedOrEscaped(section: string, i: number): { text: string; next: number } | null {
   const ch = section[i] ?? "";
@@ -275,7 +277,6 @@ function formatElapsedToken(
   wholeSec: number,
   fracVal: number,
   fracDigits: number,
-  hasBracketH: boolean,
 ): string {
   if (lower.startsWith(".0")) {
     return `.${String(fracVal).padStart(fracDigits, "0")}`;
@@ -294,7 +295,7 @@ function formatElapsedToken(
     return lower.length >= 2 ? pad2(val) : String(val);
   }
   if (lower.startsWith("m")) {
-    const val = hasBracketH ? Math.floor((wholeSec % 3600) / 60) : Math.floor(wholeSec / 60) % 60;
+    const val = Math.floor(wholeSec / 60) % 60;
     return lower.length >= 2 ? pad2(val) : String(val);
   }
   if (lower.startsWith("s")) {
@@ -304,16 +305,16 @@ function formatElapsedToken(
   return lower;
 }
 
-function formatElapsedTime(serial: number, tokens: DateToken[]): string {
+function formatElapsedTime(serial: number, tokens: DateToken[], format: NumberText): string {
   const { wholeSec, fracVal, fracDigits } = computeElapsedParts(serial * 86_400, tokens);
-  const hasBracketH = tokens.some((t) => t.kind === "code" && /^\[h+\]$/.test(t.lower));
-  return tokens
-    .map((tok) =>
+  return joinNumberParts(
+    tokens.map((tok) =>
       tok.kind === "lit"
-        ? tok.text
-        : formatElapsedToken(tok.lower, wholeSec, fracVal, fracDigits, hasBracketH),
-    )
-    .join("");
+        ? { literal: tok.text }
+        : formatElapsedToken(tok.lower, wholeSec, fracVal, fracDigits),
+    ),
+    format,
+  );
 }
 
 /** Parses an OOXML ISO-8601 date cell (`t="d"`) into an Excel serial number (#1458). */
@@ -349,7 +350,8 @@ export function formatExcelDate(serial: number, code: string, date1904: boolean)
   }
   if (serial >= END_OF_DATES) return "####";
   const tokens = tokenizeDateFormat(code);
-  if (hasElapsedToken(tokens)) return formatElapsedTime(serial, tokens);
+  const format = numberTextFormatter(hasDbNum1(code));
+  if (hasElapsedToken(tokens)) return formatElapsedTime(serial, tokens, format);
   const shown = roundToShownSeconds(serial, tokens);
   const date = { ...resolveSerialDate(shown, date1904), names: resolveDateNames(code) };
   const korean = /\[\$-(?:0*412|ko-KR)\]/i.test(code);
@@ -363,15 +365,16 @@ export function formatExcelDate(serial: number, code: string, date1904: boolean)
     (t) =>
       t.kind === "code" && (t.lower === "am/pm" || t.lower === "a/p" || t.lower === "오전/오후"),
   );
-  return tokens
-    .map((tok, idx) =>
+  return joinNumberParts(
+    tokens.map((tok, idx) =>
       tok.kind === "lit"
-        ? tok.text
+        ? { literal: tok.text }
         : /^[eg]/.test(tok.lower)
           ? eraToken(tok.lower, date.dt, japanese)
           : formatSingleDateToken(tok, isMinuteContext(tokens, idx), hasAmPm, date),
-    )
-    .join("");
+    ),
+    format,
+  );
 }
 
 const DATE_FMT_IDS = new Set([

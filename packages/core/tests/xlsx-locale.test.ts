@@ -17,3 +17,16 @@ it("renders DBNum1 numbers and Japanese era boundaries", () => {
   expect(formatted("45292", "e")).toBe("2024");
   expect(formatted("1234", "General")).toBe("1234");
 });
+
+it("uses DBNum1 only for generated numbers", () => {
+  expect(formatted("2", '0 "[DBNum1]"')).toBe("2 [DBNum1]");
+  expect(formatted("2", String.raw`0 \[DBNum\1\]`)).toBe("2 [DBNum1]");
+  expect(formatted("2", '[DBNum1]0 "100"')).toBe("二 100");
+  expect(formatted("2", '[dbnum1]"A1:"General "G/標準 100"')).toBe("A1:二 G/標準 100");
+  expect(formatted("123", '[DBNum1]0"-42-"00')).toBe("一-42-二十三");
+  expect(formatted("1.5", '[DBNum1]# ?/?" 100"')).toBe("一 一/二 100");
+  expect(formatted("45100", '[DBNum1][$-411]yyyy"年"m"月"d"日 100"')).toBe(
+    "二千二十三年六月二十三日 100",
+  );
+  expect(formatted("1.5", '[DBNum1][h]:mm:ss" 100"')).toBe("三十六:〇:〇 100");
+});

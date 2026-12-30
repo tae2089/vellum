@@ -1,7 +1,7 @@
 import { markFill, takeFill, type XlsxFill } from "./xlsx-cell/fill-char.js";
 import { extractNumFmtColor } from "./xlsx-colors.js";
 import { formatScientific, generalNumber } from "./xlsx-exponent.js";
-import { dbNumber, normalizeLocaleMask } from "./xlsx-locale.js";
+import { dbNumber, normalizeNumberLocale, numberTextFormatter } from "./xlsx-locale.js";
 import { formatExcelDate, isDateOrTimeFormat } from "./xlsx-numfmt-date.js";
 import { formatGeneralNumber } from "./xlsx-numfmt-general.js";
 import { resolveValidatedNumFmt } from "./xlsx-numfmt-limits.js";
@@ -181,11 +181,16 @@ function formatGeneralOrAtSection(
   return `${leadingSign}${parts.join("")}`;
 }
 
-function formatNumberAsGeneral(section: string, absVal: number, leadingSign: string): string {
+function formatNumberAsGeneral(
+  section: string,
+  absVal: number,
+  leadingSign: string,
+  dbNum1: boolean,
+): string {
   const full = generalNumber(absVal);
   // Ideographic digits cannot spell an exponent, so `[DBNum1]` keeps every digit.
-  const general = /\[DBNum1\]/i.test(section) ? full : formatGeneralNumber(absVal);
-  return formatGeneralOrAtSection(section, full, leadingSign, general);
+  if (dbNum1) return formatGeneralOrAtSection(section, dbNumber(full), leadingSign);
+  return formatGeneralOrAtSection(section, full, leadingSign, formatGeneralNumber(absVal));
 }
 
 function formatWithCommasAndZeros(
@@ -213,26 +218,22 @@ function formatNumericBody(
   section: string,
   stripped: string,
   leadingSign: string,
+  format: (text: string) => string,
 ): string {
   const { prefix, suffix } = extractAffixes(section);
   const scaleCommas = countTrailingScaleCommas(stripped);
   const cleanSuffix = scaleCommas > 0 ? suffix.replace(/^,+/, "") : suffix;
   if (/E[+-]0/i.test(stripped)) {
-    return `${leadingSign}${prefix}${formatScientific(absVal, stripped, countFractionDigits(stripped))}${cleanSuffix}`;
+    return `${leadingSign}${prefix}${format(formatScientific(absVal, stripped, countFractionDigits(stripped)))}${cleanSuffix}`;
   }
-  const maskResult = tryFormatDigitMask(roundDecimalHalfUp(absVal, 0)[0], section, leadingSign);
-  if (maskResult !== null) return maskResult;
+  const maskResult = tryFormatDigitMask(roundDecimalHalfUp(absVal, 0)[0], section, format);
+  if (maskResult !== null) return leadingSign + maskResult;
 
   const fracAffixes = extractFractionAffixes(section);
   if (fracAffixes) {
-    const fracResult = tryFormatFraction(
-      absVal,
-      stripped,
-      fracAffixes.prefix,
-      fracAffixes.suffix,
-      leadingSign,
-    );
-    if (fracResult !== null) return fracResult;
+    const fracResult = tryFormatFraction(absVal, stripped);
+    if (fracResult !== null)
+      return `${leadingSign}${fracAffixes.prefix}${format(fracResult)}${fracAffixes.suffix}`;
   }
   const useCommas = stripped.replace(/,+$/, "").includes(",");
   const { minZeros, maxDigits } = countFractionDigitBounds(stripped);
@@ -246,7 +247,7 @@ function formatNumericBody(
     useCommas,
     countMinIntegerZeros(stripped),
   );
-  return `${leadingSign}${prefix}${body}${cleanSuffix}`;
+  return `${leadingSign}${prefix}${format(body)}${cleanSuffix}`;
 }
 
 /**
@@ -270,22 +271,23 @@ export function formatXlsxNumberWithColor(
     splitFormatSections(code),
     num,
   );
-  const section = markFill(normalizeLocaleMask(mask));
+  const { section: normalized, dbNum1 } = normalizeNumberLocale(mask);
+  const section = markFill(normalized);
   if (section === "") return { text: "" };
   const color = extractNumFmtColor(section, indexedColors);
   const stripped = stripFormatDirectives(section);
   if (isDateOrTimeFormat(numFmtId, stripped, section)) {
     const serial = date1904 && negativeHandledBySection ? Math.abs(num) : num;
     const date = formatExcelDate(serial, section, date1904);
-    return { ...takeFill(dbNumber(section, date)), ...(color ? { color } : {}) };
+    return { ...takeFill(date), ...(color ? { color } : {}) };
   }
   const leadingSign = num < 0 && !negativeHandledBySection ? "-" : "";
   const text = !/[0#?]/.test(stripped)
     ? /\bgeneral\b/i.test(stripped) || stripped.includes("@")
-      ? formatNumberAsGeneral(section, Math.abs(num), leadingSign)
+      ? formatNumberAsGeneral(section, Math.abs(num), leadingSign, dbNum1)
       : extractSectionAffixText(section)
-    : formatNumericBody(Math.abs(num), section, stripped, leadingSign);
-  return { ...takeFill(dbNumber(section, text)), ...(color ? { color } : {}) };
+    : formatNumericBody(Math.abs(num), section, stripped, leadingSign, numberTextFormatter(dbNum1));
+  return { ...takeFill(text), ...(color ? { color } : {}) };
 }
 
 /**

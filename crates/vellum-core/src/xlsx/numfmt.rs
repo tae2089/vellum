@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::xlsx::colors::extract_numfmt_color;
 use crate::xlsx::numfmt_body::format_body;
 use crate::xlsx::numfmt_date::{format_excel_date_locale, is_date_or_time_format};
-use crate::xlsx::numfmt_locale::{db_number, normalize_locale_mask};
+use crate::xlsx::numfmt_locale::{db_number, has_db_num1, normalize_dbnum1_mask};
 use crate::xlsx::numfmt_round::general_number;
 pub use crate::xlsx::numfmt_round::{
     builtin_numfmt, builtin_numfmt_for_locale, format_general_number, round_decimal_half_up,
@@ -69,11 +69,12 @@ pub fn format_xlsx_number<S: std::hash::BuildHasher>(
     }
 }
 
-fn general_text(section: &str, value: f64, sign: &str) -> String {
+fn general_text(section: &str, value: f64, sign: &str, ideographic: bool) -> String {
     let full = general_number(value);
     // Ideographic digits cannot spell an exponent, so `[DBNum1]` keeps every digit.
-    if section.to_ascii_lowercase().contains("[dbnum1]") {
-        general_or_at(section, &full, sign, &full)
+    if ideographic {
+        let localized = db_number(full, true);
+        general_or_at(section, &localized, sign, &localized)
     } else {
         general_or_at(section, &full, sign, &format_general_number(value))
     }
@@ -99,7 +100,12 @@ pub fn format_xlsx_number_val_locale<S: std::hash::BuildHasher>(
     if picked.is_empty() {
         return FormattedValue::default();
     }
-    let section = mark_fill(&normalize_locale_mask(picked));
+    let ideographic = has_db_num1(picked);
+    let section = if ideographic {
+        mark_fill(&normalize_dbnum1_mask(picked))
+    } else {
+        mark_fill(picked)
+    };
     let color = extract_numfmt_color(&section, indexed_colors);
     let stripped = strip_directives(&section);
     if is_date_or_time_format(num_fmt_id.unwrap_or(0), &stripped, &section) {
@@ -109,17 +115,17 @@ pub fn format_xlsx_number_val_locale<S: std::hash::BuildHasher>(
             num
         };
         let date = format_excel_date_locale(serial, &section, date1904, locale);
-        return FormattedValue::filled(db_number(&section, date), color);
+        return FormattedValue::filled(date, color);
     }
     let sign = if num < 0.0 && !shows_minus { "-" } else { "" };
     let text = if stripped.contains(['0', '#', '?']) {
-        format_body(num.abs(), &section, &stripped, sign)
+        format_body(num.abs(), &section, &stripped, sign, ideographic)
     } else if has_general(&stripped) || stripped.contains('@') {
-        general_text(&section, num.abs(), sign)
+        general_text(&section, num.abs(), sign, ideographic)
     } else {
         affix_text(&section)
     };
-    FormattedValue::filled(db_number(&section, text), color)
+    FormattedValue::filled(text, color)
 }
 
 #[must_use]
