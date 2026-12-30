@@ -65,8 +65,8 @@ fn val<'a>(properties: &'a str, tag: &str) -> Option<&'a str> {
     find_attr(attrs, "m:val").or_else(|| find_attr(attrs, "val"))
 }
 
-/// OMML's hide flags default to off if the element is absent and on if only its value is absent.
-pub(crate) fn argument_hidden(properties: &str, tag: &str) -> bool {
+/// A missing OMML toggle is off. A present toggle with no value is on.
+pub(crate) fn omml_toggle_enabled(properties: &str, tag: &str) -> bool {
     let Some((_, block)) = direct_math_children(properties)
         .into_iter()
         .find(|(name, _)| *name == tag)
@@ -111,17 +111,19 @@ fn double_struck(c: char) -> char {
 
 /// The `w:rPr` that shows one math run: its own, upright or bold as `m:sty`/`m:nor` say.
 fn run_properties(run: &str) -> String {
-    let body = split_block(run).1;
-    let own = direct_math_children(body)
-        .into_iter()
-        .find(|(_, full)| full.starts_with("<w:rPr"))
-        .map_or("", |(_, full)| split_block(full).1);
-    let math = direct_math_children(body)
-        .into_iter()
-        .find(|(_, full)| full.starts_with("<m:rPr"))
-        .map_or("", |(_, full)| split_block(full).1);
-    let style = val(math, "sty");
-    let upright = has_tag(math, "m:nor") || matches!(style, Some("p" | "b"));
+    let children = crate::xml_tag_scan::direct_xml_children(split_block(run).1);
+    let property_body = |tag| {
+        children
+            .iter()
+            .find(|(name, _, _)| *name == tag)
+            .map_or("", |(_, _, full)| split_block(full).1)
+    };
+    let own = property_body("w:rPr");
+    let math = property_body("m:rPr");
+    let style =
+        val(math, "sty").map(|value| decode_xml_entities(value, InvalidXmlCharPolicy::Strip));
+    let style = style.as_deref();
+    let upright = omml_toggle_enabled(math, "nor") || matches!(style, Some("p" | "b"));
     let italic = if upright { "" } else { "<w:i/>" };
     let bold = if matches!(style, Some("b" | "bi")) {
         "<w:b/>"
@@ -205,7 +207,7 @@ impl Parser<'_> {
             }
             "rad" => {
                 let properties = child(body, "radPr").unwrap_or("");
-                let degree = (!argument_hidden(properties, "degHide"))
+                let degree = (!omml_toggle_enabled(properties, "degHide"))
                     .then(|| self.some_part(body, "deg", depth))
                     .flatten();
                 Node::Radical(degree, self.part(body, "e", depth))
@@ -224,10 +226,10 @@ impl Parser<'_> {
             "nary" => {
                 let properties = child(body, "naryPr").unwrap_or("");
                 let operator = val(properties, "chr").unwrap_or("∫");
-                let sub = (!argument_hidden(properties, "subHide"))
+                let sub = (!omml_toggle_enabled(properties, "subHide"))
                     .then(|| self.some_part(body, "sub", depth))
                     .flatten();
-                let sup = (!argument_hidden(properties, "supHide"))
+                let sup = (!omml_toggle_enabled(properties, "supHide"))
                     .then(|| self.some_part(body, "sup", depth))
                     .flatten();
                 let inner = self.part(body, "e", depth);

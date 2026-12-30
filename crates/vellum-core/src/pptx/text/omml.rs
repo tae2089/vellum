@@ -2,7 +2,7 @@
 
 use crate::docx::math::DocxMathItem as MathItem;
 use crate::docx::sections::math_linear::{format_script, has_top_operator, nary_text};
-use crate::docx::sections::math_text::argument_hidden;
+use crate::docx::sections::math_text::omml_toggle_enabled;
 use crate::pptx::text::xml::{attr, body, child, children, decode};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 
@@ -64,7 +64,7 @@ fn part(xml: &str, name: &str, depth: usize) -> Vec<Node> {
 fn node(name: &str, inner: &str, depth: usize) -> Option<Node> {
     let p = |part_name: &str| part(inner, part_name, depth);
     let visible_part = |name, properties, hide| {
-        if argument_hidden(properties, hide) {
+        if omml_toggle_enabled(properties, hide) {
             Vec::new()
         } else {
             p(name)

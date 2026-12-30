@@ -253,3 +253,35 @@ fn omml_scripts_group_displayed_graphemes() {
     );
     assert_eq!(math_runs(&combined)[0].0, "x_i\u{302}^𝑛");
 }
+
+#[test]
+fn omml_normal_text_switch_respects_explicit_math_style() {
+    for (props, expected) in [
+        ("", (true, false)),
+        ("<m:nor/>", (false, false)),
+        (
+            "<!-- <m:nor/> --><m:ctrlPr><m:nor/></m:ctrlPr>",
+            (true, false),
+        ),
+        (r#"<m:nor m:val="1"/>"#, (false, false)),
+        (r#"<m:nor m:val="0"/>"#, (true, false)),
+        (r#"<m:nor m:val="false"/>"#, (true, false)),
+        (r#"<m:nor m:val="&#48;"/>"#, (true, false)),
+        (
+            r#"<m:nor m:val="false"/><m:sty m:val="p"/>"#,
+            (false, false),
+        ),
+        (r#"<m:nor m:val="false"/><m:sty m:val="b"/>"#, (false, true)),
+        (r#"<m:nor m:val="false"/><m:sty m:val="bi"/>"#, (true, true)),
+        (r#"<m:nor m:val="true"/><m:sty m:val="bi"/>"#, (false, true)),
+    ] {
+        let body =
+            format!("<w:p><m:oMath><m:r><m:rPr>{props}</m:rPr><m:t>x</m:t></m:r></m:oMath></w:p>");
+        let doc = parse(&body, &[]).expect("parses");
+        let vellum_core::docx::types::DocxBlock::Paragraph(paragraph) = &doc.blocks[0] else {
+            panic!("a paragraph");
+        };
+        let style = &paragraph.runs[0].style;
+        assert_eq!((style.italic, style.bold), expected, "{props}");
+    }
+}

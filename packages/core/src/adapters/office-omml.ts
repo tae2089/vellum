@@ -82,7 +82,11 @@ function parseDelimiterNode(body: string, depth: number, mapRun?: MapOmmlRun): O
   return { kind: "delimiter", begChr, endChr, sepChr, elements };
 }
 
-function isHidden(properties: ReturnType<typeof readOfficeDirectChildren>, tag: string): boolean {
+/** An absent OMML toggle is off. A present toggle with no value is on. */
+export function readOmmlOnOff(
+  properties: ReturnType<typeof readOfficeDirectChildren>,
+  tag: string,
+): boolean {
   const flag = properties.find((child) => child.tag === tag);
   if (!flag) return false;
   const value = getXmlAttr(flag.attrs, "m:val") ?? getXmlAttr(flag.attrs, "val") ?? "1";
@@ -98,8 +102,8 @@ function parseNaryNode(body: string, depth: number, mapRun?: MapOmmlRun): OmmlNo
     getXmlAttr(properties.find((c) => c.tag === "m:chr")?.attrs ?? "", "m:val") ?? "∫";
   const parsePart = (tag: string) =>
     parseOmmlSequence(children.find((c) => c.tag === tag)?.body ?? "", depth + 1, mapRun);
-  const sub = isHidden(properties, "m:subHide") ? [] : parsePart("m:sub");
-  const sup = isHidden(properties, "m:supHide") ? [] : parsePart("m:sup");
+  const sub = readOmmlOnOff(properties, "m:subHide") ? [] : parsePart("m:sub");
+  const sup = readOmmlOnOff(properties, "m:supHide") ? [] : parsePart("m:sup");
   return {
     kind: "nary",
     operator,
@@ -117,7 +121,7 @@ function parseRadicalNode(body: string, depth: number, mapRun?: MapOmmlRun): Omm
   const degree = children.find((c) => c.tag === "m:deg")?.body ?? "";
   return {
     kind: "radical",
-    ...(degree.trim() && !isHidden(properties, "m:degHide")
+    ...(degree.trim() && !readOmmlOnOff(properties, "m:degHide")
       ? { degree: parseOmmlSequence(degree, depth + 1, mapRun) }
       : {}),
     body: parseOmmlSequence(children.find((c) => c.tag === "m:e")?.body ?? "", depth + 1, mapRun),

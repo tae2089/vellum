@@ -1,6 +1,13 @@
 import { encodeItems, hasFraction, items } from "../../office-math/items.js";
-import { formatOmmlToPlainText, parseOmmlMath, SEQUENCE_TAGS } from "../../office-omml.js";
+import {
+  formatOmmlToPlainText,
+  parseOmmlMath,
+  readOmmlOnOff,
+  SEQUENCE_TAGS,
+} from "../../office-omml.js";
+import { getXmlAttr } from "../../office-xml-attributes.js";
 import { matchBalancedTags } from "../../office-xml-balance.js";
+import { readOfficeDirectChildren } from "../../office-xml-children.js";
 
 // biome-ignore-start lint/style/useNamingConvention: the keys are the letters being mapped
 const DOUBLE_STRUCK: Record<string, string> = {
@@ -24,9 +31,14 @@ function doubleStruck(char: string): string {
 
 /** The `w:rPr` that shows one math run: its own, upright or bold as `m:sty`/`m:nor` say. */
 function runProperties(run: string): string {
-  const own = /<w:rPr>([\s\S]*?)<\/w:rPr>/.exec(run)?.[1] ?? "";
-  const style = /<m:sty\b[^>]*m:val="(\w+)"/.exec(run)?.[1];
-  const upright = /<m:nor\b/.test(run) || style === "p" || style === "b";
+  const children = readOfficeDirectChildren(run);
+  const own = children.find((child) => child.tag === "w:rPr")?.body ?? "";
+  const math = readOfficeDirectChildren(
+    children.find((child) => child.tag === "m:rPr")?.body ?? "",
+  );
+  const styleAttrs = math.find((child) => child.tag === "m:sty")?.attrs ?? "";
+  const style = getXmlAttr(styleAttrs, "m:val") ?? getXmlAttr(styleAttrs, "val");
+  const upright = readOmmlOnOff(math, "m:nor") || style === "p" || style === "b";
   const bold = style === "b" || style === "bi";
   return `${own}${upright ? "" : "<w:i/>"}${bold ? "<w:b/>" : ""}`;
 }
