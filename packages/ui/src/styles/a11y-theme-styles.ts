@@ -3,6 +3,7 @@ import { css } from "lit";
 /** WCAG AAA High-Contrast theme and RTL logical layout rules (#744). */
 export const a11yThemeStyles = css`
   :host([theme="high-contrast"]) {
+    color-scheme: dark;
     --vellum-bg: #000000;
     --vellum-surface: #000000;
     --vellum-surface-alt: #0a0a0a;
