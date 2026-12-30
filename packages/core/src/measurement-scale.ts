@@ -89,6 +89,12 @@ export function scaleToPixelsPerMm(scale: MeasurementScale): number | null {
   return scale.pixelsPerUnit / mmPerUnit;
 }
 
+function trimDecimalZeros(value: string): string {
+  const [mantissa = "", exponent] = value.split("e");
+  const trimmed = mantissa.includes(".") ? mantissa.replace(/\.?0+$/, "") : mantissa;
+  return exponent === undefined ? trimmed : `${trimmed}e${exponent}`;
+}
+
 /**
  * Formats a `pixelsPerUnit` scale ratio to a readable precision with trailing decimal zeros stripped (#1666).
  * Preserves significant digits for very small positive scales so values like `0.004` do not render as `0`.
@@ -96,12 +102,8 @@ export function scaleToPixelsPerMm(scale: MeasurementScale): number | null {
 export function formatScaleValue(pixelsPerUnit: number, maxDecimals = 2): string {
   if (!Number.isFinite(pixelsPerUnit) || pixelsPerUnit <= 0) return "1";
   const safeDecimals = Math.max(0, Math.min(6, Math.trunc(maxDecimals)));
-  const fixed = pixelsPerUnit.toFixed(safeDecimals);
-  const trimmed = fixed.includes(".") ? fixed.replace(/\.?0+$/, "") : fixed;
-  if (trimmed !== "" && trimmed !== "0" && Number(trimmed) !== 0) return trimmed;
-  const precise = pixelsPerUnit.toPrecision(3);
-  if (precise.includes("e")) return precise.replace(/\.?0+(?=e)/, "");
-  return precise.includes(".") ? precise.replace(/\.?0+$/, "") : precise;
+  const fixed = trimDecimalZeros(pixelsPerUnit.toFixed(safeDecimals));
+  return Number(fixed) !== 0 ? fixed : trimDecimalZeros(pixelsPerUnit.toPrecision(3));
 }
 
 function resolveComparisonFactor(
