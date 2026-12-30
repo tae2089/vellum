@@ -45,7 +45,7 @@ export const smallViewStyles = css`
   }
 
   /* The tools lie below the page in one row that scrolls sideways. */
-  @media (max-width: 570px) {
+  @container viewer (max-width: 570px) {
     .body { flex-direction: column-reverse; }
     .body > .stage { width: 100%; }
     .annotation-toolbar {

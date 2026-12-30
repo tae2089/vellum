@@ -314,7 +314,9 @@ export class VellumContentEditOverlayElement extends LitElement {
               data-page-index=${img.pageIndex}
               data-selected=${selected?.kind === "image" && matches(selected, img) ? "true" : "false"}
               style=${this.rectStyle(img.rect)}
-              title="Image ${img.pixelWidth}x${img.pixelHeight}"
+              title=${(ui.contentEditImageTitle ?? "Image {w}x{h}")
+                .replace("{w}", String(img.pixelWidth))
+                .replace("{h}", String(img.pixelHeight))}
               @click=${() => this.selectImage(img)}
             ></button>
           `,

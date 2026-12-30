@@ -241,8 +241,10 @@ function renderAnnotationItem(
     }
     case "rectangle": {
       const display = toDisplayRect(annot.rect, rotation);
-      const rawW = annot.kind.strokeWidth;
-      const borderWidth = Math.max(1.5, rawW >= 1 ? rawW : rawW * 600);
+      const borderWidth = Math.max(
+        1.5,
+        resolveStrokeWidthPt(annot.kind.strokeWidth, pageWidth) * zoom,
+      );
       return html`
         <div
           class="annot-item annot-rect ${selectedClass}"
@@ -284,7 +286,7 @@ function renderAnnotationItem(
           <img
             class="annot-signature-img"
             src=${annot.kind.imageDataUrl}
-            alt="Signature"
+            alt=${props.messages?.sigImageAlt ?? "Signature"}
             draggable="false"
             ${elementStyle(signatureImageStyle(annot, props))}
           />

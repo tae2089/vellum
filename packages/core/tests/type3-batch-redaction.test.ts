@@ -24,27 +24,6 @@ function streamObj(body: string, extra = ""): string {
   return `<< ${extra}/Length ${body.length} >>\nstream\n${body}\nendstream`;
 }
 
-function encodeAscii85(input: string): string {
-  const bytes = encodeRawLatin1(input);
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 4) {
-    const chunk = Math.min(4, bytes.length - i);
-    let val = 0;
-    for (let j = 0; j < 4; j++) val = val * 256 + (j < chunk ? (bytes[i + j] ?? 0) : 0);
-    if (chunk === 4 && val === 0) {
-      out += "z";
-      continue;
-    }
-    const digits: string[] = [];
-    for (let j = 4; j >= 0; j--) {
-      digits[j] = String.fromCharCode(33 + (val % 85));
-      val = Math.floor(val / 85);
-    }
-    out += digits.slice(0, chunk + 1).join("");
-  }
-  return `${out}~>`;
-}
-
 function makeSimpleType3CMap(pairs: ReadonlyArray<readonly [number, number]>): string {
   return [
     "/CIDInit /ProcSet findresource begin",
@@ -147,14 +126,14 @@ describe.skipIf(!HAS_WASM)("#3955 single-pass multi-page Type 3 batch redaction"
       [1, 0x004b], // K
       [2, 0x0058], // X
     ]);
-    const ascii85Body = encodeAscii85("BT /F1 20 Tf 20 100 Td <0102> Tj ET");
+    const unsupportedBody = "BT /F1 20 Tf 20 100 Td <0102> Tj ET";
     const pdf = buildPdf([
       "<< /Type /Catalog /Pages 2 0 R >>",
       "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 5 0 R /Resources << /Font << /F1 7 0 R >> >> >>",
       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 6 0 R /Resources << /Font << /F1 7 0 R >> >> >>",
       streamObj("BT /F1 20 Tf 20 100 Td <0102> Tj ET"),
-      streamObj(ascii85Body, "/Filter /ASCII85Decode "),
+      streamObj(unsupportedBody, "/Filter /JBIG2Decode "),
       "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 750 750] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /g1 8 0 R /g2 8 0 R >> /Encoding << /Type /Encoding /Differences [1 /g1 /g2] >> /FirstChar 1 /LastChar 2 /Widths [750 750] /ToUnicode 9 0 R >>",
       streamObj("750 0 0 0 750 750 d1 0 0 750 750 re f"),
       streamObj(cmap),

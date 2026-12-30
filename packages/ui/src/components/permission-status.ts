@@ -1,6 +1,7 @@
 import {
   type DocumentPermissionStateInput,
   type EffectiveUiPermissions,
+  getMessages,
   type PdfPermissionAccessLevel,
   resolvePermissionAccessLevel,
   type VellumLocale,
@@ -28,52 +29,28 @@ export interface PermissionStatusCopy {
   respectOffNote: string;
 }
 
-const PERMISSION_COPY: Record<VellumLocale, PermissionStatusCopy> = {
-  ko: {
-    ownerBadge: "권한: 소유자",
-    ownerTitle: "소유자 권한 (확인됨)",
-    ownerDesc: "소유자 비밀번호가 확인되어 문서의 인쇄·복사·수정·주석 제한이 해제되었습니다.",
-    userBadge: "권한: 일반 사용자",
-    userTitle: "일반 사용자 권한",
-    userDesc: "일반 사용자 세션으로 문서에 기록된 제한을 적용합니다.",
-    unknownBadge: "권한: 확인 불가",
-    unknownTitle: "소유자 비밀번호 확인 불가",
-    unknownDesc: "소유자 비밀번호 상태를 확인할 수 없어 문서에 기록된 제한을 그대로 유지합니다.",
-    printLabel: "인쇄",
-    copyLabel: "복사",
-    modifyLabel: "수정",
-    annotateLabel: "주석",
-    allowed: "허용",
-    restricted: "제한",
-    keptRestricted: "제한 유지",
-    advisoryNote: "권한 표시는 권고용 UI 힌트이며 DRM 강제 수단이 아닙니다.",
-    respectOffNote: "현재 뷰어에서 respectPermissions가 꺼져 있어 동작이 차단되지 않습니다.",
-  },
-  en: {
-    ownerBadge: "Access: Owner",
-    ownerTitle: "Owner Access (Verified)",
-    ownerDesc:
-      "Owner password was verified; document print, copy, modify, and annotate limits are lifted.",
-    userBadge: "Access: User",
-    userTitle: "User Access",
-    userDesc: "Opened as a regular user; document restrictions are applied.",
-    unknownBadge: "Access: Unknown",
-    unknownTitle: "Owner Password Unverified",
-    unknownDesc: "Owner password status could not be verified; document restrictions are kept.",
-    printLabel: "Print",
-    copyLabel: "Copy",
-    modifyLabel: "Modify",
-    annotateLabel: "Annotate",
-    allowed: "Allowed",
-    restricted: "Restricted",
-    keptRestricted: "Kept restricted",
-    advisoryNote: "Permission flags are advisory UI hints, not DRM enforcement.",
-    respectOffNote: "respectPermissions is off, so viewer actions are currently not blocked.",
-  },
-};
-
 export function getPermissionStatusCopy(locale: VellumLocale = "en"): PermissionStatusCopy {
-  return locale === "ko" ? PERMISSION_COPY.ko : PERMISSION_COPY.en;
+  const ui = getMessages(locale).ui;
+  return {
+    ownerBadge: ui.permOwnerBadge ?? "",
+    ownerTitle: ui.permOwnerTitle ?? "",
+    ownerDesc: ui.permOwnerDesc ?? "",
+    userBadge: ui.permUserBadge ?? "",
+    userTitle: ui.permUserTitle ?? "",
+    userDesc: ui.permUserDesc ?? "",
+    unknownBadge: ui.permUnknownBadge ?? "",
+    unknownTitle: ui.permUnknownTitle ?? "",
+    unknownDesc: ui.permUnknownDesc ?? "",
+    printLabel: ui.permPrintLabel ?? "",
+    copyLabel: ui.permCopyLabel ?? "",
+    modifyLabel: ui.permModifyLabel ?? "",
+    annotateLabel: ui.permAnnotateLabel ?? "",
+    allowed: ui.permAllowed ?? "",
+    restricted: ui.permRestricted ?? "",
+    keptRestricted: ui.permKeptRestricted ?? "",
+    advisoryNote: ui.permAdvisoryNote ?? "",
+    respectOffNote: ui.permRespectOffNote ?? "",
+  };
 }
 
 function resolveAccessMeta(level: PdfPermissionAccessLevel, copy: PermissionStatusCopy) {

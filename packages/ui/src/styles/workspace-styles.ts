@@ -2,6 +2,7 @@ import { css } from "lit";
 
 export const workspaceStyles = css`
   :host {
+    container: workspace / inline-size;
     display: flex;
     flex-direction: column;
     width: 100%;
@@ -38,7 +39,7 @@ export const workspaceStyles = css`
     min-width: 0;
     overflow-x: auto;
   }
-  @media (max-width: 768px) {
+  @container workspace (max-width: 768px) {
     .tab-bar { flex-wrap: wrap; }
     .tabs { flex: 1 0 100%; }
     .tabs .tab { padding-inline: 6px; }

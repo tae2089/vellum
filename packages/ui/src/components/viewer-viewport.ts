@@ -26,7 +26,15 @@ import { renderMediaLayer } from "./media-layer.js";
 import { renderSearchHighlightLayer } from "./search-highlight-layer.js";
 import { renderTextLayer } from "./text-layer.js";
 import type { ViewMode } from "./viewer-toolbar.js";
+import {
+  readViewportMetrics,
+  VIEWPORT_PADDING_PX,
+  VIEWPORT_PAGE_GAP_PX,
+  type ViewportMetrics,
+} from "./viewer-viewport-metrics.js";
 import { renderXlsxFrozenPane } from "./xlsx-frozen-pane.js";
+
+export { readViewportMetrics, VIEWPORT_PADDING_PX, VIEWPORT_PAGE_GAP_PX, type ViewportMetrics };
 
 export interface ViewportAnnotationHandlers {
   onSelectAnnotation: (id: string | null) => void;
@@ -59,8 +67,6 @@ export interface ViewerViewportProps {
 
 const VIEWPORT_VIRTUALIZE_THRESHOLD = 60;
 const VIEWPORT_WINDOW_RADIUS = 25;
-export const VIEWPORT_PAGE_GAP_PX = 20;
-export const VIEWPORT_PADDING_PX = 24;
 
 function getPageHeightPxForZoom(page: PageInfo, zoom: number, rotation: Rotation): number {
   const swapped = rotation === 90 || rotation === 270;
@@ -89,21 +95,21 @@ function getRowHeightPrefixSums(
   zoom: number,
   rotation: Rotation,
   viewMode: ViewMode,
+  rowGap = VIEWPORT_PAGE_GAP_PX,
 ): Float64Array {
   let byKey = prefixSumCache.get(pages);
   if (!byKey) {
     byKey = new Map();
     prefixSumCache.set(pages, byKey);
   }
-  const key = `${zoom}:${rotation}:${viewMode}:${pages.length}`;
+  const key = `${zoom}:${rotation}:${viewMode}:${pages.length}:${rowGap}`;
   const cached = byKey.get(key);
   if (cached) return cached;
   const step = viewMode === "facing" ? 2 : 1;
   const rowCount = Math.ceil(pages.length / step);
   const prefix = new Float64Array(rowCount + 1);
   for (let r = 0; r < rowCount; r++) {
-    prefix[r + 1] =
-      prefix[r] + rowHeightAt(pages, r * step, zoom, rotation, viewMode) + VIEWPORT_PAGE_GAP_PX;
+    prefix[r + 1] = prefix[r] + rowHeightAt(pages, r * step, zoom, rotation, viewMode) + rowGap;
   }
   if (byKey.size >= 16) byKey.clear();
   byKey.set(key, prefix);
@@ -117,13 +123,16 @@ export function computePageScrollTop(
   zoom: number,
   rotation: Rotation,
   viewMode: ViewMode,
+  metrics?: ViewportMetrics,
 ): number {
   if (pages.length === 0 || pageNumber <= 1 || viewMode === "single") return 0;
+  const paddingTop = metrics?.paddingTop ?? VIEWPORT_PADDING_PX;
+  const rowGap = metrics?.rowGap ?? VIEWPORT_PAGE_GAP_PX;
   const step = viewMode === "facing" ? 2 : 1;
-  const targetIdx = Math.min(pages.length - 1, Math.max(0, pageNumber - 1));
-  const targetRow = Math.floor(targetIdx / step);
-  const prefix = getRowHeightPrefixSums(pages, zoom, rotation, viewMode);
-  return VIEWPORT_PADDING_PX + (prefix[targetRow] ?? 0);
+  const targetRow = Math.floor(Math.min(pages.length - 1, Math.max(0, pageNumber - 1)) / step);
+  return (
+    paddingTop + (getRowHeightPrefixSums(pages, zoom, rotation, viewMode, rowGap)[targetRow] ?? 0)
+  );
 }
 
 /** Scales only the offset inside the focal page row while keeping fixed gaps unscaled (#503). */
@@ -136,30 +145,33 @@ export function computeAnchoredZoomScrollTop(
   prevScrollTop: number,
   viewportHeight: number,
   anchorY?: number,
+  metrics?: ViewportMetrics,
 ): number {
   if (pages.length === 0 || viewMode === "single" || !(oldZoom > 0) || !(newZoom > 0)) {
     return prevScrollTop;
   }
+  const paddingTop = metrics?.paddingTop ?? VIEWPORT_PADDING_PX;
+  const rowGap = metrics?.rowGap ?? VIEWPORT_PAGE_GAP_PX;
   const ay = anchorY ?? viewportHeight / 2;
   const focalY = Math.max(0, prevScrollTop + ay);
   const step = viewMode === "facing" ? 2 : 1;
-  let oldTop = VIEWPORT_PADDING_PX;
-  let newTop = VIEWPORT_PADDING_PX;
+  let oldTop = paddingTop;
+  let newTop = paddingTop;
   for (let i = 0; i < pages.length; i += step) {
     const oldH = rowHeightAt(pages, i, oldZoom, rotation, viewMode);
     const newH = rowHeightAt(pages, i, newZoom, rotation, viewMode);
     const oldEnd = oldTop + oldH;
     const isLast = i + step >= pages.length;
-    if (focalY <= oldEnd + VIEWPORT_PAGE_GAP_PX || isLast) {
-      const clampedInRow = Math.min(oldH + VIEWPORT_PAGE_GAP_PX, Math.max(0, focalY - oldTop));
+    if (focalY <= oldEnd + rowGap || isLast) {
+      const clampedInRow = Math.min(oldH + rowGap, Math.max(0, focalY - oldTop));
       const newFocalY =
         clampedInRow <= oldH && oldH > 0
           ? newTop + clampedInRow * (newH / oldH)
           : newTop + newH + (clampedInRow - oldH);
       return Math.max(0, Math.round(newFocalY - ay));
     }
-    oldTop += oldH + VIEWPORT_PAGE_GAP_PX;
-    newTop += newH + VIEWPORT_PAGE_GAP_PX;
+    oldTop += oldH + rowGap;
+    newTop += newH + rowGap;
   }
   return Math.max(0, Math.round(newTop - ay));
 }
@@ -189,14 +201,14 @@ export function estimatePageAtScrollTop(
   pages: PageInfo[],
   state: ViewerState,
   viewMode: ViewMode,
+  metrics?: ViewportMetrics,
 ): number | null {
   if (pages.length === 0) return null;
-  const targetY = Math.max(
-    0,
-    scrollTop - VIEWPORT_PADDING_PX + Math.min(viewportHeight * 0.25, 160),
-  );
+  const paddingTop = metrics?.paddingTop ?? VIEWPORT_PADDING_PX;
+  const rowGap = metrics?.rowGap ?? VIEWPORT_PAGE_GAP_PX;
+  const targetY = Math.max(0, scrollTop - paddingTop + Math.min(viewportHeight * 0.25, 160));
   const step = viewMode === "facing" ? 2 : 1;
-  const prefix = getRowHeightPrefixSums(pages, state.zoom, state.rotation, viewMode);
+  const prefix = getRowHeightPrefixSums(pages, state.zoom, state.rotation, viewMode, rowGap);
   const rowCount = prefix.length - 1;
   let lo = 0;
   let hi = rowCount - 1;
@@ -270,9 +282,7 @@ export function renderViewerViewport(
   } = props;
   const doc = st?.document;
 
-  if (st?.loading) {
-    return renderLoading(loadingLabel, st);
-  }
+  if (st?.loading) return renderLoading(loadingLabel, st);
   if (st?.error) {
     const prefix = getMessages(props.locale).ui.errorPrefix;
     const reason =
@@ -375,9 +385,7 @@ export function renderViewerViewport(
 
 function openButton({ onOpenFileClick, locale }: ViewerViewportProps) {
   if (!onOpenFileClick) return nothing;
-  return html`<button type="button" class="text-btn primary-btn" @click=${onOpenFileClick}>
-    ${getMessages(locale).ui.openFile}
-  </button>`;
+  return html`<button type="button" class="text-btn primary-btn" @click=${onOpenFileClick}>${getMessages(locale).ui.openFile}</button>`;
 }
 
 /** The outline of a page, so that the view does not jump when the document arrives. */

@@ -7,13 +7,22 @@ const FORMAT_LABELS: ReadonlyArray<[pattern: RegExp, label: string]> = [
   [/\.docx\b|wordprocessingml/i, "DOCX"],
   [/\.xlsx\b|spreadsheetml/i, "XLSX"],
   [/\.pptx\b|presentationml/i, "PPTX"],
-  [/\.hwpx?\b/i, "HWP"],
+  [/\.hwpx?\b|\.hml\b|haansofthwp/i, "HWP"],
   [/\.png\b|image\/png/i, "PNG"],
   [/\.jpe?g\b|image\/jpeg/i, "JPG"],
   [/\.webp\b|image\/webp/i, "WebP"],
+  [/\.gif\b|image\/gif/i, "GIF"],
+  [/\.bmp\b|image\/bmp/i, "BMP"],
+  [/\.svgz?\b|image\/svg/i, "SVG"],
   [/\.tiff?\b|image\/tiff/i, "TIFF"],
+  [/\.dcm\b|\.dicom\b|application\/dicom/i, "DICOM"],
   [/\.dxf\b/i, "DXF"],
   [/\.eml\b|\.msg\b|message\/rfc822/i, "EML/MSG"],
+  [/\.(?:md|markdown|txt)\b|text\/(?:markdown|plain)/i, "TXT/MD"],
+  [/\.html?\b|text\/html/i, "HTML"],
+  [/\.(?:glb|gltf|obj|stl|ply)\b|model\//i, "3D"],
+  [/\.(?:mp3|wav|ogg|m4a|flac)\b|audio\//i, "Audio"],
+  [/\.(?:mp4|webm|mov)\b|video\//i, "Video"],
 ];
 
 /**
@@ -35,9 +44,12 @@ export function resolveEmptyHint(
   }
   if (labels.length === 0) return messages.emptyHint;
   const joined = labels.join(" / ");
-  return locale === "ko"
-    ? `${joined} 파일을 여기에 놓거나 파일 열기를 클릭하세요.`
-    : `Drop a ${joined} file here, or click Open File.`;
+  const tpl =
+    messages.emptyDropFormatsHint ??
+    (locale === "ko"
+      ? "{formats} 파일을 여기에 놓거나 파일 열기를 클릭하세요."
+      : "Drop a {formats} file here, or click Open File.");
+  return tpl.replace("{formats}", joined);
 }
 
 /**

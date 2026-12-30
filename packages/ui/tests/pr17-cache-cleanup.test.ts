@@ -68,7 +68,7 @@ describe("PR 17 UI cache, CSPRNG IDs, and object URL cleanup (#962, #963, #975)"
 
     downloadBlob(new Uint8Array([1, 2, 3]), "application/pdf", "demo.pdf");
     expect(created).toEqual(["blob:vellum-test/1"]);
-    expect(revoked).toEqual(["blob:vellum-test/1"]);
+    expect(revoked).toEqual([]);
 
     triggerAttachmentDownload({
       id: "att-1",
@@ -88,7 +88,7 @@ describe("PR 17 UI cache, CSPRNG IDs, and object URL cleanup (#962, #963, #975)"
       data: new Uint8Array([66]),
       compressed: false,
     });
-    expect(revoked).toEqual(["blob:vellum-test/1"]);
+    expect(revoked).toEqual([]);
     vi.advanceTimersByTime(30_000);
     expect(revoked).toEqual(["blob:vellum-test/1", "blob:vellum-test/2", "blob:vellum-test/3"]);
 

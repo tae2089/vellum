@@ -4,6 +4,7 @@ import {
   type VellumEngine,
   VellumError,
 } from "@vellum/core";
+import { triggerBlobDownload } from "./blob-download.js";
 
 export function buildSavedFileName(title?: string): string {
   const cleaned = title ? sanitizeDisplayName(title) : "";
@@ -15,12 +16,7 @@ export function buildSavedFileName(title?: string): string {
 }
 
 export function downloadBlob(data: BlobPart, mimeType: string, fileName: string): void {
-  const url = URL.createObjectURL(new Blob([data], { type: mimeType }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = sanitizeDisplayName(fileName);
-  link.click();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(new Blob([data], { type: mimeType }), sanitizeDisplayName(fileName));
 }
 
 export function takeSelectedFile(event: Event): File | null {

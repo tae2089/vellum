@@ -1,8 +1,10 @@
 import {
+  enMessages,
   isAllowedExternalDomain,
   isSafeExternalUrl,
   type PageLink,
   type Rotation,
+  type VellumUiMessages,
 } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { elementStyle, rectStyle } from "../styles/element-style.js";
@@ -20,6 +22,7 @@ export interface ExternalLinkClickDetail {
 
 export interface LinkLayerOptions {
   allowedDomains?: readonly string[];
+  messages?: VellumUiMessages;
   /** Optional host handler; returning `false` or preventing default cancels navigation (#973). */
   onExternalLinkClick?: (detail: ExternalLinkClickDetail, event: Event) => boolean | undefined;
 }
@@ -115,7 +118,14 @@ export function renderLinkLayer(
               type="button"
               class="pdf-link"
               data-dest-page=${destPage}
-              aria-label=${link.tooltip || `Go to page ${destPage + 1}`}
+              aria-label=${
+                link.tooltip ||
+                (
+                  options?.messages?.linkGoToPage ??
+                  enMessages.ui.linkGoToPage ??
+                  "Go to page {page}"
+                ).replace("{page}", String(destPage + 1))
+              }
               title=${link.tooltip || nothing}
               ${linkStyle(link, rotation)}
               @click=${(event: MouseEvent) => {
