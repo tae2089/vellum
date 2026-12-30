@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { stampBarcodeOnPdf } from "../src/barcode-qr.js";
+import { encodeCode128B, stampBarcodeOnPdf } from "../src/barcode-qr.js";
 import { applyHeadersFootersAndBates } from "../src/pdf-bates-stamp.js";
 import { loadEditablePdfContext } from "../src/pdf-page-tree.js";
 import { encodeRawLatin1 } from "../src/pdf-raw-latin1.js";
@@ -41,6 +41,23 @@ function buildPdf(objs: string[], rootNum = 1): Uint8Array {
 function streamObj(body: string): string {
   return `<< /Length ${body.length} >>\nstream\n${body}\nendstream`;
 }
+
+function blankPage(width: number, height: number): Uint8Array {
+  return buildPdf([
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 ${width} ${height}] >>`,
+    "<< /Type /Page /Parent 2 0 R >>",
+  ]);
+}
+
+const code128Stamp = {
+  kind: "code128",
+  payload: "A",
+  pageIndex: 0,
+  x: 0,
+  y: 0,
+  height: 20,
+} as const;
 
 let cachedPdfium: Promise<PdfiumModule> | null = null;
 function loadPdfium(): Promise<PdfiumModule> {
@@ -193,6 +210,36 @@ describe("PR 1 pure-JS structure, barcode, Bates, and ObjStm checks", () => {
 });
 
 describe.skipIf(!hasPdfiumWasm)("PR 1 real PDFium WASM regressions", () => {
+  it.each([
+    { width: 0.1, payload: "A" },
+    { width: 18, payload: "Code 128B 0123456789 ".repeat(18) },
+    { width: 220, payload: "INV-2026-042" },
+  ])("#4184 renders every saved bar and space at width $width", async ({ width, payload }) => {
+    const pdfium = await loadPdfium();
+    const bytes = stampBarcodeOnPdf(blankPage(width, 20), { ...code128Stamp, payload, width });
+    const { modules } = encodeCode128B(payload);
+    const pixelsPerModule = 5;
+    const bitmapWidth = modules.length * pixelsPerModule;
+    const { docHandle, dataPtr } = loadPdfBytesHandle(pdfium, bytes);
+    const page = pdfium._FPDF_LoadPage(docHandle, 0);
+    const bitmap = pdfium._FPDFBitmap_Create(bitmapWidth, 1, 0);
+    try {
+      pdfium._FPDFBitmap_FillRect(bitmap, 0, 0, bitmapWidth, 1, 0xffffffff);
+      pdfium._FPDF_RenderPageBitmap(bitmap, page, 0, 0, bitmapWidth, 1, 0, 0);
+      const start = pdfium._FPDFBitmap_GetBuffer(bitmap);
+      const wrongModule = modules.findIndex((module, i) => {
+        const center = i * pixelsPerModule + Math.floor(pixelsPerModule / 2);
+        return Number((pdfium.HEAPU8[start + 4 * center] ?? 255) < 128) !== module;
+      });
+      expect(wrongModule).toBe(-1);
+    } finally {
+      pdfium._FPDFBitmap_Destroy(bitmap);
+      pdfium._FPDF_ClosePage(page);
+      pdfium._FPDF_CloseDocument(docHandle);
+      pdfium._free(dataPtr);
+    }
+  });
+
   it("#788/#789/#790 barcode preserves indirect /Contents, follows /Kids order, and isolates CTM", async () => {
     const pdfium = await loadPdfium();
     const opts = {

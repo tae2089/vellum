@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { VellumError } from "../src/errors.js";
 import {
   createPdfFromMarkdown,
   encodeCode128B,
@@ -77,6 +78,55 @@ describe("phase 36.3 structured data extraction & vector barcode/QR", () => {
     const raw = decodeRawLatin1(withBoth);
     expect(raw).toContain("re f");
     expect(raw).toContain("/Contents [");
+  });
+
+  it("#4184 writes small Code 128 geometry as positive PDF decimal operands", () => {
+    const width = 1e-9;
+    const raw = decodeRawLatin1(
+      stampBarcodeOnPdf(createPdfFromMarkdown("# Invoice"), {
+        kind: "code128",
+        payload: "A",
+        pageIndex: 0,
+        x: -2e-10,
+        y: 1e-10,
+        width,
+        height: 1e-10,
+      }),
+    );
+    const stamp = raw.slice(raw.lastIndexOf("\n1 g\n") + 5, raw.lastIndexOf("\nQ\nendstream"));
+    const [background, color, ...bars] = stamp.trim().split("\n");
+    expect(background).toBe("-0.0000000002 0.0000000001 0.000000001 0.0000000001 re f");
+    expect(color).toBe("0 g");
+    expect(bars.length).toBeGreaterThan(0);
+    for (const bar of bars) {
+      expect(bar).toMatch(/^-?[0-9]+\.[0-9]+ 0\.0000000001 0\.[0-9]+ 0\.0000000001 re f$/);
+      expect(Number(bar.split(" ")[2])).toBeGreaterThan(0);
+    }
+  });
+
+  it.each([
+    { width: Number.MIN_VALUE },
+    { width: 0 },
+    { width: -1 },
+    { height: Number.MIN_VALUE },
+    { x: 2 ** 30 },
+    { y: 2 ** 30 },
+    { width: Number.POSITIVE_INFINITY },
+    { x: Number.NaN },
+  ])("#4184 reports unrepresentable Code 128 geometry %o", (overrides) => {
+    const operation = () =>
+      stampBarcodeOnPdf(createPdfFromMarkdown("# Invoice"), {
+        kind: "code128",
+        payload: "A",
+        pageIndex: 0,
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 20,
+        ...overrides,
+      });
+    expect(operation).toThrow(VellumError);
+    expect(operation).toThrow(expect.objectContaining({ code: "PAGE_OPERATION_FAILED" }));
   });
 });
 
