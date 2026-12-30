@@ -13,6 +13,7 @@ import {
   executeWorkerExtractPages,
   extractCurrentPages,
 } from "../src/worker/pdf-worker-page-ops.js";
+import { readPermissionInfo } from "../src/worker/pdfium-document.js";
 import { loadPdfBytesHandle } from "../src/worker/pdfium-page-ops.js";
 import type { PdfiumRuntime } from "../src/worker/pdfium-runtime.js";
 import type { PdfiumModule, VellumCoreModule } from "../src/worker/pdfium-types.js";
@@ -271,8 +272,26 @@ describe.skipIf(!HAS_WASM)("encrypted PDF page extraction (#4004)", () => {
       const out = new Uint8Array(executeWorkerExtractPages(ctx.runtime, [1]).pdfBytes);
       expect(detectPdfEncryptionState(out)).toBe("unencrypted");
       expect(openPageCount(pdfium, out)).toBe(1);
+      expect(readPermissionInfo(base, undefined)).toBeUndefined();
     } finally {
       ctx.dispose();
     }
+  });
+
+  it("reports declarative canPreserveEncryption for user, owner, and password-free sessions (#4040)", () => {
+    const base = buildMultiPagePdf(1);
+    const enc = encryptPdfBytes(base, {
+      userPassword: "u",
+      ownerPassword: "o",
+      algorithm: "aes-256",
+      permissions: { print: false, copy: true, modify: false, annotate: false },
+    });
+    expect(readPermissionInfo(enc.bytes, "u")?.canPreserveEncryption).toBe(true);
+    expect(readPermissionInfo(enc.bytes, "o")?.canPreserveEncryption).toBe(false);
+    expect(readPermissionInfo(enc.bytes, "u")?.encryption).toMatchObject({
+      algorithm: "aes-256",
+      permissionFlags: enc.permissionFlags,
+      hasRestrictions: true,
+    });
   });
 });

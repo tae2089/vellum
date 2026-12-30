@@ -129,16 +129,6 @@ export function executeWorkerMergeDocument(runtime: PdfiumRuntime, bytes: ArrayB
   }
 }
 
-function readSourceBytesForExtract(
-  runtime: PdfiumRuntime,
-  pdfium: import("./pdfium-types.js").PdfiumModule,
-  docHandle: number,
-): Uint8Array {
-  return typeof runtime.readDocBytes === "function"
-    ? new Uint8Array(runtime.readDocBytes())
-    : new Uint8Array(savePdfDocument(pdfium, docHandle));
-}
-
 function resolveExtractEncryption(
   sourceBytes: Uint8Array,
   pwd: string | undefined,
@@ -171,7 +161,7 @@ export function executeWorkerExtractPages(
   validateSaveOptionCompatibility(options);
   assertRedactionSecuritySaveDecision(runtime, options);
   const { pdfium, docHandle, pageCount } = runtime.requireDoc();
-  const sourceBytes = readSourceBytesForExtract(runtime, pdfium, docHandle);
+  const sourceBytes = new Uint8Array(runtime.readDocBytes());
   const targetEnc = resolveExtractEncryption(sourceBytes, runtime.getPassword(), options);
   const outcome = { omittedLinks: false };
   const rawBuffer = extractPdfPages(pdfium, docHandle, indices, pageCount, undefined, outcome);
@@ -213,8 +203,8 @@ export async function extractCurrentPages(
 ) {
   validateSaveOptionCompatibility(options);
   assertRedactionSecuritySaveDecision(runtime, options);
-  const docInfo = runtime.requireDoc();
-  const sourceBytes = readSourceBytesForExtract(runtime, docInfo.pdfium, docInfo.docHandle);
+  runtime.requireDoc();
+  const sourceBytes = new Uint8Array(runtime.readDocBytes());
   const targetEnc = resolveExtractEncryption(sourceBytes, runtime.getPassword(), options);
   const { core, storeHandle } = runtime.requireStore();
   const selected = new Set(indices);

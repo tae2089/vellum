@@ -21,7 +21,6 @@ import { confirmRemainingRedactionLocations } from "./redaction-remaining-review
 import {
   resolveRedactionSecurityExport,
   runExportWithSecurityDecision,
-  tryEncryptedPageExtract,
 } from "./redaction-security-review.js";
 import { viewerPermissions } from "./viewer-permissions.js";
 
@@ -247,18 +246,6 @@ export class ViewerExports implements ReactiveController {
         pageIndex: args.extractPageIndex,
       });
       return true;
-    }
-    if (
-      args.action === "extract" &&
-      !args.skipSecurityPrompt &&
-      args.props.viewerState.document?.permissions
-    ) {
-      return tryEncryptedPageExtract({
-        ...args,
-        host: this.host,
-        pageIndex: args.extractPageIndex ?? 0,
-        generic: this.host.genericDownloadNames,
-      });
     }
     return false;
   }

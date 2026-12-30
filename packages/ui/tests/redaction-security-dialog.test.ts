@@ -5,6 +5,12 @@ import {
   requestModalEncryptionOptions,
   showRedactionSecurityError,
 } from "../src/components/redaction-security-dialog.js";
+import { loadEncryptionDialogModule } from "../src/components/viewer-module.js";
+
+vi.mock("../src/components/viewer-module.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/components/viewer-module.js")>();
+  return { ...actual, loadEncryptionDialogModule: vi.fn() };
+});
 
 describe("redaction security dialog & pre-populated encryption dialog (#3977, #4003)", () => {
   it("provides ko and en labels for all security-removed dialog actions and load errors", () => {
@@ -53,9 +59,8 @@ describe("redaction security dialog & pre-populated encryption dialog (#3977, #4
     } as unknown as ShadowRoot;
     const trigger = { isConnected: true, focus: vi.fn() } as unknown as HTMLElement;
     const policy = { createScriptURL: (u: string) => u };
-    const loader = vi.fn(async () => {
-      throw new Error("chunk failed");
-    });
+    const mockedLoader = vi.mocked(loadEncryptionDialogModule);
+    mockedLoader.mockRejectedValueOnce(new Error("chunk failed"));
     await expect(
       requestModalEncryptionOptions(
         root,
@@ -70,11 +75,10 @@ describe("redaction security dialog & pre-populated encryption dialog (#3977, #4
           trigger,
           signal: new AbortController().signal,
           trustedTypesPolicy: policy,
-          loadEncryptionDialog: loader,
         },
       ),
     ).rejects.toMatchObject({ code: "WASM_LOAD_FAILED" });
-    expect(loader).toHaveBeenCalledWith(policy);
+    expect(mockedLoader).toHaveBeenCalledWith(policy);
   });
 
   it("returns cleanly without throwing when showing error dialog on disconnected root (#4003)", async () => {
