@@ -1,9 +1,11 @@
+import { isAsciiDigit, isAsciiWs, readTagAttribute } from "./adapters/email-html-entities.js";
 import { VellumError } from "./errors.js";
 import {
   extractPdfToMarkdown,
   extractPdfToReflowHtml,
   extractPdfToSvg,
 } from "./pdf-convert-export.js";
+import { scanPdfHtml } from "./pdf-convert-html-scan.js";
 import {
   type ConvertScanStats,
   headingSizeDelta,
@@ -44,8 +46,6 @@ const BLOCK_TAGS = new Set([
   "hr",
 ]);
 
-const SKIP_CONTENT_TAGS = new Set(["head", "style", "script"]);
-
 const HEADING_LEVELS: Record<string, number> = { h1: 1, h2: 2, h3: 3, h4: 4, h5: 5, h6: 6 };
 
 const HTML_DECODE_OPTS = { preserveInvalidNumeric: true } as const;
@@ -61,57 +61,6 @@ export function assertConvertInputLimit(input: string, format: "HTML" | "Markdow
   }
 }
 
-function findHtmlTagEnd(html: string, start: number, stats?: ConvertScanStats): number {
-  let quote = "";
-  for (let i = start + 1; i < html.length; i++) {
-    if (stats) stats.steps += 1;
-    const ch = html[i] ?? "";
-    if (quote) {
-      if (ch === quote) quote = "";
-      continue;
-    }
-    if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === ">") return i;
-  }
-  return -1;
-}
-
-function isClosingTagBoundary(ch: string | undefined): boolean {
-  return ch === ">" || ch === "/" || (ch !== undefined && /\s/.test(ch));
-}
-
-function findClosingTagEnd(
-  html: string,
-  from: number,
-  tagName: string,
-  stats?: ConvertScanStats,
-): number {
-  const len = tagName.length;
-  let pos = from;
-  while (pos < html.length) {
-    const lt = html.indexOf("<", pos);
-    if (lt < 0) return -1;
-    if (stats) stats.steps += 1;
-    if (
-      html[lt + 1] === "/" &&
-      html.slice(lt + 2, lt + 2 + len).toLowerCase() === tagName &&
-      isClosingTagBoundary(html[lt + 2 + len])
-    ) {
-      const gt = findHtmlTagEnd(html, lt, stats);
-      return gt >= 0 ? gt + 1 : -1;
-    }
-    pos = lt + 1;
-  }
-  return -1;
-}
-
-function isRealHtmlTagStart(html: string, lt: number): boolean {
-  const next = html[lt + 1];
-  if (!next) return false;
-  if (next === "/" || next === "!") return true;
-  return /[a-zA-Z]/.test(next);
-}
-
 function pushTextRun(runs: TextRun[], text: string, bold: boolean): void {
   if (!text) return;
   const last = runs.at(-1);
@@ -122,6 +71,7 @@ function pushTextRun(runs: TextRun[], text: string, bold: boolean): void {
 interface HtmlListEntry {
   ordered: boolean;
   nextIndex: number;
+  increment: number;
 }
 
 interface HtmlBuildState {
@@ -134,6 +84,8 @@ interface HtmlBuildState {
   preDepth: number;
   preJustOpened: boolean;
   listStack: HtmlListEntry[];
+  defaultReversedStart(offset: number): number;
+  countStep(): void;
 }
 
 function trimTrailingRunWhitespace(runs: TextRun[]): void {
@@ -215,16 +167,42 @@ function handleHeadingTag(level: number, isClose: boolean, st: HtmlBuildState): 
   st.headingBold = !isClose;
 }
 
-function parseOlStart(rawTag: string): number {
-  const match = /\bstart\s*=\s*["']?(\d+)/i.exec(rawTag);
-  const parsed = match?.[1] ? Number.parseInt(match[1], 10) : 1;
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 1;
+function parseListInteger(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  let start = 0;
+  while (isAsciiWs(raw.charCodeAt(start))) start += 1;
+  const sign = raw[start] === "+" || raw[start] === "-";
+  if (!isAsciiDigit(raw.charCodeAt(sign ? start + 1 : start))) return undefined;
+  const value = Number.parseInt(raw.slice(start), 10);
+  return Number.isFinite(value) ? value : undefined;
+}
+
+function collectListItemCounts(html: string, stats?: ConvertScanStats): Map<number, number> {
+  const counts = new Map<number, number>();
+  const stack: number[] = [];
+  scanPdfHtml(
+    html,
+    {
+      tag(name, isClose, _attrs, offset) {
+        if (name === "ol" || name === "ul") {
+          if (isClose) stack.pop();
+          else stack.push(offset);
+        } else if (name === "li" && !isClose) {
+          const list = stack.at(-1);
+          if (list !== undefined) counts.set(list, (counts.get(list) ?? 0) + 1);
+        }
+      },
+    },
+    stats,
+  );
+  return counts;
 }
 
 function handleListTag(
   tagName: string,
   isClose: boolean,
-  rawTag: string,
+  attrs: string,
+  offset: number,
   st: HtmlBuildState,
 ): void {
   flushLine(st);
@@ -232,20 +210,27 @@ function handleListTag(
     st.listStack.pop();
     return;
   }
-  if (tagName === "ol") {
-    st.listStack.push({ ordered: true, nextIndex: parseOlStart(rawTag) });
-  } else {
-    st.listStack.push({ ordered: false, nextIndex: 0 });
-  }
+  const ordered = tagName === "ol";
+  const reversed = ordered && readTagAttribute(attrs, "reversed", st.countStep) !== undefined;
+  const start = ordered
+    ? parseListInteger(readTagAttribute(attrs, "start", st.countStep))
+    : undefined;
+  st.listStack.push({
+    ordered,
+    nextIndex: start ?? (reversed ? st.defaultReversedStart(offset) : 1),
+    increment: reversed ? -1 : 1,
+  });
 }
 
-function handleListItemTag(isClose: boolean, st: HtmlBuildState): void {
+function handleListItemTag(isClose: boolean, attrs: string, st: HtmlBuildState): void {
   flushLine(st);
   if (isClose) return;
   const top = st.listStack.at(-1);
   if (top?.ordered) {
-    pushTextRun(st.runs, `${top.nextIndex}. `, false);
-    top.nextIndex += 1;
+    const ordinal =
+      parseListInteger(readTagAttribute(attrs, "value", st.countStep)) ?? top.nextIndex;
+    pushTextRun(st.runs, `${ordinal}. `, false);
+    top.nextIndex = ordinal + top.increment;
   } else {
     pushTextRun(st.runs, "- ", false);
   }
@@ -254,7 +239,8 @@ function handleListItemTag(isClose: boolean, st: HtmlBuildState): void {
 function handleHtmlTag(
   tagName: string,
   isClose: boolean,
-  rawTag: string,
+  attrs: string,
+  offset: number,
   st: HtmlBuildState,
 ): void {
   if (tagName === "br") {
@@ -282,11 +268,11 @@ function handleHtmlTag(
     return;
   }
   if (tagName === "ol" || tagName === "ul") {
-    handleListTag(tagName, isClose, rawTag, st);
+    handleListTag(tagName, isClose, attrs, offset, st);
     return;
   }
   if (tagName === "li") {
-    handleListItemTag(isClose, st);
+    handleListItemTag(isClose, attrs, st);
     return;
   }
   if ((tagName === "td" || tagName === "th") && isClose) {
@@ -297,42 +283,8 @@ function handleHtmlTag(
   if (BLOCK_TAGS.has(tagName)) handleBlockBoundaryTag(tagName, isClose, st);
 }
 
-function stepHtmlTagAt(
-  html: string,
-  lt: number,
-  st: HtmlBuildState,
-  stats?: ConvertScanStats,
-): number {
-  const isBold = st.boldDepth > 0 || st.headingBold;
-  if (!isRealHtmlTagStart(html, lt)) {
-    pushTextRun(st.runs, "<", isBold);
-    return lt + 1;
-  }
-  if (html.startsWith("<!--", lt)) {
-    const endC = html.indexOf("-->", lt + 4);
-    if (endC < 0) return html.length;
-    if (stats) stats.steps += 1;
-    return endC + 3;
-  }
-  const gt = findHtmlTagEnd(html, lt, stats);
-  if (gt < 0) {
-    appendDecodedText(st, html.slice(lt), isBold);
-    return html.length;
-  }
-  const rawTag = html.slice(lt + 1, gt).trim();
-  const isClose = rawTag.startsWith("/");
-  const isSelfClosing = !isClose && rawTag.endsWith("/");
-  const name = (isClose ? rawTag.slice(1) : rawTag).split(/[\s/]/)[0]?.toLowerCase() ?? "";
-  if (!isClose && !isSelfClosing && SKIP_CONTENT_TAGS.has(name)) {
-    const closeEnd = findClosingTagEnd(html, gt + 1, name, stats);
-    return closeEnd >= 0 ? closeEnd : html.length;
-  }
-  handleHtmlTag(name, isClose, rawTag, st);
-  return gt + 1;
-}
-
 /**
- * Converts HTML markup directly into structured PDF lines in a single O(n) pass:
+ * Converts HTML markup directly into structured PDF lines in O(n) time:
  * excludes `<head>`/`<style>`/`<script>`/comments, collapses whitespace outside `<pre>`,
  * breaks on all block tags and `<h1>`–`<h6>`, numbers `<ol>` items, preserves invalid numeric
  * character references literally, and avoids trailing blank pages (#980–#984, #996, #1220, #1490).
@@ -343,6 +295,7 @@ export function convertHtmlToFormattedLines(
   stats?: ConvertScanStats,
 ): FormattedTextLine[] {
   assertConvertInputLimit(html, "HTML");
+  let listItemCounts: Map<number, number> | undefined;
   const st: HtmlBuildState = {
     lines: [],
     runs: [],
@@ -353,19 +306,30 @@ export function convertHtmlToFormattedLines(
     preDepth: 0,
     preJustOpened: false,
     listStack: [],
+    defaultReversedStart(offset) {
+      listItemCounts ??= collectListItemCounts(html, stats);
+      return listItemCounts.get(offset) ?? 0;
+    },
+    countStep() {
+      if (stats) stats.steps += 1;
+    },
   };
-  let i = 0;
-  while (i < html.length) {
-    if (stats) stats.steps += 1;
-    const lt = html.indexOf("<", i);
-    const isBold = st.boldDepth > 0 || st.headingBold;
-    if (lt < 0) {
-      appendDecodedText(st, html.slice(i), isBold);
-      break;
-    }
-    if (lt > i) appendDecodedText(st, html.slice(i, lt), isBold);
-    i = stepHtmlTagAt(html, lt, st, stats);
-  }
+  const isBold = () => st.boldDepth > 0 || st.headingBold;
+  scanPdfHtml(
+    html,
+    {
+      text(start, end) {
+        appendDecodedText(st, html.slice(start, end), isBold());
+      },
+      literalLessThan() {
+        pushTextRun(st.runs, "<", isBold());
+      },
+      tag(name, isClose, attrs, offset) {
+        handleHtmlTag(name, isClose, attrs, offset, st);
+      },
+    },
+    stats,
+  );
   flushLine(st);
   while (st.lines.length > 1 && !(st.lines.at(-1)?.text ?? "").trim()) st.lines.pop();
   return st.lines.length > 0 ? st.lines : [{ text: " ", size: baseSize }];

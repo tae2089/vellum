@@ -171,6 +171,23 @@ describe("Phase 97-1 — #1220 HTML to PDF conversion fixes", () => {
     ).toEqual(["Title", "Body", "Quote", "End"]);
   });
 
+  it.each([
+    [
+      '<ol data-start="9" START="3"><li>X</li><li value="8">Y</li><li>Z</li></ol>',
+      ["3. X", "8. Y", "9. Z"],
+    ],
+    ["<ol reversed start=3><li>X</li><li>Y</li></ol>", ["3. X", "2. Y"]],
+    ['<ol start="-1"><li>X</li><li>Y</li></ol>', ["-1. X", "0. Y"]],
+    [
+      "<ol reversed><li>Outer<ol start=7><li>Inner</li></ol></li><li>Next</li></ol>",
+      ["2. Outer", "7. Inner", "1. Next"],
+    ],
+    ["<ol reversed><li>X</li><li value=-2>Y</li><li>Z</li></ol>", ["3. X", "-2. Y", "-3. Z"]],
+    ["<ol data-reversed data-start=9><li data-value=12>X</li><li>Y</li></ol>", ["1. X", "2. Y"]],
+  ])("uses HTML ordered-list numbering for %s", (html, expected) => {
+    expect(convertHtmlToFormattedLines(html, 11).map((line) => line.text)).toEqual(expected);
+  });
+
   it("decodes uppercase and lowercase hexadecimal character references identically", () => {
     const html = "<p>&#X41; &#x41; &#X1F600; &#x1F600; &#X110000; &#x110000;</p>";
     expect(convertHtmlToFormattedLines(html, 11).map((line) => line.text)).toEqual([
