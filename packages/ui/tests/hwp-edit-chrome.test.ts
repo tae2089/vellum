@@ -90,6 +90,26 @@ describe("Option D hwpEditChrome", () => {
     );
   });
 
+  it("renders memo management strip only in memo mode when memos exist", () => {
+    const props = makeProps("application/x-hwp", false, {});
+    const chrome = hwpEditChrome(props);
+    chrome.setActive(true);
+    const state = getHwpEditState(props.annotations, props.viewerState.document);
+    state.tool = "memo";
+    expect(hwpEditChrome(props).inlineEditor).toBeTypeOf("symbol");
+
+    state.snapshot = {
+      sectionCount: 1,
+      paragraphCount: 1,
+      canUndo: true,
+      canRedo: false,
+      tables: [],
+      pictures: [],
+      memos: [{ id: 1, author: "검토자", text: "확인 필요", sectionIndex: 0, paraIndex: 0 }],
+    };
+    expect(hwpEditChrome(props).inlineEditor).not.toBeTypeOf("symbol");
+  });
+
   it("keeps dirty draft text when page text refreshes and has ko/en labels", () => {
     const state = getHwpEditState({}, makeProps("application/x-hwp").viewerState.document);
     syncHwpDraftFromPageText(state, "초기");

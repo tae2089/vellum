@@ -317,4 +317,18 @@ export const annotationChromeStyles = css`
   .hwp-banner.success { background: var(--vellum-accent-soft); color: var(--vellum-accent); }
   .hwp-banner.warning { background: var(--vellum-warn-soft); color: var(--vellum-warn-text); }
   .hwp-banner.error { background: var(--vellum-danger-soft); color: var(--vellum-danger-text); }
+  .hwp-memo-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    flex-shrink: 0;
+    max-height: 9rem;
+    overflow-y: auto;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--vellum-border);
+    background: var(--vellum-surface);
+  }
+  .hwp-memo-row { display: flex; align-items: center; gap: 0.5rem; }
+  .hwp-memo-meta { flex-shrink: 0; }
+  .hwp-memo-edit-input { flex: 1 1 auto; width: auto; min-width: 0; }
 `;

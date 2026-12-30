@@ -18,6 +18,7 @@ import {
   renderMemoOptions,
   renderTableOptions,
 } from "./hwp-edit-insert-export.js";
+import { renderHwpMemoStrip } from "./hwp-edit-memo-strip.js";
 import { hwpToolLabel, renderHwpRail, renderParagraphSelect } from "./hwp-edit-rail.js";
 import { renderStyledSelect } from "./styled-select.js";
 import type { ViewerShellProps } from "./viewer-shell.js";
@@ -292,6 +293,11 @@ export function hwpEditChrome(props: ViewerShellProps) {
   syncHwpDraftFromPageText(state, props.pageTexts?.get(pageIndex)?.fullText ?? "");
   const active = state.editing;
   const showInline = active && (state.tool === "format" || state.tool === "paragraph");
+  const inlineEditor = showInline
+    ? renderInlineEditor(state, props.messages)
+    : active && state.tool === "memo"
+      ? renderHwpMemoStrip(state, props.messages)
+      : nothing;
   const setActive = (editing: boolean) => {
     state.editing = editing;
     props.onSelectTool(props.annotations.tool);
@@ -302,7 +308,7 @@ export function hwpEditChrome(props: ViewerShellProps) {
     setActive,
     rail: active ? renderHwpRail(state, props.messages) : nothing,
     options: active ? renderOptions(state, props.messages) : nothing,
-    inlineEditor: showInline ? renderInlineEditor(state, props.messages) : nothing,
+    inlineEditor,
     banners: active ? renderHwpBanners(state, props.messages) : nothing,
   };
 }
