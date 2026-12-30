@@ -18,13 +18,13 @@ Render, search, annotate, verify, redact, and edit PDF, HWP/HWPX, and Office doc
 
 ## Supported Formats
 
-| Format | View & Search | Notes |
-| --- | --- | --- |
-| **PDF** | Yes | CJK/Korean fonts, Range streaming, high-zoom tiling, annotations, AcroForm, signatures, encryption, redaction, PDF/A & PDF/UA checks |
-| **HWP 5.0 / HWPX / HML** | Yes | Powered by MIT [`@rhwp/core`](https://github.com/edwardkim/rhwp) in a lazy-loaded Web Worker; supports editing, encrypted export, and HWP → PDF |
-| **DOCX / XLSX / PPTX** | Yes | Streaming Rust WASM OOXML parsers, charts/OMML math, multi-sheet grids, slides, and DOCX inline editing / PDF export |
-| **TIFF / Email / Images** | Yes | Multi-page TIFF, RFC 5322 `.eml` MIME (`.msg` fallback), PNG / JPG / WebP / GIF |
-| **DXF (CAD) / DICOM** | Plugin | Lazy-loadable reference adapters ([docs/PLUGIN_ADAPTERS.md](./docs/PLUGIN_ADAPTERS.md)) |
+| Format                    | View & Search | Notes                                                                                                                                           |
+| ------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **PDF**                   | Yes           | CJK/Korean fonts, Range streaming, high-zoom tiling, annotations, AcroForm, signatures, encryption, redaction, PDF/A & PDF/UA checks            |
+| **HWP 5.0 / HWPX / HML**  | Yes           | Powered by MIT [`@rhwp/core`](https://github.com/edwardkim/rhwp) in a lazy-loaded Web Worker; supports editing, encrypted export, and HWP → PDF |
+| **DOCX / XLSX / PPTX**    | Yes           | Streaming Rust WASM OOXML parsers, charts/OMML math, multi-sheet grids, slides, and DOCX inline editing / PDF export                            |
+| **TIFF / Email / Images** | Yes           | Multi-page TIFF, RFC 5322 `.eml` MIME (`.msg` fallback), PNG / JPG / WebP / GIF                                                                 |
+| **DXF (CAD) / DICOM**     | Plugin        | Lazy-loadable reference adapters ([docs/PLUGIN_ADAPTERS.md](./docs/PLUGIN_ADAPTERS.md))                                                         |
 
 ## Usage
 
@@ -81,16 +81,16 @@ For multi-tab split-view `<vellum-workspace>`, custom toolbars (`hideBars`), dom
 
 ## Architecture & Packages
 
-| Package / Crate | Description |
-| --- | --- |
-| `crates/vellum-core` | Pure Rust domain IR, XFDF/JSON, Undo/Redo, inverted-index/regex search, OOXML/CAD/DICOM streaming parsers, CMS/X.509 signature verification, PDF crypto, and redaction |
-| `crates/vellum-wasm` | C ABI FFI staticlib compiled for `wasm32-unknown-emscripten` (`vellum_core.wasm`) |
-| `@vellum-sdk/core` | Headless TS SDK, `DocumentAdapter`, Dedicated Web Worker bridge, `VellumEngine`, i18n, and errors |
-| `@vellum-sdk/ui` | Lit Shadow DOM `<vellum-viewer>` and `<vellum-workspace>` components, controllers, ARIA, and keyboard shortcuts |
-| `@vellum-sdk/react` | Thin React wrapper around `@vellum-sdk/ui` |
-| `@vellum-sdk/vue` | Thin Vue 3 wrapper around `@vellum-sdk/ui` |
-| `@vellum-sdk/angular` | Standalone Angular 21 and 22 components |
-| `@vellum-sdk/svelte` | Svelte 5 components |
+| Package / Crate       | Description                                                                                                                                                            |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `crates/vellum-core`  | Pure Rust domain IR, XFDF/JSON, Undo/Redo, inverted-index/regex search, OOXML/CAD/DICOM streaming parsers, CMS/X.509 signature verification, PDF crypto, and redaction |
+| `crates/vellum-wasm`  | C ABI FFI staticlib compiled for `wasm32-unknown-emscripten` (`vellum_core.wasm`)                                                                                      |
+| `@vellum-sdk/core`    | Headless TS SDK, `DocumentAdapter`, Dedicated Web Worker bridge, `VellumEngine`, i18n, and errors                                                                      |
+| `@vellum-sdk/ui`      | Lit Shadow DOM `<vellum-viewer>` and `<vellum-workspace>` components, controllers, ARIA, and keyboard shortcuts                                                        |
+| `@vellum-sdk/react`   | Thin React wrapper around `@vellum-sdk/ui`                                                                                                                             |
+| `@vellum-sdk/vue`     | Thin Vue 3 wrapper around `@vellum-sdk/ui`                                                                                                                             |
+| `@vellum-sdk/angular` | Standalone Angular 21 and 22 components                                                                                                                                |
+| `@vellum-sdk/svelte`  | Svelte 5 components                                                                                                                                                    |
 
 ### Host Security Headers (Optional)
 

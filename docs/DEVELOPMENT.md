@@ -32,8 +32,8 @@
 | ------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------- | -------------------------------------- |
 | **Rust 코어 / FFI** | `crates/vellum-core`, `crates/vellum-wasm` | 도메인 IR(Document/Page/Annotation), XFDF/JSON 직렬화, Command/Undo-Redo 스택, 검색/인덱싱 로직 | 브라우저 DOM/UI 의존 코드              |
 | **C++ 브릿지**      | `native/pdfium_bridge.cpp`                 | PDFium(`FPDF_*`) 호출과 Rust staticlib을 잇는 얇은 FFI 래퍼                                     | 복잡한 도메인 상태/비즈니스 로직 누적  |
-| **Headless SDK**    | `packages/core` (`@vellum-sdk/core`)           | `VellumEngine`, `DocumentAdapter`, 전용 Web Worker 브릿지, 뷰포트/상태 관리, COOP/COEP 검사     | 특정 UI 프레임워크(React/Vue/Lit) 의존 |
-| **UI 컴포넌트**     | `packages/ui` (`@vellum-sdk/ui`)               | Lit Shadow DOM `<vellum-viewer>` 컴포넌트, 슬롯/`::part()` 커스터마이징, 가상 스크롤 UI         | 엔진 내부 렌더링/파싱 로직 직접 구현   |
+| **Headless SDK**    | `packages/core` (`@vellum-sdk/core`)       | `VellumEngine`, `DocumentAdapter`, 전용 Web Worker 브릿지, 뷰포트/상태 관리, COOP/COEP 검사     | 특정 UI 프레임워크(React/Vue/Lit) 의존 |
+| **UI 컴포넌트**     | `packages/ui` (`@vellum-sdk/ui`)           | Lit Shadow DOM `<vellum-viewer>` 컴포넌트, 슬롯/`::part()` 커스터마이징, 가상 스크롤 UI         | 엔진 내부 렌더링/파싱 로직 직접 구현   |
 | **프레임워크 래퍼** | `packages/react`, `packages/vue`           | `<vellum-viewer>`의 props/events/ref를 각 프레임워크 방식으로 감싸는 얇은 어댑터                | 자체 뷰어 상태·비즈니스 로직 중복 구현 |
 
 ---
@@ -71,14 +71,14 @@
 
 문서화된 계층 경계와 코드 품질 규칙이 사람·에이전트 실수로 무너지지 않도록, 아래 자동 검증을 로컬 통합 명령어(`pnpm verify`)와 GitHub Actions CI([ci.yml](../.github/workflows/ci.yml))에서 강제합니다.
 
-| 항목                     | 명령어 / 설정                                             | 검증 내용                                                                                                                                                                                        |
-| ------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **통합 검증**            | `pnpm verify`                                             | 경계 검사 → TS 린트/포맷 → Rust 린트/포맷 → 타입 체크 → Rust 테스트 → 전체 빌드                                                                                                                  |
+| 항목                     | 명령어 / 설정                                             | 검증 내용                                                                                                                                                                                            |
+| ------------------------ | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **통합 검증**            | `pnpm verify`                                             | 경계 검사 → TS 린트/포맷 → Rust 린트/포맷 → 타입 체크 → Rust 테스트 → 전체 빌드                                                                                                                      |
 | **아키텍처 경계 · 규칙** | `pnpm verify:boundaries` (`scripts/check-boundaries.mjs`) | Rust 코어 DOM 금지, `@vellum-sdk/core` UI 의존 금지, UI/래퍼 직접 WASM/PDFium 호출 금지, 래퍼 얇은 계층 유지, Worker WASM 격리, 언어별 파일명(`kebab-case`/`snake_case`), 파일 크기 상한(`<= 400줄`) |
-| **TS/JS/JSON 린트·포맷** | `pnpm lint:ts` / `pnpm format:ts` (`biome.json`)          | Biome 포맷 + 베스트 프랙티스(`noExplicitAny`, `useImportType`/`useExportType`, `noNonNullAssertion`, `useFilenamingConvention`, `useNamingConvention`, `noExcessiveCognitiveComplexity <= 18`)   |
-| **Rust 린트·포맷**       | `pnpm lint:rust` (`Cargo.toml`, `rustfmt.toml`)           | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` (`pedantic`, `unsafe_op_in_unsafe_fn`, `dbg_macro` deny, `unwrap_used` warn)                              |
-| **C++ 포맷**             | `.clang-format`                                           | Google 기반 C++17 스타일(4-space, ColumnLimit 100) — 에디터/Docker 빌드 일관성                                                                                                                   |
-| **CI 게이트**            | `.github/workflows/ci.yml`                                | `main` 푸시 및 모든 PR에서 `pnpm verify` 자동 실행                                                                                                                                               |
+| **TS/JS/JSON 린트·포맷** | `pnpm lint:ts` / `pnpm format:ts` (`biome.json`)          | Biome 포맷 + 베스트 프랙티스(`noExplicitAny`, `useImportType`/`useExportType`, `noNonNullAssertion`, `useFilenamingConvention`, `useNamingConvention`, `noExcessiveCognitiveComplexity <= 18`)       |
+| **Rust 린트·포맷**       | `pnpm lint:rust` (`Cargo.toml`, `rustfmt.toml`)           | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` (`pedantic`, `unsafe_op_in_unsafe_fn`, `dbg_macro` deny, `unwrap_used` warn)                                  |
+| **C++ 포맷**             | `.clang-format`                                           | Google 기반 C++17 스타일(4-space, ColumnLimit 100) — 에디터/Docker 빌드 일관성                                                                                                                       |
+| **CI 게이트**            | `.github/workflows/ci.yml`                                | `main` 푸시 및 모든 PR에서 `pnpm verify` 자동 실행                                                                                                                                                   |
 
 ### 코드 스타일 · 네이밍 · 폴더 구조 규칙
 
@@ -104,14 +104,14 @@
 
 각 Phase 및 기능 완료 시 아래 기준을 충족해야 합니다.
 
-| 검증 계층              | 도구 / 명령어            | 대상 및 기준                                                                                    |
-| ---------------------- | ------------------------ | ----------------------------------------------------------------------------------------------- |
-| **기계식 검증 (통합)** | `pnpm verify`            | 아키텍처 경계, Biome, rustfmt/clippy, `typecheck`, `test:rust`, `build:all` 모두 통과           |
-| **Rust 단위 테스트**   | `cargo test --workspace` | `vellum-core` 도메인 IR, 직렬화(XFDF/JSON), 명령 스택 로직                                      |
-| **SDK 단위 테스트**    | Vitest (`@vellum-sdk/core`)  | 엔진 상태 전이, 어댑터 선택, Worker 메시지 프로토콜, 에러/COOP-COEP 진단                        |
-| **E2E 테스트**         | Playwright               | 주요 사용자 시나리오(Phase 1 한글 PDF 렌더링, Phase 2 검색, Phase 3 주석 등) 실제 브라우저 검증 |
-| **타입 체크**          | `pnpm typecheck`         | 모노레포 전체 TypeScript 타입 오류 없음                                                         |
-| **전체 빌드**          | `pnpm build:all`         | 모든 패키지(`packages/*`) 및 데모 앱(`apps/*`) 빌드 성공                                        |
+| 검증 계층              | 도구 / 명령어               | 대상 및 기준                                                                                    |
+| ---------------------- | --------------------------- | ----------------------------------------------------------------------------------------------- |
+| **기계식 검증 (통합)** | `pnpm verify`               | 아키텍처 경계, Biome, rustfmt/clippy, `typecheck`, `test:rust`, `build:all` 모두 통과           |
+| **Rust 단위 테스트**   | `cargo test --workspace`    | `vellum-core` 도메인 IR, 직렬화(XFDF/JSON), 명령 스택 로직                                      |
+| **SDK 단위 테스트**    | Vitest (`@vellum-sdk/core`) | 엔진 상태 전이, 어댑터 선택, Worker 메시지 프로토콜, 에러/COOP-COEP 진단                        |
+| **E2E 테스트**         | Playwright                  | 주요 사용자 시나리오(Phase 1 한글 PDF 렌더링, Phase 2 검색, Phase 3 주석 등) 실제 브라우저 검증 |
+| **타입 체크**          | `pnpm typecheck`            | 모노레포 전체 TypeScript 타입 오류 없음                                                         |
+| **전체 빌드**          | `pnpm build:all`            | 모든 패키지(`packages/*`) 및 데모 앱(`apps/*`) 빌드 성공                                        |
 
 - 새 기능이 추가될 때는 해당 계층의 핵심 테스트를 함께 추가합니다.
 - Vitest/Playwright 설정이 아직 추가되기 전 단계에서는, 해당 Phase의 Spec에 테스트 도구 셋업 작업을 포함하여 도입합니다.

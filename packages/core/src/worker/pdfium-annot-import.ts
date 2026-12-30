@@ -20,6 +20,7 @@ import {
   readAnnotStrokeWidth,
   readAnnotVertices,
 } from "./pdfium-annot-read.js";
+import { readPdfNoteColor } from "./pdfium-note-appearance.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { withWasmBuffers } from "./wasm-memory.js";
 
@@ -147,7 +148,7 @@ export function createAnnotationKindFromPdf(
     case 1:
       return {
         kind: { type: "note", contents: readAnnotString(pdfium, annot, "Contents") },
-        colorOverride: null,
+        colorOverride: readPdfNoteColor(pdfium, annot),
       };
     case 3: {
       const da = parseFreeTextAppearance(readAnnotString(pdfium, annot, "DA"));
