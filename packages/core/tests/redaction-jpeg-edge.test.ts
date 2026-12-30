@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { verifyBoxPixelsBlack } from "../src/worker/pdfium-redaction-image.js";
+import { isBoxBorderPixel } from "../src/worker/pdfium-redaction-jpeg.js";
 import { executeWorkerRedactionsAtomic } from "../src/worker/worker-redaction-exec.js";
 import {
   buildScanPdf,
@@ -87,6 +88,52 @@ describe("border-aware JPEG scan redaction verification (#3990)", () => {
     expect(verifyBoxPixelsBlack(heap, 0, w, h, stride, 4, mat, inv, box, 32, 6, 112, 3)).toBe(
       false,
     );
+  });
+
+  it("scales border thickness for 4px/5px slivers and checks 8-neighbor diagonals (#4037)", () => {
+    const w = 40;
+    const h = 40;
+    const stride = w * 4;
+    const mat = { a: 40, b: 0, c: 0, d: 40, e: 0, f: 0 };
+    const inv = (x: number, y: number) => ({ u: x / 40, v: y / 40 });
+
+    // 4px and 5px tall slivers: center pixel at 56 (> 32) is rejected; outer 1px at 72 passes.
+    for (const box of [
+      { left: 5, bottom: 10, right: 35, top: 14 }, // height 4px -> by = 1
+      { left: 5, bottom: 10, right: 35, top: 15 }, // height 5px -> by = 2
+    ]) {
+      const topRow = h - box.top;
+      const midRow = h - Math.floor((box.top + box.bottom) / 2) - 1;
+      const outer = new Uint8Array(stride * h);
+      outer[(topRow * w + 20) * 4] = 72;
+      expect(verifyBoxPixelsBlack(outer, 0, w, h, stride, 4, mat, inv, box, 32, 6, 112, 3)).toBe(
+        true,
+      );
+      const center = new Uint8Array(stride * h);
+      center[(midRow * w + 20) * 4] = 56;
+      expect(verifyBoxPixelsBlack(center, 0, w, h, stride, 4, mat, inv, box, 32, 6, 112, 3)).toBe(
+        false,
+      );
+    }
+
+    // 2px tall sliver: effectiveBorderTol tightens to min(borderChTol, 64).
+    const thin = { left: 5, bottom: 10, right: 35, top: 12 };
+    const thinHeap = new Uint8Array(stride * h);
+    thinHeap[((h - 12) * w + 20) * 4] = 72;
+    expect(verifyBoxPixelsBlack(thinHeap, 0, w, h, stride, 4, mat, inv, thin, 32, 6, 112, 3)).toBe(
+      false,
+    );
+
+    // 8-neighbor diagonal corner check on a 45-degree rotated coordinate frame.
+    const box = { left: -2, bottom: -2, right: 2, top: 2 };
+    const stepX = { x: 1.5, y: 1.5 };
+    const stepY = { x: -1.5, y: 1.5 };
+    // Cardinal neighbors: (+1.5, +1.5), (-1.5, -1.5), (-1.5, +1.5), (+1.5, -1.5) are ALL inside [-2,2]^2.
+    // Diagonal neighbor stepX + stepY = (0, 3.0) is OUTSIDE [-2,2]^2.
+    expect(isBoxBorderPixel(20, 20, w, h, 3, { x: 0, y: 0 }, stepX, stepY, box, 3)).toBe(true);
+    // Slightly larger box keeps all 8 neighbors inside.
+    const bigBox = { left: -4, bottom: -4, right: 4, top: 4 };
+    expect(isBoxBorderPixel(20, 20, w, h, 3, { x: 0, y: 0 }, stepX, stepY, bigBox, 3)).toBe(false);
   });
 
   it.skipIf(!HAS_WASM)(

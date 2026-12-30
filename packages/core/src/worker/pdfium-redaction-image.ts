@@ -3,6 +3,7 @@ import {
   checkBlackBoxPixel,
   isBoxBorderPixel,
   meanWithinLimit,
+  resolveBoxBorderParams,
   tryReplaceWithBlackenedJpeg,
 } from "./pdfium-redaction-jpeg.js";
 import type { PartialRedactPdfiumModule } from "./pdfium-redaction-partial.js";
@@ -173,23 +174,32 @@ export function verifyBoxPixelsBlack(
   borderPx = 0,
 ): boolean {
   const { ix0, ix1, iy0, iy1 } = computePixelBoundsForBox(inv, b, w, h);
+  const { bx, by, effectiveBorderTol } = resolveBoxBorderParams(
+    inv,
+    b,
+    w,
+    h,
+    borderPx,
+    maxChTol,
+    borderChTol,
+  );
   const maxCh = Math.min(3, bpp);
-  const stepX = { x: (m.a * borderPx) / w, y: (m.b * borderPx) / w };
-  const stepY = { x: (m.c * borderPx) / h, y: (m.d * borderPx) / h };
+  const stepX = { x: (m.a * bx) / w, y: (m.b * bx) / w };
+  const stepY = { x: (m.c * by) / h, y: (m.d * by) / h };
   const s = { all: 0, allN: 0, inner: 0, innerN: 0 };
   for (let y = iy0; y < iy1; y++) {
     for (let x = ix0; x < ix1; x++) {
       const pt = applyMatrix(m, (x + 0.5) / w, 1 - (y + 0.5) / h);
       if (!pointInBox(pt.x, pt.y, b)) continue;
-      const border = isBoxBorderPixel(x, y, w, h, borderPx, pt, stepX, stepY, b);
+      const border = isBoxBorderPixel(x, y, w, h, bx, pt, stepX, stepY, b, by);
       const px = buf + y * stride + x * bpp;
-      const tol = border ? borderChTol : maxChTol;
+      const tol = border ? effectiveBorderTol : maxChTol;
       if (!checkBlackBoxPixel(heap, px, maxCh, tol, border, maxMeanTol, s)) return false;
     }
   }
   return (
     meanWithinLimit(s.all, s.allN, maxMeanTol) &&
-    meanWithinLimit(s.inner, s.innerN, borderPx > 0 ? 4 : maxMeanTol)
+    meanWithinLimit(s.inner, s.innerN, bx > 0 || by > 0 ? 4 : maxMeanTol)
   );
 }
 
