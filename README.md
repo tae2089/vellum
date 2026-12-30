@@ -267,6 +267,10 @@ pnpm sync:rhwp
 - [Editing PDF text](./docs/CONTENT_EDITING.md) — Single-line replacement, preview wrapping, and host responsibilities
 - [PDF/A and PDF/UA checks](./docs/PDF_COMPLIANCE.md) — Coverage, partial results and sharing check statuses
 
+## Contributing
+
+Contributions are welcome! Please read [CONTRIBUTING.md](./CONTRIBUTING.md) for local setup, architecture boundaries, and the pull request verification workflow, and follow our [Code of Conduct](./CODE_OF_CONDUCT.md).
+
 ## License & Third-Party Attribution
 
 - [MIT](./LICENSE)
