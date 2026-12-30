@@ -201,4 +201,82 @@ export const annotationChromeStyles = css`
   .review-reply-form { display: flex; gap: var(--vellum-space-1); }
   .review-reply-form .reply-input { flex: 1; }
   .review-reply-form .tool-btn { height: calc(var(--vellum-control-sm) + var(--vellum-space-half)); font-size: var(--vellum-text-sm); }
+
+  /* Option D HWP editing strip & inline paragraph bar — strictly reusing --vellum-* tokens. */
+  .hwp-options { align-items: center; gap: var(--vellum-space-2); }
+  .hwp-divider { width: 1px; height: var(--vellum-control-sm); background: var(--vellum-border); flex-shrink: 0; }
+  .hwp-chip {
+    display: inline-flex;
+    align-items: center;
+    height: var(--vellum-control-sm);
+    padding: 0 var(--vellum-space-2);
+    border-radius: var(--vellum-radius-sm);
+    background: var(--vellum-surface);
+    border: 1px solid var(--vellum-border);
+    color: var(--vellum-text-muted);
+    font-size: var(--vellum-text-sm);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .hwp-badge-warn {
+    display: inline-flex;
+    align-items: center;
+    height: var(--vellum-control-sm);
+    padding: 0 var(--vellum-space-2);
+    border-radius: 999px;
+    background: var(--vellum-warn-soft);
+    color: var(--vellum-warn-text);
+    font-size: var(--vellum-text-xs);
+    font-weight: 600;
+  }
+  .hwp-select, .hwp-num-input {
+    height: var(--vellum-control-md);
+    padding: 0 var(--vellum-space-2);
+    border: 1px solid var(--vellum-border);
+    border-radius: var(--vellum-radius-sm);
+    background: var(--vellum-surface);
+    color: var(--vellum-text);
+    font: inherit;
+    font-size: var(--vellum-text-sm);
+  }
+  .hwp-num-input { width: 58px; }
+  .hwp-opt-btn { font-size: var(--vellum-text-sm); font-weight: 600; }
+  .hwp-color-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vellum-space-1);
+    height: var(--vellum-control-md);
+    padding: 0 var(--vellum-space-2);
+    border: 1px solid var(--vellum-border);
+    border-radius: var(--vellum-radius-sm);
+    background: var(--vellum-surface);
+    font-size: var(--vellum-text-sm);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .hwp-color { width: 18px; height: 18px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  .hwp-inline-editor {
+    display: flex;
+    align-items: center;
+    gap: var(--vellum-space-2);
+    flex-shrink: 0;
+    padding: var(--vellum-space-2) var(--vellum-space-3);
+    border-bottom: 1px solid var(--vellum-border);
+    background: var(--vellum-surface);
+  }
+  .hwp-inline-input { flex: 1 1 auto; width: auto; min-width: 0; }
+  .hwp-banners { display: flex; flex-direction: column; flex-shrink: 0; }
+  .hwp-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vellum-space-2);
+    padding: var(--vellum-space-2) var(--vellum-space-3);
+    border-bottom: 1px solid var(--vellum-border);
+    font-size: var(--vellum-text-sm);
+    line-height: 1.4;
+  }
+  .hwp-banner.success { background: var(--vellum-accent-soft); color: var(--vellum-accent); }
+  .hwp-banner.warning { background: var(--vellum-warn-soft); color: var(--vellum-warn-text); }
+  .hwp-banner.error { background: var(--vellum-danger-soft); color: var(--vellum-danger-text); }
 `;
