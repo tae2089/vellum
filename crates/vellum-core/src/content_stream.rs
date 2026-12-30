@@ -1,23 +1,11 @@
-fn unescape_pdf_literal(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('r') => out.push('\r'),
-                Some('t') => out.push('\t'),
-                Some('b') => out.push('\x08'),
-                Some('f') => out.push('\x0c'),
-                Some(other) => out.push(other),
-                None => break,
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
+//! Lossless literal/hex/kerning-`TJ` text redactor inside PDF `BT ... ET` blocks (#4047).
+//! Uses `pdf_type3_redact::tokenizer::tokenize_content_stream` to skip comments, non-text
+//! operators, and inline images while handling octal escapes and line continuations.
+
+use crate::pdf_type3_redact::pdf_parse::{latin1_to_string, string_to_latin1};
+use crate::pdf_type3_redact::tokenizer::{
+    StreamToken, serialize_hex_string, tokenize_content_stream,
+};
 
 fn escape_pdf_literal(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
@@ -30,125 +18,160 @@ fn escape_pdf_literal(raw: &str) -> String {
     out
 }
 
-fn parse_literal_string(input: &str, start: usize) -> Option<(String, usize)> {
-    let bytes = input.as_bytes();
-    if bytes.get(start).copied() != Some(b'(') {
-        return None;
+fn decode_str_token(bytes: &[u8]) -> (String, bool) {
+    if bytes.starts_with(&[0xfe, 0xff]) {
+        let units: Vec<u16> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        (String::from_utf16_lossy(&units), true)
+    } else if let Ok(s) = std::str::from_utf8(bytes) {
+        (s.to_string(), false)
+    } else {
+        (latin1_to_string(bytes), false)
     }
-    let mut i = start + 1;
-    let mut depth = 1usize;
-    let mut escaped = false;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if escaped {
-            escaped = false;
-        } else if b == b'\\' {
-            escaped = true;
-        } else if b == b'(' {
-            depth += 1;
-        } else if b == b')' {
-            depth -= 1;
-            if depth == 0 {
-                let raw = &input[start + 1..i];
-                return Some((raw.to_string(), i + 1));
-            }
-        }
-        i += 1;
-    }
-    None
 }
 
-fn rewrite_text_block(block: &str, target: &str) -> (String, usize) {
-    let mut out = String::with_capacity(block.len());
+fn encode_str_token(text: &str, is_hex: bool, utf16_be: bool) -> String {
+    if !is_hex && !utf16_be {
+        return format!("({})", escape_pdf_literal(text));
+    }
+    if utf16_be {
+        let mut raw = vec![0xfe, 0xff];
+        for unit in text.encode_utf16() {
+            raw.extend_from_slice(&unit.to_be_bytes());
+        }
+        return serialize_hex_string(&raw);
+    }
+    serialize_hex_string(text.as_bytes())
+}
+
+fn rewrite_single_string(raw: &str, bytes: &[u8], is_hex: bool, target: &str) -> (String, usize) {
+    let (decoded, utf16_be) = decode_str_token(bytes);
+    let count = decoded.matches(target).count();
+    if count == 0 {
+        return (raw.to_string(), 0);
+    }
+    (
+        encode_str_token(&decoded.replace(target, ""), is_hex, utf16_be),
+        count,
+    )
+}
+
+fn rewrite_tj_array(items: &[StreamToken], target: &str) -> (String, usize) {
+    // First track decoded segments so matches spanning kerning numbers (e.g. [(SE) -10 (CRET)]) work.
+    let mut seg_meta: Vec<(usize, String, bool, bool)> = Vec::new();
+    let mut combined = String::new();
+    let mut char_ranges: Vec<(usize, usize)> = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        let (bytes, is_hex) = match item {
+            StreamToken::Literal { bytes, .. } => (bytes.as_slice(), false),
+            StreamToken::Hex { bytes, .. } => (bytes.as_slice(), true),
+            _ => continue,
+        };
+        let (decoded, utf16_be) = decode_str_token(bytes);
+        let start = combined.len();
+        combined.push_str(&decoded);
+        char_ranges.push((start, combined.len()));
+        seg_meta.push((idx, decoded, is_hex, utf16_be));
+    }
+    let mut drop_mask = vec![false; combined.len()];
     let mut replacements = 0usize;
-    let mut i = 0;
-    let bytes = block.as_bytes();
-
-    while i < bytes.len() {
-        if bytes[i] == b'('
-            && let Some((raw, end)) = parse_literal_string(block, i)
-        {
-            let decoded = unescape_pdf_literal(&raw);
-            let count = decoded.matches(target).count();
-            if count > 0 {
-                replacements += count;
-                let redacted = decoded.replace(target, "");
-                out.push('(');
-                out.push_str(&escape_pdf_literal(&redacted));
-                out.push(')');
-            } else {
-                out.push_str(&block[i..end]);
-            }
-            i = end;
-            continue;
+    let mut search = 0usize;
+    while let Some(rel) = combined[search..].find(target) {
+        let abs = search + rel;
+        for b in &mut drop_mask[abs..abs + target.len()] {
+            *b = true;
         }
-        let ch_len = block[i..].chars().next().map_or(1, char::len_utf8);
-        out.push_str(&block[i..i + ch_len]);
-        i += ch_len;
+        replacements += 1;
+        search = abs + target.len();
     }
-
-    (out, replacements)
+    if replacements == 0 {
+        let raw = items
+            .iter()
+            .map(StreamToken::raw)
+            .collect::<Vec<_>>()
+            .join(" ");
+        return (format!("[{raw}]"), 0);
+    }
+    let mut updated_map = std::collections::BTreeMap::new();
+    for ((idx, decoded, is_hex, utf16_be), (c_start, _c_end)) in
+        seg_meta.into_iter().zip(char_ranges)
+    {
+        let kept: String = decoded
+            .char_indices()
+            .filter_map(|(off, ch)| {
+                let slice = &drop_mask[c_start + off..c_start + off + ch.len_utf8()];
+                (!slice.iter().any(|&d| d)).then_some(ch)
+            })
+            .collect();
+        let next_raw = if kept.len() == decoded.len() {
+            items[idx].raw().to_string()
+        } else {
+            encode_str_token(&kept, is_hex, utf16_be)
+        };
+        updated_map.insert(idx, next_raw);
+    }
+    let rendered = items
+        .iter()
+        .enumerate()
+        .map(|(i, tok)| {
+            updated_map
+                .get(&i)
+                .map_or_else(|| tok.raw().to_string(), String::clone)
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    (format!("[{rendered}]"), replacements)
 }
 
-fn find_end_text_operator(input: &str) -> Option<usize> {
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'('
-            && let Some((_, end)) = parse_literal_string(input, i)
-        {
-            i = end;
-            continue;
-        }
-        if input[i..].starts_with("ET") {
-            let before_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
-            let after_idx = i + 2;
-            let after_ok = after_idx == bytes.len() || !bytes[after_idx].is_ascii_alphanumeric();
-            if before_ok && after_ok {
-                return Some(i);
-            }
-        }
-        let ch_len = input[i..].chars().next().map_or(1, char::len_utf8);
-        i += ch_len;
-    }
-    None
-}
-
-/// Selectively removes occurrences of `target` from literal PDF strings inside `BT ... ET` blocks
-/// (`(...) Tj` and `[...] TJ`) while leaving surrounding text and non-text operators intact.
+/// Selectively removes occurrences of `target` from PDF literal, hex, and kerning-split `TJ`
+/// strings inside `BT ... ET` blocks while ignoring comments, non-text operators, and inline
+/// images (#4047).
 #[must_use]
 pub fn redact_content_stream_text(stream: &str, target: &str) -> (String, usize) {
     if target.is_empty() {
         return (stream.to_string(), 0);
     }
-    let mut out = String::with_capacity(stream.len());
-    let mut total_replacements = 0usize;
-    let mut rest = stream;
-
-    while let Some(bt_pos) = rest.find("BT") {
-        let before_ok = bt_pos == 0 || !rest.as_bytes()[bt_pos - 1].is_ascii_alphanumeric();
-        let after_idx = bt_pos + 2;
-        let after_ok =
-            after_idx == rest.len() || !rest.as_bytes()[after_idx].is_ascii_alphanumeric();
-        if !(before_ok && after_ok) {
-            out.push_str(&rest[..after_idx]);
-            rest = &rest[after_idx..];
-            continue;
+    let Some(tokens) = tokenize_content_stream(&string_to_latin1(stream)) else {
+        return (stream.to_string(), 0);
+    };
+    let (mut in_text, mut total) = (false, 0usize);
+    let mut out_toks = Vec::with_capacity(tokens.len());
+    for tok in &tokens {
+        match tok {
+            StreamToken::Op { raw } if raw == "BT" => {
+                in_text = true;
+                out_toks.push(raw.clone());
+            }
+            StreamToken::Op { raw } if raw == "ET" => {
+                in_text = false;
+                out_toks.push(raw.clone());
+            }
+            StreamToken::Literal { raw, bytes } if in_text => {
+                let (next, c) = rewrite_single_string(raw, bytes, false, target);
+                total += c;
+                out_toks.push(next);
+            }
+            StreamToken::Hex { raw, bytes } if in_text => {
+                let (next, c) = rewrite_single_string(raw, bytes, true, target);
+                total += c;
+                out_toks.push(next);
+            }
+            StreamToken::Array { items, raw } if in_text => {
+                let (next, c) = rewrite_tj_array(items, target);
+                total += c;
+                out_toks.push(if c > 0 { next } else { raw.clone() });
+            }
+            other => out_toks.push(other.raw().to_string()),
         }
-        let Some(et_rel) = find_end_text_operator(&rest[after_idx..]) else {
-            break;
-        };
-        let et_pos = after_idx + et_rel;
-        let et_end = et_pos + 2;
-        out.push_str(&rest[..after_idx]);
-        let (rewritten, count) = rewrite_text_block(&rest[after_idx..et_pos], target);
-        out.push_str(&rewritten);
-        out.push_str("ET");
-        total_replacements += count;
-        rest = &rest[et_end..];
     }
-    out.push_str(rest);
-    (out, total_replacements)
+    if total == 0 {
+        return (stream.to_string(), 0);
+    }
+    (out_toks.join(" "), total)
 }
 
 #[cfg(test)]
@@ -175,5 +198,15 @@ mod tests {
         let (same, zero) = redact_content_stream_text(stream, "");
         assert_eq!(zero, 0);
         assert_eq!(same, stream);
+    }
+
+    #[test]
+    fn handles_octal_continuations_hex_and_kerning_split_tj() {
+        let stream = "% BT (comment)\nBT /F1 12 Tf (SEC\\\n\\122ET) Tj <534543524554> Tj [(SE) -15 (CRET) 10 ( KEEP)] TJ ET";
+        let (out, count) = redact_content_stream_text(stream, "SECRET");
+        assert_eq!(count, 3);
+        assert!(out.contains("() Tj"));
+        assert!(out.contains("<> Tj"));
+        assert!(out.contains("[() -15 () 10 ( KEEP)] TJ"));
     }
 }

@@ -263,3 +263,69 @@ fn scans_remaining_locations_without_leaking_pii_or_matching_labels() {
     assert!(kinds.contains(&("attachment", None)));
     assert!(!kinds.iter().any(|(k, _)| *k == "note"));
 }
+
+#[test]
+fn scrubs_inline_bdc_dp_alt_and_verifies_ligature_cmap_with_font_stack() {
+    let stream = "/Span << /Alt (SECRET_ALT) /ActualText (SECRET_ACTUAL) >> BDC /Figure << /E (KEEP_E) >> DP BT (ok) Tj ET EMC";
+    let pdf = build_classic_pdf(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R >>".into(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 4 0 R >>".into(),
+            format!(
+                "<< /Length {} >>\nstream\n{stream}\nendstream",
+                stream.len()
+            ),
+        ],
+        0,
+    );
+    let out = scrub_and_verify_redacted_pdf(
+        &pdf,
+        &PostRedactRequest {
+            scrub_side_copies: true,
+            redacted_tokens: vec!["SECRET_ALT".into(), "SECRET_ACTUAL".into()],
+            ..Default::default()
+        },
+    );
+    assert!(out.report.ok);
+    assert!(out.report.changed);
+    assert_eq!(out.report.scrubbed_alt_count, 2);
+    let raw = latin1_to_string(&out.pdf_bytes);
+    assert!(!raw.contains("SECRET_ALT"));
+    assert!(!raw.contains("SECRET_ACTUAL"));
+    assert!(raw.contains("KEEP_E"));
+
+    // verify_cmap codespacerange + multi-char ligature + verify_ops % comment, inline image, q/Q font stack.
+    let cmap = concat!(
+        "/CIDInit /ProcSet findresource begin\n",
+        "1 begincodespacerange <00> <FF> endcodespacerange\n",
+        "1 beginbfchar\n<01> <00660069>\nendbfchar\nendcmap"
+    );
+    let mut dicts = std::collections::BTreeMap::new();
+    dicts.insert(
+        1u32,
+        "<< /Type /Font /Subtype /Type0 /ToUnicode 2 0 R >>".into(),
+    );
+    dicts.insert(2u32, "<< /Length 120 >>".into());
+    let mut streams = std::collections::BTreeMap::new();
+    streams.insert(2u32, cmap.as_bytes());
+    let registry = super::verify_cmap::build_font_registry(&dicts, &streams);
+    let mut font_map = std::collections::BTreeMap::new();
+    font_map.insert("/F1".to_string(), 1u32);
+    let mut corpus = Vec::new();
+    let mut reasons = Vec::new();
+    let content =
+        "% (COMMENT_ONLY)\nBI /W 1 /H 1 /CS /G /BPC 8 ID x EI\nq /F1 12 Tf q /F9 12 Tf Q <01> Tj Q";
+    super::verify_ops::extract_strings_and_ops(
+        content,
+        &font_map,
+        &registry,
+        &mut corpus,
+        &mut reasons,
+    );
+    assert!(
+        corpus.iter().any(|s| s == "fi"),
+        "ligature must decode: {corpus:?}"
+    );
+    assert!(!corpus.iter().any(|s| s.contains("COMMENT_ONLY")));
+}

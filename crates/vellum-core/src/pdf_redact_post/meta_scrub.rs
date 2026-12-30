@@ -243,10 +243,18 @@ fn scrub_single_side_entry(
         && !ctx.xmp_ids.contains(&id)
         && get_dict_entry_value(&entry.dict, "/Subtype").as_deref() != Some("/Image")
         && let Some(ref stm) = entry.stream
-        && let Some((next_stm, rem)) =
+        && let Some((next_stm, rem, replace_filter)) =
             scrub_marked_content_stream(&entry.dict, stm, ctx.tokens, &mut stats.warnings)
     {
         entry.stream = Some(next_stm);
+        if replace_filter {
+            let next_dict = super::dict_scan::replace_dict_key_value(
+                &entry.dict,
+                "/Filter",
+                Some("/FlateDecode"),
+            );
+            entry.dict = super::dict_scan::replace_dict_key_value(&next_dict, "/DecodeParms", None);
+        }
         stats.scrubbed_alt_count += rem;
         stats.changed = true;
     }

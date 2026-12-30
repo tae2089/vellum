@@ -3,14 +3,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::pdf_type3_redact::pdf_parse::{find_subslice, latin1_to_string, string_to_latin1};
+use crate::pdf_type3_redact::tokenizer::{StreamToken, tokenize_content_stream};
 use crate::zlib_deflate::zlib_deflate;
-use crate::zlib_inflate::zlib_inflate;
 
 use super::dict_scan::{
     get_dict_entry_value, has_dict_key_recursive, parse_single_ref, scan_dict_spans,
     scan_pdf_references, strip_balanced_dict_entry,
 };
 use super::meta_scrub::SideScrubStats;
+use super::stream_filters::decode_pdf_stream;
 use super::text_scrub::{decode_pdf_metadata_string, find_token_spans_with_boundary};
 use super::unpack::PdfObjEntry;
 
@@ -50,37 +51,13 @@ pub(crate) fn strip_alt_keys_if_matching(dict: &str, tokens: &[String]) -> (Stri
     (out, removed)
 }
 
-pub(crate) fn scrub_marked_content_stream(
-    dict: &str,
-    stream: &[u8],
-    tokens: &[String],
-    warnings: &mut Vec<String>,
-) -> Option<(Vec<u8>, usize)> {
-    let is_flate =
-        get_dict_entry_value(dict, "/Filter").is_some_and(|f| f.contains("/FlateDecode"));
-    let raw = if is_flate {
-        if let Ok(v) = zlib_inflate(stream, MAX_XMP_INFLATE_BYTES) {
-            v
-        } else {
-            warnings.push(
-                "Compressed content stream exceeded safety limit; manual review recommended."
-                    .to_string(),
-            );
-            return None;
-        }
-    } else {
-        stream.to_vec()
-    };
-    let text = latin1_to_string(&raw);
-    if !text.contains("/Alt") && !text.contains("/ActualText") {
-        return None;
-    }
-    let bytes = string_to_latin1(&text);
+fn scrub_alt_values_in_dict(dict_raw: &str, tokens: &[String]) -> (String, usize) {
+    let bytes = string_to_latin1(dict_raw);
     let mut out = Vec::with_capacity(bytes.len());
     let mut cursor = 0usize;
     let mut scrubbed = 0usize;
-    for span in scan_dict_spans(&text) {
-        if span.decoded_key != "/Alt" && span.decoded_key != "/ActualText" {
+    for span in scan_dict_spans(dict_raw) {
+        if !matches!(span.decoded_key.as_str(), "/Alt" | "/ActualText" | "/E") {
             continue;
         }
         let val = latin1_to_string(&bytes[span.val_start..span.val_end])
@@ -103,10 +80,73 @@ pub(crate) fn scrub_marked_content_stream(
         scrubbed += 1;
     }
     if scrubbed == 0 {
-        return None;
+        return (dict_raw.to_string(), 0);
     }
     out.extend_from_slice(&bytes[cursor..]);
-    let kind = if is_flate {
+    (latin1_to_string(&out), scrubbed)
+}
+
+/// Scrubs matching `/Alt`, `/ActualText`, and `/E` string entries inside `BDC`/`DP` inline
+/// marked-content property dicts (and top-level property dicts) across single/chained filters.
+/// Returns `(bytes, scrubbed_count, replace_filter_with_flate)`.
+pub(crate) fn scrub_marked_content_stream(
+    dict: &str,
+    stream: &[u8],
+    tokens: &[String],
+    warnings: &mut Vec<String>,
+) -> Option<(Vec<u8>, usize, bool)> {
+    let filter_raw = get_dict_entry_value(dict, "/Filter");
+    let has_filter = filter_raw.is_some();
+    let Some(raw) = decode_pdf_stream(dict, stream, None, MAX_XMP_INFLATE_BYTES) else {
+        if has_filter {
+            warnings.push(
+                "Compressed content stream could not be decoded for marked-content review."
+                    .to_string(),
+            );
+        }
+        return None;
+    };
+    let text = latin1_to_string(&raw);
+    if !text.contains("/Alt") && !text.contains("/ActualText") && !text.contains("/E") {
+        return None;
+    }
+    let Some(mut parsed) = tokenize_content_stream(&raw) else {
+        warnings.push(
+            "Content stream could not be tokenized for marked-content Alt/ActualText scrubbing."
+                .to_string(),
+        );
+        return None;
+    };
+    let mut scrubbed = 0usize;
+    for i in 0..parsed.len() {
+        let is_mc_op =
+            matches!(&parsed[i], StreamToken::Op { raw: op } if op == "BDC" || op == "DP");
+        if is_mc_op
+            && i > 0
+            && let StreamToken::Dict { raw: d } = &parsed[i - 1]
+        {
+            let (next_d, rem) = scrub_alt_values_in_dict(d, tokens);
+            if rem > 0 {
+                parsed[i - 1] = StreamToken::Dict { raw: next_d };
+                scrubbed += rem;
+            }
+        }
+    }
+    if scrubbed == 0 {
+        return None;
+    }
+    let rebuilt = parsed
+        .iter()
+        .map(StreamToken::raw)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let out = string_to_latin1(&rebuilt);
+    let is_plain_flate = matches!(
+        filter_raw.as_deref(),
+        Some("/FlateDecode" | "[/FlateDecode]" | "/Fl" | "[/Fl]")
+    );
+    let replace_filter = has_filter && !is_plain_flate;
+    let kind = if has_filter {
         "compressed stream"
     } else {
         "content-stream marked content"
@@ -115,7 +155,8 @@ pub(crate) fn scrub_marked_content_stream(
         "Scrubbed {scrubbed} marked-content Alt/ActualText entr{} inside {kind}.",
         if scrubbed == 1 { "y" } else { "ies" }
     ));
-    Some((if is_flate { zlib_deflate(&out) } else { out }, scrubbed))
+    let final_bytes = if has_filter { zlib_deflate(&out) } else { out };
+    Some((final_bytes, scrubbed, replace_filter))
 }
 
 pub(crate) fn finalize_side_warnings(
