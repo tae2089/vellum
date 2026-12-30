@@ -6,6 +6,9 @@ export { convertXfaToAcroFormPdf, type XfaToAcroFormResult } from "./xfa-convert
 const MAX_NESTING_DEPTH = 64;
 const ALLOWED_AGGREGATES = new Set(["sum", "avg", "count", "min", "max"]);
 const COMPARISON_OPS = new Set(["==", "!=", ">", ">=", "<", "<="]);
+// Runtime values use decimal dots and optional comma-separated groups of three digits.
+const NUMERIC_FIELD_RE =
+  /^[+-]?(?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
 
 export interface XfaRule {
   targetField: string;
@@ -39,17 +42,28 @@ function assertFiniteCalc(val: number, label: string): number {
   return val;
 }
 
-function toNumeric(val: string | number | boolean | undefined): number {
+type NumericOperand = string | number | boolean | undefined;
+
+function toNumeric(val: NumericOperand): number {
+  if (val === undefined) return 0;
   if (typeof val === "boolean") return val ? 1 : 0;
-  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+  if (typeof val === "number" && Number.isFinite(val)) return val;
   if (typeof val === "string") {
-    const parsed = Number.parseFloat(val.replaceAll(",", ""));
-    return Number.isFinite(parsed) ? parsed : 0;
+    const text = val.trim();
+    if (!text) return 0;
+    if (NUMERIC_FIELD_RE.test(text)) {
+      const number = Number(text.replaceAll(",", ""));
+      if (Number.isFinite(number)) return number;
+    }
   }
-  return 0;
+  throw new VellumError("PAGE_OPERATION_FAILED", "Invalid numeric value in XFA calculation.");
 }
 
-function resolveRefValues(ref: string, state: XfaRuntimeState): number[] {
+function columnValues(table: XfaRepeatingTable, column: string): NumericOperand[] {
+  return table.rows.map((row) => (Object.hasOwn(row, column) ? row[column] : undefined));
+}
+
+function resolveRefValues(ref: string, state: XfaRuntimeState): NumericOperand[] {
   const parts = ref.split(".");
   if (parts.length === 2 && parts[0] && parts[1]) {
     const [tableName, colName] = parts;
@@ -63,7 +77,7 @@ function resolveRefValues(ref: string, state: XfaRuntimeState): number[] {
     if (!hasCol) {
       throw new VellumError("PAGE_OPERATION_FAILED", `Unknown XFA table column "${ref}".`);
     }
-    return table.rows.map((row) => toNumeric(row[colName]));
+    return columnValues(table, colName);
   }
   // Reject ambiguous unqualified column refs shared by multiple tables regardless of insertion order (#1013).
   const matchingTables: Array<{ name: string; table: XfaRepeatingTable }> = [];
@@ -77,16 +91,17 @@ function resolveRefValues(ref: string, state: XfaRuntimeState): number[] {
     );
   }
   if (matchingTables.length === 1 && matchingTables[0]) {
-    return matchingTables[0].table.rows.map((row) => toNumeric(row[ref]));
+    return columnValues(matchingTables[0].table, ref);
   }
-  if (Object.hasOwn(state.values, ref)) return [toNumeric(state.values[ref])];
+  if (Object.hasOwn(state.values, ref)) return [state.values[ref]];
   throw new VellumError("PAGE_OPERATION_FAILED", `Unknown XFA field reference "${ref}".`);
 }
 
-function applyAggregate(fn: string, nums: readonly number[]): number {
+function applyAggregate(fn: string, inputs: readonly NumericOperand[]): number {
   const key = fn.toLowerCase();
-  if (key === "count") return nums.length;
-  if (nums.length === 0) return 0;
+  if (key === "count") return inputs.length;
+  if (inputs.length === 0) return 0;
+  const nums = inputs.map(toNumeric);
   if (key === "sum")
     return assertFiniteCalc(
       nums.reduce((a, b) => a + b, 0),
@@ -214,7 +229,7 @@ class SafeExprParser {
     this.next(); // consume '('
     this.enterDepth();
     try {
-      const nums: number[] = [];
+      const inputs: NumericOperand[] = [];
       while (this.peek().kind !== "rparen" && this.peek().kind !== "eof") {
         const arg = this.peek();
         if (
@@ -222,9 +237,9 @@ class SafeExprParser {
           (this.tokens[this.pos + 1]?.kind === "comma" ||
             this.tokens[this.pos + 1]?.kind === "rparen")
         ) {
-          nums.push(...resolveRefValues(this.next().value, this.state));
+          inputs.push(...resolveRefValues(this.next().value, this.state));
         } else {
-          nums.push(toNumeric(this.parseAdd()));
+          inputs.push(this.parseAdd());
         }
         if (this.peek().kind === "comma") this.next();
         else if (this.peek().kind !== "rparen") {
@@ -235,7 +250,7 @@ class SafeExprParser {
         throw new VellumError("PAGE_OPERATION_FAILED", `Unclosed call to "${fnName}".`);
       }
       this.next();
-      return applyAggregate(fnName, nums);
+      return applyAggregate(fnName, inputs);
     } finally {
       this.depth -= 1;
     }
