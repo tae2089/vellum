@@ -109,3 +109,41 @@ describe.each(["qr", "code128"] as const)("#4183 %s PDF stamp placement", (kind)
     expect(appended).toMatch(/0 g\n-?[0-9.]+ -?[0-9.]+ [0-9.]+ [0-9.]+ re f/);
   });
 });
+
+describe("rectangular QR placement (#4182)", () => {
+  it.each([
+    { width: 100, height: 50, firstCell: "29.00 44.00 2.00 2.00 re f" },
+    { width: 50, height: 100, firstCell: "4.00 69.00 2.00 2.00 re f" },
+    { width: 50, height: 50, firstCell: "4.00 44.00 2.00 2.00 re f" },
+  ])("centers square modules in a $width by $height region", ({ width, height, firstCell }) => {
+    const base = createPdfFromMarkdown("# Barcode placement");
+    const stamped = stampBarcodeOnPdf(base, {
+      kind: "qr",
+      pageIndex: 0,
+      payload: "A",
+      x: 0,
+      y: 0,
+      width,
+      height,
+    });
+    const appended = decodeRawLatin1(stamped.subarray(base.length));
+    expect(appended).toContain(`1 g\n0 0 ${width} ${height} re f`);
+    const darkOps = appended.split("\n0 g\n")[1]?.split("\nQ\n")[0] ?? "";
+    expect(darkOps.split("\n")[0]).toBe(firstCell);
+    const cells = [
+      ...darkOps.matchAll(
+        /^(\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) re f$/gm,
+      ),
+    ];
+    expect(cells).toHaveLength(darkOps.split("\n").length);
+    expect(cells.length).toBeGreaterThan(100);
+    for (const [, x, y, cellWidth, cellHeight] of cells) {
+      expect(Number(cellWidth)).toBe(2);
+      expect(Number(cellHeight)).toBe(2);
+      expect(Number(x)).toBeGreaterThanOrEqual((width - 50) / 2 + 4);
+      expect(Number(y)).toBeGreaterThanOrEqual((height - 50) / 2 + 4);
+      expect(Number(x) + Number(cellWidth)).toBeLessThanOrEqual((width + 50) / 2 - 4);
+      expect(Number(y) + Number(cellHeight)).toBeLessThanOrEqual((height + 50) / 2 - 4);
+    }
+  });
+});
