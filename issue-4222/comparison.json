@@ -1,0 +1,17 @@
+{
+  "bmp_control": {
+    "same_pixels": true,
+    "before": "739887c18a647ccabec5c0b3b5b7ba9bc51ccde046d72bc3424bfc58b2643970",
+    "after": "739887c18a647ccabec5c0b3b5b7ba9bc51ccde046d72bc3424bfc58b2643970"
+  },
+  "supplementary": {
+    "same_pixels": false,
+    "before": "e9b137d7e4ea685331f0d322788102a1c5d87241081c02b5aa6c68e117f9fbdc",
+    "after": "a06fc7662ad0d99c75a4b09a71bf45e8b4248bdc68d4b40638e2379003202d1b"
+  },
+  "two_code_points_control": {
+    "same_pixels": true,
+    "before": "c99c0ec75ef3a0f20bf0b9b6c954e902f96d45f2e296b7119e935d9797cc923d",
+    "after": "c99c0ec75ef3a0f20bf0b9b6c954e902f96d45f2e296b7119e935d9797cc923d"
+  }
+}
