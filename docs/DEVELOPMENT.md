@@ -80,6 +80,12 @@
 | **C++ 포맷**             | `.clang-format`                                           | Google 기반 C++17 스타일(4-space, ColumnLimit 100) — 에디터/Docker 빌드 일관성                                                                                                                   |
 | **CI 게이트**            | `.github/workflows/ci.yml`                                | `main` 푸시 및 모든 PR에서 `pnpm verify` 자동 실행                                                                                                                                               |
 
+### UI 좌표 진단
+
+`node scripts/custom-lint.mjs --diagnose-ui-coordinates`로 추적 중인 UI 소스를 검사합니다. 명령 뒤에 경로를 넘기면 해당 파일에서 같은 진단을 실행합니다. 진단에는 파일·행·열과 규칙 ID `ui-fixed-coordinate`가 포함됩니다.
+
+`clientX`·`clientY` 또는 `getBoundingClientRect()`의 위치를 0이 아닌 숫자와 직접 비교하는 후보를 보여 줍니다. 좌표를 같은 함수에서 한 번 대입한 변수도 검사합니다. 비교 기준은 실측한 DOM 위치나 크기에서 가져오고, 의도한 고정값은 해당 파일·위치, 규칙 ID, 근거, 관련 이슈를 남겨 검토합니다. 현재 진단은 검토용이며 CI 차단 범위는 [#4315](https://github.com/tae2089/vellum/issues/4315)에서 확정합니다.
+
 ### 코드 스타일 · 네이밍 · 폴더 구조 규칙
 
 | 영역                        | 규칙                                                                                                                                         |

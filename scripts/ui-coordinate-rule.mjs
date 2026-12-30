@@ -37,6 +37,9 @@ function enclosingFunction(node) {
 
 function mutation(node) {
   if (ts.isVariableDeclaration(node) && node.initializer) return [node.name, node.initializer];
+  if (ts.isForInStatement(node) || ts.isForOfStatement(node)) {
+    return [node.initializer, undefined];
+  }
   if (
     ts.isBinaryExpression(node) &&
     node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
@@ -56,16 +59,47 @@ function mutation(node) {
   }
 }
 
+function nestedTargets(target) {
+  if (ts.isVariableDeclarationList(target)) return target.declarations;
+  if (ts.isObjectLiteralExpression(target)) return target.properties;
+  if (
+    ts.isArrayLiteralExpression(target) ||
+    ts.isArrayBindingPattern(target) ||
+    ts.isObjectBindingPattern(target)
+  ) {
+    return target.elements;
+  }
+  if (ts.isPropertyAssignment(target)) return [target.initializer];
+  if (ts.isBindingElement(target) || ts.isVariableDeclaration(target)) return [target.name];
+  if (ts.isSpreadElement(target) || ts.isSpreadAssignment(target)) return [target.expression];
+  if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    return [target.left];
+  }
+  return [];
+}
+
+function writtenSymbol(target, checker) {
+  if (ts.isIdentifier(target)) return checker.getSymbolAtLocation(target);
+  if (ts.isShorthandPropertyAssignment(target)) {
+    return checker.getShorthandAssignmentValueSymbol(target);
+  }
+}
+
 function localAssignments(source, checker) {
   const writes = new Map();
+  const record = (node, initializer) => {
+    const target = unwrap(node);
+    const symbol = writtenSymbol(target, checker);
+    if (symbol) {
+      writes.set(symbol, writes.has(symbol) ? undefined : initializer);
+      return;
+    }
+    // A pattern can overwrite an alias without establishing a new coordinate origin.
+    for (const child of nestedTargets(target)) record(child);
+  };
   const visit = (node) => {
     const write = mutation(node);
-    if (write && ts.isIdentifier(write[0])) {
-      const symbol = checker.getSymbolAtLocation(write[0]);
-      if (symbol) {
-        writes.set(symbol, writes.has(symbol) ? undefined : write[1]);
-      }
-    }
+    if (write) record(...write);
     ts.forEachChild(node, visit);
   };
   visit(source);
