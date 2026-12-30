@@ -4,34 +4,17 @@ import { customElement, property, state } from "lit/decorators.js";
 import { trapFocusInContainer } from "../controllers/a11y-controller.js";
 import { takeSelectedFile } from "../controllers/document-io.js";
 import { touchTargetStyles } from "../styles/touch-target-styles.js";
+import {
+  hasAllowedRasterMagic,
+  hasOpaqueCanvasPixels,
+  isUnsupportedSignatureImage,
+  MAX_SIGNATURE_UPLOAD_BYTES,
+} from "./signature-upload-validate.js";
 
-/** Maximum raw byte size accepted for uploaded signature images (#1366). */
-export const MAX_SIGNATURE_UPLOAD_BYTES = 10 * 1024 * 1024;
+export { MAX_SIGNATURE_UPLOAD_BYTES };
+
 const SIGNATURE_INK_COLOR = "#111827";
 const SIGNATURE_LINE_WIDTH = 2.6;
-
-function hasOpaqueCanvasPixels(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  height: number,
-): boolean {
-  if (typeof ctx.getImageData !== "function" || width <= 0 || height <= 0) {
-    return true;
-  }
-  const { data } = ctx.getImageData(0, 0, width, height);
-  for (let i = 3; i < data.length; i += 4) {
-    if ((data[i] ?? 0) > 0) return true;
-  }
-  return false;
-}
-
-function isUnsupportedSignatureImage(file: File): boolean {
-  return (
-    !file.type.startsWith("image/") ||
-    file.type === "image/svg+xml" ||
-    file.name.toLowerCase().endsWith(".svg")
-  );
-}
 
 @customElement("vellum-signature-modal")
 export class VellumSignatureModalElement extends LitElement {
@@ -240,21 +223,7 @@ export class VellumSignatureModalElement extends LitElement {
     this.resetDraft();
   }
 
-  private handleUploadFile(event: Event): void {
-    const file = takeSelectedFile(event);
-    if (!file) return;
-    // Preserve any existing drawn or uploaded signature when a new upload is rejected (#1366).
-    if (isUnsupportedSignatureImage(file)) {
-      this.uploadError =
-        this.messages?.sigUnsupportedFormat ??
-        "Unsupported image format. Upload a PNG, JPEG, or WebP image.";
-      return;
-    }
-    if (file.size > MAX_SIGNATURE_UPLOAD_BYTES) {
-      this.uploadError = this.messages?.fileTooLarge ?? "The file exceeds the size limit.";
-      return;
-    }
-    const seq = ++this.uploadSeq;
+  private readValidatedFile(file: File, seq: number): void {
     const reader = new FileReader();
     reader.onload = () => {
       if (seq !== this.uploadSeq) return;
@@ -271,6 +240,45 @@ export class VellumSignatureModalElement extends LitElement {
       this.uploadError = this.messages?.sigReadFailed ?? "Failed to read the selected image file.";
     };
     reader.readAsDataURL(file);
+  }
+
+  private handleUploadFile(event: Event): void {
+    const file = takeSelectedFile(event);
+    if (!file) return;
+    // Preserve any existing drawn or uploaded signature when a new upload is rejected (#1366).
+    const unsupportedMsg =
+      this.messages?.sigUnsupportedFormat ??
+      "Unsupported image format. Upload a PNG, JPEG, or WebP image.";
+    if (isUnsupportedSignatureImage(file)) {
+      this.uploadError = unsupportedMsg;
+      return;
+    }
+    if (file.size > MAX_SIGNATURE_UPLOAD_BYTES) {
+      this.uploadError = this.messages?.fileTooLarge ?? "The file exceeds the size limit.";
+      return;
+    }
+    const seq = ++this.uploadSeq;
+    if (typeof file.arrayBuffer === "function") {
+      const head = typeof file.slice === "function" ? file.slice(0, 12) : file;
+      void head
+        .arrayBuffer()
+        .then((buf) => {
+          if (seq !== this.uploadSeq) return;
+          if (!hasAllowedRasterMagic(new Uint8Array(buf))) {
+            this.uploadError = unsupportedMsg;
+            return;
+          }
+          this.readValidatedFile(file, seq);
+        })
+        .catch(() => {
+          if (seq === this.uploadSeq) {
+            this.uploadError =
+              this.messages?.sigReadFailed ?? "Failed to read the selected image file.";
+          }
+        });
+      return;
+    }
+    this.readValidatedFile(file, seq);
   }
 
   private decodeUploadedImage(dataUrl: string, seq: number): void {

@@ -154,46 +154,102 @@ const implementation = defineComponent({
         },
         onDocumentLoad: (e) => {
           const listeners = vm?.vnode.props;
-          if (listeners?.onDocumentLoad || listeners?.onDocumentLoadOnce) emit("documentLoad", e);
+          if (
+            listeners?.onDocumentLoad ||
+            listeners?.onDocumentLoadOnce ||
+            listeners?.["onDocument-load"] ||
+            listeners?.["onDocument-loadOnce"]
+          )
+            emit("documentLoad", e);
         },
         onDocumentClose: (e) => {
           const listeners = vm?.vnode.props;
-          if (listeners?.onDocumentClose || listeners?.onDocumentCloseOnce)
+          if (
+            listeners?.onDocumentClose ||
+            listeners?.onDocumentCloseOnce ||
+            listeners?.["onDocument-close"] ||
+            listeners?.["onDocument-closeOnce"]
+          )
             emit("documentClose", e);
         },
         onPageChange: (e) => {
           const listeners = vm?.vnode.props;
-          if (listeners?.onPageChange || listeners?.onPageChangeOnce) emit("pageChange", e);
+          if (
+            listeners?.onPageChange ||
+            listeners?.onPageChangeOnce ||
+            listeners?.["onPage-change"] ||
+            listeners?.["onPage-changeOnce"]
+          )
+            emit("pageChange", e);
         },
         onMaskAuthorsChange: (e) => {
           const listeners = vm?.vnode.props;
-          if (listeners?.onMaskAuthorsChange || listeners?.onMaskAuthorsChangeOnce)
+          if (
+            listeners?.onMaskAuthorsChange ||
+            listeners?.onMaskAuthorsChangeOnce ||
+            listeners?.["onMask-authors-change"] ||
+            listeners?.["onMask-authors-changeOnce"]
+          )
             emit("maskAuthorsChange", e);
         },
         onMaskFormValuesChange: (e) => {
           const listeners = vm?.vnode.props;
-          if (listeners?.onMaskFormValuesChange || listeners?.onMaskFormValuesChangeOnce)
+          if (
+            listeners?.onMaskFormValuesChange ||
+            listeners?.onMaskFormValuesChangeOnce ||
+            listeners?.["onMask-form-values-change"] ||
+            listeners?.["onMask-form-values-changeOnce"]
+          )
             emit("maskFormValuesChange", e);
         },
         onExternalLink: (e) => {
           const listeners = vm?.vnode.props;
-          if (listeners?.onExternalLink || listeners?.onExternalLinkOnce) emit("externalLink", e);
+          if (
+            listeners?.onExternalLink ||
+            listeners?.onExternalLinkOnce ||
+            listeners?.["onExternal-link"] ||
+            listeners?.["onExternal-linkOnce"]
+          )
+            emit("externalLink", e);
         },
         onPdfSave: (e) => {
           const listeners = vm?.vnode.props;
-          if (listeners?.onPdfSave || listeners?.onPdfSaveOnce) emit("pdfSave", e);
+          if (
+            listeners?.onPdfSave ||
+            listeners?.onPdfSaveOnce ||
+            listeners?.["onPdf-save"] ||
+            listeners?.["onPdf-saveOnce"]
+          )
+            emit("pdfSave", e);
         },
         onXfdfExport: (e) => {
           const listeners = vm?.vnode.props;
-          if (listeners?.onXfdfExport || listeners?.onXfdfExportOnce) emit("xfdfExport", e);
+          if (
+            listeners?.onXfdfExport ||
+            listeners?.onXfdfExportOnce ||
+            listeners?.["onXfdf-export"] ||
+            listeners?.["onXfdf-exportOnce"]
+          )
+            emit("xfdfExport", e);
         },
         onPrintResult: (e) => {
           const listeners = vm?.vnode.props;
-          if (listeners?.onPrintResult || listeners?.onPrintResultOnce) emit("printResult", e);
+          if (
+            listeners?.onPrintResult ||
+            listeners?.onPrintResultOnce ||
+            listeners?.["onPrint-result"] ||
+            listeners?.["onPrint-resultOnce"]
+          )
+            emit("printResult", e);
         },
         onControlStateChange: (e) => {
           const listeners = vm?.vnode.props;
-          if (listeners?.onControlStateChange || listeners?.onControlStateChangeOnce)
+          if (
+            listeners?.onControlStateChange ||
+            listeners?.onControlStateChangeOnce ||
+            listeners?.["onControl-state-change"] ||
+            listeners?.["onControl-state-changeOnce"]
+          )
             emit("controlStateChange", e);
         },
       });

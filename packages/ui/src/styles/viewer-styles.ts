@@ -2,6 +2,7 @@ import { css } from "lit";
 
 export const viewerStyles = css`
   :host {
+    container: viewer / inline-size;
     display: flex;
     flex-direction: column;
     width: 100%;
