@@ -4,7 +4,7 @@ import {
   type DocxTrackedChange,
   getMessages,
   type VellumLocale,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { css, html, LitElement, type PropertyValues, type TemplateResult } from "lit";
 import {
   type DocxBulkReviewAction,

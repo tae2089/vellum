@@ -1,4 +1,4 @@
-import { getMessages, VellumError, type VellumLocale } from "@vellum/core";
+import { getMessages, VellumError, type VellumLocale } from "@vellum-sdk/core";
 import { html, nothing } from "lit";
 import { dispatchViewerError } from "../controllers/load-failure.js";
 import type { WorkspaceProblem } from "../controllers/workspace-tab-snapshot.js";

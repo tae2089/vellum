@@ -1,4 +1,4 @@
-import { formatOfficeWarning, formatPdfFontWarning, type VellumUiMessages } from "@vellum/core";
+import { formatOfficeWarning, formatPdfFontWarning, type VellumUiMessages } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 
 export interface WarningBannerProps {

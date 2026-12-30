@@ -3,7 +3,7 @@ import {
   VellumError,
   type VellumErrorCode,
   type VellumLocale,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { reportWorkspaceError } from "../src/components/workspace-notices.js";
 import { dispatchViewerError } from "../src/controllers/load-failure.js";

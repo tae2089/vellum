@@ -1,7 +1,7 @@
 import { VellumError } from "../errors.js";
 import type { PageInfo, Rotation } from "../types.js";
 import { swizzleBgraToRgba } from "./bgra-swizzle.js";
-import { renderWithoutOverlayText } from "./pdfium-render-overlay.js";
+import { type OverlayAnnotations, renderWithoutOverlayText } from "./pdfium-render-overlay.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { addUserUnits } from "./pdfium-user-unit.js";
 import { assertSafeRenderDimensions, MAX_PDF_PAGE_COUNT } from "./render-limits.js";
@@ -18,7 +18,7 @@ export function renderPageBitmapToRgba(
   pixelWidth: number,
   pixelHeight: number,
   rotation: Rotation,
-  drawnElsewhere?: ReadonlySet<string>,
+  drawnElsewhere?: OverlayAnnotations,
 ): ArrayBuffer {
   assertSafeRenderDimensions(pixelWidth, pixelHeight);
   const byteSize = pixelWidth * pixelHeight * 4;

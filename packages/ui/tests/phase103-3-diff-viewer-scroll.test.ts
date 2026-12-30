@@ -1,4 +1,4 @@
-import { diffPageTexts } from "@vellum/core";
+import { diffPageTexts } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import {
   alignSideBySideLines,

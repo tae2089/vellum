@@ -3,7 +3,7 @@ import {
   type VellumViewerHandle,
   type ViewerCommand,
   type ViewerControlState,
-} from "@vellum/react";
+} from "@vellum-sdk/react";
 import { useRef, useState } from "react";
 import "../../own-bar.css";
 

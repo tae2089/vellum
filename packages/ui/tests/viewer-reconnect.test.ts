@@ -1,4 +1,4 @@
-import { type VellumEngine, VellumError, type ViewerState } from "@vellum/core";
+import { type VellumEngine, VellumError, type ViewerState } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   createViewerMountRuntime,

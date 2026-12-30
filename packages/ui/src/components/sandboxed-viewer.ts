@@ -11,7 +11,7 @@ import {
   VellumError,
   type VellumErrorCode,
   type VellumLocale,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";

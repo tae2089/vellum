@@ -1,4 +1,4 @@
-import type { Annotation } from "@vellum/core";
+import type { Annotation } from "@vellum-sdk/core";
 
 // The worksheet renderer already paints a red corner on the page bitmap.
 // Preserve the interactive note without painting a second sticky note.

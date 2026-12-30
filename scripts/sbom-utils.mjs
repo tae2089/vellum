@@ -11,7 +11,7 @@ export {
 } from "./sbom-lockfile.mjs";
 
 export const PUBLISHED_SDK_PACKAGES = sdkPackages.map((name) => ({
-  name: `@vellum/${name}`,
+  name: `@vellum-sdk/${name}`,
   path: `packages/${name}`,
 }));
 const SCOPE_RANK = {

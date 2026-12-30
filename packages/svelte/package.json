@@ -1,7 +1,10 @@
 {
-  "name": "@vellum/svelte",
+  "name": "@vellum-sdk/svelte",
   "version": "0.3.0",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/tae2089/vellum.git"
@@ -29,7 +32,7 @@
     "typecheck": "svelte-check --tsconfig ./tsconfig.json"
   },
   "dependencies": {
-    "@vellum/ui": "workspace:*"
+    "@vellum-sdk/ui": "workspace:*"
   },
   "peerDependencies": {
     "svelte": "^5.40.0"

@@ -1,4 +1,4 @@
-import type { Rotation } from "@vellum/core";
+import type { Rotation } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import type { IndexedSearchMatch } from "../controllers/search-controller.js";
 import { elementStyle, rectStyle } from "../styles/element-style.js";

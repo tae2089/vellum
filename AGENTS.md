@@ -43,7 +43,7 @@ AI 에이전트가 이 저장소에서 작업할 때 반드시 지켜야 할 핵
 
 - `pnpm verify` — `verify:boundaries` + `lint:ts`(Biome) + `lint:rust`(rustfmt/clippy `-D warnings`) + `typecheck` + `test:rust` + `build:all`
 - `pnpm format:ts` — Biome 포맷/안전한 수정 자동 적용
-- Vitest (`@vellum/core` 단위 테스트) — 셋업 완료 후 필수 실행
+- Vitest (`@vellum-sdk/core` 단위 테스트) — 셋업 완료 후 필수 실행
 - Playwright E2E (한글 PDF 렌더링·검색·주석 등 주요 시나리오) — 셋업 완료 후 필수 실행
 
 ## 6. 작업별로 읽을 문서

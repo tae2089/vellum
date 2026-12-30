@@ -64,8 +64,8 @@ const forbiddenUiPkgs = [
   "vue",
   "@angular/core",
   "svelte",
-  "@vellum/ui",
-  ...wrappers.map((name) => `@vellum/${name}`),
+  "@vellum-sdk/ui",
+  ...wrappers.map((name) => `@vellum-sdk/${name}`),
 ];
 
 if (existsSync(corePkgJsonPath)) {
@@ -84,7 +84,7 @@ const coreSourceFiles = walkFiles(join(ROOT, "packages/core/src"), (f) =>
   /\.(ts|tsx|js|mjs|svelte)$/.test(f),
 );
 const uiImportPattern =
-  /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'](?:lit|react|react-dom|vue|@angular|svelte|@vellum\/(?:ui|react|vue|angular|svelte))(?:\/[^"']*)?["']/;
+  /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["'](?:lit|react|react-dom|vue|@angular|svelte|@vellum-sdk\/(?:ui|react|vue|angular|svelte))(?:\/[^"']*)?["']/;
 checkRegexInFiles("core-no-ui", coreSourceFiles, [
   { regex: uiImportPattern, label: "UI framework import" },
 ]);

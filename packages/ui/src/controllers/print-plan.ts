@@ -4,7 +4,7 @@ import {
   type Rotation,
   VellumError,
   type VellumLocale,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import {
   formatMegapixels,
   formatPrintBudgetViolations,

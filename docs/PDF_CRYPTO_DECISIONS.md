@@ -30,7 +30,7 @@ During security review (#1202), we evaluated preferring the browser `WebCrypto` 
 ### Decision
 
 1. **Retain synchronous Rust/WASM + pure-TS fallback** for the existing synchronous APIs (`encryptPdfBytes`, `aesCbcEncryptPkcs7`, `aesCbcEncryptNoPad`, `aesEcbEncryptBlock`, `computeHash2B`, `md5Bytes`, `rc4Transform`). Replacing them with `crypto.subtle` directly would be a breaking API change and still cannot eliminate raw-key derivation for PDF 1.7/2.0 Algorithms 1, 2, 2.B, 8, 9, and 10, RC4, MD5, or AES-ECB.
-2. **Use `globalThis.crypto.getRandomValues`** for all CSPRNG keys, salts, IVs, and random owner passwords, and **isolate deterministic IV/entropy helpers** into the non-exported internal module `packages/core/src/pdf-aes-crypto-internal.ts` so callers of `@vellum/core` cannot accidentally pass fixed keys, salts, or IVs.
+2. **Use `globalThis.crypto.getRandomValues`** for all CSPRNG keys, salts, IVs, and random owner passwords, and **isolate deterministic IV/entropy helpers** into the non-exported internal module `packages/core/src/pdf-aes-crypto-internal.ts` so callers of `@vellum-sdk/core` cannot accidentally pass fixed keys, salts, or IVs.
 3. **Future async path:** If an async bulk-encryption API (e.g., `encryptPdfBytesAsync`) is introduced later, prefer `crypto.subtle.importKey(..., false, ["encrypt"])` + `crypto.subtle.encrypt({ name: "AES-CBC", iv }, ...)` and `crypto.subtle.digest` when `globalThis.crypto?.subtle` is available, keeping Rust/WASM for Algorithm 2.B / ECB / legacy RC4 / MD5 and non-secure-context fallback.
 
 ## 2. Defense-in-Depth Zeroization Strategy

@@ -3,7 +3,7 @@ import {
   koMessages,
   resolveEffectiveUiPermissions,
   type ViewerState,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { nothing, type TemplateResult } from "lit";
 import { isTemplateResult } from "lit/directive-helpers.js";
 import { describe, expect, it, vi } from "vitest";

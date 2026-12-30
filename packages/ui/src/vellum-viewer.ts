@@ -9,7 +9,7 @@ import type {
   SearchMatch,
   VellumEngine,
   ViewerState,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { customElement, state } from "lit/decorators.js";
 import { withHostFormLayer } from "./components/form-layer-options.js";
 import { viewerLinkOptions } from "./components/link-layer.js";

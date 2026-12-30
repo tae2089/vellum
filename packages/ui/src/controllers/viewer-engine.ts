@@ -1,4 +1,4 @@
-import { type TrustedTypesPolicyLike, VellumEngine, type VellumLocale } from "@vellum/core";
+import { type TrustedTypesPolicyLike, VellumEngine, type VellumLocale } from "@vellum-sdk/core";
 
 interface ViewerEngineOptions {
   assetsPath: string;

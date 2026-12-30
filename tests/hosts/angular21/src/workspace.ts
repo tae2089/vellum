@@ -1,7 +1,7 @@
 import "@angular/compiler";
 import { ChangeDetectorRef, Component, inject, ViewChild } from "@angular/core";
 import { bootstrapApplication } from "@angular/platform-browser";
-import { VellumWorkspace } from "@vellum/angular/workspace";
+import { VellumWorkspace } from "@vellum-sdk/angular/workspace";
 @Component({
   selector: "test-host",
   imports: [VellumWorkspace],

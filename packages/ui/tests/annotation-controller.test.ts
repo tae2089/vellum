@@ -1,4 +1,4 @@
-import type { Annotation, Rotation, VellumEngine } from "@vellum/core";
+import type { Annotation, Rotation, VellumEngine } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   AnnotationController,

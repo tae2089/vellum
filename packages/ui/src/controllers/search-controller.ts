@@ -1,4 +1,9 @@
-import { type SearchMatch, type SearchResult, type VellumEngine, VellumError } from "@vellum/core";
+import {
+  type SearchMatch,
+  type SearchResult,
+  type VellumEngine,
+  VellumError,
+} from "@vellum-sdk/core";
 
 export type SearchErrorCode =
   | "INVALID_REGEX"

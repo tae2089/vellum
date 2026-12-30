@@ -1,4 +1,4 @@
-import type { PdfEncryptionOptions } from "@vellum/core";
+import type { PdfEncryptionOptions } from "@vellum-sdk/core";
 import { html, nothing } from "lit";
 import { shellAccess } from "../controllers/viewer-permissions.js";
 import type { MailAttachments } from "./attachment-panel.js";

@@ -1,4 +1,4 @@
-import { VellumError } from "@vellum/core";
+import { VellumError } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { createViewerShellActions } from "../src/controllers/viewer-actions.js";
 import { WorkspacePane } from "../src/controllers/workspace-pane.js";

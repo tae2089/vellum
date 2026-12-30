@@ -11,7 +11,7 @@ import {
   sanitizeDisplayName,
   type VellumEngine,
   VellumError,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { printDocumentHighDpi } from "./controllers/print-controller.js";
 import type { VellumViewerElement } from "./vellum-viewer.js";
 

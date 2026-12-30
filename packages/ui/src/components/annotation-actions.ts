@@ -1,4 +1,4 @@
-import type { PageInfo, Rotation, VellumUiMessages } from "@vellum/core";
+import type { PageInfo, Rotation, VellumUiMessages } from "@vellum-sdk/core";
 import { html, nothing } from "lit";
 import { canDeleteSelected } from "../controllers/annotation-access.js";
 import { type AnnotationController, toDisplayRect } from "../controllers/annotation-controller.js";

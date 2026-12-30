@@ -1,4 +1,4 @@
-import { getMessages } from "@vellum/core";
+import { getMessages } from "@vellum-sdk/core";
 import { html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";

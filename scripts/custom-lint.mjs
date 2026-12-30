@@ -1,26 +1,45 @@
 #!/usr/bin/env node
-// Project-specific mechanical rules that Biome and check-boundaries.mjs do not cover.
-// Add a rule when a mistake from .omh/ai-mistakes.md can be caught by a pattern.
+// Project-specific mechanical checks that Biome and check-boundaries.mjs do not cover.
 // Usage: node scripts/custom-lint.mjs [files...]   (no files: every tracked file)
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { checkFixtureFileNames } from "./fixture-filename-rule.mjs";
 import { listGitPaths } from "./git-paths.mjs";
+import { diagnoseOfficeXml } from "./office-xml-rule.mjs";
+import { diagnoseUiCoordinates } from "./ui-coordinate-rule.mjs";
 
-/** @type {{ name: string, files: RegExp, pattern: RegExp, message: string }[]} */
-const rules = [];
+const diagnosticModes = new Map([
+  ["--diagnose-office-xml", [diagnoseOfficeXml, "Office XML"]],
+  ["--check-office-xml", [diagnoseOfficeXml, "Office XML", true]],
+  ["--diagnose-ui-coordinates", [diagnoseUiCoordinates, "UI coordinate"]],
+  ["--check-ui-coordinates", [diagnoseUiCoordinates, "UI coordinate", true]],
+]);
 
-const args = process.argv.slice(2);
-const files = args.length ? args : listGitPaths(["ls-files"]);
-const findings = [];
-for (const rule of rules) {
-  for (const file of files.filter((name) => rule.files.test(name) && existsSync(name))) {
-    readFileSync(file, "utf8")
-      .split("\n")
-      .forEach((line, index) => {
-        if (rule.pattern.test(line))
-          findings.push(`${file}:${index + 1}: ${rule.name} ${rule.message}`);
-      });
-  }
+const [option] = process.argv.slice(2);
+const mode = diagnosticModes.get(option);
+const args = process.argv.slice(mode ? 3 : 2);
+let registry;
+if (mode?.[0] === diagnoseOfficeXml && args[0] === "--reviewed-exceptions") {
+  registry = args.splice(0, 2)[1];
+  if (!registry) throw new Error("--reviewed-exceptions requires a JSON file");
 }
-if (findings.length) console.error(findings.join("\n"));
-console.log(`[custom-lint] ${rules.length} rules, ${findings.length} findings`);
-process.exitCode = findings.length ? 1 : 0;
+const allFiles = args.length === 0;
+const files = allFiles ? listGitPaths(["ls-files"]) : args;
+if (mode) {
+  const [diagnose, description, enforce] = mode;
+  const diagnostics =
+    diagnose === diagnoseOfficeXml
+      ? diagnose(files, {
+          reviewed: registry ? JSON.parse(readFileSync(registry, "utf8")) : [],
+          registry,
+          allFiles,
+        })
+      : diagnose(files);
+  if (diagnostics.length) console.log(diagnostics.join("\n"));
+  console.log(`[custom-lint] ${diagnostics.length} ${description} diagnostics`);
+  if (enforce && diagnostics.length) process.exitCode = 1;
+} else {
+  const findings = checkFixtureFileNames(files, args.length === 0);
+  if (findings.length) console.error(findings.join("\n"));
+  console.log(`[custom-lint] 1 rule, ${findings.length} findings`);
+  process.exitCode = findings.length ? 1 : 0;
+}

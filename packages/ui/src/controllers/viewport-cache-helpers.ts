@@ -1,4 +1,4 @@
-import type { RenderOptions, VellumLocale } from "@vellum/core";
+import type { RenderOptions, VellumLocale } from "@vellum-sdk/core";
 import { paintXlsxFrozenPane } from "../components/xlsx-frozen-pane.js";
 
 export const MAX_CACHED_METADATA_PAGES = 64;
@@ -127,8 +127,8 @@ export async function renderSlotWithEngine(
 }
 
 function applySiblingFieldValue(
-  other: import("@vellum/core").FormField,
-  sourceType: import("@vellum/core").FormField["type"],
+  other: import("@vellum-sdk/core").FormField,
+  sourceType: import("@vellum-sdk/core").FormField["type"],
   value: string | boolean,
 ): void {
   if (sourceType === "radio") {
@@ -142,8 +142,8 @@ function applySiblingFieldValue(
 
 /** Syncs radio groups and same-name fields across all cached pages. */
 export function syncSiblingFormFieldsInMap(
-  pageFormFields: Map<number, import("@vellum/core").FormField[]>,
-  source: import("@vellum/core").FormField,
+  pageFormFields: Map<number, import("@vellum-sdk/core").FormField[]>,
+  source: import("@vellum-sdk/core").FormField,
   value: string | boolean,
 ): void {
   if (!source.name) return;
@@ -213,11 +213,11 @@ export function attachTiledScrollListener(
 /** Fetches text, form fields, and links for a page and stores them in bounded caches. */
 export async function fetchAndStorePageMetadata(
   pageIndex: number,
-  engine: import("@vellum/core").VellumEngine,
+  engine: import("@vellum-sdk/core").VellumEngine,
   stores: {
-    pageTexts: Map<number, import("@vellum/core").PageTextContent>;
-    pageFormFields: Map<number, import("@vellum/core").FormField[]>;
-    pageLinks: Map<number, import("@vellum/core").PageLink[]>;
+    pageTexts: Map<number, import("@vellum-sdk/core").PageTextContent>;
+    pageFormFields: Map<number, import("@vellum-sdk/core").FormField[]>;
+    pageLinks: Map<number, import("@vellum-sdk/core").PageLink[]>;
   },
   visiblePages: Set<number>,
   isCurrentEpoch: () => boolean,

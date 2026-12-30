@@ -1,4 +1,4 @@
-import { enMessages, type FormField } from "@vellum/core";
+import { enMessages, type FormField } from "@vellum-sdk/core";
 import { nothing, type TemplateResult } from "lit";
 import { describe, expect, it, vi } from "vitest";
 import { renderViewerShell, type ViewerShellProps } from "../src/components/viewer-shell.js";

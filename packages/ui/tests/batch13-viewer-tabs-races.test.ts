@@ -1,5 +1,5 @@
-import type { Annotation, DocumentAdapter, DocumentInfo, VellumEngine } from "@vellum/core";
-import { VellumEngine as Engine } from "@vellum/core";
+import type { Annotation, DocumentAdapter, DocumentInfo, VellumEngine } from "@vellum-sdk/core";
+import { VellumEngine as Engine } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { AnnotationController } from "../src/controllers/annotation-controller.js";
 import { printDocumentHighDpi } from "../src/controllers/print-controller.js";

@@ -6,8 +6,8 @@ import type {
   PageInfo,
   Rotation,
   VellumUiMessages,
-} from "@vellum/core";
-import { isAllowedExternalDomain } from "@vellum/core";
+} from "@vellum-sdk/core";
+import { isAllowedExternalDomain } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import { handleRovingTabKeyDown } from "../controllers/a11y-controller.js";
@@ -30,7 +30,7 @@ const THUMB_VIRTUALIZE_THRESHOLD = 60;
 const THUMB_WINDOW_RADIUS = 30;
 
 export interface ViewerSidebarProps {
-  permissions?: import("@vellum/core").EffectiveUiPermissions;
+  permissions?: import("@vellum-sdk/core").EffectiveUiPermissions;
   document: DocumentInfo | null;
   messages: VellumUiMessages;
   linkOptions?: LinkLayerOptions;

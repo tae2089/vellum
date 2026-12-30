@@ -5,7 +5,7 @@ import {
   type RedactionRemovedSecurityInfo,
   type VellumLocale,
   type VellumUiMessages,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { focusedElement, trapFocusInContainer } from "../controllers/a11y-controller.js";
 import { dispatchLocalDetail } from "../controllers/local-detail.js";

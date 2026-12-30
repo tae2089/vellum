@@ -1,4 +1,4 @@
-import { VellumError } from "@vellum/core";
+import { VellumError } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { VellumSandboxedViewerElement } from "../src/components/sandboxed-viewer.js";
 

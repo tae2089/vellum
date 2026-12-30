@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { VellumEngine } from "@vellum/core";
+import type { VellumEngine } from "@vellum-sdk/core";
 import { drawNumbers } from "./format-fixture";
 
 test("displays wider fraction denominators on an XLSX page #4235", async ({ page }) => {

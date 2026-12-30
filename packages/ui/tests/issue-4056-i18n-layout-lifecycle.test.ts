@@ -1,4 +1,4 @@
-import { enMessages, koMessages } from "@vellum/core";
+import { enMessages, koMessages } from "@vellum-sdk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   formatReviewActionError,
@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 describe("#4056 UI i18n, layout, lifecycle, and structured metadata", () => {
-  it("reads signature failure and review action messages from @vellum/core i18n", () => {
+  it("reads signature failure and review action messages from @vellum-sdk/core i18n", () => {
     expect(getFailureCopy(koMessages.ui).verificationFailed).toBe("서명 확인 실패");
     expect(getFailureCopy(enMessages.ui).verificationFailed).toBe("Signature Verification Failed");
     expect(

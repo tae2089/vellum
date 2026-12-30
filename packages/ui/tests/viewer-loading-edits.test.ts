@@ -1,4 +1,4 @@
-import type { PdfLayer, VellumEngine } from "@vellum/core";
+import type { PdfLayer, VellumEngine } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { viewerAnnotationPermissions } from "../src/controllers/annotation-access.js";
 import { AnnotationController } from "../src/controllers/annotation-controller.js";

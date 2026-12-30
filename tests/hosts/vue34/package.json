@@ -1,9 +1,9 @@
 {
-  "name": "@vellum/host-vue34",
+  "name": "@vellum-sdk/host-vue34",
   "private": true,
   "type": "module",
   "devDependencies": {
-    "@vellum/vue": "workspace:*",
+    "@vellum-sdk/vue": "workspace:*",
     "vue": "npm:@vue/runtime-dom@~3.4.38"
   }
 }

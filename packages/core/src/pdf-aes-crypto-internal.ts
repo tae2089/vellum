@@ -1,6 +1,6 @@
 /**
  * @internal Test-only deterministic AES-CBC IV and AES-256 entropy helpers.
- * MUST NOT be re-exported from `@vellum/core` public entrypoint (`index.ts`).
+ * MUST NOT be re-exported from `@vellum-sdk/core` public entrypoint (`index.ts`).
  */
 import {
   type Aes256SecurityEntries,

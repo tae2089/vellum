@@ -5,7 +5,7 @@ import {
   type PageLink,
   type Rotation,
   type VellumUiMessages,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { elementStyle, rectStyle } from "../styles/element-style.js";
 import { rotateNormalizedRect } from "./form-layer.js";

@@ -1,5 +1,5 @@
 {
-  "name": "@vellum/viewer-contract",
+  "name": "@vellum-sdk/viewer-contract",
   "private": true,
   "type": "module",
   "exports": "./src/index.mjs"

@@ -1,4 +1,4 @@
-import { enMessages, VellumError } from "@vellum/core";
+import { enMessages, VellumError } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import {
   describeLoadSource,

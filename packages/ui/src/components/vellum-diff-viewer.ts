@@ -3,7 +3,7 @@ import {
   type PageTextDiffResult,
   type VellumUiMessages,
   type VisualDiffResult,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { touchTargetStyles } from "../styles/touch-target-styles.js";

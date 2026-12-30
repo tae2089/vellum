@@ -1,4 +1,4 @@
-import type { FormBuilderController, FormFieldDraft, VellumUiMessages } from "@vellum/core";
+import type { FormBuilderController, FormFieldDraft, VellumUiMessages } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 
 export interface SelectedEditorCallbacks {

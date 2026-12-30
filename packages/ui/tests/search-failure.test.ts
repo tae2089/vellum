@@ -1,4 +1,4 @@
-import { getMessages, type SearchResult, type VellumEngine, VellumError } from "@vellum/core";
+import { getMessages, type SearchResult, type VellumEngine, VellumError } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { renderSearchBar, searchBarState } from "../src/components/search-bar.js";
 import { SearchController } from "../src/controllers/search-controller.js";

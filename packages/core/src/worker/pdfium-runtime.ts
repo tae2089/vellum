@@ -23,6 +23,7 @@ import {
 } from "./pdfium-document.js";
 import { loadPdfiumModule, loadVellumCoreModule } from "./pdfium-loader.js";
 import { loadPdfBytesHandle } from "./pdfium-page-ops.js";
+import type { OverlayAnnotations } from "./pdfium-render-overlay.js";
 import { readPdfPagesInfo, renderPageBitmapToRgba } from "./pdfium-runtime-pages.js";
 import { readPageTextString, searchDocument } from "./pdfium-search.js";
 import { installPdfFonts, withFontWarnings } from "./pdfium-system-fonts.js";
@@ -180,7 +181,7 @@ export class PdfiumRuntime {
     pixelWidth: number,
     pixelHeight: number,
     rotation: Rotation,
-    drawnElsewhere?: ReadonlySet<string>,
+    drawnElsewhere?: OverlayAnnotations,
   ): ArrayBuffer {
     const { pdfium, page } = this.loadPageHandle(
       pageIndex,

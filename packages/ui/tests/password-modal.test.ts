@@ -1,4 +1,4 @@
-import { enMessages, type ViewerState } from "@vellum/core";
+import { enMessages, type ViewerState } from "@vellum-sdk/core";
 import { isDirectiveResult, isTemplateResult } from "lit/directive-helpers.js";
 import { describe, expect, it, vi } from "vitest";
 import { renderViewerShell } from "../src/components/viewer-shell.js";

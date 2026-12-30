@@ -1,4 +1,4 @@
-import type { PrintPageInfo } from "@vellum/core";
+import type { PrintPageInfo } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import { estimatePrintPixelUsage } from "../src/controllers/print-pixel-budget.js";
 import { resolveBudgetPlan, resolvePrintPageIndices } from "../src/controllers/print-plan.js";

@@ -4,7 +4,7 @@ import type {
   AnnotationPoint,
   AnnotationRect,
   Rotation,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 
 // A drag is a vector, so only the linear part of the inverse rotation applies.
 function pageDelta({ x, y }: AnnotationPoint, rotation: Rotation): AnnotationPoint | undefined {

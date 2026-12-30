@@ -1,4 +1,10 @@
-import type { NormalizedRect, PageInfo, PageTextContent, Rotation, TextSpan } from "@vellum/core";
+import type {
+  NormalizedRect,
+  PageInfo,
+  PageTextContent,
+  Rotation,
+  TextSpan,
+} from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { elementStyle } from "../styles/element-style.js";
 

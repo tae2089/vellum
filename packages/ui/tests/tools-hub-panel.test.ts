@@ -1,4 +1,4 @@
-import { enMessages, koMessages } from "@vellum/core";
+import { enMessages, koMessages } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_ENABLED_TOOLS,

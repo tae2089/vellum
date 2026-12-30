@@ -1,4 +1,4 @@
-import type { VellumLocale, VellumUiMessages, ViewerState } from "@vellum/core";
+import type { VellumLocale, VellumUiMessages, ViewerState } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import type { ViewerShellProps } from "./viewer-shell.js";
 

@@ -4,7 +4,7 @@ import {
   type PresenceUser,
   sanitizePresenceColor,
   type VellumLocale,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { css, html, LitElement } from "lit";
 import { customElement, property } from "lit/decorators.js";
 

@@ -1,4 +1,4 @@
-import type { FormField } from "@vellum/core";
+import type { FormField } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { renderFormLayer } from "../src/components/form-layer.js";
 import { AnnotationController } from "../src/controllers/annotation-controller.js";

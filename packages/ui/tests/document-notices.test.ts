@@ -4,7 +4,7 @@ import {
   VellumError,
   type VellumLocale,
   type ViewerState,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AnnotationController } from "../src/controllers/annotation-controller.js";
 import { SearchController } from "../src/controllers/search-controller.js";

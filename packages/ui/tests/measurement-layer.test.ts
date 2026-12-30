@@ -1,4 +1,4 @@
-import type { MeasurementItem } from "@vellum/core";
+import type { MeasurementItem } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import {
   clientPointToSvgViewBox,

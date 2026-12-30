@@ -1,4 +1,4 @@
-import type { PageTextContent } from "@vellum/core";
+import type { PageTextContent } from "@vellum-sdk/core";
 import { formatSelection, type SelectionPart } from "./selection-text.js";
 
 interface CopyOptions {

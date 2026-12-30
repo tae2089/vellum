@@ -11,7 +11,7 @@ Vellum is a multi-framework, high-performance web document viewer SDK inspired b
 | **Core Engine**             | **Dual WASM inside Dedicated Web Worker**: prebuilt PDFium (`pdfium.js` + `pdfium.wasm`) + Rust (`vellum_core.mjs` + `vellum_core.wasm`) | Fast reproducible builds tracking latest PDFium binaries while keeping Rust domain/XFDF/search logic isolated in WASM |
 | **Threading Model**         | **Dedicated Web Worker + Transferable / `SharedArrayBuffer`**                                                                            | Non-blocking UI thread; ready for multi-worker pool scaling; host apps serve COOP/COEP headers when SAB is enabled    |
 | **Document Formats**        | PDF + **HWP 5.0/HWPX/HML** (lazy Worker `@rhwp/core`) + **DOCX** (`OfficeDocumentAdapter`) + Images (`PNG`, `JPG`, `WebP`, `GIF`)        | Keeps PDF-only apps lightweight while delivering full Korean HWP layout fidelity via MIT `@rhwp/core`                 |
-| **SDK & Framework Support** | Headless `@vellum/core` + Shadow DOM Web Component `@vellum/ui` (Lit) + generated React, Vue, Angular and Svelte wrappers                | True multi-framework compatibility with strong CSS/DOM isolation and Slot/`::part()` customization                    |
+| **SDK & Framework Support** | Headless `@vellum-sdk/core` + Shadow DOM Web Component `@vellum-sdk/ui` (Lit) + generated React, Vue, Angular and Svelte wrappers        | True multi-framework compatibility with strong CSS/DOM isolation and Slot/`::part()` customization                    |
 | **Annotation Model**        | Unified Rust IR + bidirectional **XFDF** (PDFTron-compatible) & **JSON** serialization + **Native PDF Annotation** & **Flatten** export  | Interoperable with existing PDFTron/enterprise workflows and clean web persistence                                    |
 | **Asset Loading**           | Self-hosted `assetsPath` (WASM, worker, Korean/CJK fallback fonts, CMaps)                                                                | 100% offline and air-gapped / intranet compatible                                                                     |
 | **WASM Build Pipeline**     | Reproducible **Docker** builder + local `emsdk`/`rustup` script                                                                          | Consistent CI/team builds with fast local iteration                                                                   |
@@ -34,13 +34,13 @@ vellum/
 │   ├── Dockerfile.wasm      # Reproducible Emscripten + Rust + PDFium WASM builder
 │   └── build-wasm-docker.sh # Wrapper writing artifacts to packages/core/assets
 ├── packages/
-│   ├── core/                # @vellum/core: Headless SDK, Worker/SAB bridge, DocumentAdapters
-│   ├── ui/                  # @vellum/ui: Lit Shadow DOM <vellum-viewer>
-│   ├── react/               # @vellum/react: React wrapper
+│   ├── core/                # @vellum-sdk/core: Headless SDK, Worker/SAB bridge, DocumentAdapters
+│   ├── ui/                  # @vellum-sdk/ui: Lit Shadow DOM <vellum-viewer>
+│   ├── react/               # @vellum-sdk/react: React wrapper
 │   ├── viewer-contract/     # Build-only component API
 │   ├── angular/             # Generated standalone components
 │   ├── svelte/              # Generated Svelte components
-│   └── vue/                 # @vellum/vue: Vue 3 wrapper
+│   └── vue/                 # @vellum-sdk/vue: Vue 3 wrapper
 └── apps/
     ├── demo-react/          # React + Vite demo with COOP/COEP headers
     └── demo-vue/            # Vue 3 + Vite demo with COOP/COEP headers
@@ -57,7 +57,7 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-`@vellum/core` exposes `crossOriginIsolated` in `ViewerState` and surfaces structured `VellumError` codes (`ko`/`en` i18n) when required capabilities or headers are unavailable.
+`@vellum-sdk/core` exposes `crossOriginIsolated` in `ViewerState` and surfaces structured `VellumError` codes (`ko`/`en` i18n) when required capabilities or headers are unavailable.
 
 ---
 
@@ -67,10 +67,10 @@ Cross-Origin-Embedder-Policy: require-corp
 Host App (React / Vue / Angular / Vanilla)
    │
    ▼
-@vellum/ui (<vellum-viewer> Shadow DOM, Lit)
+@vellum-sdk/ui (<vellum-viewer> Shadow DOM, Lit)
    │  (Typed Events & Commands)
    ▼
-@vellum/core (Headless TS SDK)
+@vellum-sdk/core (Headless TS SDK)
    ├── DocumentManager & ViewportController (Virtual Scroll, Zoom, Rotation)
    ├── ImageDocumentAdapter (PNG/JPG/WebP via createImageBitmap)
    ├── HwpWasmDocumentAdapter (lazy Dedicated Web Worker → @rhwp/core SVG→Canvas, text layout, search)
@@ -90,7 +90,7 @@ Host App (React / Vue / Angular / Vanilla)
 
 ## 5. Self-Hosted Assets (`assetsPath`)
 
-Host apps copy `@vellum/core/assets` to a public static directory (e.g. `/vellum-assets`) and pass `assetsPath: '/vellum-assets'`:
+Host apps copy `@vellum-sdk/core/assets` to a public static directory (e.g. `/vellum-assets`) and pass `assetsPath: '/vellum-assets'`:
 
 ```text
 assetsPath/
@@ -117,9 +117,9 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 - **Phase 1 — Foundation & Rendering Pipeline** (Done)
   - Cargo + pnpm monorepo, boundary checks, Biome, rustfmt/clippy, GitHub Actions CI
   - Docker + local Emscripten Dual-WASM build pipeline (prebuilt `pdfium.wasm` + Rust `vellum_core.wasm`)
-  - `@vellum/core` (`DocumentAdapter`, `ImageDocumentAdapter`, `PdfDocumentAdapter`, Dedicated Web Worker bridge, `VellumEngine`, structured `VellumError`, `ko`/`en` i18n)
-  - `@vellum/ui` (`<vellum-viewer>`: virtualized LRU viewport, zoom/fit-width, rotation, thumbnails, outline, dark mode, drag-and-drop)
-  - `@vellum/react`, `@vellum/vue`, and COOP/COEP Vite demos; Playwright Korean PDF rendering E2E
+  - `@vellum-sdk/core` (`DocumentAdapter`, `ImageDocumentAdapter`, `PdfDocumentAdapter`, Dedicated Web Worker bridge, `VellumEngine`, structured `VellumError`, `ko`/`en` i18n)
+  - `@vellum-sdk/ui` (`<vellum-viewer>`: virtualized LRU viewport, zoom/fit-width, rotation, thumbnails, outline, dark mode, drag-and-drop)
+  - `@vellum-sdk/react`, `@vellum-sdk/vue`, and COOP/COEP Vite demos; Playwright Korean PDF rendering E2E
 - **Phase 2 — Text Layer & Search** (Done)
   - PDFium character bounding boxes → selectable transparent text layer overlay
   - Cross-page keyword search with match highlighting and navigation
@@ -213,7 +213,7 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
   - Zero-`eval` AcroForm JS sandbox (`packages/core/src/acroform-js.ts`): `AFSimple_Calculate`, `AFNumber_Format`, `AFPercent_Format`, `AFRange_Validate`, recursive-descent arithmetic, and injection blocking
   - Rich `<vellum-docx-editor-overlay>` (underline, alignment, add/delete paragraph, local undo/redo), split/extended `dxf-adapter.ts` (layers + `LWPOLYLINE`) and `dicom-adapter.ts` (12/16-bit Window/Level LUT + HU readout), and Playwright E2E (`phase29-advanced-extensions.spec.ts`)
 - **Phase 30 — Engine Performance: Bundle Slimming, Worker Offloading & Rust WASM GC** (Done)
-  - `"sideEffects": false` on `@vellum/core`/`@vellum/react`/`@vellum/vue`, subpath `exports` (`./pdfa`, `./acroform-js`, `./optimizer`, `./signing`, `./compliance`, `./diff`, `./adapters/cad`, `./adapters/dicom`), and `LazyDocumentAdapter` dynamic-import splitting for HWP, DOCX, XLSX, PPTX, Office XML, Email, and TIFF
+  - `"sideEffects": false` on `@vellum-sdk/core`/`@vellum-sdk/react`/`@vellum-sdk/vue`, subpath `exports` (`./pdfa`, `./acroform-js`, `./optimizer`, `./signing`, `./compliance`, `./diff`, `./adapters/cad`, `./adapters/dicom`), and `LazyDocumentAdapter` dynamic-import splitting for HWP, DOCX, XLSX, PPTX, Office XML, Email, and TIFF
   - Measured `apps/demo-react` main JS bundle: **559 KB → 481 KB (-78 KB / -14.0%)**, gzip **161.6 KB → 136.1 KB (-25.5 KB / -15.8%)**
   - Worker-offloaded `validateCompliance()`, `optimizeDocument()`, and `convertToPdfA2b()` RPCs with zero-copy `Transferable` `ArrayBuffer` (`pdf-worker-ops.ts`, `worker-client-ops.ts`, `engine-pdf-ops.ts`)
   - Pure-Rust `pdf_gc.rs` (BFS reachability + SHA-256 duplicate stream detection reusing `sha256.rs`) exposed via `vellum_rs_analyze_pdf_gc` FFI and optional Worker bridge (`security-bridge.ts`), verified by `phase30-engine-performance.spec.ts`
@@ -227,7 +227,7 @@ For development rules, Spec-First workflow, and Definition of Done (DoD) verific
 - **Phase 40 — Non-COOP/COEP Default, PDFium Korean Font Fallback & SaaS Options** (Done)
   - `Transferable` Non-COOP/COEP default mode (`requireCrossOriginIsolated?: boolean` opt-in in `EngineOptions`)
   - PDFium Korean font fallback bridge (`packages/core/src/worker/pdfium-fonts.ts`) mounting `fonts.json` entries into Emscripten virtual FS + `_FPDF_AddInstalledFont`
-  - `preloadVellum()` deduplicated asset prefetching (`packages/core/src/worker/preload.ts`), SaaS viewer compatibility options (`viewer-saas-options.ts`, `@vellum/react`, `@vellum/vue`), and [`docs/MIGRATION.md`](./MIGRATION.md)
+  - `preloadVellum()` deduplicated asset prefetching (`packages/core/src/worker/preload.ts`), SaaS viewer compatibility options (`viewer-saas-options.ts`, `@vellum-sdk/react`, `@vellum-sdk/vue`), and [`docs/MIGRATION.md`](./MIGRATION.md)
 - **Phase 41 — Enterprise Security Isolation** (Done)
   - Strict-CSP `pdfium.mjs` ES module wrapper removing `new Function` (`native/build-wasm.sh`, `pdfium-loader.ts`)
   - Document internal resource/SSRF guards (`document-resource-policy.ts`), Rule 9 static XSS lint (`check-boundaries.mjs`), redaction metadata scrubbing & verification (`redaction-verify.ts`), optional `<vellum-sandboxed-viewer>` iframe wrapper (`sandbox-protocol.ts`), and [`docs/SECURITY.md`](./SECURITY.md)

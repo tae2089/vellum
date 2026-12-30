@@ -1,4 +1,4 @@
-import { type DocxParagraphEdit, getMessages, type VellumLocale } from "@vellum/core";
+import { type DocxParagraphEdit, getMessages, type VellumLocale } from "@vellum-sdk/core";
 import { css, html, LitElement, type TemplateResult } from "lit";
 import { cloneDocxParagraphs, DocxEditorHistory } from "./docx-editor-history.js";
 

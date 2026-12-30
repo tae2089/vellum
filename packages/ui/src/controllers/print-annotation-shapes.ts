@@ -3,7 +3,8 @@ import {
   type AnnotationColor,
   type Rotation,
   resolveStrokeWidthPt,
-} from "@vellum/core";
+  stickyNoteIconGeometry,
+} from "@vellum-sdk/core";
 import { toDisplayPoint, toDisplayRect } from "./annotation-geometry.js";
 
 export function rgba(color: AnnotationColor, alphaOverride?: number): string {
@@ -276,30 +277,21 @@ export function drawNoteAnnotation(
   const y = r.y * h;
   const rw = Math.max(14, r.width * w);
   const rh = Math.max(14, r.height * h);
-  const fold = Math.min(rw, rh) * 0.26;
-  ctx.fillStyle = "#fef08a";
+  const icon = stickyNoteIconGeometry(rw, rh);
+  ctx.fillStyle = `rgb(${icon.fillColor.join(", ")})`;
   ctx.strokeStyle = rgba(annot.color);
-  ctx.lineWidth = Math.max(1.5, Math.min(rw, rh) * 0.08);
+  ctx.lineWidth = icon.strokeWidth;
+  const trace = ([start, ...rest]: { x: number; y: number }[]) => {
+    ctx.moveTo(x + start.x, y + start.y);
+    for (const point of rest) ctx.lineTo(x + point.x, y + point.y);
+  };
   ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(x + rw - fold, y);
-  ctx.lineTo(x + rw, y + fold);
-  ctx.lineTo(x + rw, y + rh);
-  ctx.lineTo(x, y + rh);
+  trace(icon.outline);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
   ctx.beginPath();
-  ctx.moveTo(x + rw - fold, y);
-  ctx.lineTo(x + rw - fold, y + fold);
-  ctx.lineTo(x + rw, y + fold);
-  ctx.stroke();
-  const pad = Math.max(2, rw * 0.18);
-  ctx.beginPath();
-  ctx.moveTo(x + pad, y + rh * 0.45);
-  ctx.lineTo(x + rw - pad, y + rh * 0.45);
-  ctx.moveTo(x + pad, y + rh * 0.68);
-  ctx.lineTo(x + rw - pad * 1.4, y + rh * 0.68);
+  for (const part of icon.details) trace(part);
   ctx.stroke();
 }
 

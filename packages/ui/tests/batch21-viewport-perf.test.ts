@@ -1,4 +1,4 @@
-import type { PageInfo, ViewerState } from "@vellum/core";
+import type { PageInfo, ViewerState } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   computePageScrollTop,

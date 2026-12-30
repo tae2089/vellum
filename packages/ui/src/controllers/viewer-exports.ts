@@ -4,7 +4,7 @@ import {
   notifyPendingRedactions,
   type PendingRedactionExportKind,
   VellumError,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import type { ReactiveController } from "lit";
 import { requestActionConfirmation } from "../components/action-confirmation.js";
 import type { ViewerShellProps } from "../components/viewer-shell.js";

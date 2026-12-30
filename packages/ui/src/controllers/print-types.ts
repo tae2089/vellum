@@ -1,4 +1,4 @@
-import type { Rotation, VellumLocale } from "@vellum/core";
+import type { Rotation, VellumLocale } from "@vellum-sdk/core";
 import type { PrintPixelBudgetOptions, PrintPixelEstimate } from "./print-pixel-budget.js";
 
 export type PrintPartialReason = "page-range" | "pixel-budget" | null;

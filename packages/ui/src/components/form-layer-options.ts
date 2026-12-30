@@ -1,4 +1,4 @@
-import { getMessages, type VellumLocale } from "@vellum/core";
+import { getMessages, type VellumLocale } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 
 export interface FormLayerOptions {

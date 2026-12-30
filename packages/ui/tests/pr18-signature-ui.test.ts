@@ -1,4 +1,4 @@
-import { enMessages, koMessages, type PdfSignatureReport } from "@vellum/core";
+import { enMessages, koMessages, type PdfSignatureReport } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import { renderSignaturePopover } from "../src/components/signature-status.js";
 

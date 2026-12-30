@@ -1,4 +1,4 @@
-import { type DocumentInfo, enMessages, type ViewerState } from "@vellum/core";
+import { type DocumentInfo, enMessages, type ViewerState } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import { renderViewerSidebar } from "../src/components/viewer-sidebar.js";
 import { renderViewerViewport } from "../src/components/viewer-viewport.js";

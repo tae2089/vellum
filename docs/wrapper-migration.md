@@ -4,17 +4,17 @@
 
 ## 패키지와 참조
 
-| 환경                 | 설치할 패키지     | Viewer              | Workspace                   | 참조                          |
-| -------------------- | ----------------- | ------------------- | --------------------------- | ----------------------------- |
-| Web Component        | `@vellum/ui`      | `@vellum/ui/viewer` | `@vellum/ui/workspace`      | DOM 요소                      |
-| React 18·19          | `@vellum/react`   | `@vellum/react`     | `@vellum/react/workspace`   | `ref.current`                 |
-| Vue 3.4 이상 3.x     | `@vellum/vue`     | `@vellum/vue`       | `@vellum/vue/workspace`     | 템플릿 ref의 `value`          |
-| Angular 21·22        | `@vellum/angular` | `@vellum/angular`   | `@vellum/angular/workspace` | `@ViewChild(VellumViewer)` 등 |
-| Svelte 5.40 이상 5.x | `@vellum/svelte`  | `@vellum/svelte`    | `@vellum/svelte/workspace`  | `bind:this`                   |
+| 환경                 | 설치할 패키지         | Viewer                  | Workspace                       | 참조                          |
+| -------------------- | --------------------- | ----------------------- | ------------------------------- | ----------------------------- |
+| Web Component        | `@vellum-sdk/ui`      | `@vellum-sdk/ui/viewer` | `@vellum-sdk/ui/workspace`      | DOM 요소                      |
+| React 18·19          | `@vellum-sdk/react`   | `@vellum-sdk/react`     | `@vellum-sdk/react/workspace`   | `ref.current`                 |
+| Vue 3.4 이상 3.x     | `@vellum-sdk/vue`     | `@vellum-sdk/vue`       | `@vellum-sdk/vue/workspace`     | 템플릿 ref의 `value`          |
+| Angular 21·22        | `@vellum-sdk/angular` | `@vellum-sdk/angular`   | `@vellum-sdk/angular/workspace` | `@ViewChild(VellumViewer)` 등 |
+| Svelte 5.40 이상 5.x | `@vellum-sdk/svelte`  | `@vellum-sdk/svelte`    | `@vellum-sdk/svelte/workspace`  | `bind:this`                   |
 
-저장소에서 먼저 사용하려면 `pnpm install --frozen-lockfile`과 `pnpm build:all`을 실행합니다. 같은 pnpm 워크스페이스의 앱에서 예를 들어 `pnpm --filter my-app add @vellum/react@workspace:* @vellum/core@workspace:*`를 실행합니다. 배포 후에는 앱에 맞는 Vellum 래퍼를 고르고 래퍼와 같은 버전의 `@vellum/core`를 설치합니다. React는 react-dom도 같은 세대를 사용합니다.
+저장소에서 먼저 사용하려면 `pnpm install --frozen-lockfile`과 `pnpm build:all`을 실행합니다. 같은 pnpm 워크스페이스의 앱에서 예를 들어 `pnpm --filter my-app add @vellum-sdk/react@workspace:* @vellum-sdk/core@workspace:*`를 실행합니다. 배포 후에는 앱에 맞는 Vellum 래퍼를 고르고 래퍼와 같은 버전의 `@vellum-sdk/core`를 설치합니다. React는 react-dom도 같은 세대를 사용합니다.
 
-브라우저에서 SDK를 불러오고 요소를 담는 컨테이너에 높이를 지정하세요. 빌드된 `@vellum/core/assets` 디렉터리의 내용을 `/vellum-assets`에서 서비스합니다. HTML과 Worker 응답에 `Cross-Origin-Opener-Policy: same-origin`과 `Cross-Origin-Embedder-Policy: require-corp`를 적용하세요. 캐시 재검증 응답에도 헤더를 유지합니다.
+브라우저에서 SDK를 불러오고 요소를 담는 컨테이너에 높이를 지정하세요. 빌드된 `@vellum-sdk/core/assets` 디렉터리의 내용을 `/vellum-assets`에서 서비스합니다. HTML과 Worker 응답에 `Cross-Origin-Opener-Policy: same-origin`과 `Cross-Origin-Embedder-Policy: require-corp`를 적용하세요. 캐시 재검증 응답에도 헤더를 유지합니다.
 
 각 래퍼는 이름 있는 내보내기 `VellumViewer`, `VellumWorkspace`를 제공합니다. Angular는 standalone 컴포넌트를 imports에 등록하고 `ng-vellum-viewer` 또는 `ng-vellum-workspace`를 사용합니다. Viewer만 필요하면 기본 래퍼 진입점을 선택하세요. Workspace 진입점은 두 요소를 등록합니다.
 

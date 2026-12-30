@@ -1,4 +1,4 @@
-import { EmailDocumentAdapter } from "@vellum/core";
+import { EmailDocumentAdapter } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { readOptionList } from "../src/components/viewer-options.js";
 import type { PageCacheController } from "../src/controllers/page-cache-controller.js";

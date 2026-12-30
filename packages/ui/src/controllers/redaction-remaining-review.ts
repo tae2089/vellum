@@ -1,4 +1,4 @@
-import type { PendingRedactionExportKind, VellumUiMessages } from "@vellum/core";
+import type { PendingRedactionExportKind, VellumUiMessages } from "@vellum-sdk/core";
 import { requestRemainingRedactionReview } from "../components/redaction-remaining-dialog.js";
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";

@@ -9,7 +9,7 @@ import {
   type VellumEngine,
   type VellumLocale,
   type ViewerState,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import type { VellumToolsHubElement } from "../components/tools-hub-panel.js";
 import type { ViewMode } from "../components/viewer-toolbar.js";
 import {

@@ -1,4 +1,4 @@
-import { koMessages, type PdfSignatureReport } from "@vellum/core";
+import { koMessages, type PdfSignatureReport } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import { VellumContentEditOverlayElement } from "../src/components/content-edit-overlay.js";
 import { VellumDicomCineControlsElement } from "../src/components/dicom-cine-controls.js";

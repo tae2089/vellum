@@ -1,4 +1,4 @@
-import type { NormalizedRect, TextSpan } from "@vellum/core";
+import type { NormalizedRect, TextSpan } from "@vellum-sdk/core";
 
 export interface SelectionPart {
   pageIndex: number;

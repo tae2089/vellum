@@ -1,4 +1,4 @@
-import { getMessages, SignerWorkflowController } from "@vellum/core";
+import { getMessages, SignerWorkflowController } from "@vellum-sdk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_SIGNATURE_UPLOAD_BYTES,

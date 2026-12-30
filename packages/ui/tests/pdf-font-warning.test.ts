@@ -1,4 +1,9 @@
-import { type DocumentAdapter, getMessages, VellumEngine, type VellumLocale } from "@vellum/core";
+import {
+  type DocumentAdapter,
+  getMessages,
+  VellumEngine,
+  type VellumLocale,
+} from "@vellum-sdk/core";
 import { nothing } from "lit";
 import { isTemplateResult } from "lit/directive-helpers.js";
 import { describe, expect, it, vi } from "vitest";

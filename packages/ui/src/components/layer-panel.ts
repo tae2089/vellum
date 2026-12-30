@@ -1,4 +1,4 @@
-import { enMessages, type PdfLayer, type VellumUiMessages } from "@vellum/core";
+import { enMessages, type PdfLayer, type VellumUiMessages } from "@vellum-sdk/core";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { touchTargetStyles } from "../styles/touch-target-styles.js";

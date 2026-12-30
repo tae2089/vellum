@@ -1,4 +1,4 @@
-import { type VellumDiagnosticSummary, type VellumLocale, VellumViewer } from "@vellum/vue";
+import { type VellumDiagnosticSummary, type VellumLocale, VellumViewer } from "@vellum-sdk/vue";
 import { defineComponent, h, type PropType, ref, shallowRef } from "vue";
 import "../../diagnostics.css";
 

@@ -12,7 +12,7 @@ import {
   type SnapTarget,
   snapPointToSegments,
   type VellumLocale,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { css, html, LitElement, type PropertyValues, svg } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { placeAreaMeasurementLabel } from "./measurement-area-label.js";

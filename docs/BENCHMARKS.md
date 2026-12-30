@@ -91,7 +91,7 @@ Measured in Node.js (`--expose-gc`, 3 warmups + 9 rounds) on a 1,000-paragraph /
 
 ## Latest Summary (`2026-12-26`, WASM Hot Paths, 100 MB+ Streaming & Bundle Slimming)
 
-1. **Bundle Slimming** (`@vellum/ui/viewer` subpath export, lazy modals/Tools Hub sub-panels, lazy `pdf-signing.js`, lazy `@vellum/core/layers` & `@vellum/core/attachments`):
+1. **Bundle Slimming** (`@vellum-sdk/ui/viewer` subpath export, lazy modals/Tools Hub sub-panels, lazy `pdf-signing.js`, lazy `@vellum-sdk/core/layers` & `@vellum-sdk/core/attachments`):
    - `apps/demo-react` `index-*.js`: `646.27 kB` (gzip `185.00 kB`) → **`499.49 kB` (gzip `147.61 kB`)** (**`-146.78 kB` / `-22.7%` raw, `-20.2%` gzip**).
    - `apps/demo-vue` `index-*.js`: **`340.91 kB` (gzip `102.79 kB`)**.
 2. **Phase 38/39 Rust WASM Hot Paths Wired**: Connected `office-wasm-helpers.ts` and `binary-wasm-helpers.ts` into `xlsx`, `docx`, `pptx`, `document-diff`, `tiff`, `dicom`, `dxf`, and `pdf-crypto` with seamless TS fallback; `office-worker.ts` now registers both Office and Binary WASM bridges lazily via cached `initOfficeWasmOffThread()`.
@@ -115,7 +115,7 @@ Default `100 MiB` cap cleanly rejects `109.88 MB` with `VellumError("FETCH_FAILE
 
 ### Office Benchmarks (`pnpm bench:office` & Phase 43 Real Rust `vellum_core.wasm` Deflate Stress Suite)
 
-Run `pnpm --filter @vellum/core build` before either Office benchmark. Both modes use the same XLSX, DOCX and PPTX fixtures and validate the search hit against the fixture's laid-out text.
+Run `pnpm --filter @vellum-sdk/core build` before either Office benchmark. Both modes use the same XLSX, DOCX and PPTX fixtures and validate the search hit against the fixture's laid-out text.
 
 - `pnpm bench:office` reports `mockCanvasPage0Ms` in Node.js. The timer covers the adapter's first-page layout and drawing calls. The mock estimates text width as seven units per UTF-16 code unit and skips rasterization, image drawing and compositing.
 - `pnpm bench:office --browser` reports `browserCanvasPage0WithReadbackMs` in headless Chromium. Install the browser with `pnpm exec playwright install chromium` and make the WASM assets available under `packages/core/assets/wasm`. The timer covers actual Canvas 2D drawing and full pixel readback at scale 1 on page 0, excluding browser startup, viewer UI and display compositing. The run reports its Chromium version.

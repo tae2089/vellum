@@ -1,4 +1,4 @@
-import type { NormalizedRect, VellumUiMessages } from "@vellum/core";
+import type { NormalizedRect, VellumUiMessages } from "@vellum-sdk/core";
 import { html, nothing } from "lit";
 import { ref } from "lit/directives/ref.js";
 

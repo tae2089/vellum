@@ -35,7 +35,7 @@ body:
     id: architecture
     attributes:
       label: 아키텍처 & 인터페이스 경계
-      description: Rust/C++/Worker/@vellum/core/@vellum/ui 변경 경계 및 주요 API/프로토콜을 작성하세요.
+      description: Rust/C++/Worker/@vellum-sdk/core/@vellum-sdk/ui 변경 경계 및 주요 API/프로토콜을 작성하세요.
     validations:
       required: true
   - type: textarea

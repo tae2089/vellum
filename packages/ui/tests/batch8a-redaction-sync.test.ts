@@ -1,4 +1,4 @@
-import type { Annotation, RedactionRegion, VellumEngine } from "@vellum/core";
+import type { Annotation, RedactionRegion, VellumEngine } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { AnnotationController } from "../src/controllers/annotation-controller.js";
 

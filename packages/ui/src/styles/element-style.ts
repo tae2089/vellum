@@ -1,4 +1,4 @@
-import type { AnnotationRect, NormalizedRect } from "@vellum/core";
+import type { AnnotationRect, NormalizedRect } from "@vellum-sdk/core";
 import { noChange } from "lit";
 import { Directive, directive, type ElementPart } from "lit/directive.js";
 

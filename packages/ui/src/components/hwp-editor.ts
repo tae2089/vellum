@@ -6,7 +6,7 @@ import {
   type HwpExportResult,
   isHwpEncryptionSupportedFormat,
   type VellumLocale,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, LitElement, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { dispatchLocalDetail } from "../controllers/local-detail.js";

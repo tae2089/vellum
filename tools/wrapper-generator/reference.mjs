@@ -6,7 +6,7 @@ function section(c) {
   const rows = [
     `## ${c.name}`,
     "",
-    `Web Component는 ${code(`@vellum/ui/${c.name.toLowerCase()}`)}에서 ${code(c.tag)}를 등록합니다.`,
+    `Web Component는 ${code(`@vellum-sdk/ui/${c.name.toLowerCase()}`)}에서 ${code(c.tag)}를 등록합니다.`,
     "",
     "### 속성",
     "",
@@ -45,10 +45,10 @@ function section(c) {
     "",
     "| 대상 | 가져올 경로 | 템플릿 |",
     "| --- | --- | --- |",
-    `| React | ${code(`@vellum/react${sub}`)} | ${code(`<${name} ${cb}={handle} />`)} |`,
-    `| Vue | ${code(`@vellum/vue${sub}`)} | ${code(`<${name} @${output(event)}="handle" />`)} |`,
-    `| Angular | ${code(`@vellum/angular${sub}`)} | ${code(`<ng-${c.tag} (${output(event)})="handle($event)" />`)} |`,
-    `| Svelte | ${code(`@vellum/svelte${sub}`)} | ${code(`<${name} ${cb}={handle} />`)} |`,
+    `| React | ${code(`@vellum-sdk/react${sub}`)} | ${code(`<${name} ${cb}={handle} />`)} |`,
+    `| Vue | ${code(`@vellum-sdk/vue${sub}`)} | ${code(`<${name} @${output(event)}="handle" />`)} |`,
+    `| Angular | ${code(`@vellum-sdk/angular${sub}`)} | ${code(`<ng-${c.tag} (${output(event)})="handle($event)" />`)} |`,
+    `| Svelte | ${code(`@vellum-sdk/svelte${sub}`)} | ${code(`<${name} ${cb}={handle} />`)} |`,
     "",
   );
   return rows;

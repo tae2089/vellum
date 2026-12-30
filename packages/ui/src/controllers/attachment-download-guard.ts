@@ -1,4 +1,4 @@
-import type { PdfAttachment } from "@vellum/core";
+import type { PdfAttachment } from "@vellum-sdk/core";
 
 export interface AttachmentDownloadGuardOptions {
   confirm: (attachment: PdfAttachment) => Promise<boolean>;

@@ -1,4 +1,4 @@
-import { type VellumDiagnosticSummary, type VellumLocale, VellumViewer } from "@vellum/react";
+import { type VellumDiagnosticSummary, type VellumLocale, VellumViewer } from "@vellum-sdk/react";
 import { useCallback, useState } from "react";
 import "../../diagnostics.css";
 

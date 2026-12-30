@@ -1,4 +1,4 @@
-import { getMessages, type VellumLocale, type VellumUiMessages } from "@vellum/core";
+import { getMessages, type VellumLocale, type VellumUiMessages } from "@vellum-sdk/core";
 import type { PrintPixelEstimate } from "./print-pixel-budget.js";
 
 export interface PrintUiMessages {

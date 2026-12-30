@@ -1,6 +1,6 @@
 <script>
 // biome-ignore lint/correctness/noUnusedImports: Used in the Svelte template.
-import { VellumViewer } from "@vellum/svelte";
+import { VellumViewer } from "@vellum-sdk/svelte";
 
 let { events } = $props();
 // biome-ignore lint/correctness/noUnusedVariables: Spread in the Svelte template.

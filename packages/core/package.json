@@ -1,7 +1,10 @@
 {
-  "name": "@vellum/core",
+  "name": "@vellum-sdk/core",
   "version": "0.3.0",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/tae2089/vellum.git"

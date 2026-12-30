@@ -6,7 +6,7 @@ import {
   type PdfSignatureReport,
   type VellumLocale,
   type VellumUiMessages,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 
 /** Runtime-extended signature report shape carrying failure isolation and policy metadata. */
 export interface SignatureReportView extends PdfSignatureReport {

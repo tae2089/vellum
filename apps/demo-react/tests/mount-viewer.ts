@@ -1,4 +1,4 @@
-import { VellumViewer, type VellumViewerHandle, type VellumViewerProps } from "@vellum/react";
+import { VellumViewer, type VellumViewerHandle, type VellumViewerProps } from "@vellum-sdk/react";
 import { createElement, createRef, StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 

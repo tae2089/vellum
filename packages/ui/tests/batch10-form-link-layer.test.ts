@@ -1,4 +1,4 @@
-import type { FormField, PageLink, VellumEngine } from "@vellum/core";
+import type { FormField, PageLink, VellumEngine } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { renderFormLayer, rotateNormalizedRect } from "../src/components/form-layer.js";
 import { isSafeExternalUri, renderLinkLayer } from "../src/components/link-layer.js";

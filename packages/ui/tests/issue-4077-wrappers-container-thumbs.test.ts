@@ -1,4 +1,4 @@
-import { getMessages } from "@vellum/core";
+import { getMessages } from "@vellum-sdk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   hasAllowedRasterMagic,

@@ -4,7 +4,7 @@ import type {
   VellumEngine,
   VellumLocale,
   ViewerState,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { stopFollowingWindow } from "../components/viewer-more-menu.js";
 import { bindViewerHostListeners, unbindViewerHostListeners } from "./viewer-lifecycle.js";
 import {

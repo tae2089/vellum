@@ -1,4 +1,4 @@
-import { enMessages, koMessages } from "@vellum/core";
+import { enMessages, koMessages } from "@vellum-sdk/core";
 import type { TemplateResult } from "lit";
 import { isDirectiveResult, isTemplateResult } from "lit/directive-helpers.js";
 import { describe, expect, it, vi } from "vitest";

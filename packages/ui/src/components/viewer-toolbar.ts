@@ -5,7 +5,7 @@ import type {
   PdfSignatureReport,
   VellumUiMessages,
   ViewerState,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import type { CustomHeaderItem } from "../controllers/ui-customization.js";
 import type { ViewerTheme } from "../vellum-viewer.js";
@@ -50,8 +50,8 @@ export interface ViewerToolsState {
 export interface ViewerToolbarProps extends ViewerModuleOptions, ViewerToolsState {
   /** Items of the page bar for the More menu of a phone. */
   pageView?: OverflowItem[];
-  permissions?: import("@vellum/core").EffectiveUiPermissions;
-  locale?: import("@vellum/core").VellumLocale;
+  permissions?: import("@vellum-sdk/core").EffectiveUiPermissions;
+  locale?: import("@vellum-sdk/core").VellumLocale;
   viewerState: ViewerState;
   messages: VellumUiMessages;
   sidebarOpen: boolean;

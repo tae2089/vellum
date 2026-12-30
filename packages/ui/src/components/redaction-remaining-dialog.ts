@@ -2,7 +2,7 @@ import type {
   RedactionRemainingKind,
   RedactionRemainingLocation,
   VellumUiMessages,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, nothing, render } from "lit";
 
 export type RemainingRedactionReviewChoice =

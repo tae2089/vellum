@@ -1,4 +1,9 @@
-import { getMessages, type Rotation, type VellumEngine, type VellumUiMessages } from "@vellum/core";
+import {
+  getMessages,
+  type Rotation,
+  type VellumEngine,
+  type VellumUiMessages,
+} from "@vellum-sdk/core";
 import {
   estimatePrintPixelUsage,
   formatPageRangeSummary,

@@ -18,7 +18,7 @@ export default defineConfig({
     { framework: "react", port: reactPort },
     { framework: "vue", port: vuePort },
   ].map(({ framework, port }) => ({
-    command: `pnpm --filter @vellum/demo-${framework} exec vite preview --port ${port} --strictPort`,
+    command: `pnpm --filter @vellum-sdk/demo-${framework} exec vite preview --port ${port} --strictPort`,
     url: `http://localhost:${port}`,
     reuseExistingServer: false,
   })),

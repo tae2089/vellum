@@ -1,4 +1,4 @@
-import type { VellumUiMessages, ViewerState } from "@vellum/core";
+import type { VellumUiMessages, ViewerState } from "@vellum-sdk/core";
 import { html, nothing } from "lit";
 
 const SPREADSHEET_MIMES = new Set([

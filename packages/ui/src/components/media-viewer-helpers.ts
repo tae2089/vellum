@@ -3,7 +3,7 @@ import {
   getMessages,
   type MediaTimecodeAnnotation,
   type VellumLocale,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { css, html, type TemplateResult } from "lit";
 
 export const MARKER_COLORS = ["#38bdf8", "#f59e0b", "#4ade80", "#a78bfa", "#f472b6"] as const;

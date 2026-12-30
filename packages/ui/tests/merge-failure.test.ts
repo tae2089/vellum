@@ -4,7 +4,7 @@ import {
   enMessages,
   koMessages,
   VellumError,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { formatLoadErrorTitle } from "../src/controllers/load-failure.js";
 import { VellumViewerElement } from "../src/vellum-viewer.js";

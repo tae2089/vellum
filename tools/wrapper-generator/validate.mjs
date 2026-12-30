@@ -13,7 +13,7 @@ export const callbackName = (name) =>
 
 // These names are resolved by the generated UI's type imports at compilation.
 export const typeSources = {
-  "@vellum/core": [
+  "@vellum-sdk/core": [
     "DocumentInfo",
     "DocumentSource",
     "LoadDocumentOptions",

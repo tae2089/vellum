@@ -12,6 +12,7 @@ import {
   type ExtendedAnnotPdfiumModule,
 } from "./pdfium-annot-objects.js";
 import { inkError } from "./pdfium-ink.js";
+import { writePdfNoteAppearance } from "./pdfium-note-appearance.js";
 import {
   assertNoAbortedSignatureFallbacks,
   buildImageFallbackWarning,
@@ -117,6 +118,10 @@ export function appendTrackedAppearance(
   decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
   fallbackOut?: ImageFallbackContext,
 ): void {
+  if (annotation.kind.type === "note") {
+    writePdfNoteAppearance(pdfium, page, annot, pageInfo, annotation);
+    return;
+  }
   const imageRef = fallbackOut ? getAnnotationImageRef(annotation) : null;
   if (typeof pdfium._FPDFAnnot_AppendObject !== "function") {
     if (imageRef && fallbackOut) {

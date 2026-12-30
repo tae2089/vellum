@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { VellumViewer } from "@vellum/vue";
+import { VellumViewer } from "@vellum-sdk/vue";
 import { createApp, h } from "vue";
 import { Diagnostics } from "./diagnostics";
 

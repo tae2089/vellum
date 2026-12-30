@@ -1,4 +1,4 @@
-import type { VellumUiMessages } from "@vellum/core";
+import type { VellumUiMessages } from "@vellum-sdk/core";
 import { html, type TemplateResult } from "lit";
 import { focusPage } from "./annotation-keyboard.js";
 

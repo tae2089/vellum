@@ -9,7 +9,7 @@ import type {
   PdfSignatureReport,
   VellumUiMessages,
   ViewerState,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
 import type { AnnotationEdits } from "../controllers/annotation-edits.js";

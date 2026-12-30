@@ -4,10 +4,10 @@ Host applications can preview and validate incoming form design JSON before repl
 
 The preview object intentionally contains **only** diff counts (`added`, `changed`, `removed`, `unchanged`, `totalIncoming`) and machine-readable validation issue codes (`issueCodes`, `issues`). It never exposes field names, values, options, export values, or raw JSON.
 
-## Headless Controller Example (`@vellum/core`)
+## Headless Controller Example (`@vellum-sdk/core`)
 
 ```ts
-import { FormBuilderController } from "@vellum/core";
+import { FormBuilderController } from "@vellum-sdk/core";
 
 const controller = new FormBuilderController();
 
@@ -38,7 +38,7 @@ async function importFormDesign(jsonText: string, pageCount: number) {
 }
 ```
 
-## Web Component Example (`@vellum/ui`)
+## Web Component Example (`@vellum-sdk/ui`)
 
 ```ts
 const builder = document.querySelector("vellum-form-builder");

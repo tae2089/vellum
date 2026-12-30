@@ -11,7 +11,7 @@ import type {
   VellumEngine,
   VellumUiMessages,
   ViewerState,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import type { FormFieldChangeHandler } from "../components/form-layer.js";
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { SidebarTab } from "../components/viewer-sidebar.js";

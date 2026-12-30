@@ -1,4 +1,4 @@
-import type { Annotation, VellumEngine } from "@vellum/core";
+import type { Annotation, VellumEngine } from "@vellum-sdk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderPrintPages } from "../src/controllers/print-renderer.js";
 
