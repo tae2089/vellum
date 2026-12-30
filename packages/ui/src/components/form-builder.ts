@@ -11,6 +11,7 @@ import {
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { actionConfirmationStyles } from "../styles/action-confirmation-styles.js";
 import { formBuilderStyles } from "../styles/form-builder-styles.js";
+import { touchTargetStyles } from "../styles/touch-target-styles.js";
 import {
   type BuilderNotice,
   type FormBuilderImportApplyResult,
@@ -47,7 +48,7 @@ export class VellumFormBuilderElement extends LitElement {
     messages: { attribute: false },
   };
 
-  static styles = [actionConfirmationStyles, formBuilderStyles];
+  static styles = [actionConfirmationStyles, formBuilderStyles, touchTargetStyles];
 
   readonly controller = new FormBuilderController();
   pageIndex = 0;

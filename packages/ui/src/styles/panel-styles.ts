@@ -12,6 +12,7 @@ export const panelStyles = css`
     inset: 0;
     z-index: 16;
     width: auto;
+    height: auto;
     max-width: none;
     border: 0;
     border-radius: 0;

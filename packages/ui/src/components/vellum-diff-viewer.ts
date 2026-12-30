@@ -6,6 +6,7 @@ import {
 } from "@vellum/core";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
+import { touchTargetStyles } from "../styles/touch-target-styles.js";
 
 export type DiffViewMode = "side-by-side" | "overlay";
 
@@ -112,7 +113,8 @@ export function renderDiffContent(
 
 @customElement("vellum-diff-viewer")
 export class VellumDiffViewerElement extends LitElement {
-  static styles = css`
+  static styles = [
+    css`
     :host {
       display: flex;
       flex-direction: column;
@@ -256,7 +258,9 @@ export class VellumDiffViewerElement extends LitElement {
       color: var(--vellum-tool-muted, #64748b);
       font-size: 12px;
     }
-  `;
+  `,
+    touchTargetStyles,
+  ];
 
   @property({ type: String, reflect: true }) mode: DiffViewMode = "side-by-side";
   @property({ type: String, attribute: "before-label" }) beforeLabel = "Original";

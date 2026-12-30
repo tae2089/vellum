@@ -9,6 +9,7 @@ import { printBudgetStyles } from "./print-budget-styles.js";
 import { responsiveStyles } from "./responsive-styles.js";
 import { smallViewStyles } from "./small-view-styles.js";
 import { toolPanelTheme } from "./tool-panel-theme.js";
+import { touchTargetStyles } from "./touch-target-styles.js";
 import { viewerBarStyles } from "./viewer-bar-styles.js";
 import { viewerStyles } from "./viewer-styles.js";
 import { viewerSizeStyles, viewerThemeStyles } from "./viewer-theme-styles.js";
@@ -25,6 +26,7 @@ export const vellumViewerStyles = [
   permissionStatusStyles,
   panelStyles,
   printBudgetStyles,
+  touchTargetStyles,
   smallViewStyles,
   a11yThemeStyles,
   toolPanelTheme,

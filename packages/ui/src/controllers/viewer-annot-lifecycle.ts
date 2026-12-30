@@ -9,6 +9,7 @@ import {
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import { clearActiveViewerHost } from "./keyboard-controller.js";
+import { followKeyboard, unfollowKeyboard } from "./keyboard-inset.js";
 import { fitLoadedPane } from "./workspace-layout.js";
 
 const pendingText = new WeakMap<AnnotationController, string>();
@@ -146,6 +147,7 @@ export function bindViewerHostListeners(
   host.addEventListener("pointerdown", onActivate);
   host.addEventListener("focusin", onActivate);
   host.addEventListener("document-load", onDocumentLoad);
+  followKeyboard(host);
   if (typeof window !== "undefined") window.addEventListener("keydown", onKeyDown);
 }
 
@@ -158,5 +160,6 @@ export function unbindViewerHostListeners(
   host.removeEventListener("focusin", onActivate);
   host.removeEventListener("document-load", onDocumentLoad);
   clearActiveViewerHost(host);
+  unfollowKeyboard(host);
   if (typeof window !== "undefined") window.removeEventListener("keydown", onKeyDown);
 }

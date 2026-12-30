@@ -11,6 +11,7 @@ import {
   DocxBulkReviewConfirmation,
 } from "../controllers/confirmation-guards.js";
 import { actionConfirmationStyles } from "../styles/action-confirmation-styles.js";
+import { touchTargetStyles } from "../styles/touch-target-styles.js";
 import { requestActionConfirmation } from "./action-confirmation.js";
 
 export class VellumDocxReviewBarElement extends LitElement {
@@ -24,6 +25,7 @@ export class VellumDocxReviewBarElement extends LitElement {
 
   static styles = [
     actionConfirmationStyles,
+    touchTargetStyles,
     css`
     :host {
       display: block;

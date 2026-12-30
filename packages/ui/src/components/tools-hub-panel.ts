@@ -10,6 +10,7 @@ import {
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { ToolsDrawer } from "../controllers/tools-drawer.js";
 import { toolsHubStyles } from "../styles/tools-hub-styles.js";
+import { touchTargetStyles } from "../styles/touch-target-styles.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { mailAttachmentsOf } from "./attachment-panel.js";
 import { type ViewerModuleOptions, viewerModule } from "./viewer-module.js";
@@ -69,7 +70,7 @@ export class VellumToolsHubElement extends LitElement {
     openedFromSecurityTab: { state: true },
   };
 
-  static styles = toolsHubStyles;
+  static styles = [toolsHubStyles, touchTargetStyles];
 
   trustedTypesPolicy?: ViewerModuleOptions["trustedTypesPolicy"];
   onModuleError?: ViewerModuleOptions["onModuleError"];

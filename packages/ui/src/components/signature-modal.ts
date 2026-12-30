@@ -3,6 +3,7 @@ import { css, html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { trapFocusInContainer } from "../controllers/a11y-controller.js";
 import { takeSelectedFile } from "../controllers/document-io.js";
+import { touchTargetStyles } from "../styles/touch-target-styles.js";
 
 /** Maximum raw byte size accepted for uploaded signature images (#1366). */
 export const MAX_SIGNATURE_UPLOAD_BYTES = 10 * 1024 * 1024;
@@ -34,10 +35,11 @@ function isUnsupportedSignatureImage(file: File): boolean {
 
 @customElement("vellum-signature-modal")
 export class VellumSignatureModalElement extends LitElement {
-  static styles = css`
+  static styles = [
+    css`
     .signature-backdrop {
       position: fixed;
-      inset: 0;
+      inset: 0 0 var(--vellum-keyboard-cover, 0px);
       z-index: 1000;
       display: flex;
       align-items: center;
@@ -130,7 +132,9 @@ export class VellumSignatureModalElement extends LitElement {
       font-size: var(--vellum-text-md, 13px);
       color: var(--vellum-danger, #b3372f);
     }
-  `;
+  `,
+    touchTargetStyles,
+  ];
 
   @property({ type: Object }) messages!: VellumUiMessages;
   @state() private hasInk = false;

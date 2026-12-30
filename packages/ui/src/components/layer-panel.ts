@@ -1,6 +1,7 @@
 import { enMessages, type PdfLayer, type VellumUiMessages } from "@vellum/core";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
+import { touchTargetStyles } from "../styles/touch-target-styles.js";
 
 export function renderLayerList(
   layers: PdfLayer[],
@@ -39,7 +40,8 @@ export function renderLayerList(
 
 @customElement("vellum-layer-panel")
 export class VellumLayerPanelElement extends LitElement {
-  static styles = css`
+  static styles = [
+    css`
     :host {
       display: flex;
       flex-direction: column;
@@ -125,7 +127,9 @@ export class VellumLayerPanelElement extends LitElement {
       overflow: hidden;
       text-overflow: ellipsis;
     }
-  `;
+  `,
+    touchTargetStyles,
+  ];
 
   @property({ type: Boolean }) readOnly = false;
   @property({ attribute: false }) limitExceeded = false;

@@ -3,10 +3,12 @@ import { css, html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { trapFocusInContainer } from "../controllers/a11y-controller.js";
 import { dispatchLocalDetail } from "../controllers/local-detail.js";
+import { touchTargetStyles } from "../styles/touch-target-styles.js";
 
 @customElement("vellum-password-modal")
 export class VellumPasswordModalElement extends LitElement {
-  static styles = css`
+  static styles = [
+    css`
     :host {
       display: block;
       position: fixed;
@@ -16,7 +18,7 @@ export class VellumPasswordModalElement extends LitElement {
 
     .password-backdrop {
       position: fixed;
-      inset: 0;
+      inset: 0 0 var(--vellum-keyboard-cover, 0px);
       z-index: 1000;
       display: flex;
       align-items: center;
@@ -91,7 +93,9 @@ export class VellumPasswordModalElement extends LitElement {
       color: var(--vellum-on-accent, #ffffff);
       font-weight: 600;
     }
-  `;
+  `,
+    touchTargetStyles,
+  ];
 
   @property({ type: Object }) messages!: VellumUiMessages;
   @property({ type: String }) errorMessage = "";

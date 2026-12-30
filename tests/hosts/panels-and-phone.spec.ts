@@ -175,7 +175,7 @@ test.describe("on a phone", () => {
           name: b.ariaLabel ?? b.textContent?.trim(),
           h: b.getBoundingClientRect().height,
         }))
-        .filter(({ h }) => h < 38);
+        .filter(({ h }) => h < 44);
     });
     expect(small).toEqual([]);
     await evidence(p, 4020);

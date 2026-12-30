@@ -8,6 +8,7 @@ import {
 import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { signatureStatusStyles } from "../styles/signature-status-styles.js";
+import { touchTargetStyles } from "../styles/touch-target-styles.js";
 import {
   type FailureCopy,
   getFailureCopy,
@@ -294,7 +295,7 @@ export function renderSignaturePopover(
 /** Standalone Shadow DOM component rendering signature badge, empty state, and error-isolated popover. */
 @customElement("vellum-signature-status")
 export class VellumSignatureStatusElement extends LitElement {
-  static styles = signatureStatusStyles;
+  static styles = [signatureStatusStyles, touchTargetStyles];
 
   @property({ attribute: false }) report: SignatureReportView | null = null;
   @property({ type: String }) locale: VellumLocale = "en";

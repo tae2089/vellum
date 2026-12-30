@@ -9,6 +9,7 @@ import {
   type VellumUiMessages,
 } from "@vellum/core";
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
+import { touchTargetStyles } from "../styles/touch-target-styles.js";
 
 function formatLocalDate(date = new Date()): string {
   const year = date.getFullYear();
@@ -72,7 +73,8 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
     errorMessage: { state: true },
   };
 
-  static styles = css`
+  static styles = [
+    css`
     :host {
       display: block;
       font-family: system-ui, -apple-system, sans-serif;
@@ -170,7 +172,9 @@ export class VellumSignerWorkflowPanelElement extends LitElement {
       color: #94a3b8;
       cursor: not-allowed;
     }
-  `;
+  `,
+    touchTargetStyles,
+  ];
 
   private _controller: SignerWorkflowController | null = null;
   private controllerEpoch = 0;
