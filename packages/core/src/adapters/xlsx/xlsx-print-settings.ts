@@ -30,11 +30,19 @@ function parsePrintArea(ref: string): XlsxPrintRange | null {
 }
 
 /** Splits a reference list on the commas that are not part of a quoted sheet name. */
-function parsePrintAreas(list: string | undefined): XlsxPrintRange[] {
-  if (!list) return [];
-  return (list.match(/(?:'[^']*'|[^',])+/g) ?? [])
-    .map(parsePrintArea)
-    .filter((area): area is XlsxPrintRange => area !== null);
+function splitPrintRefs(list: string | undefined): string[] {
+  return list?.match(/(?:'[^']*'|[^',])+/g) ?? [];
+}
+
+function parsePrintAreas(refs: string[]): XlsxPrintRange[] {
+  return refs.map(parsePrintArea).filter((area): area is XlsxPrintRange => area !== null);
+}
+
+function printRefOwner(ref: string): string | undefined {
+  const bang = ref.lastIndexOf("!");
+  return bang < 0
+    ? undefined
+    : ref.slice(0, bang).trim().replace(/^'|'$/g, "").replaceAll("''", "'");
 }
 
 /** Reads a built-in name that belongs to this sheet, or to the whole workbook. */
@@ -46,10 +54,19 @@ function builtInName(
   const local = names.get(`${sheetName}!${name}`.toLowerCase());
   if (local !== undefined) return local;
   const shared = names.get(`!${name}`);
-  const bang = shared?.lastIndexOf("!") ?? -1;
-  if (shared === undefined || bang < 0) return shared;
-  const owner = shared.slice(0, bang).replace(/^'|'$/g, "").replaceAll("''", "'");
-  return owner.toLowerCase() === sheetName.toLowerCase() ? shared : undefined;
+  const owner = shared === undefined ? undefined : printRefOwner(shared);
+  return owner === undefined || owner.toLowerCase() === sheetName.toLowerCase()
+    ? shared
+    : undefined;
+}
+
+function printTitleRefs(names: ReadonlyMap<string, string>, sheetName: string): string[] {
+  const sheetKey = sheetName.toLowerCase();
+  const local = names.get(`${sheetKey}!_xlnm.print_titles`);
+  if (local !== undefined) return splitPrintRefs(local);
+  return splitPrintRefs(names.get("!_xlnm.print_titles")).filter(
+    (ref) => printRefOwner(ref)?.toLowerCase() === sheetKey,
+  );
 }
 
 function manualBreaks(sheetXml: string, tag: "rowBreaks" | "colBreaks"): number[] | undefined {
@@ -174,7 +191,7 @@ export function parseXlsxPrintSettings(
   if (colBreaks) sheet.manualColBreaks = colBreaks;
 
   const names = parseXlsxDefinedNames(wbXml);
-  const areas = parsePrintAreas(builtInName(names, sheet.name, "_xlnm.print_area"));
+  const areas = parsePrintAreas(splitPrintRefs(builtInName(names, sheet.name, "_xlnm.print_area")));
   const area = areas.at(-1);
   if (area) {
     const [startRow, endRow] = area.rows ?? [0, MAX_ROW];
@@ -184,7 +201,7 @@ export function parseXlsxPrintSettings(
   const pageSetup = matchTagBlocks(sheetXml, "pageSetup")[0]?.header ?? "";
   const orientation = getXmlAttr(pageSetup, "orientation");
   const paperSize = xlsxPaperStock(getXmlAttr(pageSetup, "paperSize"));
-  const titles = parsePrintAreas(builtInName(names, sheet.name, "_xlnm.print_titles"));
+  const titles = parsePrintAreas(printTitleRefs(names, sheet.name));
   const headerFooter = headerFooterSettings(pageSetup, sheetXml, warnings, themeSlots, pictures);
   sheet.printSettings = {
     ...titleAndOptionSettings(titles, sheetXml),

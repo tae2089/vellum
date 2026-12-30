@@ -58,29 +58,19 @@ fn parse_print_area_item(raw: &str) -> Option<ParsedArea> {
     (area.cols.is_some() || area.rows.is_some()).then_some(area)
 }
 
-fn split_print_area_list(list: &str) -> Vec<ParsedArea> {
-    let mut items = Vec::new();
-    let mut cur = String::new();
+fn split_print_refs(list: &str) -> impl Iterator<Item = &str> {
     let mut in_quote = false;
-    for ch in list.chars() {
+    list.split(move |ch| {
         if ch == '\'' {
             in_quote = !in_quote;
-            cur.push(ch);
-        } else if ch == ',' && !in_quote {
-            if let Some(a) = parse_print_area_item(&cur) {
-                items.push(a);
-            }
-            cur.clear();
-        } else {
-            cur.push(ch);
         }
-    }
-    if !cur.is_empty()
-        && let Some(a) = parse_print_area_item(&cur)
-    {
-        items.push(a);
-    }
-    items
+        ch == ',' && !in_quote
+    })
+}
+
+fn print_ref_owner(reference: &str) -> Option<String> {
+    let (owner, _) = reference.rsplit_once('!')?;
+    Some(owner.trim().trim_matches('\'').replace("''", "'"))
 }
 
 fn built_in_name<'a>(
@@ -94,13 +84,27 @@ fn built_in_name<'a>(
     }
     let shared_key = format!("!{name}").to_ascii_lowercase();
     let shared = names.get(&shared_key)?;
-    let Some(bang) = shared.rfind('!') else {
-        return Some(shared.as_str());
-    };
-    let owner = shared[..bang].trim().trim_matches('\'').replace("''", "'");
-    owner
-        .eq_ignore_ascii_case(sheet_name)
+    print_ref_owner(shared)
+        .is_none_or(|owner| owner.eq_ignore_ascii_case(sheet_name))
         .then_some(shared.as_str())
+}
+
+fn print_titles(names: &HashMap<String, String>, sheet_name: &str) -> Vec<ParsedArea> {
+    let local_key = format!("{sheet_name}!_xlnm.print_titles").to_ascii_lowercase();
+    if let Some(local) = names.get(&local_key) {
+        return split_print_refs(local)
+            .filter_map(parse_print_area_item)
+            .collect();
+    }
+    names
+        .get("!_xlnm.print_titles")
+        .into_iter()
+        .flat_map(|shared| split_print_refs(shared))
+        .filter(|reference| {
+            print_ref_owner(reference).is_some_and(|owner| owner.eq_ignore_ascii_case(sheet_name))
+        })
+        .filter_map(parse_print_area_item)
+        .collect()
 }
 
 fn build_header_footer(cap: &PrintCapture, theme_slots: &[String]) -> Option<XlsxHeaderFooter> {
@@ -191,10 +195,12 @@ pub fn apply_print_capture(
     }
     let mut ps: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     if let Some(value) = built_in_name(defined_names, &sheet.name, "_xlnm.print_area") {
-        apply_print_areas(sheet, &mut ps, &split_print_area_list(value));
+        let areas: Vec<_> = split_print_refs(value)
+            .filter_map(parse_print_area_item)
+            .collect();
+        apply_print_areas(sheet, &mut ps, &areas);
     }
-    let titles = built_in_name(defined_names, &sheet.name, "_xlnm.print_titles")
-        .map_or_default(split_print_area_list);
+    let titles = print_titles(defined_names, &sheet.name);
     if let Some((a, b)) = titles
         .iter()
         .find_map(|t| t.cols.is_none().then_some(t.rows).flatten())

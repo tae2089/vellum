@@ -264,3 +264,45 @@ fn exposes_all_print_area_rectangles_in_workbook_metadata() {
     );
     assert!(!sheet.print_settings.contains_key("cols"));
 }
+
+#[test]
+fn assigns_workbook_print_title_references_to_their_sheets() {
+    let rels = br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Target="worksheets/sheet3.xml"/></Relationships>"#;
+    let sheet = b"<worksheet><sheetData/></worksheet>";
+    let parse = |names: &str| {
+        let workbook = format!(
+            r#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" sheetId="1" r:id="rId1"/><sheet name="Q1, O'Brien!" sheetId="2" r:id="rId2"/><sheet name="Unrelated" sheetId="3" r:id="rId3"/></sheets><definedNames>{names}</definedNames></workbook>"#
+        );
+        let zip = build_stored_zip(&[
+            ("xl/workbook.xml", workbook.as_bytes()),
+            ("xl/_rels/workbook.xml.rels", rels),
+            ("xl/worksheets/sheet1.xml", sheet),
+            ("xl/worksheets/sheet2.xml", sheet),
+            ("xl/worksheets/sheet3.xml", sheet),
+        ]);
+        parse_xlsx_workbook(&zip, "titles.xlsx", &XlsxParseOptions::default())
+            .expect("parses workbook")
+            .sheets
+            .into_iter()
+            .map(|sheet| serde_json::json!(sheet.print_settings))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        parse(r#"<definedName name="_xlnm.Print_Titles">S!$1:$2,S!$A:$B</definedName>"#),
+        vec![
+            serde_json::json!({"titleRows": [0, 1], "titleCols": [0, 1]}),
+            serde_json::json!({}),
+            serde_json::json!({}),
+        ]
+    );
+    assert_eq!(
+        parse(
+            r#"<definedName name="_xlnm.Print_Titles">S!$1:$2,'q1, O''Brien!'!$C:$D, S!$A:$B, 'q1, O''Brien!'!$3:$4</definedName><definedName name="_xlnm.Print_Titles" localSheetId="0">S!$5:$6</definedName>"#
+        ),
+        vec![
+            serde_json::json!({"titleRows": [4, 5]}),
+            serde_json::json!({"titleRows": [2, 3], "titleCols": [2, 3]}),
+            serde_json::json!({}),
+        ]
+    );
+}
