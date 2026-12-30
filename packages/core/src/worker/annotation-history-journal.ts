@@ -15,6 +15,8 @@ export interface StoreJournal {
   base: Annotation[];
   undo: HistoryEntry[];
   redo: HistoryEntry[];
+  /** Marks a redaction removed. A move sent before the viewer learned of that restores them. */
+  spentMarks?: Annotation[];
 }
 
 export const JOURNALS = new Map<number, StoreJournal>();
