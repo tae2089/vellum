@@ -1,31 +1,33 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { replaceDocument } from "./replace-document";
 
 const apiUrl = `/@fs/${resolve("packages/core/dist/index.js").replaceAll(sep, "/")}`;
 const expectedCsv = "ID,Name\n01,Kim\n02,Lee";
 
+const regularRows = [
+  { top: 0, cells: ["ID", "Name"] },
+  { top: 18, cells: ["01", "Kim"] },
+  { top: 36, cells: ["02", "Lee"] },
+];
+
 // Source columns and fonts are uniformly scaled in the PDF, before PDFium reads the glyph boxes.
-function tablePdf(scale: number): Buffer {
-  const rows = [
-    ["ID", "Name"],
-    ["01", "Kim"],
-    ["02", "Lee"],
-  ];
+function tablePdf(scale: number, rows = regularRows): Buffer {
+  const height = (rows.at(-1)?.top ?? 0) + 64;
   const stream = rows
-    .flatMap((row, y) =>
-      row.map(
+    .flatMap(({ top, cells }) =>
+      cells.map(
         (text, x) =>
-          `BT /F1 ${10 * scale} Tf ${(20 + x * 100) * scale} ${(80 - y * 18) * scale} Td (${text}) Tj ET`,
+          `BT /F1 ${10 * scale} Tf ${(20 + x * 100) * scale} ${(height - 20 - top) * scale} Td (${text}) Tj ET`,
       ),
     )
     .join("\n");
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${220 * scale} ${100 * scale}] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>`,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${220 * scale} ${height * scale}] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
   ];
@@ -41,19 +43,9 @@ function tablePdf(scale: number): Buffer {
   return Buffer.from(pdf, "ascii");
 }
 
-test("extracts the same table from original and quarter-scale PDFs #4155", async ({
-  page,
-}, info) => {
-  await page.goto("/");
-  const viewer = page.locator("vellum-viewer");
-  const evidence = process.env.VELLUM_TABLE_EVIDENCE;
-  for (const scale of [1, 0.25]) {
-    await replaceDocument(viewer, {
-      name: `table-${scale}.pdf`,
-      mimeType: "application/pdf",
-      buffer: tablePdf(scale),
-    });
-    const result = await viewer.evaluate(async (el, url) => {
+async function extractTables(viewer: Locator, maxRowGap?: number) {
+  return viewer.evaluate(
+    async (el, { url, maxRowGap }) => {
       const {
         extractStructuredData,
         tableToCsv,
@@ -68,9 +60,26 @@ test("extracts the same table from original and quarter-scale PDFs #4155", async
         width: rect.width * page.pageWidth,
         height: rect.height * page.pageHeight,
       }));
-      const data = extractStructuredData(spans);
+      const data = extractStructuredData(spans, { maxRowGap });
       return { spans, data, csv: data.tables.map((table) => tableToCsv(table)) };
-    }, apiUrl);
+    },
+    { url: apiUrl, maxRowGap },
+  );
+}
+
+test("extracts the same table from original and quarter-scale PDFs #4155", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  const viewer = page.locator("vellum-viewer");
+  const evidence = process.env.VELLUM_TABLE_EVIDENCE;
+  for (const scale of [1, 0.25]) {
+    await replaceDocument(viewer, {
+      name: `table-${scale}.pdf`,
+      mimeType: "application/pdf",
+      buffer: tablePdf(scale),
+    });
+    const result = await extractTables(viewer);
     // Retain the SDK output and input boxes, including the baseline on assertion failure.
     if (evidence && info.project.name === "chromium") {
       await mkdir(evidence, { recursive: true });
@@ -79,4 +88,32 @@ test("extracts the same table from original and quarter-scale PDFs #4155", async
     }
     expect(result.csv).toEqual([expectedCsv]);
   }
+});
+
+test("extracts separately spaced tables from real PDFium spans #4156", async ({ page }, info) => {
+  await page.goto("/");
+  const viewer = page.locator("vellum-viewer");
+  const rows = [
+    ...regularRows.slice(0, 2),
+    { top: 700, cells: ["Qty", "Price"] },
+    { top: 718, cells: ["2", "500"] },
+  ];
+  await replaceDocument(viewer, {
+    name: "split-tables.pdf",
+    mimeType: "application/pdf",
+    buffer: tablePdf(1, rows),
+  });
+  const result = await extractTables(viewer);
+  const merged = await extractTables(viewer, 720);
+  const evidence = process.env.VELLUM_TABLE_EVIDENCE;
+  if (evidence) {
+    await mkdir(evidence, { recursive: true });
+    await writeFile(
+      resolve(evidence, `spacing-${info.project.name}.json`),
+      JSON.stringify({ result, merged }, null, 2),
+    );
+    await writeFile(resolve(evidence, `spacing-${info.project.name}.csv`), result.csv.join("\n\n"));
+  }
+  expect(result.csv).toEqual(["ID,Name\n01,Kim", "Qty,Price\n2,500"]);
+  expect(merged.csv).toEqual(["ID,Name\n01,Kim\nQty,Price\n2,500"]);
 });
