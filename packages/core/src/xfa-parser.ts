@@ -244,16 +244,30 @@ function toFieldItem(tf: TemplateField, value: string): XfaFieldItem {
   return item;
 }
 
+interface TemplateFieldCounts {
+  byPath: Map<string, number>;
+  byName: Map<string, number>;
+}
+
+function countTemplateFields(fields: readonly TemplateField[]): TemplateFieldCounts {
+  const counts: TemplateFieldCounts = { byPath: new Map(), byName: new Map() };
+  for (const field of fields) {
+    counts.byPath.set(field.unindexedPath, (counts.byPath.get(field.unindexedPath) ?? 0) + 1);
+    counts.byName.set(field.name, (counts.byName.get(field.name) ?? 0) + 1);
+  }
+  return counts;
+}
+
 function resolveTemplateFieldValues(
   tf: TemplateField,
   ds: XfaDatasetIndex,
-  templatePathCount: Map<string, number>,
+  counts: TemplateFieldCounts,
   usedLeafPaths: Set<string>,
 ): { items: XfaFieldItem[]; ambiguous: boolean } {
   // 1. Path match: expand repeating rows when template declares the path once (#520, #1438)
   const pathMatches = findMatchingLeavesBySuffix(tf.unindexedPath, ds);
   if (pathMatches.length > 0) {
-    if ((templatePathCount.get(tf.unindexedPath) ?? 0) === 1) {
+    if ((counts.byPath.get(tf.unindexedPath) ?? 0) === 1) {
       for (const leaf of pathMatches) usedLeafPaths.add(leaf.indexedPath);
       return {
         items: pathMatches.map((leaf) => toFieldItem(tf, leaf.value)),
@@ -271,7 +285,11 @@ function resolveTemplateFieldValues(
     return { items: [toFieldItem(tf, "")], ambiguous: true };
   }
 
-  // 2. Unique leaf-name fallback (if multiple share the leaf name, flag ambiguity instead of overwriting)
+  // A leaf name alone cannot identify a group or an occurrence. Only use it when
+  // both sides are unique, regardless of the order in which fields are visited.
+  if (counts.byName.get(tf.name) !== 1) {
+    return { items: [toFieldItem(tf, tf.inlineValue)], ambiguous: false };
+  }
   const byLeaf = ds.byLeafName.get(tf.name) ?? [];
   if (byLeaf.length === 1 && byLeaf[0]) {
     usedLeafPaths.add(byLeaf[0].indexedPath);
@@ -330,17 +348,14 @@ export function parseXfaXml(xml: string): XfaDocumentResult {
   }
   const ds = parseXfaDatasetIndex(xml);
   const templateFields = parseTemplateFields(xml);
-  const templatePathCount = new Map<string, number>();
-  for (const tf of templateFields) {
-    templatePathCount.set(tf.unindexedPath, (templatePathCount.get(tf.unindexedPath) ?? 0) + 1);
-  }
+  const counts = countTemplateFields(templateFields);
 
   const fields: XfaFieldItem[] = [];
   const usedLeafPaths = new Set<string>();
   const ambiguousNames: string[] = [];
 
   for (const tf of templateFields) {
-    const resolved = resolveTemplateFieldValues(tf, ds, templatePathCount, usedLeafPaths);
+    const resolved = resolveTemplateFieldValues(tf, ds, counts, usedLeafPaths);
     checkPdfDataLimit("xfa-fields", fields.length + resolved.items.length, MAX_XFA_FIELDS);
     fields.push(...resolved.items);
     if (resolved.ambiguous) ambiguousNames.push(tf.name);
