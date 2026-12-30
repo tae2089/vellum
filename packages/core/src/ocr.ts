@@ -75,7 +75,7 @@ export interface OcrProvider {
 export interface MergeOcrOptions {
   /** Minimum word confidence in [0, 1] to include (default: 0.2). */
   minConfidence?: number;
-  /** Overlap ratio threshold against existing text spans above which OCR word is skipped (default: 0.5). */
+  /** Minimum fraction of the OCR box covered by native text (default: 0.5). Matching text uses the smaller box. */
   overlapThreshold?: number;
 }
 
@@ -118,7 +118,7 @@ export function mergeOcrWithPageText(
     }
     const rect = normalizeOcrRect(word.rect);
     if (
-      overlapsExistingSpans(rect, existing.spans, overlapThreshold) ||
+      overlapsExistingSpans(rect, trimmed, existing.spans, overlapThreshold) ||
       isDuplicateAcceptedSpan(rect, trimmed, acceptedSpans, overlapThreshold)
     ) {
       continue;
