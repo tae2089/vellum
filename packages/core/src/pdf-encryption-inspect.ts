@@ -235,6 +235,10 @@ export interface DocumentPermissionSummary {
   openedWithOwnerPassword: boolean;
   /** Three-state access classification: `"owner" | "user" | "unknown"` (#1331). */
   accessLevel: PdfPermissionAccessLevel;
+  /** Encryption algorithm for declarative `DocumentInfo.encryption` (#4040). */
+  algorithm?: PdfEncryptionAlgorithm;
+  /** Whether the session can auto-re-encrypt with the same password and `/P` flags (#4040). */
+  canPreserveEncryption?: boolean;
 }
 
 /**
@@ -254,6 +258,8 @@ export function getDocumentPermissionSummary(
     hasRestrictions: info.hasRestrictions,
     openedWithOwnerPassword: accessLevel === "owner",
     accessLevel,
+    algorithm: info.algorithm,
+    canPreserveEncryption: Boolean(password) && !isOpenedWithOwnerPassword(pdfBytes, password),
   };
 }
 

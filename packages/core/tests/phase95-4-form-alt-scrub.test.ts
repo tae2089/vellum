@@ -317,6 +317,7 @@ describe("Phase 95-4: Form & Alt-Text Scrubbing (#1338, #1339, #1559, #1560, #17
           }
         },
         requireDoc: () => ({ pdfium: mockPdfium, docHandle: 1, pageCount: 1 }),
+        readDocBytes: () => formPdf,
         getPassword: () => undefined,
       } as unknown as PdfiumRuntime;
 
@@ -669,13 +670,17 @@ describe("Phase 95-4: Form & Alt-Text Scrubbing (#1338, #1339, #1559, #1560, #17
         { id: 1, dict: "<< /Type /Catalog /Pages 2 0 R >>" },
         { id: 2, dict: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>" },
         { id: 3, dict: "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /StructParents 5 0 R >>" },
-        { id: 4, dict: "<< /Filter /LZWDecode /Length 4 >>", stream: encodeRawLatin1("DATA") },
+        {
+          id: 4,
+          dict: "<< /Filter /RunLengthDecode /Length 4 >>",
+          stream: encodeRawLatin1("DATA"),
+        },
         { id: 5, dict: "<< /Type /StructElem /Alt <ZZZ> >>" },
       ]);
       const res = scrubAltTextMetadata(pdf, ["secret"]);
       expect(res.unverifiableCount).toBeGreaterThanOrEqual(2);
       expect(res.warnings.some((w) => w.includes("invalid-hex"))).toBe(true);
-      expect(res.warnings.some((w) => w.includes("unsupported-filter:LZWDecode"))).toBe(true);
+      expect(res.warnings.some((w) => w.includes("unsupported-filter:RunLengthDecode"))).toBe(true);
     });
   });
 });

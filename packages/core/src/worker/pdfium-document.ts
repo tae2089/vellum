@@ -9,6 +9,18 @@ import { pdfFontWarnings } from "./pdfium-system-fonts.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 import { createSearchIndex } from "./search-index-bridge.js";
 
+export const PDFIUM_BUILD_TAG = "chromium/8230";
+
+export function readEngineVersion(core: VellumCoreModule): string {
+  const ptr = core._vellum_rs_version();
+  if (!ptr) return "unknown";
+  try {
+    return `${core.UTF8ToString(ptr)}+pdfium-wasm(${PDFIUM_BUILD_TAG})`;
+  } finally {
+    core._vellum_rs_free_string(ptr);
+  }
+}
+
 export interface PdfDocumentHandle {
   docHandle: number;
   dataPtr: number;
@@ -16,7 +28,11 @@ export interface PdfDocumentHandle {
 
 export type PermissionInfo = Pick<
   DocumentInfo,
-  "permissions" | "openedWithOwnerPassword" | "permissionAccessLevel"
+  | "permissions"
+  | "openedWithOwnerPassword"
+  | "permissionAccessLevel"
+  | "encryption"
+  | "canPreserveEncryption"
 >;
 
 export function readPermissionInfo(
@@ -32,11 +48,46 @@ export function readPermissionInfo(
       permissions: summary.permissions,
       openedWithOwnerPassword: summary.openedWithOwnerPassword,
       permissionAccessLevel: summary.accessLevel,
+      ...(summary.algorithm !== undefined
+        ? {
+            encryption: {
+              algorithm: summary.algorithm,
+              permissionFlags: summary.permissionFlags,
+              permissions: summary.permissions,
+              hasRestrictions: summary.hasRestrictions,
+            },
+            canPreserveEncryption: summary.canPreserveEncryption ?? false,
+          }
+        : {}),
     };
   } catch {
     // Advisory metadata may be unavailable even when PDFium can open the document.
     return;
   }
+}
+
+/**
+ * Recomputes permission metadata across in-memory reloads without re-inspecting on
+ * same-password edits. When redaction clears the password (`nextPassword === null`),
+ * advisory UI restrictions stay active while `encryption`/`canPreserveEncryption` clear (#4040).
+ */
+export function resolveReloadPermissionInfo(
+  bytes: Uint8Array,
+  effectivePassword: string | undefined,
+  prev: PermissionInfo | undefined,
+  nextPassword?: string | null,
+): PermissionInfo | undefined {
+  if (nextPassword === null) {
+    return prev
+      ? {
+          permissions: prev.permissions,
+          openedWithOwnerPassword: prev.openedWithOwnerPassword,
+          permissionAccessLevel: prev.permissionAccessLevel,
+        }
+      : undefined;
+  }
+  if (nextPassword === undefined && prev !== undefined) return prev;
+  return readPermissionInfo(bytes, effectivePassword);
 }
 
 export function readPdfDocumentInfo(

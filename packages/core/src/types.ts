@@ -73,6 +73,10 @@ export interface DocumentInfo {
   /** True only when verified as unlocked with the owner password (#988, #1331). */
   openedWithOwnerPassword?: boolean;
   permissionAccessLevel?: PdfPermissionAccessLevel;
+  /** Declarative PDF encryption metadata when the document is encrypted (#4040). */
+  encryption?: import("./annotation-types.js").RedactionRemovedSecurityInfo;
+  /** Whether the active session can re-encrypt with the same password and `/P` flags (#4040). */
+  canPreserveEncryption?: boolean;
   /** Updated layer list after importing pages with optional content. */
   mergedLayers?: import("./pdf-layers.js").PdfLayerMetadata;
   /** Which parser path produced this document (`"ts"` or `"wasm"`) for diagnostics (#1181). */
