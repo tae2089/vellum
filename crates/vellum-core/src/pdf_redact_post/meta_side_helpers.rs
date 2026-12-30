@@ -106,10 +106,6 @@ pub(crate) fn scrub_marked_content_stream(
         }
         return None;
     };
-    let text = latin1_to_string(&raw);
-    if !text.contains("/Alt") && !text.contains("/ActualText") && !text.contains("/E") {
-        return None;
-    }
     let Some(mut parsed) = tokenize_content_stream(&raw) else {
         warnings.push(
             "Content stream could not be tokenized for marked-content Alt/ActualText scrubbing."
@@ -145,7 +141,8 @@ pub(crate) fn scrub_marked_content_stream(
         filter_raw.as_deref(),
         Some("/FlateDecode" | "[/FlateDecode]" | "/Fl" | "[/Fl]")
     );
-    let replace_filter = has_filter && !is_plain_flate;
+    let has_decode_parms = get_dict_entry_value(dict, "/DecodeParms").is_some();
+    let replace_filter = has_filter && (!is_plain_flate || has_decode_parms);
     let kind = if has_filter {
         "compressed stream"
     } else {

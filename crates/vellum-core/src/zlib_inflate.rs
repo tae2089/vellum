@@ -291,31 +291,42 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     }
 }
 
-/// Applies PNG row unfiltering (`/Predictor 10..=15`) with byte width `columns` (bpp = 1).
-pub(crate) fn unfilter_png_predictor(raw: &[u8], columns: usize) -> Result<Vec<u8>, &'static str> {
-    if columns == 0 {
+/// Applies PNG row unfiltering (`/Predictor 10..=15`) with byte width `row_bytes` and pixel `bpp`.
+pub(crate) fn unfilter_png_predictor_bpp(
+    raw: &[u8],
+    row_bytes: usize,
+    bpp: usize,
+) -> Result<Vec<u8>, &'static str> {
+    if row_bytes == 0 {
         return Err("invalid predictor columns");
     }
-    let stride = columns.checked_add(1).ok_or("predictor stride overflow")?;
+    let bpp = bpp.max(1);
+    let stride = row_bytes
+        .checked_add(1)
+        .ok_or("predictor stride overflow")?;
     if !raw.len().is_multiple_of(stride) {
         return Err("predictor length mismatch");
     }
     let rows = raw.len() / stride;
-    let mut out = vec![0u8; rows * columns];
+    let mut out = vec![0u8; rows * row_bytes];
     for r in 0..rows {
         let filter = raw[r * stride];
         let src = &raw[r * stride + 1..(r + 1) * stride];
-        let row_start = r * columns;
-        for c in 0..columns {
+        let row_start = r * row_bytes;
+        for c in 0..row_bytes {
             let x = src[c];
-            let a = if c > 0 { out[row_start + c - 1] } else { 0 };
-            let b = if r > 0 {
-                out[row_start - columns + c]
+            let a = if c >= bpp {
+                out[row_start + c - bpp]
             } else {
                 0
             };
-            let pc = if r > 0 && c > 0 {
-                out[row_start - columns + c - 1]
+            let b = if r > 0 {
+                out[row_start - row_bytes + c]
+            } else {
+                0
+            };
+            let pc = if r > 0 && c >= bpp {
+                out[row_start - row_bytes + c - bpp]
             } else {
                 0
             };
@@ -330,4 +341,9 @@ pub(crate) fn unfilter_png_predictor(raw: &[u8], columns: usize) -> Result<Vec<u
         }
     }
     Ok(out)
+}
+
+/// Applies PNG row unfiltering (`/Predictor 10..=15`) with byte width `columns` (bpp = 1).
+pub(crate) fn unfilter_png_predictor(raw: &[u8], columns: usize) -> Result<Vec<u8>, &'static str> {
+    unfilter_png_predictor_bpp(raw, columns, 1)
 }

@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::pdf_type3_redact::pdf_parse::{latin1_to_string, parse_ref_num};
-use crate::zlib_inflate::zlib_inflate;
 
 use super::dict_scan::{
     dict_value_slice, get_dict_entry_value, scan_dict_spans, scan_pdf_references,
@@ -14,6 +13,7 @@ use super::remaining_terms::{
     collect_ordered_pages, decode_dict_value_text, extract_remaining_query_terms,
     extract_widget_text, resolve_dest_page, text_matches_query_terms,
 };
+use super::stream_filters::decode_pdf_stream;
 use super::text_scrub::{decode_utf16_be, decode_utf16_le};
 use super::unpack::PdfObjEntry;
 
@@ -21,20 +21,18 @@ pub use super::remaining_terms::RemainingLocation;
 
 const MAX_ATT_INFLATE_BYTES: usize = 8 * 1024 * 1024;
 
-fn inspect_attachment_stream(entry: &PdfObjEntry, terms: &[String]) -> bool {
+fn inspect_attachment_stream(
+    entry: &PdfObjEntry,
+    entries: &BTreeMap<u32, PdfObjEntry>,
+    terms: &[String],
+) -> bool {
     let Some(raw_stm) = entry.stream.as_deref() else {
         return false;
     };
-    let filter = get_dict_entry_value(&entry.dict, "/Filter");
-    let decoded = match filter.as_deref() {
-        None => raw_stm.to_vec(),
-        Some("/FlateDecode" | "[/FlateDecode]" | "/Fl" | "[/Fl]") => {
-            let Ok(v) = zlib_inflate(raw_stm, MAX_ATT_INFLATE_BYTES) else {
-                return true;
-            };
-            v
-        }
-        Some(_) => return true,
+    let Some(decoded) =
+        decode_pdf_stream(&entry.dict, raw_stm, Some(entries), MAX_ATT_INFLATE_BYTES)
+    else {
+        return true;
     };
     if decoded.starts_with(&[0xfe, 0xff]) {
         return text_matches_query_terms(&decode_utf16_be(&decoded[2..]), terms);
@@ -72,7 +70,7 @@ fn filespec_matches_or_binary(
             && let Some(stm_entry) = entries.get(&id)
         {
             seen_att.insert(id);
-            if inspect_attachment_stream(stm_entry, terms) {
+            if inspect_attachment_stream(stm_entry, entries, terms) {
                 return true;
             }
         }
@@ -311,7 +309,8 @@ fn scan_catalog_and_fallback_attachments(
         let typ = get_dict_entry_value(&entry.dict, "/Type");
         let hit = (typ.as_deref() == Some("/Filespec")
             && filespec_matches_or_binary(&entry.dict, entries, terms, seen_att))
-            || (typ.as_deref() == Some("/EmbeddedFile") && inspect_attachment_stream(entry, terms));
+            || (typ.as_deref() == Some("/EmbeddedFile")
+                && inspect_attachment_stream(entry, entries, terms));
         if hit {
             out.insert(RemainingLocation {
                 kind: "attachment".to_string(),

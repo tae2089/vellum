@@ -197,6 +197,19 @@ fn is_hangul(ch: char) -> bool {
     ('\u{AC00}'..='\u{D7A3}').contains(&ch)
 }
 
+fn is_unspaced_script(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{3040}'..='\u{30FF}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{0E00}'..='\u{0EFF}'
+            | '\u{1000}'..='\u{109F}'
+            | '\u{1780}'..='\u{17FF}'
+    )
+}
+
 fn is_ascii_word_char(ch: Option<char>) -> bool {
     ch.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
 }
@@ -243,6 +256,19 @@ fn is_valid_boundary(chars: &[char], idx: usize, token: &[char]) -> bool {
     }
     if token.len() >= 3 && token.iter().all(|&c| is_hangul(c)) {
         return prev.is_none_or(|c| !is_hangul(c));
+    }
+    if token.len() >= 2 && token.iter().any(|&c| is_unspaced_script(c)) {
+        let start_ok = token.first().is_none_or(|&c| {
+            is_unspaced_script(c)
+                || !c.is_alphanumeric()
+                || prev.is_none_or(|p| !p.is_alphanumeric())
+        });
+        let end_ok = token.last().is_none_or(|&c| {
+            is_unspaced_script(c)
+                || !c.is_alphanumeric()
+                || next.is_none_or(|n| !n.is_alphanumeric())
+        });
+        return start_ok && end_ok;
     }
     let start_ok = token
         .first()

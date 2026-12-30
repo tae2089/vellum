@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::pdf_type3_redact::pdf_parse::string_to_latin1;
 
 use super::dict_scan::{
-    dict_value_slice, get_dict_entry_value, parse_single_ref, scan_dict_spans,
-    scan_dict_spans_bytes, scan_pdf_references, strip_balanced_dict_entry,
+    dict_value_slice, get_dict_entry_value, has_dict_key_recursive, parse_single_ref,
+    scan_dict_spans, scan_dict_spans_bytes, scan_pdf_references, strip_balanced_dict_entry,
 };
 use super::meta_side_helpers::{
     is_pdf_string_token, scrub_marked_content_stream, strip_alt_keys_if_matching,
@@ -228,9 +228,9 @@ fn scrub_single_side_entry(
         }
     }
     if !ctx.tokens.is_empty()
-        && (entry.dict.contains("/Alt")
-            || entry.dict.contains("/ActualText")
-            || entry.dict.contains("/E"))
+        && (has_dict_key_recursive(&entry.dict, "/Alt")
+            || has_dict_key_recursive(&entry.dict, "/ActualText")
+            || has_dict_key_recursive(&entry.dict, "/E"))
     {
         let (next, rem) = strip_alt_keys_if_matching(&entry.dict, ctx.tokens);
         if rem > 0 {
