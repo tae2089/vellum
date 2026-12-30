@@ -1,0 +1,383 @@
+{
+  "chromium": {
+    "fixture": {
+      "pageIndex": 0,
+      "pageWidth": 800,
+      "pageHeight": 600,
+      "fullText": "A",
+      "spans": [
+        {
+          "text": "A",
+          "charStart": 0,
+          "charEnd": 1,
+          "fontSize": 18,
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "width": 0.02,
+            "height": 0.1
+          }
+        }
+      ]
+    },
+    "words": [
+      {
+        "text": "A",
+        "rect": {
+          "left": 0,
+          "top": 0,
+          "width": 0.02,
+          "height": 0.1
+        }
+      },
+      {
+        "text": "A B C D",
+        "rect": {
+          "left": 0,
+          "top": 0,
+          "width": 0.8,
+          "height": 0.1
+        }
+      },
+      {
+        "text": "A",
+        "rect": {
+          "left": 0.9,
+          "top": 0,
+          "width": 0.06,
+          "height": 0.1
+        }
+      }
+    ],
+    "before": {
+      "pageIndex": 0,
+      "pageWidth": 800,
+      "pageHeight": 600,
+      "fullText": "A A",
+      "spans": [
+        {
+          "text": "A",
+          "charStart": 0,
+          "charEnd": 1,
+          "fontSize": 18,
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "width": 0.02,
+            "height": 0.1
+          }
+        },
+        {
+          "text": "A",
+          "rect": {
+            "left": 0.9,
+            "top": 0,
+            "width": 0.06,
+            "height": 0.1
+          },
+          "fontSize": 60,
+          "charStart": 2,
+          "charEnd": 3
+        }
+      ]
+    },
+    "after": {
+      "pageIndex": 0,
+      "pageWidth": 800,
+      "pageHeight": 600,
+      "fullText": "A A B C D A",
+      "spans": [
+        {
+          "text": "A",
+          "charStart": 0,
+          "charEnd": 1,
+          "fontSize": 18,
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "width": 0.02,
+            "height": 0.1
+          }
+        },
+        {
+          "text": "A B C D",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "width": 0.8,
+            "height": 0.1
+          },
+          "fontSize": 60,
+          "charStart": 2,
+          "charEnd": 9
+        },
+        {
+          "text": "A",
+          "rect": {
+            "left": 0.9,
+            "top": 0,
+            "width": 0.06,
+            "height": 0.1
+          },
+          "fontSize": 60,
+          "charStart": 10,
+          "charEnd": 11
+        }
+      ]
+    }
+  },
+  "firefox": {
+    "fixture": {
+      "pageIndex": 0,
+      "pageWidth": 800,
+      "pageHeight": 600,
+      "fullText": "A",
+      "spans": [
+        {
+          "text": "A",
+          "charStart": 0,
+          "charEnd": 1,
+          "fontSize": 18,
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "width": 0.02,
+            "height": 0.1
+          }
+        }
+      ]
+    },
+    "words": [
+      {
+        "text": "A",
+        "rect": {
+          "left": 0,
+          "top": 0,
+          "width": 0.02,
+          "height": 0.1
+        }
+      },
+      {
+        "text": "A B C D",
+        "rect": {
+          "left": 0,
+          "top": 0,
+          "width": 0.8,
+          "height": 0.1
+        }
+      },
+      {
+        "text": "A",
+        "rect": {
+          "left": 0.9,
+          "top": 0,
+          "width": 0.06,
+          "height": 0.1
+        }
+      }
+    ],
+    "before": {
+      "pageIndex": 0,
+      "pageWidth": 800,
+      "pageHeight": 600,
+      "fullText": "A A",
+      "spans": [
+        {
+          "text": "A",
+          "charStart": 0,
+          "charEnd": 1,
+          "fontSize": 18,
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "width": 0.02,
+            "height": 0.1
+          }
+        },
+        {
+          "text": "A",
+          "rect": {
+            "left": 0.9,
+            "top": 0,
+            "width": 0.06,
+            "height": 0.1
+          },
+          "fontSize": 60,
+          "charStart": 2,
+          "charEnd": 3
+        }
+      ]
+    },
+    "after": {
+      "pageIndex": 0,
+      "pageWidth": 800,
+      "pageHeight": 600,
+      "fullText": "A A B C D A",
+      "spans": [
+        {
+          "text": "A",
+          "charStart": 0,
+          "charEnd": 1,
+          "fontSize": 18,
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "width": 0.02,
+            "height": 0.1
+          }
+        },
+        {
+          "text": "A B C D",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "width": 0.8,
+            "height": 0.1
+          },
+          "fontSize": 60,
+          "charStart": 2,
+          "charEnd": 9
+        },
+        {
+          "text": "A",
+          "rect": {
+            "left": 0.9,
+            "top": 0,
+            "width": 0.06,
+            "height": 0.1
+          },
+          "fontSize": 60,
+          "charStart": 10,
+          "charEnd": 11
+        }
+      ]
+    }
+  },
+  "webkit": {
+    "fixture": {
+      "pageIndex": 0,
+      "pageWidth": 800,
+      "pageHeight": 600,
+      "fullText": "A",
+      "spans": [
+        {
+          "text": "A",
+          "charStart": 0,
+          "charEnd": 1,
+          "fontSize": 18,
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "width": 0.02,
+            "height": 0.1
+          }
+        }
+      ]
+    },
+    "words": [
+      {
+        "text": "A",
+        "rect": {
+          "left": 0,
+          "top": 0,
+          "width": 0.02,
+          "height": 0.1
+        }
+      },
+      {
+        "text": "A B C D",
+        "rect": {
+          "left": 0,
+          "top": 0,
+          "width": 0.8,
+          "height": 0.1
+        }
+      },
+      {
+        "text": "A",
+        "rect": {
+          "left": 0.9,
+          "top": 0,
+          "width": 0.06,
+          "height": 0.1
+        }
+      }
+    ],
+    "before": {
+      "pageIndex": 0,
+      "pageWidth": 800,
+      "pageHeight": 600,
+      "fullText": "A A",
+      "spans": [
+        {
+          "text": "A",
+          "charStart": 0,
+          "charEnd": 1,
+          "fontSize": 18,
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "width": 0.02,
+            "height": 0.1
+          }
+        },
+        {
+          "text": "A",
+          "rect": {
+            "left": 0.9,
+            "top": 0,
+            "width": 0.06,
+            "height": 0.1
+          },
+          "fontSize": 60,
+          "charStart": 2,
+          "charEnd": 3
+        }
+      ]
+    },
+    "after": {
+      "pageIndex": 0,
+      "pageWidth": 800,
+      "pageHeight": 600,
+      "fullText": "A A B C D A",
+      "spans": [
+        {
+          "text": "A",
+          "charStart": 0,
+          "charEnd": 1,
+          "fontSize": 18,
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "width": 0.02,
+            "height": 0.1
+          }
+        },
+        {
+          "text": "A B C D",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "width": 0.8,
+            "height": 0.1
+          },
+          "fontSize": 60,
+          "charStart": 2,
+          "charEnd": 9
+        },
+        {
+          "text": "A",
+          "rect": {
+            "left": 0.9,
+            "top": 0,
+            "width": 0.06,
+            "height": 0.1
+          },
+          "fontSize": 60,
+          "charStart": 10,
+          "charEnd": 11
+        }
+      ]
+    }
+  }
+}
