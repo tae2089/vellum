@@ -17,7 +17,7 @@ export interface ConvertScanStats {
 
 export const MAX_CONVERT_INPUT_CHARS = 2 * 1024 * 1024;
 
-const ESCAPABLE_MD_CHARS = new Set(["\\", "#", "*", "_", "`"]);
+const ESCAPABLE_MD_CHARS = new Set("\\#*_`[]>+~=-.)");
 
 function pushRun(runs: TextRun[], text: string, bold: boolean): void {
   if (!text) return;
@@ -354,7 +354,7 @@ export function convertMarkdownToFormattedLines(
 ): FormattedTextLine[] {
   const lines: FormattedTextLine[] = [];
   let fence: { char: "`" | "~"; len: number } | null = null;
-  for (const raw of markdown.split(/\r?\n/)) {
+  for (const raw of markdown.split(/\r\n?|\n/)) {
     const m = matchCodeFence(raw);
     if (fence) {
       if (m && m.char === fence.char && m.len >= fence.len && m.rest.trim() === "") {

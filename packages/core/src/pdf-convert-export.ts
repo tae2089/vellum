@@ -34,10 +34,12 @@ export function extractPdfToReflowHtml(
   return `<article class="vellum-reflow">\n${sections.join("\n")}\n</article>`;
 }
 
-/** Escapes body Markdown metacharacters (`#` heading prefixes, `*`, `\`) so literal text stays plain (#1417). */
-function escapeMarkdownBody(text: string): string {
-  const escaped = text.replaceAll("\\", "\\\\").replaceAll("*", "\\*");
-  return escaped.replace(/^(\s*)(#+)(?=\s|$)/, "$1\\$2");
+/** Escapes literal PDF punctuation that would open Markdown syntax. */
+function escapeMarkdownText(text: string): string {
+  return text
+    .replace(/[\\*_[\]`]/g, "\\$&")
+    .replace(/^([ \t]*)([#>+~=-])/gm, "$1\\$2")
+    .replace(/^([ \t]*\d{1,9})([.)])(?=[ \t]|$)/gm, "$1\\$2");
 }
 
 /** Exports extracted PDF text pages to Markdown (#760, #1417). */
@@ -47,11 +49,10 @@ export function extractPdfToMarkdown(
 ): string {
   return pages
     .map((p) => {
-      const lines = collectPdfReflowLines(p).map((s) =>
-        isHeading(s, p.pageIndex)
-          ? `## ${s.text.replaceAll("\\", "\\\\").replaceAll("*", "\\*")}`
-          : escapeMarkdownBody(s.text),
-      );
+      const lines = collectPdfReflowLines(p).map((s) => {
+        const text = escapeMarkdownText(s.text);
+        return isHeading(s, p.pageIndex) ? `## ${text}` : text;
+      });
       return lines.join("\n\n");
     })
     .join("\n\n---\n\n");
