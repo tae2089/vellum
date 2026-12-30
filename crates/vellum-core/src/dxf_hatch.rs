@@ -10,6 +10,23 @@ use crate::dxf_hatch_fill::{
 use crate::dxf_stream::{DxfPoint, DxfStreamEntity};
 use crate::dxf_types::parse_true_color;
 
+// Hatches are flattened before viewport scale is known, so the error is measured
+// in drawing units. Keep the existing per-edge work cap and angular detail floor.
+const HATCH_ARC_CHORD_TOLERANCE: f64 = 0.5;
+const MAX_HATCH_ARC_SEGMENTS: usize = 48;
+const HATCH_ARC_SEGMENT_WARNING: &str =
+    "DXF hatch arc segment limit (48) reached. The curve may exceed the chord tolerance.";
+
+fn hatch_arc_steps(radius: f64, sweep: f64) -> f64 {
+    // Chord sagitta is 2r sin²(θ/4). This form stays precise for large radii.
+    let quarter_angle = (HATCH_ARC_CHORD_TOLERANCE / (2.0 * radius))
+        .min(1.0)
+        .sqrt()
+        .asin();
+    let by_tolerance = (sweep.to_radians() / (4.0 * quarter_angle)).ceil();
+    (sweep / 15.0).round().max(12.0).max(by_tolerance)
+}
+
 #[derive(Default)]
 pub(crate) struct HatchBuilder {
     pub layer: String,
@@ -146,17 +163,22 @@ impl HatchBuilder {
             push_warning_once(&mut self.warnings, HATCH_COORD_LIMIT_WARNING);
             return;
         }
-        let mut sweep = end_deg - start_deg;
-        if sweep <= 0.0 {
-            sweep += 360.0;
-        }
-        if sweep > 360.0 {
-            sweep = 360.0;
-        }
+        let span = end_deg - start_deg;
+        let sweep = if span == 0.0 || span.abs() >= 360.0 {
+            360.0
+        } else {
+            span.rem_euclid(360.0)
+        };
+        let requested_steps = hatch_arc_steps(r, sweep);
+        #[allow(clippy::cast_precision_loss)]
+        let cap = MAX_HATCH_ARC_SEGMENTS as f64;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let steps = (sweep / 15.0).round().clamp(12.0, 48.0) as usize;
+        let steps = requested_steps.min(cap) as usize;
+        if requested_steps > cap {
+            push_warning_once(&mut self.warnings, HATCH_ARC_SEGMENT_WARNING);
+        }
         // DXF clockwise arcs (code 73=0) store negated angles and sweep clockwise (#1651).
-        let start = if ccw { start_deg } else { -start_deg };
+        let start = (if ccw { start_deg } else { -start_deg }).rem_euclid(360.0);
         let dir = if ccw { 1.0 } else { -1.0 };
         for i in 0..=steps {
             #[allow(clippy::cast_precision_loss)]
