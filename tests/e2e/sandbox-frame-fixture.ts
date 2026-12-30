@@ -134,6 +134,7 @@ export async function observeSandboxPrint(frame: Frame) {
       const urls = jobs[0] ?? [];
       const pages = [];
       for (const url of urls) {
+        const { type } = await (await fetch(url)).blob();
         const image = new Image();
         image.src = url;
         await image.decode();
@@ -146,7 +147,7 @@ export async function observeSandboxPrint(frame: Frame) {
         ctx.drawImage(image, Math.floor(width * 0.8), Math.floor(height * 0.68), 1, 1, 0, 0, 1, 1);
         const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
         pages.push({
-          png: url.startsWith("data:image/png;base64,"),
+          png: type === "image/png",
           width,
           height,
           blue: r < 90 && g > 50 && b > 120 && a === 255,

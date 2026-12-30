@@ -50,6 +50,9 @@ async function openMixedPdf(page: Page) {
   return viewer;
 }
 
+/** CSS pixels kept clear between a fitted page and the page bar below it. */
+const PAGE_BAR_GAP = 8;
+
 async function expectFit(
   viewer: Locator,
   action: "Fit Page" | "Fit Width",
@@ -66,6 +69,9 @@ async function expectFit(
       if (!viewport) throw new Error("Page canvas missing its scroll viewport");
       const view = viewport.getBoundingClientRect();
       const page = el.getBoundingClientRect();
+      const style = getComputedStyle(viewport);
+      const dock = (el.getRootNode() as ShadowRoot).querySelector<HTMLElement>(".viewer-dock");
+      if (!dock) throw new Error("Page bar missing");
       return {
         left: page.left - view.left,
         top: page.top - view.top,
@@ -73,11 +79,17 @@ async function expectFit(
         height: page.height,
         viewWidth: viewport.clientWidth,
         viewHeight: viewport.clientHeight,
+        padX: Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight),
+        padY: Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom),
+        dockHeight: dock.offsetHeight,
+        dockTop: dock.getBoundingClientRect().top - view.top,
       };
     });
-    // Fit reserves 64 CSS pixels per axis, and 54 more below the page for the page bar. Zoom rounds to the nearest percentage point.
-    const fitWidth = (bounds.viewWidth - 64) / width;
-    const fitPage = Math.min(fitWidth, (bounds.viewHeight - 64 - 54) / height);
+    // Fit leaves the viewport padding, and Fit Page also the page bar, whose height varies. Zoom
+    // rounds to the nearest percent, hence the tolerance.
+    const fitWidth = (bounds.viewWidth - bounds.padX) / width;
+    const room = bounds.viewHeight - bounds.padY - bounds.dockHeight - PAGE_BAR_GAP;
+    const fitPage = Math.min(fitWidth, room / height);
     const scale = action === "Fit Page" ? fitPage : fitWidth;
     expect(Math.abs(bounds.width - width * scale)).toBeLessThanOrEqual(width * 0.005 + 1);
     expect(Math.abs(bounds.height - height * scale)).toBeLessThanOrEqual(height * 0.005 + 1);
@@ -85,7 +97,7 @@ async function expectFit(
     expect(bounds.left + bounds.width).toBeLessThanOrEqual(bounds.viewWidth);
     if (action === "Fit Page") {
       expect(bounds.top).toBeGreaterThanOrEqual(0);
-      expect(bounds.top + bounds.height).toBeLessThanOrEqual(bounds.viewHeight);
+      expect(bounds.top + bounds.height).toBeLessThanOrEqual(bounds.dockTop);
     }
   }).toPass({ timeout: 10_000 });
   await expect(viewer.locator(".page-input")).toHaveValue(String(pageNumber));

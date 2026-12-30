@@ -207,20 +207,22 @@ test("every HWP export clears the input and the next export starts empty, includ
     const result = await button.evaluate((button, format) => {
       const root = button.getRootNode() as ShadowRoot;
       const input = root.querySelector<HTMLInputElement>('input[type="password"]');
+      const confirm = root.querySelector<HTMLInputElement>('input[name="confirmExportPassword"]');
       const next = Array.from(root.querySelectorAll("button")).find(
         (item) => item.textContent?.trim() === "Export HWP",
       );
-      if (!input || !next) throw new Error("Missing HWP export controls");
+      if (!input || !confirm || !next) throw new Error("Missing HWP export controls");
       const value = crypto.randomUUID();
       const pdf = format === "pdf";
       const state = { direct: 0, valid: false, cleared: false, nextEmpty: false };
       let first: CustomEvent | undefined;
+      const firstExport = new AbortController();
       root.host.addEventListener(
         pdf ? "hwp-export-pdf" : "hwp-export",
         (event) => {
           first = event as CustomEvent;
           state.direct++;
-          state.cleared = !input.value;
+          state.cleared = !input.value && !confirm.value;
           const detail = first.detail;
           state.valid = pdf
             ? detail?.hasUnappliedChanges === false && !("password" in detail)
@@ -229,11 +231,17 @@ test("every HWP export clears the input and the next export starts empty, includ
               detail?.format === format &&
               detail.password === value;
         },
-        { once: true },
+        { once: true, signal: firstExport.signal },
       );
-      input.value = value;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
+      for (const field of [input, confirm]) {
+        field.value = value;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
       (button as HTMLButtonElement).click();
+      // HML cannot be encrypted, so a password stops its export instead of being dropped silently.
+      const refused = format === "hml" && state.direct === 0;
+      firstExport.abort();
+      if (refused) state.cleared = !input.value && !confirm.value;
       // Submit again in the very same task, before a Lit render can reset the DOM.
       root.host.addEventListener(
         "hwp-export",
@@ -244,11 +252,12 @@ test("every HWP export clears the input and the next export starts empty, includ
         { once: true },
       );
       next.click();
-      return { ...state, released: pdf || first?.detail === null };
+      return { ...state, refused, released: pdf || refused || first?.detail === null };
     }, format);
     expect(result).toEqual({
-      direct: 1,
-      valid: true,
+      direct: format === "hml" ? 0 : 1,
+      valid: format !== "hml",
+      refused: format === "hml",
       cleared: true,
       nextEmpty: true,
       released: true,

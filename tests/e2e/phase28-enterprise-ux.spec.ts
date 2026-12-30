@@ -15,7 +15,7 @@ test("Phase 28: enterprise UX, modular customization, WCAG 2.1 AA, and mobile la
   await expect(viewer.locator('.page-slot[data-page="0"] canvas')).toBeVisible({ timeout: 15_000 });
 
   // 1. aria-live polite status region reflects current page / total pages
-  const statusRegion = viewer.locator('[role="status"][aria-live="polite"]');
+  const statusRegion = viewer.getByRole("status", { name: "Document status announcements" });
   await expect(statusRegion).toContainText("1 of 2");
 
   // 2. disabledElements hides targeted toolbar controls
