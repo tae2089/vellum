@@ -54,26 +54,38 @@ function resolveFilterAuthorDisplay(
   return options.aliases?.get(key) ?? unknownLabel;
 }
 
+function cycleRepresentative(entry: string, path: ReadonlyMap<string, number>): string {
+  const start = path.get(entry);
+  if (start === undefined) return entry;
+  let root = entry;
+  // Compare IDs independently of input order, entry point, and locale.
+  for (const [id, index] of path) {
+    if (index >= start && id < root) root = id;
+  }
+  return root;
+}
+
 // Resolve each parent chain once without recursing through untrusted XFDF.
-// Missing parents become independent cards. A cycle gets one visible root.
+// Missing parents become independent cards. Only cycle members can represent a cycle.
 function threadRoots(annotations: readonly Annotation[]) {
   const byId = new Map(annotations.map((a) => [a.id, a]));
   const roots = new Map<string, string>();
   for (const mark of annotations) {
     if (roots.has(mark.id)) continue;
-    const path = new Set<string>();
-    let node = mark;
-    while (!roots.has(node.id) && !path.has(node.id)) {
-      path.add(node.id);
-      const parent = node.inReplyTo && byId.get(node.inReplyTo);
-      if (!parent) break;
-      node = parent;
+    const path = new Map<string, number>();
+    let node: Annotation | undefined = mark;
+    let root = mark.id;
+    while (node && !roots.has(node.id) && !path.has(node.id)) {
+      root = node.id;
+      path.set(node.id, path.size);
+      node = node.inReplyTo ? byId.get(node.inReplyTo) : undefined;
     }
-    const root = roots.get(node.id) ?? node.id;
-    for (const id of path) roots.set(id, root);
+    if (node) root = roots.get(node.id) ?? cycleRepresentative(node.id, path);
+    for (const id of path.keys()) roots.set(id, root);
   }
   return roots;
 }
+
 function authorSearchKey(value: string): string {
   return value.normalize("NFC").toLowerCase().normalize("NFC");
 }
