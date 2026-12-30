@@ -188,7 +188,7 @@ console.log(`[check] Rule 7: Max source file size (<= ${MAX_FILE_LINES} lines)`)
 const allCheckedSourceFiles = [...rustSourceFiles, ...tsJsSourceFiles, ...nativeSourceFiles];
 for (const file of allCheckedSourceFiles) {
   const content = readFileSync(file, "utf8");
-  const lineCount = content.split(/\r?\n/).length;
+  const lineCount = content.split("\n").length - Number(content === "" || content.endsWith("\n"));
   if (lineCount > MAX_FILE_LINES) {
     errors.push(
       `[max-file-lines] ${rel(file)} has ${lineCount} lines (limit: ${MAX_FILE_LINES}); split into smaller modules`,
