@@ -245,7 +245,7 @@ fn issue_1275_allowlist_visual_review_and_unclassified_reject() {
     let ltv_off = ltv_pdf.len();
     ltv_pdf.extend_from_slice(
         format!(
-            "\n6 0 obj\n<< /Length 5 >>\nstream\n0abcd\nendstream\nendobj\n\
+            "\n6 0 obj\n<< /Length 5 >>\nstream\n0\x03\x02\x01\x01\nendstream\nendobj\n\
              7 0 obj\n<< /Certs [6 0 R] >>\nendobj\n\
              1 0 obj\n<< /Type /Catalog /Pages 2 0 R /DSS 7 0 R >>\nendobj\n\
              xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n{ltv_off}\n%%EOF\n"
@@ -537,7 +537,7 @@ fn build_synthetic_prev_and_dss_gap(
         let obj_id = base_objs + 1 + k;
         let _ = write!(
             gap,
-            "{obj_id} 0 obj\n<< /Length 5 >>\nstream\n0abcd\nendstream\nendobj\n"
+            "{obj_id} 0 obj\n<< /Length 5 >>\nstream\n0\x03\x02\x01\x01\nendstream\nendobj\n"
         );
         let _ = write!(refs, "{obj_id} 0 R ");
     }
@@ -702,7 +702,7 @@ fn emits_phase93_1_snapshot_json() {
     let ltv_off = ltv.len();
     ltv.extend_from_slice(
         format!(
-            "\n6 0 obj\n<< /Length 5 >>\nstream\n0abcd\nendstream\nendobj\n\
+            "\n6 0 obj\n<< /Length 5 >>\nstream\n0\x03\x02\x01\x01\nendstream\nendobj\n\
              7 0 obj\n<< /Certs [6 0 R] >>\nendobj\n\
              1 0 obj\n<< /Type /Catalog /Pages 2 0 R /DSS 7 0 R >>\nendobj\n\
              xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n{ltv_off}\n%%EOF\n"

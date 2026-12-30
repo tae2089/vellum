@@ -38,6 +38,7 @@ pub(super) struct ParsedCmsSigner<'a> {
     pub(super) signed_attrs_raw: Option<&'a [u8]>,
     pub(super) message_digest: Option<&'a [u8]>,
     pub(super) sig_alg_oid: &'a [u8],
+    pub(super) sig_alg_params: &'a [u8],
     pub(super) signature: &'a [u8],
 }
 
@@ -258,6 +259,7 @@ fn parse_single_signer_info(si_value: &[u8]) -> Option<SignerParseResult<'_>> {
         signed_attrs_raw,
         message_digest,
         sig_alg_oid: sig_alg_oid.value,
+        sig_alg_params: sig_alg_oid.rest,
         signature: sig_octet.value,
     }))
 }

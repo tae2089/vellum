@@ -3,15 +3,67 @@ use p384::ecdsa::{Signature as P384Sig, VerifyingKey as P384Key};
 use rsa::BigUint;
 use rsa::RsaPublicKey;
 use rsa::pkcs1v15::{Signature as RsaSig, VerifyingKey as RsaKey};
+use rsa::pss::Pss;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use signature::Verifier;
 use signature::hazmat::PrehashVerifier;
 
 use crate::cms_parse::{
     DigestAlg, EcCurve, OID_EC_PUBLIC_KEY, OID_ECDSA_SHA256, OID_ECDSA_SHA384, OID_ECDSA_SHA512,
-    OID_RSA_ENC, OID_RSA_SHA256, OID_RSA_SHA384, OID_RSA_SHA512, PublicKeyMaterial,
-    parse_signed_data,
+    OID_MGF1, OID_RSA_ENC, OID_RSA_SHA256, OID_RSA_SHA384, OID_RSA_SHA512, OID_RSASSA_PSS,
+    PublicKeyMaterial, parse_digest_alg, parse_signed_data,
 };
+use crate::x509::read_tlv;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RsaPssParams {
+    hash_alg: DigestAlg,
+    salt_len: usize,
+}
+
+fn parse_der_small_uint(bytes: &[u8]) -> Option<usize> {
+    if bytes.is_empty() || bytes.len() > 4 || (bytes[0] & 0x80) != 0 {
+        return None;
+    }
+    bytes
+        .iter()
+        .try_fold(0usize, |acc, &b| Some((acc << 8) | usize::from(b)))
+}
+
+fn parse_rsa_pss_params(params_der: &[u8]) -> Option<RsaPssParams> {
+    let seq = read_tlv(params_der)?;
+    if seq.tag != 0x30 || !seq.rest.is_empty() {
+        return None;
+    }
+    let (mut hash_alg, mut mgf_hash_alg, mut salt_len, mut trailer) = (None, None, 20usize, 1usize);
+    let mut cur = seq.value;
+    while let Some(field) = read_tlv(cur) {
+        cur = field.rest;
+        match field.tag {
+            0xA0 => {
+                let alg_id = read_tlv(field.value).filter(|t| t.tag == 0x30)?;
+                hash_alg = Some(parse_digest_alg(alg_id.value)?);
+            }
+            0xA1 => {
+                let mgf = read_tlv(field.value).filter(|t| t.tag == 0x30)?;
+                let oid = read_tlv(mgf.value).filter(|t| t.tag == 0x06 && t.value == OID_MGF1)?;
+                let h = read_tlv(oid.rest).filter(|t| t.tag == 0x30)?;
+                mgf_hash_alg = Some(parse_digest_alg(h.value)?);
+            }
+            0xA2 => {
+                let s = read_tlv(field.value).filter(|t| t.tag == 0x02)?;
+                salt_len = parse_der_small_uint(s.value)?;
+            }
+            0xA3 => {
+                let tr = read_tlv(field.value).filter(|t| t.tag == 0x02)?;
+                trailer = parse_der_small_uint(tr.value)?;
+            }
+            _ => return None,
+        }
+    }
+    let (hash_alg, mgf_hash_alg) = (hash_alg?, mgf_hash_alg?);
+    (trailer == 1 && hash_alg == mgf_hash_alg).then_some(RsaPssParams { hash_alg, salt_len })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CmsVerifyOutcome {
@@ -21,7 +73,7 @@ pub enum CmsVerifyOutcome {
     Unverified,
 }
 
-fn compute_range_digest(alg: DigestAlg, part1: &[u8], part2: &[u8]) -> Vec<u8> {
+pub(crate) fn compute_range_digest(alg: DigestAlg, part1: &[u8], part2: &[u8]) -> Vec<u8> {
     match alg {
         DigestAlg::Sha256 => {
             let mut h = Sha256::new();
@@ -44,7 +96,13 @@ fn compute_range_digest(alg: DigestAlg, part1: &[u8], part2: &[u8]) -> Vec<u8> {
     }
 }
 
-fn verify_rsa(n: &[u8], e: &[u8], alg: DigestAlg, message: &[u8], sig: &[u8]) -> CmsVerifyOutcome {
+fn verify_rsa_pkcs1v15(
+    n: &[u8],
+    e: &[u8],
+    alg: DigestAlg,
+    message: &[u8],
+    sig: &[u8],
+) -> CmsVerifyOutcome {
     let Ok(pk) = RsaPublicKey::new(BigUint::from_bytes_be(n), BigUint::from_bytes_be(e)) else {
         return CmsVerifyOutcome::Unverified;
     };
@@ -57,6 +115,32 @@ fn verify_rsa(n: &[u8], e: &[u8], alg: DigestAlg, message: &[u8], sig: &[u8]) ->
         DigestAlg::Sha512 => RsaKey::<Sha512>::new(pk).verify(message, &rsa_sig).is_ok(),
     };
     if ok {
+        CmsVerifyOutcome::Verified
+    } else {
+        CmsVerifyOutcome::SignatureInvalid
+    }
+}
+
+fn verify_rsa_pss(
+    n: &[u8],
+    e: &[u8],
+    params_der: &[u8],
+    message: &[u8],
+    sig: &[u8],
+) -> CmsVerifyOutcome {
+    let Some(params) = parse_rsa_pss_params(params_der) else {
+        return CmsVerifyOutcome::Unverified;
+    };
+    let Ok(pk) = RsaPublicKey::new(BigUint::from_bytes_be(n), BigUint::from_bytes_be(e)) else {
+        return CmsVerifyOutcome::Unverified;
+    };
+    let digest = compute_range_digest(params.hash_alg, message, &[]);
+    let pss = match params.hash_alg {
+        DigestAlg::Sha256 => Pss::new_with_salt::<Sha256>(params.salt_len),
+        DigestAlg::Sha384 => Pss::new_with_salt::<Sha384>(params.salt_len),
+        DigestAlg::Sha512 => Pss::new_with_salt::<Sha512>(params.salt_len),
+    };
+    if pk.verify(pss, &digest, sig).is_ok() {
         CmsVerifyOutcome::Verified
     } else {
         CmsVerifyOutcome::SignatureInvalid
@@ -101,20 +185,11 @@ fn verify_ecdsa(
     }
 }
 
-fn resolve_ecdsa_digest(sig_alg_oid: &[u8], fallback: DigestAlg) -> DigestAlg {
-    match sig_alg_oid {
-        OID_ECDSA_SHA256 => DigestAlg::Sha256,
-        OID_ECDSA_SHA384 => DigestAlg::Sha384,
-        OID_ECDSA_SHA512 => DigestAlg::Sha512,
-        _ => fallback,
-    }
-}
-
 fn is_supported_sig_alg(oid: &[u8], key: &PublicKeyMaterial<'_>) -> bool {
     match key {
         PublicKeyMaterial::Rsa { .. } => matches!(
             oid,
-            OID_RSA_ENC | OID_RSA_SHA256 | OID_RSA_SHA384 | OID_RSA_SHA512
+            OID_RSA_ENC | OID_RSASSA_PSS | OID_RSA_SHA256 | OID_RSA_SHA384 | OID_RSA_SHA512
         ),
         PublicKeyMaterial::Ec { .. } => matches!(
             oid,
@@ -123,45 +198,29 @@ fn is_supported_sig_alg(oid: &[u8], key: &PublicKeyMaterial<'_>) -> bool {
     }
 }
 
-fn resolve_rsa_digest(sig_alg_oid: &[u8], fallback: DigestAlg) -> DigestAlg {
-    match sig_alg_oid {
-        OID_RSA_SHA256 => DigestAlg::Sha256,
-        OID_RSA_SHA384 => DigestAlg::Sha384,
-        OID_RSA_SHA512 => DigestAlg::Sha512,
-        _ => fallback,
-    }
+pub(crate) struct SignerCryptoInput<'a> {
+    pub(crate) key: &'a PublicKeyMaterial<'a>,
+    pub(crate) digest_alg: DigestAlg,
+    pub(crate) signed_attrs_raw: Option<&'a [u8]>,
+    pub(crate) message_digest: Option<&'a [u8]>,
+    pub(crate) sig_alg_oid: &'a [u8],
+    pub(crate) sig_alg_params: &'a [u8],
+    pub(crate) signature: &'a [u8],
 }
 
-/// Cryptographically verifies CMS/PKCS#7 `SignedData` `messageDigest` against the PDF
-/// `/ByteRange` slices and verifies the RSA or ECDSA signature using the signer certificate.
-#[must_use]
-pub fn verify_cms_signature(cms_der: &[u8], part1: &[u8], part2: &[u8]) -> CmsVerifyOutcome {
-    let Some((certs, si)) = parse_signed_data(cms_der) else {
-        return CmsVerifyOutcome::Unverified;
-    };
-    let signer_cert = si
-        .serial_hex
-        .as_deref()
-        .and_then(|s| certs.iter().find(|c| c.serial_hex.eq_ignore_ascii_case(s)))
-        .or_else(|| {
-            if certs.len() == 1 {
-                certs.first()
-            } else {
-                None
-            }
-        });
-    let Some(cert) = signer_cert else {
-        return CmsVerifyOutcome::Unverified;
-    };
-    if !is_supported_sig_alg(si.sig_alg_oid, &cert.key) {
+pub(crate) fn verify_cms_key_signature(
+    input: &SignerCryptoInput<'_>,
+    part1: &[u8],
+    part2: &[u8],
+) -> CmsVerifyOutcome {
+    if !is_supported_sig_alg(input.sig_alg_oid, input.key) {
         return CmsVerifyOutcome::Unverified;
     }
-
-    let message: Vec<u8> = if let Some(raw_attrs) = si.signed_attrs_raw {
-        let Some(expected_digest) = si.message_digest else {
+    let message: Vec<u8> = if let Some(raw_attrs) = input.signed_attrs_raw {
+        let Some(expected_digest) = input.message_digest else {
             return CmsVerifyOutcome::Unverified;
         };
-        let actual_digest = compute_range_digest(si.digest_alg, part1, part2);
+        let actual_digest = compute_range_digest(input.digest_alg, part1, part2);
         if actual_digest.as_slice() != expected_digest {
             return CmsVerifyOutcome::DigestMismatch;
         }
@@ -177,14 +236,57 @@ pub fn verify_cms_signature(cms_der: &[u8], part1: &[u8], part2: &[u8]) -> CmsVe
         combined
     };
 
-    match cert.key {
+    match *input.key {
+        PublicKeyMaterial::Rsa { n, e } if input.sig_alg_oid == OID_RSASSA_PSS => {
+            verify_rsa_pss(n, e, input.sig_alg_params, &message, input.signature)
+        }
         PublicKeyMaterial::Rsa { n, e } => {
-            let alg = resolve_rsa_digest(si.sig_alg_oid, si.digest_alg);
-            verify_rsa(n, e, alg, &message, si.signature)
+            let alg = match input.sig_alg_oid {
+                OID_RSA_SHA256 => DigestAlg::Sha256,
+                OID_RSA_SHA384 => DigestAlg::Sha384,
+                OID_RSA_SHA512 => DigestAlg::Sha512,
+                _ => input.digest_alg,
+            };
+            verify_rsa_pkcs1v15(n, e, alg, &message, input.signature)
         }
         PublicKeyMaterial::Ec { curve, point } => {
-            let alg = resolve_ecdsa_digest(si.sig_alg_oid, si.digest_alg);
-            verify_ecdsa(curve, point, alg, &message, si.signature)
+            let alg = match input.sig_alg_oid {
+                OID_ECDSA_SHA256 => DigestAlg::Sha256,
+                OID_ECDSA_SHA384 => DigestAlg::Sha384,
+                OID_ECDSA_SHA512 => DigestAlg::Sha512,
+                _ => input.digest_alg,
+            };
+            verify_ecdsa(curve, point, alg, &message, input.signature)
         }
     }
+}
+
+/// Cryptographically verifies CMS/PKCS#7 `SignedData` `messageDigest` against the PDF
+/// `/ByteRange` slices and verifies the RSA (PKCS#1 v1.5 / RSASSA-PSS) or ECDSA signature.
+#[must_use]
+pub fn verify_cms_signature(cms_der: &[u8], part1: &[u8], part2: &[u8]) -> CmsVerifyOutcome {
+    let Some((certs, si)) = parse_signed_data(cms_der) else {
+        return CmsVerifyOutcome::Unverified;
+    };
+    let signer_cert = si
+        .serial_hex
+        .as_deref()
+        .and_then(|s| certs.iter().find(|c| c.serial_hex.eq_ignore_ascii_case(s)))
+        .or_else(|| (certs.len() == 1).then(|| certs.first()).flatten());
+    let Some(cert) = signer_cert else {
+        return CmsVerifyOutcome::Unverified;
+    };
+    verify_cms_key_signature(
+        &SignerCryptoInput {
+            key: &cert.key,
+            digest_alg: si.digest_alg,
+            signed_attrs_raw: si.signed_attrs_raw,
+            message_digest: si.message_digest,
+            sig_alg_oid: si.sig_alg_oid,
+            sig_alg_params: si.sig_alg_params,
+            signature: si.signature,
+        },
+        part1,
+        part2,
+    )
 }

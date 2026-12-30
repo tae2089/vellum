@@ -115,6 +115,34 @@ pub(super) fn collect_dss_stream_refs(objs: &[(u32, usize, &[u8])]) -> HashSet<u
     refs
 }
 
+const MAX_DSS_STREAM_INFLATE: usize = 4 * 1024 * 1024;
+
+fn extract_stream_payload<'a>(
+    body: &'a [u8],
+    stream_start: usize,
+    entries: &DictEntries<'_>,
+) -> Option<&'a [u8]> {
+    if let Some(len_bytes) = get_entry(entries, b"/Length")
+        && let Ok(len_str) = std::str::from_utf8(len_bytes)
+        && let Ok(len) = len_str.trim().parse::<usize>()
+    {
+        let end = stream_start.checked_add(len)?;
+        return (end <= body.len()).then_some(&body[stream_start..end]);
+    }
+    let rel = super::find_subslice(&body[stream_start..], b"endstream", 0)?;
+    let mut payload = &body[stream_start..stream_start + rel];
+    if payload.ends_with(b"\r\n") {
+        payload = &payload[..payload.len() - 2];
+    } else if payload.ends_with(b"\n") || payload.ends_with(b"\r") {
+        payload = &payload[..payload.len() - 1];
+    }
+    Some(payload)
+}
+
+fn is_complete_der_sequence(bytes: &[u8]) -> bool {
+    crate::x509::read_tlv(bytes).is_some_and(|tlv| tlv.tag == 0x30 && tlv.rest.is_empty())
+}
+
 fn is_allowed_dss_stream(
     prev_pdf: &[u8],
     index: &PrevObjectIndex,
@@ -127,10 +155,20 @@ fn is_allowed_dss_stream(
     if index.get_body(prev_pdf, obj_num).is_some() || !dss_refs.contains(&obj_num) {
         return false;
     }
-    if has_entry(entries, b"/Filter") {
+    let Some(payload) = extract_stream_payload(body, stream_start, entries) else {
         return false;
+    };
+    match get_entry(entries, b"/Filter") {
+        None => is_complete_der_sequence(payload),
+        Some(b"/FlateDecode" | b"/Fl") => {
+            if has_entry(entries, b"/DecodeParms") {
+                return false;
+            }
+            crate::zlib_inflate::zlib_inflate(payload, MAX_DSS_STREAM_INFLATE)
+                .is_ok_and(|decoded| is_complete_der_sequence(&decoded))
+        }
+        Some(_) => false,
     }
-    body.get(stream_start) == Some(&0x30)
 }
 
 fn is_allowed_sig_widget_update(prev_pdf: &[u8], index: &PrevObjectIndex, obj_num: u32) -> bool {

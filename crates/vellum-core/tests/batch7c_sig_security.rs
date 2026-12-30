@@ -83,11 +83,10 @@ fn flags_multi_xref_tamper_existing_stream_overwrite_and_ap_widget() {
 fn preserves_signature_status_after_trailing_ltv_dss_increment() {
     let mut pdf = build_signed_base("3003020101");
     let dss_inc = format!(
-        "\n6 0 obj\n<< /Length 5 >>\nstream\n{}\nendstream\nendobj\n\
+        "\n6 0 obj\n<< /Length 5 >>\nstream\n0\x03\x02\x01\x01\nendstream\nendobj\n\
          7 0 obj\n<< /Certs [6 0 R] >>\nendobj\n\
          1 0 obj\n<< /Type /Catalog /Pages 2 0 R /DSS 7 0 R >>\nendobj\n\
          xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
-        "0abcd",
         pdf.len()
     );
     pdf.extend_from_slice(dss_inc.as_bytes());
@@ -96,5 +95,51 @@ fn preserves_signature_status_after_trailing_ltv_dss_increment() {
     assert_ne!(
         rep.signatures[0].status, "modified_after_signing",
         "DSS-only trailing increment must not mark signature modified"
+    );
+}
+
+#[test]
+fn dss_stream_allows_flated_der_and_rejects_malformed_or_trailing_garbage() {
+    let append_dss = |filter: &str, payload: &[u8]| {
+        let mut pdf = build_signed_base("3003020101");
+        let off = pdf.len();
+        pdf.extend_from_slice(
+            format!(
+                "\n6 0 obj\n<< {filter}/Length {} >>\nstream\n",
+                payload.len()
+            )
+            .as_bytes(),
+        );
+        pdf.extend_from_slice(payload);
+        pdf.extend_from_slice(
+            format!(
+                "\nendstream\nendobj\n\
+                 7 0 obj\n<< /Certs [6 0 R] >>\nendobj\n\
+                 1 0 obj\n<< /Type /Catalog /Pages 2 0 R /DSS 7 0 R >>\nendobj\n\
+                 xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n{off}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+        verify_pdf_signatures(&pdf).signatures[0].status.clone()
+    };
+
+    let flate_valid = [
+        0x78, 0x9c, 0x33, 0x60, 0x66, 0x62, 0x64, 0x04, 0x00, 0x01, 0x0a, 0x00, 0x38,
+    ];
+    let flate_trailing = [
+        0x78, 0x9c, 0x33, 0x60, 0x66, 0x62, 0x64, 0xfc, 0x0f, 0x00, 0x02, 0x41, 0x01, 0x37,
+    ];
+    assert_ne!(
+        append_dss("/Filter /FlateDecode ", &flate_valid),
+        "modified_after_signing"
+    );
+    assert_eq!(
+        append_dss("/Filter /FlateDecode ", &flate_trailing),
+        "modified_after_signing"
+    );
+    assert_eq!(append_dss("", b"0abcd"), "modified_after_signing");
+    assert_eq!(
+        append_dss("/Filter /ASCIIHexDecode ", b"3003020101>"),
+        "modified_after_signing"
     );
 }
