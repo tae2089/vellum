@@ -109,3 +109,34 @@ it.each([1e-150, 1e4, 1e150])(
     });
   },
 );
+
+it("#4266 resolves the same circle for all point orders while preserving the requested arc", () => {
+  const orders = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+  ] as const;
+  const almostCollinear = [
+    { x: 0, y: 0 },
+    { x: 1, y: 1e-9 },
+    { x: 2, y: 0 },
+  ] as const;
+  const circle = [
+    { x: 1, y: 0 },
+    { x: 0, y: 1 },
+    { x: -1, y: 0 },
+  ] as const;
+  for (const [start, middle, end] of orders) {
+    expect(
+      measureArcRadius(almostCollinear[start], almostCollinear[middle], almostCollinear[end]),
+    ).toBeNull();
+    const arc = measureArcRadius(circle[start], circle[middle], circle[end]);
+    expect(arc?.center.x).toBeCloseTo(0);
+    expect(arc?.center.y).toBeCloseTo(0);
+    expect(arc?.radius).toBeCloseTo(1);
+    expect(arc?.sweepDegrees).toBeCloseTo(middle === 1 ? 180 : 270);
+  }
+});

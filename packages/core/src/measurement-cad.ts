@@ -49,26 +49,35 @@ export function measureArcRadius(
   p2: MeasurementPoint,
   p3: MeasurementPoint,
 ): ArcRadiusResult | null {
-  // Shift to p1-relative coordinates to eliminate catastrophic cancellation far from origin (#866).
-  const ux = p2.x - p1.x;
-  const uy = p2.y - p1.y;
-  const vx = p3.x - p1.x;
-  const vy = p3.y - p1.y;
+  // Use a consistent origin and the longest of all three sides for the circle calculation.
+  // The input order is kept below when selecting the swept arc.
+  const [origin, second, third] = ([p1, p2, p3] as const)
+    .slice()
+    .sort((a, b) => a.x - b.x || a.y - b.y);
+  if (!origin || !second || !third) return null;
+  const ux = second.x - origin.x;
+  const uy = second.y - origin.y;
+  const vx = third.x - origin.x;
+  const vy = third.y - origin.y;
+  const wx = third.x - second.x;
+  const wy = third.y - second.y;
   const uSq = ux * ux + uy * uy;
   const vSq = vx * vx + vy * vy;
-  const scaleSq = Math.max(uSq, vSq);
+  const scaleSq = Math.max(uSq, vSq, wx * wx + wy * wy);
   const d = 2 * (ux * vy - uy * vx);
   // Scale-invariant collinearity check so micro-unit drawings still resolve circumcircles (#1353).
   if (!(scaleSq > 0) || Math.abs(d) <= scaleSq * 1e-9) return null;
   const ocx = (vy * uSq - uy * vSq) / d;
   const ocy = (ux * vSq - vx * uSq) / d;
-  const cx = p1.x + ocx;
-  const cy = p1.y + ocy;
+  const cx = origin.x + ocx;
+  const cy = origin.y + ocy;
   const radius = Math.hypot(ocx, ocy);
 
-  const a1 = Math.atan2(-ocy, -ocx);
-  const a2 = Math.atan2(uy - ocy, ux - ocx);
-  const a3 = Math.atan2(vy - ocy, vx - ocx);
+  const angle = (point: MeasurementPoint): number =>
+    Math.atan2(point.y - origin.y - ocy, point.x - origin.x - ocx);
+  const a1 = angle(p1);
+  const a2 = angle(p2);
+  const a3 = angle(p3);
   const norm = (a: number): number => (a + Math.PI * 2) % (Math.PI * 2);
   const ccw12 = norm(a2 - a1);
   const ccw13 = norm(a3 - a1);
