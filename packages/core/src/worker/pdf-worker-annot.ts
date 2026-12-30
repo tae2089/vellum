@@ -1,6 +1,6 @@
 import { VellumError } from "../errors.js";
-import { hasPdfByteToken } from "../pdf-object-parser.js";
 import { optimizePdfBytes } from "../pdf-optimizer.js";
+import { pdfHasSignatureByteRange } from "../pdf-trailer-resolve.js";
 import { checkedSaveOptions } from "../save-options.js";
 import type { SaveDocumentBufferResult } from "../types.js";
 import { JOURNALS, workspaceReplayOrder } from "./annotation-history-journal.js";
@@ -182,7 +182,7 @@ function syncRemovedLiveAnnotations(
   ids: ReadonlySet<string> | "all",
 ): void {
   try {
-    if (runtime.hasFullDocBytes() && hasPdfByteToken(runtime.readDocBytes(), "/ByteRange")) return;
+    if (runtime.hasFullDocBytes() && pdfHasSignatureByteRange(runtime.readDocBytes())) return;
     const { pdfium, docHandle, pages } = runtime.requireDoc();
     syncLivePdfAnnotationsRemoved(pdfium, docHandle, storeHandle, ids, pages);
   } catch {

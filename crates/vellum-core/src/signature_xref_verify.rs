@@ -29,16 +29,45 @@ enum ClassicXrefParse {
     Malformed,
 }
 
+fn find_next_structural_kw(gap: &[u8], kw: &[u8], mut i: usize) -> Option<usize> {
+    while i < gap.len() {
+        if gap[i] == b'('
+            && let Some(next) = crate::pdf_type3_redact::pdf_parse::skip_pdf_literal(gap, i)
+        {
+            i = next;
+            continue;
+        }
+        if gap[i..].starts_with(b"stream")
+            && (i == 0 || is_ws(gap[i - 1]) || gap[i - 1] == b'>')
+            && matches!(gap.get(i + 6), Some(b'\r' | b'\n'))
+        {
+            i = find_subslice(gap, b"endstream", i + 6)? + 9;
+            continue;
+        }
+        if gap[i..].starts_with(kw)
+            && (i == 0 || is_ws(gap[i - 1]))
+            && gap.get(i + kw.len()).is_some_and(|b| is_ws(*b))
+        {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn normalize_pdf_ws(bytes: &[u8]) -> Vec<u8> {
+    bytes
+        .trim_ascii()
+        .split(|&b| is_ws(b))
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(&b' ')
+}
+
 fn parse_classic_xref_entries(gap: &[u8]) -> ClassicXrefParse {
     let mut entries = Vec::new();
     let mut from = 0;
-    while let Some(pos) = find_subslice(gap, b"xref", from) {
-        let prev_ok = pos == 0 || is_ws(gap[pos - 1]);
-        let next_ok = gap.get(pos + 4).is_some_and(|b| is_ws(*b));
-        if !prev_ok || !next_ok {
-            from = pos + 4;
-            continue;
-        }
+    while let Some(pos) = find_next_structural_kw(gap, b"xref", from) {
         let mut i = skip_ws(gap, pos + 4);
         while i < gap.len()
             && !gap[i..].starts_with(b"trailer")
@@ -90,8 +119,9 @@ fn has_tampered_trailer_root(prev_root: Option<&[u8]>, gap: &[u8]) -> bool {
     let Some(prev_root) = prev_root else {
         return false;
     };
+    let norm_prev = normalize_pdf_ws(prev_root);
     let mut from = 0;
-    while let Some(pos) = find_subslice(gap, b"trailer", from) {
+    while let Some(pos) = find_next_structural_kw(gap, b"trailer", from) {
         let after = skip_ws(gap, pos + 7);
         if gap[after..].starts_with(b"<<") {
             let slice_end = (after + 4096).min(gap.len());
@@ -102,8 +132,8 @@ fn has_tampered_trailer_root(prev_root: Option<&[u8]>, gap: &[u8]) -> bool {
                     if let Some((_, i3)) = parse_uint(gap, i2) {
                         let i4 = skip_ws(gap, i3);
                         if gap.get(i4) == Some(&b'R') {
-                            let cur_root = gap[start..=i4].trim_ascii();
-                            if cur_root != prev_root {
+                            let cur_root = normalize_pdf_ws(&gap[start..=i4]);
+                            if cur_root != norm_prev {
                                 return true;
                             }
                         }

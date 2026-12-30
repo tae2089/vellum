@@ -2,6 +2,7 @@ import { VellumError } from "../errors.js";
 import { encryptPdfBytes } from "../pdf-encryption.js";
 import { inspectPdfEncryption, isOpenedWithOwnerPassword } from "../pdf-encryption-inspect.js";
 import { detectPdfEncryptionState, hasPdfByteToken } from "../pdf-object-parser.js";
+import { pdfHasSignatureByteRange } from "../pdf-trailer-resolve.js";
 import type { OutlineItem, SaveDocumentOptions } from "../types.js";
 import { pruneOrphanAcroFormFields } from "./pdf-form-prune.js";
 import { injectOutlinesIntoPdf } from "./pdf-outline-inject.js";
@@ -237,7 +238,7 @@ export function resolveSignedPdfSaveBytes(
   dirty: boolean,
   options?: SaveDocumentOptions,
 ): ArrayBuffer | null {
-  const hasSignatures = hasPdfByteToken(originalBytes, "/ByteRange");
+  const hasSignatures = pdfHasSignatureByteRange(originalBytes);
   if (!hasSignatures) return null;
   const wantsTransform = Boolean(
     options?.includeAnnotations ||

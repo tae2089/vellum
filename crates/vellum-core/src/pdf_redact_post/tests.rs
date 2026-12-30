@@ -329,3 +329,19 @@ fn scrubs_inline_bdc_dp_alt_and_verifies_ligature_cmap_with_font_stack() {
     );
     assert!(!corpus.iter().any(|s| s.contains("COMMENT_ONLY")));
 }
+
+#[test]
+fn unpack_honors_length_over_embedded_endstream_and_newer_objstm() {
+    let payload = b"abc endstream xyz";
+    let pdf = format!(
+        "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
+         3 0 obj\n<< /Length {} >>\nstream\n{}\nendstream\nendobj\n\
+         trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n0\n%%EOF\n",
+        payload.len(),
+        latin1_to_string(payload),
+    );
+    let objs = super::unpack::parse_top_level_objects(pdf.as_bytes());
+    let o3 = objs.iter().find(|o| o.obj_num == 3).expect("obj 3");
+    assert_eq!(o3.stream.as_deref(), Some(payload.as_slice()));
+}

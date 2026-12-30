@@ -2,6 +2,7 @@ import { VellumError } from "../errors.js";
 import { parseIndirectObjects } from "../pdf-object-parser.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { scanPdfReferences } from "../pdf-reference-scan.js";
+import { resolveLatestPdfTrailer } from "../pdf-trailer-resolve.js";
 import { resolveOrderedPages } from "../searchable-pdf-writer.js";
 import type { PageInfo } from "../types.js";
 import type { PdfBox } from "./pdfium-redaction.js";
@@ -78,14 +79,13 @@ function dictReferencesType3Font(dictBody: string, objMap: ReadonlyMap<number, s
 /** Detects whether a specific page (including inherited `/Parent` `/Resources`) references a `/Subtype /Type3` font (#641, #701). */
 export function pageUsesType3Font(pdfBytes: Uint8Array | undefined, pageIndex: number): boolean {
   if (!pdfBytes || pdfBytes.byteLength === 0 || !hasType3FontInPdf(pdfBytes)) return false;
-  const text = decodeRawLatin1(pdfBytes);
-  const rootRef = /\/Root\s+(\d+)\s+\d+\s+R/.exec(text)?.[1];
-  if (!rootRef) return true;
+  const trailer = resolveLatestPdfTrailer(pdfBytes);
+  if (!trailer?.rootObjNum) return true;
   const objMap = new Map<number, string>();
   for (const obj of parseIndirectObjects(pdfBytes)) {
     objMap.set(obj.objectNumber, decodeRawLatin1(obj.bodyBytes));
   }
-  const target = resolveOrderedPages(Number.parseInt(rootRef, 10), objMap)[pageIndex];
+  const target = resolveOrderedPages(trailer.rootObjNum, objMap)[pageIndex];
   if (!target) return true;
   let curDict: string | undefined = target.dictBody;
   const seen = new Set<string>();
