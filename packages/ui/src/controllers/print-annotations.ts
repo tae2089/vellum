@@ -56,8 +56,10 @@ function drawMarkup(
     const rw = r.width * w;
     const rh = r.height * h;
     if (annot.kind.type === "highlight") {
+      ctx.globalCompositeOperation = "multiply";
       ctx.fillStyle = rgba(annot.color);
       ctx.fillRect(x, y, rw, rh);
+      ctx.globalCompositeOperation = "source-over";
     } else {
       const { vertical, offset, thickness } = markupLine(annot.kind.type, rotation, scale);
       const size = Math.min(thickness, vertical ? rw : rh);
