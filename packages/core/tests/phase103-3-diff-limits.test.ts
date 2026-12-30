@@ -47,7 +47,7 @@ function createMinimalMockWasm() {
     return ptr;
   };
 
-  const textSpy = vi.fn(() =>
+  const textSpy = vi.fn((_before: number, _after: number) =>
     writeJson({
       ops: [{ kind: "equal", value: "line" }],
       addedCount: 0,
@@ -115,6 +115,38 @@ describe("Phase 103-3 unified WASM/TS document diff limits (#1405)", () => {
     expect(countDiffLines("a\n\nb")).toBe(3);
     expect(countDiffLines("a\n".repeat(MAX_DIFF_TOKENS))).toBe(MAX_DIFF_TOKENS);
     expect(countDiffLines("a\n".repeat(MAX_DIFF_TOKENS + 1))).toBe(MAX_DIFF_TOKENS + 1);
+  });
+
+  it("treats CR, CRLF, and LF as equivalent line breaks and preserves actual edits", () => {
+    for (const separator of ["\r", "\r\n", "\n"]) {
+      expect(countDiffLines(`a${separator}b${separator}`)).toBe(2);
+      expect(diffPageTexts(`a${separator}b`, "a\nb")).toMatchObject({
+        unit: "line",
+        unchangedCount: 2,
+        changeRatio: 0,
+      });
+      expect(diffPageTexts(`a${separator}b`, `a${separator}c`).ops).toEqual([
+        { kind: "equal", value: "a" },
+        { kind: "delete", value: "b" },
+        { kind: "insert", value: "c" },
+      ]);
+    }
+
+    const overLimit = "a\r".repeat(MAX_DIFF_TOKENS + 1);
+    expect(() => diffPageTexts(overLimit, "a\rb")).toThrow(
+      expect.objectContaining({
+        code: "OFFICE_FALLBACK_LIMIT",
+        details: { kind: "tokens", limit: MAX_DIFF_TOKENS, actual: MAX_DIFF_TOKENS + 1 },
+      }),
+    );
+  });
+
+  it("normalizes the strings sent across the WASM diff boundary", () => {
+    const { mod, textSpy } = createMinimalMockWasm();
+    diffTextLinesWithWasm("a\rb", "a\r\nb", mod);
+    const [before, after] = textSpy.mock.calls[0] ?? [];
+    expect(mod.UTF8ToString?.(before ?? 0)).toBe("a\nb");
+    expect(mod.UTF8ToString?.(after ?? 0)).toBe("a\nb");
   });
 
   it("enforces pixel limit identically just below, at, and above MAX_DIFF_PIXELS", () => {
@@ -202,7 +234,10 @@ describe("Phase 103-3 unified WASM/TS document diff limits (#1405)", () => {
       { kind: "equal", value: "B" },
     ]);
     expect(diffPageTexts("", "\n").ops).toEqual([{ kind: "insert", value: "" }]);
-    expect(diffPageTexts("A\r", "A\r\r\n").changeRatio).toBe(0);
+    expect(diffPageTexts("A\r", "A\r\r\n").ops).toEqual([
+      { kind: "equal", value: "A" },
+      { kind: "insert", value: "" },
+    ]);
   });
 
   it("enforces MAX_DIFF_TOKENS just at/below and above limit on TS path (line and word modes)", () => {

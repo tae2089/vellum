@@ -3,6 +3,7 @@ import {
   assertDiffRgbaLength,
   assertDiffTokenLimit,
   countDiffLines,
+  hasDiffLineBreak,
 } from "../document-diff-limits.js";
 import {
   applyDicomLut16WithWasm,
@@ -54,7 +55,7 @@ export function diffTextLinesWithFallback(
   pageIndex: number,
   tsFallback: () => PageTextDiffResult,
 ): PageTextDiffResult {
-  const isLineMode = beforeText.includes("\n") || afterText.includes("\n");
+  const isLineMode = hasDiffLineBreak(beforeText) || hasDiffLineBreak(afterText);
   if (isLineMode) {
     assertDiffTokenLimit(countDiffLines(beforeText), countDiffLines(afterText));
   }

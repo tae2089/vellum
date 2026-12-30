@@ -36,7 +36,7 @@ import {
 import {
   assertDiffPixelLimit,
   assertDiffTokenLimit,
-  countDiffLines,
+  hasDiffLineBreak,
   MAX_DIFF_PIXELS,
   MAX_DIFF_TOKENS,
   normalizeVisualDiffThreshold,
@@ -54,7 +54,7 @@ function splitDiffUnits(
   beforeText: string,
   afterText: string,
 ): { unit: "line" | "word"; before: string[]; after: string[] } {
-  const useLineMode = beforeText.includes("\n") || afterText.includes("\n");
+  const useLineMode = hasDiffLineBreak(beforeText) || hasDiffLineBreak(afterText);
   if (useLineMode) {
     return {
       unit: "line",
@@ -248,9 +248,6 @@ export function diffPageTexts(
   afterText: string,
   pageIndex = 0,
 ): PageTextDiffResult {
-  if (beforeText.includes("\n") || afterText.includes("\n")) {
-    assertDiffTokenLimit(countDiffLines(beforeText), countDiffLines(afterText));
-  }
   return diffTextLinesWithFallback(beforeText, afterText, pageIndex, () => {
     const { unit, before, after } = splitDiffUnits(beforeText, afterText);
     if (unit === "word") {
