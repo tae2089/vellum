@@ -18,6 +18,8 @@ export const viewerMethods = {
   mergeDocument: "(source: DocumentSource) => Promise<void>",
   applyRedactions: "() => Promise<RedactionResult>",
   loadDocument: "(source: DocumentSource, options?: LoadDocumentOptions) => Promise<void>",
+  runCommand: "(command: ViewerCommand) => boolean",
+  getControlState: "() => ViewerControlState",
   goToPage: "(pageNumber: number) => void",
   setZoomAnchored:
     "(nextZoom: number, anchor?: {\n        x: number;\n        y: number;\n    }) => void",

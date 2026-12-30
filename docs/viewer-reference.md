@@ -35,6 +35,7 @@ Web Component는 `@vellum/ui/viewer`에서 `vellum-viewer`를 등록합니다.
 | `theme`                          | `theme`                             | `ViewerTheme`                      | `ViewerTheme`                      | `"light"`          |
 | `locale`                         | `locale`                            | `VellumLocale`                     | `VellumLocale`                     | `"en"`             |
 | `assetsPath`                     | `assets-path`                       | `string`                           | `string`                           | `"/vellum-assets"` |
+| `hideBars`                       | `hide-bars`                         | `boolean`                          | `boolean`                          | `false`            |
 | `maskAuthors`                    | `mask-authors`                      | `boolean`                          | `boolean`                          | `false`            |
 | `maskFormValues`                 | `mask-form-values`                  | `boolean`                          | `boolean`                          | `false`            |
 | `maxCachedPages`                 | `max-cached-pages`                  | `number`                           | `number`                           | `14`               |
@@ -71,6 +72,8 @@ Web Component는 `@vellum/ui/viewer`에서 `vellum-viewer`를 등록합니다.
 | `mergeDocument`         | `(source: DocumentSource) => Promise<void>`                                                  |
 | `applyRedactions`       | `() => Promise<RedactionResult>`                                                             |
 | `loadDocument`          | `(source: DocumentSource, options?: LoadDocumentOptions) => Promise<void>`                   |
+| `runCommand`            | `(command: ViewerCommand) => boolean`                                                        |
+| `getControlState`       | `() => ViewerControlState`                                                                   |
 | `goToPage`              | `(pageNumber: number) => void`                                                               |
 | `setZoomAnchored`       | `(nextZoom: number, anchor?: { x: number; y: number; }) => void`                             |
 
@@ -89,6 +92,7 @@ Web Component는 `@vellum/ui/viewer`에서 `vellum-viewer`를 등록합니다.
 | `vellum-pdf-save`         | `onPdfSave`              | `pdfSave`              | `CustomEvent<{ bytes: Uint8Array }>`                      | 아니요    | 예     | 예               |
 | `vellum-xfdf-export`      | `onXfdfExport`           | `xfdfExport`           | `CustomEvent<{ xfdf: string }>`                           | 아니요    | 예     | 예               |
 | `vellum-print-result`     | `onPrintResult`          | `printResult`          | `CustomEvent<PrintResult>`                                | 아니요    | 예     | 예               |
+| `control-state-change`    | `onControlStateChange`   | `controlStateChange`   | `CustomEvent<ViewerControlState>`                         | 아니요    | 예     | 예               |
 
 ### 프레임워크별 예시
 

@@ -10,6 +10,11 @@ export { getMessages, VellumError } from "@vellum/core";
 
 export type { ExternalLinkClickDetail } from "./components/link-layer.js";
 export type { PrintResult } from "./controllers/print-types.js";
+export type {
+  ViewerCommand,
+  ViewerControlState,
+  ViewerPanel,
+} from "./controllers/viewer-commands.js";
 export type { ViewerEvents } from "./generated/viewer-api.js";
 export type { ViewerTheme } from "./vellum-viewer.js";
 

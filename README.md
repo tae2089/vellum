@@ -152,6 +152,27 @@ Use these properties on `<vellum-viewer>` or pass the same names as wrapper inpu
 />;
 ```
 
+### Your own controls (`hideBars`)
+
+Set `hideBars` (`hide-bars` in HTML) to show only the document and draw the controls in your app. The viewer then hides its toolbar, floating controls, annotation bars and panels. Dialogs that protect the document, errors, load progress, screen-reader notices and the actions on a selected annotation stay.
+
+```tsx
+const viewer = useRef<VellumViewerHandle>(null);
+const [state, setState] = useState<ViewerControlState>();
+
+<button onClick={() => viewer.current?.goToPage((state?.page ?? 1) + 1)}>Next</button>
+<button onClick={() => viewer.current?.runCommand({ type: "save" })}>Save</button>
+<VellumViewer ref={viewer} hideBars onControlStateChange={(e) => setState(e.detail)} />;
+```
+
+- `runCommand(command)` runs `fit`, `view-mode`, `rotate`, `search`, `search-next`, `search-previous`, `annotate`, `tool`, `panel` or `save`. It returns `false` when the document, its permissions, `readOnly` or `disabledElements` do not allow the command. `true` means that the command started: a save can still ask a question or fail with `viewer-error`. Move between pages with `goToPage()` and zoom with `setZoomAnchored()`.
+- `getControlState()` returns the page, zoom, search, tool, open panels and what is `available` now. The `control-state-change` event carries the same object each time it changes.
+- `panel` opens the viewer's own panel beside the page. Closing it returns the focus to your button.
+- Ctrl/Cmd+F is left to your app. Undo, redo, delete and Escape keep working. Apply redaction marks with `applyRedactions()`, which asks no question, so ask first.
+- The sheet tabs of a spreadsheet are hidden too. Use `goToPage()` to change the sheet.
+
+Run the React demo with `?own-bar=1` for a complete bar. Its code is in [`apps/demo-react/src/own-bar.tsx`](./apps/demo-react/src/own-bar.tsx).
+
 ### Local diagnostic summaries
 
 Subscribe on a single viewer with `viewer.addEventListener("viewer-diagnostic", handleSummary)`, React's `onDiagnostic` or Vue’s `@diagnostic`. The DOM event stays on that viewer. All wrappers receive the original CustomEvent. Its `detail` provides a `VellumDiagnosticSummary` containing just `code`, the SDK's default localized `message` and `locale` (`ko` or `en`). Unrecognized errors use `UNKNOWN`. The existing `viewer-error`, `onError` and `@error` paths expose the original message in `event.detail.message`, which may include document data.

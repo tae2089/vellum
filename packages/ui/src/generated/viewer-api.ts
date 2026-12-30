@@ -13,6 +13,7 @@ import type {
 import type { ExternalLinkClickDetail } from "../components/link-layer.js";
 import type { PrintResult } from "../controllers/print-types.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-customization.js";
+import type { ViewerCommand, ViewerControlState } from "../controllers/viewer-commands.js";
 
 import { ViewerProperties } from "./properties.js";
 export interface ViewerEvents {
@@ -27,6 +28,7 @@ export interface ViewerEvents {
   "vellum-pdf-save": CustomEvent<{ bytes: Uint8Array }>;
   "vellum-xfdf-export": CustomEvent<{ xfdf: string }>;
   "vellum-print-result": CustomEvent<PrintResult>;
+  "control-state-change": CustomEvent<ViewerControlState>;
 }
 export abstract class ViewerApi extends ViewerProperties {
   protected abstract implVerifySignatures(
@@ -82,6 +84,14 @@ export abstract class ViewerApi extends ViewerProperties {
   ): Promise<void>;
   loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void> {
     return this.implLoadDocument(source, options);
+  }
+  protected abstract implRunCommand(command: ViewerCommand): boolean;
+  runCommand(command: ViewerCommand): boolean {
+    return this.implRunCommand(command);
+  }
+  protected abstract implGetControlState(): ViewerControlState;
+  getControlState(): ViewerControlState {
+    return this.implGetControlState();
   }
   protected abstract implGoToPage(pageNumber: number): void;
   goToPage(pageNumber: number): void {

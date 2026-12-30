@@ -84,6 +84,7 @@ const implementation = defineComponent({
     theme: { type: String as PropType<Inputs["theme"]>, default: undefined },
     locale: { type: String as PropType<Inputs["locale"]>, default: undefined },
     assetsPath: { type: String as PropType<Inputs["assetsPath"]>, default: undefined },
+    hideBars: { type: Boolean as PropType<Inputs["hideBars"]>, default: undefined },
     maskAuthors: { type: Boolean as PropType<Inputs["maskAuthors"]>, default: undefined },
     maskFormValues: { type: Boolean as PropType<Inputs["maskFormValues"]>, default: undefined },
     maxCachedPages: { type: Number as PropType<Inputs["maxCachedPages"]>, default: undefined },
@@ -122,6 +123,7 @@ const implementation = defineComponent({
     pdfSave: (_e: ViewerEvents["vellum-pdf-save"]) => true,
     xfdfExport: (_e: ViewerEvents["vellum-xfdf-export"]) => true,
     printResult: (_e: ViewerEvents["vellum-print-result"]) => true,
+    controlStateChange: (_e: ViewerEvents["control-state-change"]) => true,
   },
   setup(props, { emit, expose }) {
     const el = shallowRef<VellumViewerElement | null>(null);
@@ -185,6 +187,11 @@ const implementation = defineComponent({
         onPrintResult: (e) => {
           const listeners = vm?.vnode.props;
           if (listeners?.onPrintResult || listeners?.onPrintResultOnce) emit("printResult", e);
+        },
+        onControlStateChange: (e) => {
+          const listeners = vm?.vnode.props;
+          if (listeners?.onControlStateChange || listeners?.onControlStateChangeOnce)
+            emit("controlStateChange", e);
         },
       });
       sync();

@@ -52,6 +52,7 @@ export class VellumViewer implements OnChanges, OnDestroy, AfterViewInit {
   @Input() theme?: Inputs["theme"];
   @Input() locale?: Inputs["locale"];
   @Input() assetsPath?: Inputs["assetsPath"];
+  @Input() hideBars?: Inputs["hideBars"];
   @Input() maskAuthors?: Inputs["maskAuthors"];
   @Input() maskFormValues?: Inputs["maskFormValues"];
   @Input() maxCachedPages?: Inputs["maxCachedPages"];
@@ -93,6 +94,8 @@ export class VellumViewer implements OnChanges, OnDestroy, AfterViewInit {
     new EventEmitter<ViewerEvents["vellum-xfdf-export"]>();
   @Output() readonly printResult: EventEmitter<ViewerEvents["vellum-print-result"]> =
     new EventEmitter<ViewerEvents["vellum-print-result"]>();
+  @Output() readonly controlStateChange: EventEmitter<ViewerEvents["control-state-change"]> =
+    new EventEmitter<ViewerEvents["control-state-change"]>();
   private previous: Inputs = {};
   private dispose?: () => void;
   getElement() {
@@ -126,6 +129,8 @@ export class VellumViewer implements OnChanges, OnDestroy, AfterViewInit {
   readonly mergeDocument: VellumViewerElement["mergeDocument"] = this.api.mergeDocument;
   readonly applyRedactions: VellumViewerElement["applyRedactions"] = this.api.applyRedactions;
   readonly loadDocument: VellumViewerElement["loadDocument"] = this.api.loadDocument;
+  readonly runCommand: VellumViewerElement["runCommand"] = this.api.runCommand;
+  readonly getControlState: VellumViewerElement["getControlState"] = this.api.getControlState;
   readonly goToPage: VellumViewerElement["goToPage"] = this.api.goToPage;
   readonly setZoomAnchored: VellumViewerElement["setZoomAnchored"] = this.api.setZoomAnchored;
   ngAfterViewInit() {
@@ -165,6 +170,9 @@ export class VellumViewer implements OnChanges, OnDestroy, AfterViewInit {
       onPrintResult: (e) => {
         if (this.printResult.observed) this.printResult.emit(e);
       },
+      onControlStateChange: (e) => {
+        if (this.controlStateChange.observed) this.controlStateChange.emit(e);
+      },
     });
     this.ngOnChanges();
   }
@@ -194,6 +202,7 @@ export class VellumViewer implements OnChanges, OnDestroy, AfterViewInit {
       theme: this.theme,
       locale: this.locale,
       assetsPath: this.assetsPath,
+      hideBars: this.hideBars,
       maskAuthors: this.maskAuthors,
       maskFormValues: this.maskFormValues,
       maxCachedPages: this.maxCachedPages,

@@ -43,6 +43,7 @@ Shared의 모든 속성과 접근자를 상속한다.
 
 - property `theme: ViewerTheme;`
 - property `locale: VellumLocale;`
+- property `hideBars: boolean;`
 - property `maskAuthors: boolean;`
 - property `maskFormValues: boolean;`
 - property `maxCachedPages: number;`
@@ -76,6 +77,8 @@ Shared의 모든 속성과 접근자를 상속한다.
 - function `applyRedactions: () => Promise<RedactionResult>;`
 - method `loadDocument(source: DocumentSource, options?: LoadDocumentOptions): Promise<void>;`
 - method `goToPage(pageNumber: number): void;`
+- method `runCommand(command: ViewerCommand): boolean;`
+- method `getControlState(): ViewerControlState;`
 - method `setZoomAnchored(nextZoom: number, anchor?: { x: number; y: number; }): void;`
 
 ## Workspace
@@ -113,6 +116,7 @@ Workspace 자체 이벤트는 viewer-error와 viewer-diagnostic이다. 자식 �
 - `vellum-pdf-save` · controllers/document-io.ts
 - `vellum-xfdf-export` · controllers/document-io.ts
 - `vellum-print-result` · controllers/print-interactive.ts
+- `control-state-change` · controllers/viewer-commands.ts
 - `vellum-external-link` · components/link-layer.ts
 - `viewer-error` · controllers/load-failure.ts
 - `viewer-diagnostic` · controllers/load-failure.ts

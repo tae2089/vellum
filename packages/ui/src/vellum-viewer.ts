@@ -32,6 +32,7 @@ import {
   UiCustomizationRegistry,
 } from "./controllers/ui-customization.js";
 import type { EncryptNotice } from "./controllers/viewer-actions.js";
+import { type ViewerCommand, ViewerCommands } from "./controllers/viewer-commands.js";
 import { ViewerConfirmations } from "./controllers/viewer-confirmations.js";
 import {
   bindViewerElementMount,
@@ -102,6 +103,9 @@ export class VellumViewerElement extends ViewerApi {
     !!this.mountRt.reconnect && this.mountRt.restoringEpoch === this.loadEpoch;
   /** @internal */ readonly getLoadEpoch = () => this.loadEpoch;
   private readonly confirmations = new ViewerConfirmations(this);
+  private readonly commands = new ViewerCommands(this);
+  protected implRunCommand = (command: ViewerCommand) => this.commands.run(command);
+  protected implGetControlState = () => this.commands.state();
   private emitError = (err: unknown) => dispatchOperationError(this, err);
   private readonly renderer = new ViewportRenderController(this);
   private readonly linkOptions = viewerLinkOptions(this);
@@ -204,12 +208,8 @@ export class VellumViewerElement extends ViewerApi {
     this.patch({ passwordModalOpen: false, passwordError: "", pendingPasswordSource: null });
     this.engine.clear();
   }
-  protected implGetLastLoadedSource(): DocumentSource | null {
-    return this.mountRt.lastLoaded?.source ?? null;
-  }
-  protected implGetLastLoadedOptions(): LoadDocumentOptions | undefined {
-    return this.mountRt.lastLoaded?.options;
-  }
+  protected implGetLastLoadedSource = () => this.mountRt.lastLoaded?.source ?? null;
+  protected implGetLastLoadedOptions = () => this.mountRt.lastLoaded?.options;
   private updateUi<T>(fn: () => T): T {
     const out = fn();
     this.requestUpdate();

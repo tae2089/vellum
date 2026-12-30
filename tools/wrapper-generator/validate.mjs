@@ -29,6 +29,7 @@ export const typeSources = {
   "../controllers/ui-customization.js": ["CustomHeaderItem", "CustomPanelDefinition"],
   "../components/link-layer.js": ["ExternalLinkClickDetail"],
   "../controllers/print-types.js": ["PrintResult"],
+  "../controllers/viewer-commands.js": ["ViewerCommand", "ViewerControlState"],
   "../controllers/workspace-state.js": ["WorkspaceTab"],
   "../controllers/workspace-reset.js": ["WorkspaceResetOptions"],
   "../vellum-viewer.js": ["VellumViewerElement", "ViewerTheme"],

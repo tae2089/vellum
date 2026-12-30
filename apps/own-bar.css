@@ -1,0 +1,43 @@
+.own-bar-app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  font-family: system-ui, sans-serif;
+}
+.own-bar-app vellum-viewer {
+  flex: 1;
+  min-height: 0;
+}
+.own-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: #14342b;
+  color: #fff;
+}
+.own-bar button,
+.own-bar input {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid #5f8a7b;
+  border-radius: 18px;
+  background: #1f4a3d;
+  color: inherit;
+  font: inherit;
+}
+.own-bar input::placeholder {
+  color: #c4d8d0;
+}
+.own-bar button:disabled {
+  opacity: 0.5;
+}
+.own-bar button[aria-pressed="true"] {
+  background: #f5d565;
+  color: #14342b;
+}
+.own-bar :focus-visible {
+  outline: 2px solid #f5d565;
+  outline-offset: 2px;
+}

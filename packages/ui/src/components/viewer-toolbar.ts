@@ -205,12 +205,7 @@ function renderFileActions(props: ViewerToolbarProps, show: Show, editDisabled: 
   // Merging and saving are for PDFs, so another open document does not show them.
   const offered = isPdf || !viewerState?.document;
   return html`
-    <input
-      id="file-picker"
-      type="file"
-      accept=${mergeFileAccept(props.fileAccept)}
-      @change=${props.onFileInputChange}
-    />
+    ${renderFilePicker(props)}
     ${
       show("merge") && !readOnly && offered
         ? html`<button type="button" class="text-btn" data-action="merge-pdf" ?disabled=${editDisabled} @click=${props.onMergePdfClick}>
@@ -283,4 +278,16 @@ export function renderViewerToolbar(props: ViewerToolbarProps): TemplateResult {
       ${renderLeftGroup(props, show)} ${renderModes(props)} ${renderRightGroup(props, show)}
     </div>
   `;
+}
+
+/** The empty screen opens this too, so it stays when the bars are hidden. */
+export function renderFilePicker(
+  props: Pick<ViewerToolbarProps, "fileAccept" | "onFileInputChange">,
+) {
+  return html`<input
+    id="file-picker"
+    type="file"
+    accept=${mergeFileAccept(props.fileAccept)}
+    @change=${props.onFileInputChange}
+  />`;
 }

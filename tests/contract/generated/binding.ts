@@ -13,6 +13,7 @@ export function bind(host: HTMLElement, props: Record<string, unknown>) {
     "vellum-pdf-save": "onPdfSave",
     "vellum-xfdf-export": "onXfdfExport",
     "vellum-print-result": "onPrintResult",
+    "control-state-change": "onControlStateChange",
   })) {
     const fn = props[key];
     if (typeof fn !== "function") continue;
@@ -43,6 +44,7 @@ export function bind(host: HTMLElement, props: Record<string, unknown>) {
     "theme",
     "locale",
     "assetsPath",
+    "hideBars",
     "maskAuthors",
     "maskFormValues",
     "maxCachedPages",
@@ -95,6 +97,9 @@ export function bind(host: HTMLElement, props: Record<string, unknown>) {
       Reflect.apply(Reflect.get(host, "applyRedactions"), host, args),
     loadDocument: (...args: unknown[]) =>
       Reflect.apply(Reflect.get(host, "loadDocument"), host, args),
+    runCommand: (...args: unknown[]) => Reflect.apply(Reflect.get(host, "runCommand"), host, args),
+    getControlState: (...args: unknown[]) =>
+      Reflect.apply(Reflect.get(host, "getControlState"), host, args),
     goToPage: (...args: unknown[]) => Reflect.apply(Reflect.get(host, "goToPage"), host, args),
     setZoomAnchored: (...args: unknown[]) =>
       Reflect.apply(Reflect.get(host, "setZoomAnchored"), host, args),
