@@ -31,6 +31,15 @@ describe("Phase 34.3 — Collaboration CRDT, presence/@mentions & media timecode
     expect(b.values().map((r) => r.id)).toEqual(["n1"]);
   });
 
+  it("preserves decomposed mentions and skips internationalized emails (#4131)", () => {
+    expect(
+      extractMentions(
+        "홍길동@example.com cafe\u0301@example.fr a.b+1@corp.co.kr @cafe\u0301 @김민수 @jane.doe.",
+      ),
+    ).toEqual(["cafe\u0301", "김민수", "jane.doe"]);
+    expect(extractMentions("@cafe\u0301... @cafe\u0301 (@other)")).toEqual(["cafe\u0301", "other"]);
+  });
+
   it("tracks active presence users, prunes stale sessions, and extracts Korean/ASCII @mentions", () => {
     const tracker = new PresenceTracker();
     tracker.joinOrUpdate({
