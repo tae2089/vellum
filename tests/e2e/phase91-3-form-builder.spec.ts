@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import type { FormBuilderController } from "../../packages/core/src/form-builder.js";
 import { getMessages } from "../../packages/core/src/i18n.js";
 import type { VellumFormBuilderElement } from "../../packages/ui/src/components/form-builder.js";
 import { loadDemoComponents } from "./load-demo-components";
@@ -300,6 +301,23 @@ test("#1369 backspacing Option 2 preserves comma/space and typing Cherry produce
     return host.controller.getField(host.selectedId ?? "")?.options;
   });
   expect(stored).toEqual(["Option 1", "Cherry"]);
+});
+
+test("#4147 custom placement dimensions survive in the field editor", async ({ page }) => {
+  const { builder } = await mountBuilder(page, "en");
+  await builder.evaluate((el) => {
+    const host = el as VellumFormBuilderElement;
+    const Controller = host.controller.constructor as typeof FormBuilderController;
+    const rect = Controller.findNextAvailableRect(host.controller.listFields(0), {
+      width: 0.125,
+      height: 0.0375,
+    });
+    if (!rect) throw new Error("Expected a placement for the requested field");
+    host.controller.addField({ id: "custom", pageIndex: 0, type: "text", name: "Custom", rect });
+    host.selectedId = "custom";
+  });
+  await expect(builder.getByRole("spinbutton", { name: "W" })).toHaveValue("0.125");
+  await expect(builder.getByRole("spinbutton", { name: "H" })).toHaveValue("0.0375");
 });
 
 test("#1526 deleting middle field and adding reuses open slot without overlapping", async ({

@@ -58,7 +58,7 @@ function findPrimarySlot(
   height: number,
 ): NormalizedRect | null {
   for (const colLeft of DEFAULT_COLUMNS) {
-    if (colLeft + width > 1 + OVERLAP_EPSILON) continue;
+    if (colLeft + width > 1) continue;
     for (
       let top = DEFAULT_START_TOP;
       top <= DEFAULT_MAX_TOP + OVERLAP_EPSILON;
@@ -67,10 +67,10 @@ function findPrimarySlot(
       const candidate: NormalizedRect = {
         left: round2(colLeft),
         top: round2(top),
-        width: round2(width),
-        height: round2(height),
+        width,
+        height,
       };
-      if (candidate.top + candidate.height > 1 + OVERLAP_EPSILON) continue;
+      if (candidate.top + candidate.height > 1) continue;
       if (!hasOverlap(candidate, rects)) return candidate;
     }
   }
@@ -89,8 +89,8 @@ function findFallbackSlot(
       const candidate: NormalizedRect = {
         left: round2(left),
         top: round2(top),
-        width: round2(width),
-        height: round2(height),
+        width,
+        height,
       };
       if (!hasOverlap(candidate, rects)) return candidate;
     }
@@ -109,7 +109,7 @@ export function findNextAvailableFieldRect(
 ): NormalizedRect | null {
   const width = size?.width ?? DEFAULT_FIELD_WIDTH;
   const height = size?.height ?? DEFAULT_FIELD_HEIGHT;
-  if (width <= 0 || height <= 0 || width > 1 || height > 1) return null;
+  if (!(width > 0 && width <= 1 && height > 0 && height <= 1)) return null;
   const rects = fieldsOnPage.map((f) => f.rect);
   return findPrimarySlot(rects, width, height) ?? findFallbackSlot(rects, width, height);
 }
