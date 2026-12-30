@@ -21,7 +21,7 @@ rm -rf bin
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 pnpm -w sync:rhwp
-pnpm --filter "@vellum/desktop..." build
+pnpm --filter "@vellum-sdk/desktop..." build
 # Without its engine a format opens to an empty page, so do not ship such a build.
 for engine in pdfium.mjs pdfium.wasm vellum_core.mjs vellum_core.wasm rhwp.js rhwp_bg.wasm; do
   if [ ! -s "dist/vellum-assets/wasm/$engine" ]; then

@@ -1,4 +1,4 @@
-import "@vellum/ui/viewer";
+import "@vellum-sdk/ui/viewer";
 import { openExternalLinks, saveDownloads } from "./native-bridge";
 
 saveDownloads();

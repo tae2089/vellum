@@ -1,5 +1,5 @@
 {
-  "name": "@vellum/desktop",
+  "name": "@vellum-sdk/desktop",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "package:macos": "bash macos/package.sh"
   },
   "dependencies": {
-    "@vellum/ui": "workspace:*"
+    "@vellum-sdk/ui": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.8.2",
