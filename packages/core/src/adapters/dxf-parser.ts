@@ -1,6 +1,5 @@
 import { parseDxfEntitiesWithFallback } from "./binary-wasm-helpers.js";
 import { readHatchEntity, readLeaderEntity, readSplineEntity } from "./dxf-advanced.js";
-import { decodeDxfBytes } from "./dxf-bulge.js";
 import {
   applyDxfNumericCode,
   buildDimensionItems,
@@ -19,8 +18,8 @@ import {
 import { buildDxfWarnings, buildLayerInfo, type DxfLayerInfo } from "./dxf-tables.js";
 import { expandInsertItems } from "./dxf-transform.js";
 
+export { decodeDxfBytes } from "./dxf-encoding.js";
 export type { DxfLayerInfo };
-export { decodeDxfBytes };
 
 export interface DxfPoint {
   x: number;
