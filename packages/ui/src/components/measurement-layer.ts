@@ -233,12 +233,12 @@ export class VellumMeasurementLayerElement extends LitElement {
   @property({ attribute: false }) snapPreview: SnapTarget | null = null;
   @state() private activeSnap: SnapTarget | null = null;
   private lastPointerClient: MeasurementPoint | null = null;
-  private pendingSnapChangeEmit = false;
+  private snapResizeObserver?: ResizeObserver;
 
   private snapsEqual(a: SnapTarget | null, b: SnapTarget | null): boolean {
     if (a === b) return true;
     if (!a || !b) return false;
-    return a.kind === b.kind && a.x === b.x && a.y === b.y;
+    return a.kind === b.kind && a.x === b.x && a.y === b.y && a.distance === b.distance;
   }
 
   private emitSnapChange(): void {
@@ -251,22 +251,45 @@ export class VellumMeasurementLayerElement extends LitElement {
     );
   }
 
-  protected override willUpdate(changed: PropertyValues<this>): void {
-    if (changed.has("snapSegments") || changed.has("snapTolerancePx")) {
-      const svgEl = this.renderRoot.querySelector("svg");
-      const next = svgEl ? this.snapAtPointer(svgEl) : null;
-      if (!this.snapsEqual(this.activeSnap, next)) {
-        this.activeSnap = next;
-        this.pendingSnapChangeEmit = true;
-      }
+  override connectedCallback(): void {
+    super.connectedCallback();
+    const svgEl = this.shadowRoot?.querySelector("svg");
+    if (svgEl) this.observeSnapSize(svgEl);
+  }
+
+  override disconnectedCallback(): void {
+    this.snapResizeObserver?.disconnect();
+    this.snapResizeObserver = undefined;
+    this.lastPointerClient = null;
+    this.activeSnap = null;
+    super.disconnectedCallback();
+  }
+
+  protected override updated(changed: PropertyValues<this>): void {
+    const svgEl = this.renderRoot.querySelector("svg");
+    if (!svgEl) return;
+    this.observeSnapSize(svgEl);
+    if (
+      changed.has("width") ||
+      changed.has("height") ||
+      changed.has("snapSegments") ||
+      changed.has("snapTolerancePx")
+    ) {
+      this.refreshSnap(svgEl);
     }
   }
 
-  protected override updated(): void {
-    if (this.pendingSnapChangeEmit) {
-      this.pendingSnapChangeEmit = false;
-      this.emitSnapChange();
-    }
+  private observeSnapSize(svgEl: SVGSVGElement): void {
+    if (this.snapResizeObserver || !this.isConnected) return;
+    this.snapResizeObserver = new ResizeObserver(() => this.refreshSnap(svgEl));
+    this.snapResizeObserver.observe(svgEl);
+  }
+
+  private refreshSnap(svgEl: SVGSVGElement): void {
+    const next = this.snapAtPointer(svgEl);
+    if (this.snapsEqual(this.activeSnap, next)) return;
+    this.activeSnap = next;
+    this.emitSnapChange();
   }
 
   private snapAtPointer(svgEl: SVGSVGElement): SnapTarget | null {
