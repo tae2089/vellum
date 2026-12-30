@@ -1,3 +1,4 @@
+import { SaxesParser } from "saxes";
 import { describe, expect, it } from "vitest";
 import {
   calibrateScaleFromReference,
@@ -255,4 +256,29 @@ describe("#4267 measurement XFDF preserves precision", () => {
     };
     expect(exportMeasurementsXfdf([tiny])).toContain(";-0.0000001,792.00");
   });
+});
+
+it("#4268 preserves measurement attribute whitespace and XML literals when parsed", () => {
+  const id = 'line\tⅢ\n&<">\r&#x9;';
+  const label = 'a\tb\r\nc & "label" <end> &#xA;';
+  const xfdf = exportMeasurementsXfdf([
+    {
+      id,
+      label,
+      pageIndex: 0,
+      kind: "distance",
+      points: [
+        { x: 0, y: 0 },
+        { x: 10, y: 0 },
+      ],
+      scale: { unit: "px", pixelsPerUnit: 1 },
+    },
+  ]);
+  const seen: Array<[string | undefined, string | undefined]> = [];
+  const parser = new SaxesParser();
+  parser.on("opentag", (tag) => {
+    if (tag.name === "line") seen.push([tag.attributes.name, tag.attributes.title]);
+  });
+  parser.write(xfdf).close();
+  expect(seen).toEqual([[id, label]]);
 });

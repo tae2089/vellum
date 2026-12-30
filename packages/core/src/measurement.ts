@@ -1,4 +1,5 @@
 import { VellumError } from "./errors.js";
+import { escapeXmlAttribute } from "./xml-entities.js";
 
 export type MeasurementUnit = "mm" | "cm" | "m" | "in" | "ft" | "px";
 export type MeasurementSummaryUnit = MeasurementUnit | `${MeasurementUnit}²`;
@@ -179,14 +180,6 @@ export function importMeasurementsJson(json: string): MeasurementItem[] {
   return parsed.measurements.filter(isValidMeasurementItem);
 }
 
-function escapeXmlAttr(value: string): string {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-}
-
 /** Writes round-trip JavaScript number digits as a plain decimal without display rounding. */
 function formatXfdfNumber(value: number, minDecimals = 0): string {
   if (!Number.isFinite(value)) {
@@ -226,11 +219,11 @@ export function exportMeasurementsXfdf(
       const pts = item.points
         .map((p) => `${formatXfdfNumber(p.x, 2)},${formatXfdfNumber(pageHeight - p.y, 2)}`)
         .join(";");
-      const formatted = escapeXmlAttr(item.label ?? formatMeasurement(item));
+      const formatted = escapeXmlAttribute(item.label ?? formatMeasurement(item));
       const tag =
         item.kind === "area" ? "polygon" : item.kind === "perimeter" ? "polyline" : "line";
       return [
-        `    <${tag} name="${escapeXmlAttr(item.id)}" page="${item.pageIndex}" subject="measurement:${item.kind}" title="${formatted}">`,
+        `    <${tag} name="${escapeXmlAttribute(item.id)}" page="${item.pageIndex}" subject="measurement:${item.kind}" title="${formatted}">`,
         `      <measure scale="${formatXfdfNumber(item.scale.pixelsPerUnit)}" unit="${item.scale.unit}" value="${formatXfdfNumber(computeMeasurementValue(item), 4)}"/>`,
         `      <vertices>${pts}</vertices>`,
         `    </${tag}>`,
