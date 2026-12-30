@@ -1,6 +1,8 @@
 import { encodeItems, hasFraction, items } from "../../office-math/items.js";
 import { formatOmmlToPlainText, parseOmmlMath, SEQUENCE_TAGS } from "../../office-omml.js";
+import { getXmlAttr } from "../../office-xml-attributes.js";
 import { matchBalancedTags } from "../../office-xml-balance.js";
+import { decodeXmlTextWithCdata, escapeXml } from "../docx-xml-utils.js";
 
 // biome-ignore-start lint/style/useNamingConvention: the keys are the letters being mapped
 const DOUBLE_STRUCK: Record<string, string> = {
@@ -48,10 +50,8 @@ function segments(text: string, runs: { text: string; rPr: string }[]) {
   }));
 }
 
-const escapeText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
-
 const textRun = (rPr: string, text: string) =>
-  `<w:r><w:rPr>${rPr}</w:rPr><w:t xml:space="preserve">${escapeText(text)}</w:t></w:r>`;
+  `<w:r><w:rPr>${rPr}</w:rPr><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r>`;
 
 /**
  * A formula with fractions: one run for each part that stands on its own, the ones with a
@@ -74,15 +74,27 @@ function stacked(math: string): string {
 
 function formula(math: string): string {
   const runs: { text: string; rPr: string }[] = [];
-  const prepared = math.replace(/<m:r>[\s\S]*?<\/m:r>/g, (run) => {
-    const struck = /<m:scr\b[^>]*m:val="double-struck"/.test(run);
-    return run.replace(/(<m:t\b[^>]*>)([^<]*)(<\/m:t>)/, (_, open, value: string, close) => {
-      const text = struck ? Array.from(value, doubleStruck).join("") : value;
-      runs.push({ text, rPr: runProperties(run) });
-      return `${open}${text}${close}`;
-    });
-  });
-  const linear = formatOmmlToPlainText(parseOmmlMath(prepared)).trim();
+  const prepared: string[] = [];
+  let cursor = 0;
+  for (const run of matchBalancedTags(math, ["m:r"])) {
+    const children = matchBalancedTags(run.body, ["m:rPr", "w:rPr", "m:t"]);
+    const props = children.find((child) => child.tag === "m:rPr")?.body ?? "";
+    const script = matchBalancedTags(props, ["m:scr"])[0];
+    const struck = script && getXmlAttr(script.attrs, "m:val") === "double-struck";
+    let runText = "";
+    for (const child of children) {
+      if (child.tag !== "m:t" || child.selfClosing) continue;
+      const decoded = decodeXmlTextWithCdata(child.body);
+      const text = struck ? Array.from(decoded, doubleStruck).join("") : decoded;
+      runText += text;
+      // The OMML parser reads XML. Keep the run index in decoded text coordinates.
+      prepared.push(math.slice(cursor, run.openEnd + child.openEnd), escapeXml(text));
+      cursor = run.openEnd + child.closeStart;
+    }
+    runs.push({ text: runText, rPr: runProperties(run.full) });
+  }
+  prepared.push(math.slice(cursor));
+  const linear = formatOmmlToPlainText(parseOmmlMath(prepared.join(""))).trim();
   return segments(linear, runs)
     .map(({ rPr, text }) => textRun(rPr, text))
     .join("");

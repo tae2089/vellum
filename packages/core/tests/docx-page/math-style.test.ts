@@ -13,6 +13,8 @@ const convert = (body: string) => {
 };
 
 describe("#2651 math run formatting", () => {
+  const doubleStruck = '<m:scr m:val="double-struck"/>';
+
   it("keeps color, size, plain text and double-struck letters", () => {
     const red = '<w:color w:val="FF0000"/><w:sz w:val="40"/>';
     expect(
@@ -30,6 +32,23 @@ describe("#2651 math run formatting", () => {
     const red = '<w:color w:val="FF0000"/>';
     const fraction = `<m:f><m:num>${run("a", "", red)}</m:num><m:den>${run("b", "", red)}</m:den></m:f>`;
     expect(convert(fraction)).toEqual([["(a/b)", `${red}<w:i/>`]]);
+  });
+
+  it.each(["R", "&#82;", "&#x52;"])("shows a double-struck R from %s", (raw) => {
+    expect(convert(run(raw, doubleStruck))).toEqual([["ℝ", "<w:i/>"]]);
+  });
+
+  it("transforms decoded letters and escapes an ampersand or angle bracket once", () => {
+    expect(convert(run("A&amp;B&lt;R", doubleStruck))).toEqual([["𝔸&amp;𝔹&lt;ℝ", "<w:i/>"]]);
+  });
+
+  it("uses decoded run text to assign the style of a repeated ampersand", () => {
+    const red = '<w:color w:val="FF0000"/>';
+    expect(convert(run("a&amp;") + run("&amp;", "", red) + run("&amp;b"))).toEqual([
+      ["a&amp;", "<w:i/>"],
+      ["&amp;", `${red}<w:i/>`],
+      ["&amp;b", "<w:i/>"],
+    ]);
   });
 
   it("leaves unstyled math to the parser", () => {
