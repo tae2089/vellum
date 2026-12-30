@@ -103,3 +103,17 @@ test("a streamed OBJ viewer joins continued vertices and faces with tab separato
   );
   await expect(canvas).toHaveAttribute("data-obj-faces", "[[1,2,3],[0,1,3],[0,3,4]]");
 });
+
+test("a streamed OBJ viewer ignores vertex indices inside a face's inline comment #4116", async ({
+  page,
+}) => {
+  const canvas = await openStreamedObj(page, [
+    "v 0 0 0",
+    "v 3 0 0",
+    "v 3 3 0",
+    "v 2 1 0",
+    "v 0 3 0",
+    "f 1 2 3 # 4 5",
+  ]);
+  await expect(canvas).toHaveAttribute("data-obj-faces", "[[0,1,2]]");
+});
