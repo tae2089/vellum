@@ -115,6 +115,7 @@ export {
   type FormFieldDraft,
   validateFormFieldDrafts,
 } from "./form-builder.js";
+export { fallbackGraphemes } from "./graphemes.js";
 export {
   enMessages,
   formatErrorMessage,

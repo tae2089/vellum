@@ -1,4 +1,5 @@
 import {
+  fallbackGraphemes,
   getMessages,
   type PresenceUser,
   sanitizePresenceColor,
@@ -12,50 +13,9 @@ const graphemeSegmenter =
     ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
     : null;
 
-const COMBINING_MARK_RE = /^\p{M}$/u;
-
-function isRegionalIndicator(cp: number): boolean {
-  return cp >= 0x1f1e6 && cp <= 0x1f1ff;
-}
-
-function isClusterExtender(cp: number, ch: string): boolean {
-  return (
-    COMBINING_MARK_RE.test(ch) ||
-    (cp >= 0xfe00 && cp <= 0xfe0f) ||
-    (cp >= 0xe0100 && cp <= 0xe01ef) ||
-    (cp >= 0x1f3fb && cp <= 0x1f3ff)
-  );
-}
-
-/** Safe Unicode grapheme fallback when `Intl.Segmenter` is unavailable (#1358). */
+/** Extracts the first cluster using the legacy fallback (#1358). */
 export function extractFirstGraphemeFallback(text: string): string {
-  const cps = Array.from(text);
-  if (cps.length === 0) return "";
-  let out = cps[0];
-  let idx = 1;
-  const firstCp = cps[0].codePointAt(0) ?? 0;
-  if (idx < cps.length && isRegionalIndicator(firstCp)) {
-    const nextCp = cps[idx].codePointAt(0) ?? 0;
-    if (isRegionalIndicator(nextCp)) {
-      out += cps[idx++];
-    }
-  }
-  while (idx < cps.length) {
-    const ch = cps[idx];
-    const cp = ch.codePointAt(0) ?? 0;
-    if (isClusterExtender(cp, ch)) {
-      out += ch;
-      idx += 1;
-      continue;
-    }
-    if (cp === 0x200d && idx + 1 < cps.length) {
-      out += ch + cps[idx + 1];
-      idx += 2;
-      continue;
-    }
-    break;
-  }
-  return out;
+  return fallbackGraphemes(text).next().value ?? "";
 }
 
 /** Returns the uppercased first user-perceived grapheme cluster, or `"?"` when empty (#1358). */
