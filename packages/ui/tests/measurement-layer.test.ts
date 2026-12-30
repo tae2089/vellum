@@ -4,6 +4,7 @@ import {
   clientPointToSvgViewBox,
   renderMeasurementShapes,
   renderSnapIndicator,
+  VellumMeasurementLayerElement,
 } from "../src/components/measurement-layer.js";
 
 function renderToString(tpl: unknown): string {
@@ -22,6 +23,21 @@ function renderToString(tpl: unknown): string {
 }
 
 describe("measurement-layer", () => {
+  it("shows the coordinates used by the snap marker in Korean and English #4275", () => {
+    const layer = new VellumMeasurementLayerElement();
+    const badge = () => renderToString(layer.render());
+
+    layer.snapPreview = { kind: "endpoint", x: 10.1, y: 20.1, distance: 0 };
+    expect(badge()).toContain("Endpoint (10.1, 20.1)");
+
+    layer.snapPreview = { ...layer.snapPreview, x: 10.4, y: 20.4 };
+    expect(badge()).toContain("Endpoint (10.4, 20.4)");
+
+    layer.locale = "ko";
+    layer.snapPreview = { ...layer.snapPreview, x: -10.125, y: 20 };
+    expect(badge()).toContain("끝점 (-10.125, 20)");
+  });
+
   it("renders SVG polylines, area polygons, and formatted unit labels", () => {
     const items: MeasurementItem[] = [
       {
