@@ -244,7 +244,7 @@ async function prepareRenderPlan(
     if (options?.signal?.aborted) return { status: "cancelled" };
     if (allowedPageIndices && decision?.strategy === "range" && decision.pageIndices) {
       const allowed = new Set(allowedPageIndices);
-      const pageIndices = [...new Set(decision.pageIndices.filter((i) => allowed.has(i)))];
+      const pageIndices = decision.pageIndices.filter((i) => allowed.has(i));
       if (pageIndices.length === 0) return { status: "cancelled" };
       decision = { ...decision, pageIndices };
     }
