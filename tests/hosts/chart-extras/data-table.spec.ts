@@ -29,3 +29,56 @@ test("PPTX chart shows its data table under the plot #3391", async ({ page: p },
     });
   expect(keys).toBeGreaterThan(20);
 });
+
+for (const { date1904, expected } of [
+  { date1904: true, expected: "1904-01-02" },
+  { date1904: false, expected: "1900-01-01" },
+]) {
+  test(`PPTX chart data table and label share the ${date1904 ? "1904" : "1900"} epoch #4094`, async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const original = CanvasRenderingContext2D.prototype.fillText;
+      const rows = new Map<string, Set<number>>();
+      CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
+        const positions = rows.get(text) ?? new Set<number>();
+        positions.add(y);
+        rows.set(text, positions);
+        return original.call(this, text, x, y, maxWidth);
+      };
+      Object.assign(window, { chartTextRows: rows });
+    });
+
+    const data = series(0, "Date", ["January"], [1]).replace(
+      "<c:numLit>",
+      "<c:numLit><c:formatCode>yyyy-mm-dd</c:formatCode>",
+    );
+    const labels =
+      '<c:dLbls><c:showVal val="1"/><c:dLblPos val="inEnd"/><c:numFmt formatCode="yyyy-mm-dd" sourceLinked="0"/></c:dLbls>';
+    const table = '<c:dTable><c:showOutline val="1"/></c:dTable>';
+    const seriesChart = barChart(data).replace("</c:barChart>", `${labels}</c:barChart>`);
+    const xml = chartXml(seriesChart + table).replace(
+      "<c:valAx>",
+      '<c:valAx><c:numFmt formatCode="0.0" sourceLinked="0"/>',
+    );
+    const slide = chartSlide(
+      xml.replace("<c:chart>", `<c:date1904 val="${Number(date1904)}"/><c:chart>`),
+    );
+    await openSlide(page, slide.tree, slide.files);
+
+    await expect
+      .poll(() =>
+        page.evaluate((text) => {
+          const rows = (window as unknown as { chartTextRows: Map<string, Set<number>> })
+            .chartTextRows;
+          const tableRows = rows.get("Date");
+          const matchingRows = [...(rows.get(text) ?? [])];
+          return {
+            table: matchingRows.some((y) => tableRows?.has(y)),
+            point: matchingRows.some((y) => !tableRows?.has(y)),
+          };
+        }, expected),
+      )
+      .toEqual({ table: true, point: true });
+  });
+}

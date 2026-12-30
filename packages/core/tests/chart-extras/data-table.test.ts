@@ -82,3 +82,36 @@ describe("chart data table header and font #3733", () => {
     expect(big.space).toBeGreaterThan(written({}).space);
   });
 });
+
+describe("chart data table date system #4094", () => {
+  it.each([
+    { date1904: true, value: "1904-01-02" },
+    { date1904: false, value: "1900-01-01" },
+    { date1904: undefined, value: "1900-01-01" },
+  ])("uses the chart epoch when date1904 is $date1904", ({ date1904, value }) => {
+    const [series] = chart.series;
+    if (!series) throw new Error("Expected a chart series.");
+    const withTable = {
+      ...chart,
+      date1904,
+      valAxis: { numFmt: "yyyy-mm-dd" },
+      series: [
+        { ...series, name: "Series date", values: [1], valueFormatCode: "yyyy-mm-dd" },
+        { ...series, name: "Axis date", values: [1] },
+        { ...series, name: "Units", values: [1], valueFormatCode: '0" units"' },
+      ],
+      ...parseChartExtras("", area),
+    } as OoxmlChart;
+    const texts: string[] = [];
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get(target, key) {
+        if (key === "fillText") return (text: string) => texts.push(text);
+        if (key === "measureText") return (text: string) => ({ width: text.length * 5 });
+        return key in target ? target[key as string] : () => {};
+      },
+    }) as unknown as CanvasRenderingContext2D;
+    const plot = { x: 80, y: 20, w: 300, h: 150 };
+    drawChartExtras(ctx, withTable, resolveChartCartesianPlan(withTable), plot, bounds);
+    expect(texts).toEqual([value, "Series date", value, "Axis date", "1 units", "Units"]);
+  });
+});
