@@ -46,6 +46,13 @@ export const MAX_PRESENCE_USERS = 200;
 export const MAX_PRESENCE_NAME_LENGTH = 80;
 export const MAX_PRESENCE_PAGE_INDEX = 100_000;
 
+function snapshotUser(user: PresenceUser): PresenceUser {
+  return {
+    ...user,
+    ...(user.cursor ? { cursor: { ...user.cursor } } : {}),
+  };
+}
+
 /** Tracks active document collaborators, live page/cursor state, and stale pruning (#743, #865, #885, #948). */
 export class PresenceTracker {
   private readonly users = new Map<string, PresenceUser>();
@@ -71,14 +78,16 @@ export class PresenceTracker {
     const existing = this.users.get(user.userId);
     // Ignore out-of-order stale updates so position and activity timestamp never regress (#1340).
     if (existing && lastSeenMs < existing.lastSeenMs) return;
-    this.users.set(user.userId, {
-      ...user,
-      name,
-      pageIndex,
-      lastSeenMs,
-      color: sanitizePresenceColor(user.color),
-      ...(user.cursor ? { cursor: { ...user.cursor } } : {}),
-    });
+    this.users.set(
+      user.userId,
+      snapshotUser({
+        ...user,
+        name,
+        pageIndex,
+        lastSeenMs,
+        color: sanitizePresenceColor(user.color),
+      }),
+    );
   }
 
   leave(userId: string): boolean {
@@ -96,10 +105,14 @@ export class PresenceTracker {
     return removed;
   }
 
+  /** Returns detached snapshots of active users, sorted by name. */
   getUsers(): PresenceUser[] {
-    return [...this.users.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return Array.from(this.users.values(), snapshotUser).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
   }
 
+  /** Returns detached snapshots of active users on the given page, sorted by name. */
   getUsersOnPage(pageIndex: number): PresenceUser[] {
     return this.getUsers().filter((u) => u.pageIndex === pageIndex);
   }
