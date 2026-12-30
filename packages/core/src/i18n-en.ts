@@ -58,6 +58,8 @@ export const enMessages: VellumMessages = {
       "HWP documents support up to 10,000 pages. If an edit exceeds the limit, unsaved edits may be lost. Reopen the original document.",
     DOCUMENT_NOT_LOADED: "No document loaded.",
     INVALID_PAGE_INDEX: "Invalid page index.",
+    INVALID_MEASUREMENT_CALIBRATION:
+      "Choose two distinct reference points and enter a positive length within the supported range.",
     RENDER_FAILED: "Failed to render page.",
     INVALID_REGEX: "Invalid regular expression.",
     REGEX_LIMIT_EXCEEDED: regexLimitExceeded,

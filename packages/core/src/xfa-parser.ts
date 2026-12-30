@@ -230,7 +230,7 @@ function toFieldItem(tf: TemplateField, value: string): XfaFieldItem {
   const item: XfaFieldItem = {
     name: tf.name,
     caption: tf.caption,
-    value,
+    value: tf.type === "text" ? value : value.trim(),
     type: tf.type,
     readOnly: true,
   };

@@ -1,6 +1,7 @@
 import { checkPdfDataLimit } from "./pdf-data-limits.js";
-import type { XfaDataElementSpan } from "./xfa-data-span.js";
-import { tokenizeXfaDataBlock } from "./xfa-xml-scan.js";
+import { resolveXfaXmlSpace, type XfaDataElementSpan } from "./xfa-data-span.js";
+import { createXfaAttributeReader, type XfaAttributeReader } from "./xfa-template-scan.js";
+import { isXmlWhitespace, tokenizeXfaDataBlock } from "./xfa-xml-scan.js";
 
 export const MAX_XFA_VALUES = 10_000;
 const MAX_XFA_SUFFIX_DEPTH = 8;
@@ -30,6 +31,8 @@ interface DatasetFrame extends PathSegment {
   childCounts: Map<string, number>;
   text: string;
   hasChild: boolean;
+  preserveSpace: boolean;
+  explicitText: boolean;
 }
 
 function pushMapArray<T>(map: Map<string, T[]>, key: string, item: T): void {
@@ -79,7 +82,9 @@ function recordClosedDataLeaf(
   index: XfaDatasetIndex,
 ): void {
   if (closed.hasChild) return;
-  const val = closed.text.trim();
+  // Whitespace that only lays out an empty element does not become an authored value.
+  const val =
+    closed.preserveSpace || closed.explicitText || !isXmlWhitespace(closed.text) ? closed.text : "";
   recordDataLeaf([...stack, closed], closed.name, val, index);
 }
 
@@ -89,6 +94,7 @@ function pushDatasetFrame(
   stack: DatasetFrame[],
   rootCounts: Map<string, number>,
   index: XfaDatasetIndex,
+  spaceContext: { rootPreserveSpace: boolean; readAttributes: XfaAttributeReader },
 ): void {
   const parent = stack.at(-1);
   if (parent) parent.hasChild = true;
@@ -99,7 +105,19 @@ function pushDatasetFrame(
     recordDataLeaf([...stack, { name: tag, index: idx }], tag, "", index);
     return;
   }
-  stack.push({ name: tag, index: idx, childCounts: new Map(), text: "", hasChild: false });
+  const inherited = parent?.preserveSpace ?? spaceContext.rootPreserveSpace;
+  const preserveSpace = attrs.includes("xml:space")
+    ? resolveXfaXmlSpace(spaceContext.readAttributes(attrs)["xml:space"], inherited)
+    : inherited;
+  stack.push({
+    name: tag,
+    index: idx,
+    childCounts: new Map(),
+    text: "",
+    hasChild: false,
+    preserveSpace,
+    explicitText: false,
+  });
 }
 
 /**
@@ -120,15 +138,22 @@ export function parseXfaDatasetIndex(
   };
   const stack: DatasetFrame[] = [];
   const rootCounts = new Map<string, number>();
+  const spaceContext = {
+    rootPreserveSpace: span?.preserveSpace ?? false,
+    readAttributes: createXfaAttributeReader(),
+  };
   for (const tok of tokenizeXfaDataBlock(xml, span)) {
     if (tok.kind === "text") {
       const top = stack.at(-1);
-      if (top) top.text += tok.value;
+      if (top) {
+        top.text += tok.value;
+        top.explicitText ||= tok.explicit;
+      }
     } else if (tok.kind === "close") {
       const closed = stack.pop();
       if (closed && closed.name === tok.tag) recordClosedDataLeaf(closed, stack, index);
     } else {
-      pushDatasetFrame(tok.tag, tok.attrs, stack, rootCounts, index);
+      pushDatasetFrame(tok.tag, tok.attrs, stack, rootCounts, index, spaceContext);
     }
   }
   return index;

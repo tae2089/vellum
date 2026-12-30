@@ -31,6 +31,7 @@ import {
   assertWellFormedXml,
   findExactTagSpans,
   hasChildXmlElement,
+  isXmlWhitespace,
   validateTagName,
 } from "./xfa-xml-scan.js";
 
@@ -46,6 +47,8 @@ export interface SaveXfaValuesResult {
 }
 
 function escapeXmlText(value: string): string {
+  // References distinguish explicitly saved whitespace from empty element indentation.
+  if (isXmlWhitespace(value)) return value.replace(/./gs, (char) => `&#${char.charCodeAt(0)};`);
   return value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")

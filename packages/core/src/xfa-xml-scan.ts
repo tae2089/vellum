@@ -4,6 +4,7 @@ import { decodeXmlEntities } from "./xml-entities.js";
 
 const XML_NAME_RE = /^[\p{L}_:][\p{L}\p{N}_.:-]*$/u;
 const XML_NAME_CHAR_RE = /[\p{L}\p{N}_.:-]/u;
+const XML_WHITESPACE_RE = /^[ \t\n\r]*$/;
 // XML 1.0 forbids C0 controls except HT (0x09), LF (0x0A), CR (0x0D), plus U+FFFE/U+FFFF (#1010, #1016).
 // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional XML 1.0 control-char validation
 const INVALID_XML_CHAR_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/;
@@ -14,6 +15,11 @@ export interface TagSpan {
   openTagEnd: number;
   closeTagStart: number;
   selfClosing: boolean;
+}
+
+/** XML 1.0 whitespace characters, including an empty text run. */
+export function isXmlWhitespace(value: string): boolean {
+  return XML_WHITESPACE_RE.test(value);
 }
 
 export function assertValidXmlText(value: string, label: string): void {
@@ -221,7 +227,7 @@ export function hasChildXmlElement(innerXml: string): boolean {
 }
 
 export type XfaDataToken =
-  | { kind: "text"; value: string }
+  | { kind: "text"; value: string; explicit: boolean }
   | { kind: "open"; tag: string; attrs: string }
   | { kind: "close"; tag: string };
 
@@ -232,7 +238,11 @@ function readTagTokenAt(
   const cdata = readXfaCdata(dataBlock, lt);
   if (cdata) {
     return {
-      token: { kind: "text", value: dataBlock.slice(cdata.start, cdata.end) },
+      token: {
+        kind: "text",
+        value: dataBlock.slice(cdata.start, cdata.end),
+        explicit: cdata.end > cdata.start,
+      },
       next: cdata.next,
     };
   }
@@ -252,6 +262,11 @@ function readTagTokenAt(
   return { token, next: gt + 1 };
 }
 
+function readDataText(raw: string): XfaDataToken {
+  const value = decodeXmlEntities(raw);
+  return { kind: "text", value, explicit: value !== raw };
+}
+
 /** Tokenizes dataset XML and decodes text references only outside CDATA (#4203). */
 export function tokenizeXfaDataBlock(
   xml: string,
@@ -264,10 +279,10 @@ export function tokenizeXfaDataBlock(
   while (i < dataBlock.length) {
     const lt = dataBlock.indexOf("<", i);
     if (lt < 0) {
-      tokens.push({ kind: "text", value: decodeXmlEntities(dataBlock.slice(i)) });
+      tokens.push(readDataText(dataBlock.slice(i)));
       break;
     }
-    if (lt > i) tokens.push({ kind: "text", value: decodeXmlEntities(dataBlock.slice(i, lt)) });
+    if (lt > i) tokens.push(readDataText(dataBlock.slice(i, lt)));
     const step = readTagTokenAt(dataBlock, lt);
     if (step.token) tokens.push(step.token);
     i = step.next;

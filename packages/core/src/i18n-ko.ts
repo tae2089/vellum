@@ -58,6 +58,8 @@ export const koMessages: VellumMessages = {
       "HWP 문서는 최대 10,000쪽까지 지원합니다. 편집 중 한도를 넘으면 저장하지 않은 내용이 손실될 수 있습니다. 원본을 다시 열어 주세요.",
     DOCUMENT_NOT_LOADED: "로드된 문서가 없습니다.",
     INVALID_PAGE_INDEX: "유효하지 않은 페이지 번호입니다.",
+    INVALID_MEASUREMENT_CALIBRATION:
+      "서로 다른 두 기준점을 선택하고 지원 범위 안의 양수 길이를 입력하세요.",
     RENDER_FAILED: "페이지를 렌더링하지 못했습니다.",
     INVALID_REGEX: "정규식 문법이 올바르지 않습니다.",
     REGEX_LIMIT_EXCEEDED: regexLimitExceeded,

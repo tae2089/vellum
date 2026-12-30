@@ -133,7 +133,7 @@ describe("XFA text and CDATA boundaries (#4203)", () => {
     expect(parseXfaXml(xml).fields).toMatchObject([
       { name: "literal", value: "&lt;" },
       { name: "plain", value: "<" },
-      { name: "mixed", value: expected },
+      { name: "mixed", value: `  ${expected}  ` },
     ]);
   });
 
