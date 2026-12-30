@@ -1,0 +1,46 @@
+Cargo.toml fixture
+[workspace.package]
+edition = '2024'
+rust-version = '1.90'
+
+Metadata fixture
+{"packages":[]}
+
+Pinned Rust 1.80.0 before (exit 0)
+{
+  "ok": true,
+  "pinnedRust": "1.80.0",
+  "maxRequiredRust": null,
+  "maxPackage": "workspace",
+  "incompatibleCount": 0,
+  "errors": []
+}
+
+Pinned Rust 1.80.0 after (exit 1; identical with double-quoted strings)
+{
+  "ok": false,
+  "pinnedRust": "1.80.0",
+  "maxRequiredRust": "1.90",
+  "maxPackage": "workspace",
+  "incompatibleCount": 0,
+  "errors": [
+    {
+      "code": "EDITION_INCOMPATIBLE",
+      "message": "Workspace edition 2024 requires Rust >= 1.85.0, but pinned image has Rust 1.80.0."
+    },
+    {
+      "code": "WORKSPACE_MSRV_INCOMPATIBLE",
+      "message": "Workspace rust-version requires Rust >= 1.90, but pinned image has Rust 1.80.0."
+    }
+  ]
+}
+
+Compatible Rust 1.90.0 after (exit 0)
+{
+  "ok": true,
+  "pinnedRust": "1.90.0",
+  "maxRequiredRust": "1.90",
+  "maxPackage": "workspace",
+  "incompatibleCount": 0,
+  "errors": []
+}
