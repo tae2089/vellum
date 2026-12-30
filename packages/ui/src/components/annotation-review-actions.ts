@@ -9,6 +9,8 @@ import {
   koMessages,
   type VellumUiMessages,
 } from "@vellum-sdk/core";
+import type { nothing, TemplateResult } from "lit";
+import { renderStyledSelect } from "./styled-select.js";
 
 export type ReviewActionResult = boolean | string | null | undefined;
 
@@ -231,4 +233,99 @@ export function handleReviewReplySubmit(input: {
       );
     },
   );
+}
+
+function buildReviewStatusOptions(messages: VellumUiMessages, includeAll: boolean) {
+  const base = [
+    { value: "none", label: messages.statusNone },
+    { value: "accepted", label: messages.statusAccepted },
+    { value: "rejected", label: messages.statusRejected },
+    { value: "completed", label: messages.statusCompleted },
+  ];
+  return includeAll ? [{ value: "all", label: messages.allStatuses }, ...base] : base;
+}
+
+export function renderReviewStatusSelect(input: {
+  annot: Annotation;
+  currentStatus: AnnotationStatus;
+  permissions: AnnotationPermissionConfig;
+  readOnly: boolean;
+  locale?: "en" | "ko";
+  messages: VellumUiMessages;
+  disabled: boolean;
+  title: string | typeof nothing;
+  ariaDescribedby: string | typeof nothing;
+  onStatusChange: ReviewActionCallback<[string, AnnotationStatus]>;
+}): TemplateResult {
+  const options = buildReviewStatusOptions(input.messages, false);
+  const displayLabel =
+    options.find((o) => o.value === input.currentStatus)?.label ?? input.messages.statusNone;
+  return renderStyledSelect({
+    displayLabel,
+    value: input.currentStatus,
+    options,
+    ariaLabel: input.messages.reviewStatus,
+    wrapClass: "review-select-wrap",
+    selectClass: "review-select",
+    dataAction: "set-status",
+    disabled: input.disabled,
+    title: input.title,
+    ariaDescribedby: input.ariaDescribedby,
+    useLive: true,
+    onChange: (e: Event) =>
+      handleReviewStatusChange({
+        event: e,
+        annot: input.annot,
+        previousStatus: input.currentStatus,
+        permissions: input.permissions,
+        readOnly: input.readOnly,
+        locale: input.locale,
+        messages: input.messages,
+        onStatusChange: input.onStatusChange,
+      }),
+  });
+}
+
+export function renderReviewTypeFilter(
+  filterType: string,
+  types: ReadonlyArray<keyof VellumUiMessages>,
+  messages: VellumUiMessages,
+  onChange: (value: string) => void,
+): TemplateResult {
+  const options = [
+    { value: "all", label: messages.allTypes },
+    ...types.map((type) => ({ value: String(type), label: String(messages[type] ?? type) })),
+  ];
+  const displayLabel = options.find((o) => o.value === filterType)?.label ?? messages.allTypes;
+  return renderStyledSelect({
+    displayLabel,
+    value: filterType,
+    options,
+    ariaLabel: messages.allTypes,
+    wrapClass: "review-select-wrap",
+    selectClass: "review-select",
+    dataFilter: "type",
+    useLive: true,
+    onChange: (e: Event) => onChange((e.target as HTMLSelectElement).value),
+  });
+}
+
+export function renderReviewStatusFilter(
+  filterStatus: string,
+  messages: VellumUiMessages,
+  onChange: (value: string) => void,
+): TemplateResult {
+  const options = buildReviewStatusOptions(messages, true);
+  const displayLabel = options.find((o) => o.value === filterStatus)?.label ?? messages.allStatuses;
+  return renderStyledSelect({
+    displayLabel,
+    value: filterStatus,
+    options,
+    ariaLabel: messages.allStatuses,
+    wrapClass: "review-select-wrap",
+    selectClass: "review-select",
+    dataFilter: "status",
+    useLive: true,
+    onChange: (e: Event) => onChange((e.target as HTMLSelectElement).value),
+  });
 }
