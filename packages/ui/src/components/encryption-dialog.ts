@@ -10,7 +10,9 @@ import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { focusedElement, trapFocusInContainer } from "../controllers/a11y-controller.js";
 import { dispatchLocalDetail } from "../controllers/local-detail.js";
 import { encryptionDialogStyles } from "../styles/encryption-dialog-styles.js";
+import { styledSelectStyles } from "../styles/styled-select-styles.js";
 import { touchTargetStyles } from "../styles/touch-target-styles.js";
+import { renderStyledSelect } from "./styled-select.js";
 
 type PasswordValidationKey = "passwordTooShortError" | "passwordMismatchError";
 
@@ -33,7 +35,7 @@ export class VellumEncryptionDialogElement extends LitElement {
     initialEncryption: { attribute: false },
   };
 
-  static styles = [encryptionDialogStyles, touchTargetStyles];
+  static styles = [encryptionDialogStyles, styledSelectStyles, touchTargetStyles];
 
   open = true;
   returnFocus: HTMLElement | null = null;
@@ -203,17 +205,28 @@ export class VellumEncryptionDialogElement extends LitElement {
           <p class="hint" id="encrypt-hint">${ui.a11yDialogEscapeHint}</p>
           <label class="field">
             <span>${ui.encryptionAlgorithm}</span>
-            <select
-              name="algorithm"
-              .value=${this.algorithm}
-              @change=${(e: Event) => {
+            ${renderStyledSelect({
+              displayLabel:
+                (
+                  {
+                    "aes-256": ui.algAes256,
+                    "aes-128": ui.algAes128,
+                    "rc4-128": ui.algRc4128,
+                  } as Record<string, string>
+                )[this.algorithm] ?? ui.algAes256,
+              value: this.algorithm,
+              name: "algorithm",
+              ariaLabel: ui.encryptionAlgorithm,
+              wrapClass: "dialog-select-wrap",
+              options: [
+                { value: "aes-256", label: ui.algAes256 },
+                { value: "aes-128", label: ui.algAes128 },
+                { value: "rc4-128", label: ui.algRc4128 },
+              ],
+              onChange: (e: Event) => {
                 this.algorithm = (e.target as HTMLSelectElement).value as PdfEncryptionAlgorithm;
-              }}
-            >
-              <option value="aes-256">${ui.algAes256}</option>
-              <option value="aes-128">${ui.algAes128}</option>
-              <option value="rc4-128">${ui.algRc4128}</option>
-            </select>
+              },
+            })}
           </label>
           <label class="field">
             <span>${ui.userPasswordLabel}</span>

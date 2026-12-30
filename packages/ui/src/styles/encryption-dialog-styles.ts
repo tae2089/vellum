@@ -7,56 +7,59 @@ export const encryptionDialogStyles = css`
   }
   .card {
     border: 1px solid var(--vellum-tool-border, #d1d5db);
-    border-radius: 10px;
+    border-radius: 0.625rem;
     background: var(--vellum-tool-surface, #ffffff);
     color: var(--vellum-tool-text, #111827);
-    padding: 16px;
-    max-width: 360px;
-    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    padding: var(--vellum-space-4, 1rem);
+    max-width: 22.5rem;
+    box-shadow: 0 0.5rem 1.5rem rgba(15, 23, 42, 0.08);
   }
   h3 {
-    margin: 0 0 12px;
-    font-size: 15px;
+    margin: 0 0 0.75rem;
+    font-size: 0.9375rem;
   }
   .field {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    margin-bottom: 10px;
-    font-size: 13px;
+    gap: var(--vellum-space-1, 0.25rem);
+    margin-bottom: 0.625rem;
+    font-size: var(--vellum-text-md, 0.8125rem);
   }
-  input[type="password"],
-  select {
-    padding: 6px 8px;
+  input[type="password"] {
+    padding: 0.375rem 0.5rem;
     border: 1px solid var(--vellum-tool-border, #cbd5e1);
-    border-radius: 6px;
-    font-size: 13px;
+    border-radius: var(--vellum-radius-sm, 0.375rem);
+    font-size: var(--vellum-text-md, 0.8125rem);
     background: var(--vellum-tool-surface, #ffffff);
+  }
+  .dialog-select-wrap {
+    width: 100%;
+    font-weight: 400;
   }
   .perms {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 6px;
-    margin: 10px 0 14px;
-    font-size: 12px;
+    gap: 0.375rem;
+    margin: 0.625rem 0 0.875rem;
+    font-size: var(--vellum-text-sm, 0.75rem);
   }
   label.perm {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 0.375rem;
   }
   .actions {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
+    gap: var(--vellum-space-2, 0.5rem);
   }
   button {
-    padding: 6px 12px;
-    border-radius: 6px;
+    padding: 0.375rem 0.75rem;
+    border-radius: var(--vellum-radius-sm, 0.375rem);
     border: 1px solid var(--vellum-tool-border, #cbd5e1);
     background: var(--vellum-tool-raised, #f8fafc);
     cursor: pointer;
-    font-size: 13px;
+    font-size: var(--vellum-text-md, 0.8125rem);
   }
   :focus-visible {
     outline: 3px solid var(--vellum-accent, #0e6b52);
@@ -66,14 +69,14 @@ export const encryptionDialogStyles = css`
     border-color: #b91c1c;
   }
   [role="alert"] {
-    font-size: 13px;
-    margin-bottom: 8px;
+    font-size: var(--vellum-text-md, 0.8125rem);
+    margin-bottom: var(--vellum-space-2, 0.5rem);
     color: var(--vellum-tool-err-text, #b91c1c);
   }
   .hint {
     color: var(--vellum-tool-muted, #475569);
-    font-size: 12px;
-    margin: 0 0 10px;
+    font-size: var(--vellum-text-sm, 0.75rem);
+    margin: 0 0 0.625rem;
   }
   @media (forced-colors: active) {
     :focus-visible {

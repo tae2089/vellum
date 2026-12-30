@@ -11,6 +11,7 @@ import { html, LitElement, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { dispatchLocalDetail } from "../controllers/local-detail.js";
 import { hwpEditorStyles } from "../styles/hwp-editor-styles.js";
+import { renderStyledSelect } from "./styled-select.js";
 
 export interface HwpExportEventDetail extends HwpExportOptions {
   requestId: number;
@@ -271,16 +272,18 @@ export class VellumHwpEditorElement extends LitElement {
       <div class="export-bar" role="group" aria-label=${formatLabel}>
         <label class="format-label">
           <span>${formatLabel}</span>
-          <select
-            name="exportFormat"
-            aria-label=${formatLabel}
-            .value=${this.exportFormat}
-            @change=${this.handleFormatChange}
-          >
-            <option value="hwp">HWP</option>
-            <option value="hwpx">HWPX</option>
-            <option value="hml">HML</option>
-          </select>
+          ${renderStyledSelect({
+            displayLabel: this.exportFormat.toUpperCase(),
+            value: this.exportFormat,
+            name: "exportFormat",
+            ariaLabel: formatLabel,
+            wrapClass: "editor-select-wrap",
+            options: (["hwp", "hwpx", "hml"] as const).map((v) => ({
+              value: v,
+              label: v.toUpperCase(),
+            })),
+            onChange: this.handleFormatChange,
+          })}
         </label>
         <input
           type="password"
