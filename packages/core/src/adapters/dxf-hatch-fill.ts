@@ -2,10 +2,10 @@ import type { DxfEntity, DxfPoint } from "./dxf-parser.js";
 
 /** Maximum absolute coordinate magnitude supported for DXF hatch fill (#1512). */
 export const MAX_DXF_HATCH_COORD = 1e9;
-/** Maximum scanline iterations permitted when generating DXF hatch fill lines (#1512). */
-export const MAX_DXF_HATCH_FILL_ITERATIONS = 128;
-/** Maximum number of fill line segments emitted for a single DXF hatch (#1512). */
-export const MAX_DXF_HATCH_FILL_LINES = 64;
+/** Maximum scanline iterations permitted when generating DXF hatch fill lines (#1512, #4054). */
+export const MAX_DXF_HATCH_FILL_ITERATIONS = 8192;
+/** Maximum number of fill line segments emitted for a single DXF hatch (#1512, #4054). */
+export const MAX_DXF_HATCH_FILL_LINES = 4096;
 
 export const HATCH_COORD_LIMIT_WARNING =
   "DXF hatch coordinates exceed supported limit (1e9); fill skipped.";

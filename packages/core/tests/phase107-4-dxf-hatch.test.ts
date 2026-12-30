@@ -223,8 +223,8 @@ describe("Phase 107-4 — DXF hatch CW arc, SOLID fill, and bounds caps", () => 
 
   it("#1512 skips hatch fill with warning for out-of-bounds coords and enforces iteration cap", () => {
     expect(MAX_DXF_HATCH_COORD).toBe(1e9);
-    expect(MAX_DXF_HATCH_FILL_ITERATIONS).toBe(128);
-    expect(MAX_DXF_HATCH_FILL_LINES).toBe(64);
+    expect(MAX_DXF_HATCH_FILL_ITERATIONS).toBe(8192);
+    expect(MAX_DXF_HATCH_FILL_LINES).toBe(4096);
 
     // Out-of-bounds pattern hatch
     const hugePattern = wrapEntities([
@@ -288,7 +288,7 @@ describe("Phase 107-4 — DXF hatch CW arc, SOLID fill, and bounds caps", () => 
     const iterWarnings: string[] = [];
     const capped = scanHatchFillLines(
       [],
-      { minX: 0, maxX: 100, minY: 0, maxY: 1000 },
+      { minX: 0, maxX: 100, minY: 0, maxY: 10_000 },
       1,
       1,
       0,
@@ -296,7 +296,9 @@ describe("Phase 107-4 — DXF hatch CW arc, SOLID fill, and bounds caps", () => 
       iterWarnings,
     );
     expect(capped).toHaveLength(0);
-    expect(iterWarnings).toContain("DXF hatch fill iteration limit (128) reached; fill truncated.");
+    expect(iterWarnings).toContain(
+      "DXF hatch fill iteration limit (8192) reached; fill truncated.",
+    );
 
     // Non-advancing float y + step === y guard terminates immediately
     const stallWarnings: string[] = [];

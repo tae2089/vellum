@@ -17,7 +17,7 @@ pub(crate) use crate::docx::paragraphs::blocks::parse_paragraph_blocks;
 pub(crate) use crate::docx::paragraphs::boxes::open_table_boxes;
 use crate::docx::paragraphs::walk::{Segment, Walker};
 use crate::docx::styles::{
-    DocxStyleDef, ParsedStyles, compute_line_height, finalize_tabs, parse_ppr_style,
+    DocxStyleDef, ParsedStyles, compute_line_height_for_font, finalize_tabs, parse_ppr_style,
     parse_rpr_style, parse_toggle, relative_pts, resolve_style_with_table, run_style,
     strip_prop_changes, w_attr,
 };
@@ -173,7 +173,11 @@ fn paragraph_parts(
                 .next_marker_full(id, ilvl, mark, env.num_rels, env.existing_media)
         });
 
-    let lh = compute_line_height(default_font_size, eff.line_spacing.as_ref());
+    let lh = compute_line_height_for_font(
+        default_font_size,
+        eff.line_spacing.as_ref(),
+        eff.font_family.as_deref().or(eff.east_asia_font.as_deref()),
+    );
     let space = |d_tw: Option<f64>,
                  d_ln: Option<i64>,
                  d_auto: Option<bool>,

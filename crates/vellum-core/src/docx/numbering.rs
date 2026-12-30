@@ -225,10 +225,11 @@ impl DocxNumbering {
             pic_bullet = self.picture(id, num_rels, existing_media);
             Some("•".to_string())
         } else if level.fmt == "bullet" {
-            // Symbol fonts keep their glyphs in the private area; a disc stands in for them.
             let printable = level.text.trim().chars().next();
             let text = if printable.is_none_or(|c| ('\u{e000}'..='\u{f8ff}').contains(&c)) {
-                "•".to_string()
+                let style = parse_rpr_style(&level.r_pr);
+                let bullet_font = style.font_family.or(style.h_ansi_font);
+                crate::ooxml_symbols::map_symbol_bullet_char(&level.text, bullet_font.as_deref())
             } else {
                 self.clamp_marker(&level.text, level.text_cut)
             };

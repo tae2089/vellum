@@ -254,11 +254,26 @@ pub(crate) fn relative_pts(units: Option<i64>, basis: f64) -> Option<f64> {
     }
 }
 
-/// Height of a line of a font no document names, which spacing in lines counts by (#3722).
-const LINE_RATIO: f64 = 1.15;
+/// Approximate natural line-height ratio by font family (#3722, #4054).
+fn line_ratio_for_font(font_family: Option<&str>) -> f64 {
+    let f = font_family.unwrap_or("").trim().to_ascii_lowercase();
+    if f.contains("noto sans cjk") || f.contains("noto serif cjk") {
+        1.45
+    } else if f.contains("malgun gothic") || f.contains("맑은 고딕") {
+        1.33
+    } else if f.contains("calibri") {
+        1.22
+    } else {
+        1.15
+    }
+}
 
-pub(crate) fn compute_line_height(font_size: f64, spacing: Option<&DocxLineSpacing>) -> f64 {
-    let natural = font_size * LINE_RATIO;
+pub(crate) fn compute_line_height_for_font(
+    font_size: f64,
+    spacing: Option<&DocxLineSpacing>,
+    font_family: Option<&str>,
+) -> f64 {
+    let natural = font_size * line_ratio_for_font(font_family);
     match spacing {
         Some(l) if l.rule == "exact" => (l.line / 20.0).max(6.0),
         Some(l) if l.rule == "atLeast" => natural.max(l.line / 20.0),

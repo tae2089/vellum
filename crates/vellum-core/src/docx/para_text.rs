@@ -8,13 +8,13 @@ use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xml_stream::{decode_entities_bounded, find_attr};
 
 /// Prefixes of the drawings this parser reads; a choice that needs another one is skipped.
-const UNDERSTOOD: [&str; 6] = ["a", "m", "pic", "w", "wp", "wps"];
+const UNDERSTOOD: [&str; 7] = ["a", "m", "pic", "w", "wp", "wpg", "wps"];
 
 /// Replaces each `mc:AlternateContent` with its first choice this parser understands, else with
 /// its fallback, also inside nested alternatives.
 #[must_use]
 pub fn strip_alternate_content(xml: &str) -> Cow<'_, str> {
-    if !xml.contains("<mc:AlternateContent") {
+    if !xml.contains("AlternateContent") {
         return Cow::Borrowed(xml);
     }
     let mut out = String::with_capacity(xml.len());

@@ -13,7 +13,7 @@ pub use crate::docx::style_props::{
     DocxStyleDef, DocxStyleTab, resolve_style, resolve_style_with_table, resolve_table_style,
 };
 pub(crate) use crate::docx::style_props::{
-    compute_line_height, relative_pts, strip_prop_changes, strip_tag_block,
+    compute_line_height_for_font, relative_pts, strip_prop_changes, strip_tag_block,
 };
 use crate::docx::table_borders::{RawTableBorders, parse_raw_borders};
 use crate::pptx::theme::split_block;

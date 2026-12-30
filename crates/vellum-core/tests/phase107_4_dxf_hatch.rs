@@ -137,8 +137,8 @@ fn solid_hatch_preserves_holes_and_distinguishes_pattern() {
 #[test]
 fn hatch_fill_enforces_same_coord_and_iteration_caps_as_ts() {
     assert!((MAX_DXF_HATCH_COORD - 1e9).abs() < 1e-3);
-    assert_eq!(MAX_DXF_HATCH_FILL_ITERATIONS, 128);
-    assert_eq!(MAX_DXF_HATCH_FILL_LINES, 64);
+    assert_eq!(MAX_DXF_HATCH_FILL_ITERATIONS, 8192);
+    assert_eq!(MAX_DXF_HATCH_FILL_LINES, 4096);
 
     let huge = "0\nSECTION\n2\nENTITIES\n\
 0\nHATCH\n92\n2\n93\n4\n\
@@ -179,7 +179,7 @@ fn hatch_fill_enforces_same_coord_and_iteration_caps_as_ts() {
     let capped = scan_hatch_fill_lines(
         &[],
         0.0,
-        1000.0,
+        10_000.0,
         1.0,
         1.0,
         0.0,
@@ -191,7 +191,7 @@ fn hatch_fill_enforces_same_coord_and_iteration_caps_as_ts() {
     assert!(
         iter_warnings
             .iter()
-            .any(|w| w == "DXF hatch fill iteration limit (128) reached; fill truncated.")
+            .any(|w| w == "DXF hatch fill iteration limit (8192) reached; fill truncated.")
     );
 
     let mut stall_warnings = Vec::new();

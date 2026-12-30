@@ -239,33 +239,55 @@ fn apply_themed_fonts(attrs: &str, theme: &DocxTheme) -> String {
 
 /// Rewrites `w:themeColor`/`w:themeFill`/`w:*Theme` attributes into literal values in-place.
 #[must_use]
-/// `w14` text effects name scheme colours the `DrawingML` way (#3452).
+/// `w14` text effects name scheme colours the `DrawingML` way (#3452, #4054).
 fn literal_effect_colors(xml: &str, theme: &DocxTheme) -> String {
-    const OPEN: &str = "<w14:schemeClr";
-    const CLOSE: &str = "</w14:schemeClr>";
     let mut out = String::with_capacity(xml.len());
     let mut rest = xml;
-    while let Some(at) = rest.find(OPEN) {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let Some(gt) = rest.find('>') else { break };
-        let tag = &rest[OPEN.len()..gt];
-        let name = find_attr(tag, "w14:val").unwrap_or("");
-        let close = if tag.ends_with('/') {
+    while let Some(rel) = rest.find("schemeClr") {
+        let Some(lt) = rest[..rel].rfind('<') else {
+            out.push_str(&rest[..rel + 9]);
+            rest = &rest[rel + 9..];
+            continue;
+        };
+        let open_name = &rest[lt + 1..rel + 9];
+        if !open_name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-'))
+            || crate::xml_stream::local_name(open_name) != "schemeClr"
+        {
+            out.push_str(&rest[..rel + 9]);
+            rest = &rest[rel + 9..];
+            continue;
+        }
+        let Some(gt_rel) = rest[rel + 9..].find('>') else {
+            break;
+        };
+        let gt = rel + 9 + gt_rel;
+        let tag = &rest[rel + 9..gt];
+        let val_attr = find_attr(tag, "val").unwrap_or("");
+        let prefix = open_name.rsplit_once(':').map_or("", |(p, _)| p);
+        let close_tag = format!("</{open_name}>");
+        let close = if tag.trim_end().ends_with('/') {
             Some((gt + 1, gt + 1))
         } else {
-            rest.find(CLOSE).map(|end| (end, end + CLOSE.len()))
+            rest[gt + 1..]
+                .find(&close_tag)
+                .map(|e| (gt + 1 + e, gt + 1 + e + close_tag.len()))
         };
-        let (Some(hex), Some((end, next))) = (theme.colors.get(color_alias(name)), close) else {
-            out.push_str(&rest[..=gt]);
+        out.push_str(&rest[..lt]);
+        let (Some(hex), Some((end, next))) = (theme.colors.get(color_alias(val_attr)), close)
+        else {
+            out.push_str(&rest[lt..=gt]);
             rest = &rest[gt + 1..];
             continue;
         };
         let children = &rest[gt + 1..end];
-        let _ = write!(
-            out,
-            "<w14:srgbClr w14:val=\"{hex}\">{children}</w14:srgbClr>"
-        );
+        let (srgb, attr) = if prefix.is_empty() {
+            ("srgbClr".to_string(), "val".to_string())
+        } else {
+            (format!("{prefix}:srgbClr"), format!("{prefix}:val"))
+        };
+        let _ = write!(out, "<{srgb} {attr}=\"{hex}\">{children}</{srgb}>");
         rest = &rest[next..];
     }
     out.push_str(rest);
