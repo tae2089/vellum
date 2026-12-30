@@ -259,8 +259,9 @@ pub(crate) fn parse_default_style(ds: &str) -> (Option<f32>, Option<Color>) {
         } else if key == "font" {
             font_size = css_font_shorthand_size(val).or(font_size);
         } else if key == "color" {
-            color =
-                parse_css_hex_color(val).or_else(|| parse_css_rgb_color(&val.to_ascii_lowercase()));
+            color = parse_css_hex_color(val)
+                .or_else(|| parse_css_rgb_color(&val.to_ascii_lowercase()))
+                .or(color);
         }
     }
     (font_size, color)
@@ -282,4 +283,23 @@ pub(crate) fn format_default_style(color: Color, font_size: f32) -> String {
         "font: Helvetica,sans-serif {font_size:.2}pt; color:{}",
         color.to_hex_rgb()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_style_keeps_the_last_valid_color_declaration() {
+        let red = Color::from_hex_and_opacity("ff0000", 1.0);
+        let blue = Color::from_hex_and_opacity("0000ff", 1.0);
+
+        assert_eq!(parse_default_style("color:#f00;color:invalid").1, red);
+        assert_eq!(
+            parse_default_style("color:#f00;color:rgb(0%,0%,100%)").1,
+            blue
+        );
+        assert_eq!(parse_default_style("color:invalid;color:#f00").1, red);
+        assert_eq!(parse_default_style("color:invalid").1, None);
+    }
 }
