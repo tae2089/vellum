@@ -53,7 +53,6 @@ export const annotationEditStyles = css`
     width:24px;
     height:24px;
     padding:0;
-    z-index:1;
     border-radius:50%;
     background:var(--vellum-surface);
     border:1px solid var(--vellum-accent);
@@ -73,7 +72,6 @@ export const annotationEditStyles = css`
   }
   .annotation-cursor {
     position:absolute;
-    z-index:3;
     width:24px;
     height:24px;
     margin:-12px 0 0 -12px;

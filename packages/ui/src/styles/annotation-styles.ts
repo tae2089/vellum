@@ -8,13 +8,26 @@ export const annotationStyles = css`
     position: absolute;
     inset: 0;
     pointer-events: none;
-    z-index: 4;
     touch-action: none;
+  }
+
+  /* The marks carry the stacking level. On the layer it would isolate them,
+     and a highlight could no longer blend with the page below. */
+  .annotation-layer > *,
+  .annotation-layer.drawing::before {
+    z-index: 4;
   }
 
   .annotation-layer.drawing {
     pointer-events: auto;
     cursor: crosshair;
+  }
+
+  /* Keep pointer input above the link and form layers while drawing. */
+  .annotation-layer.drawing::before {
+    content: "";
+    position: absolute;
+    inset: 0;
   }
 
   .annot-item {

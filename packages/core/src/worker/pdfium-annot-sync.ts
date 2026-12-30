@@ -97,7 +97,7 @@ function readSingleAnnotation(
       id,
       pageIndex: pageInfo.pageIndex,
       rect,
-      color: resolveAnnotColor(pdfium, annot, parsedKind.colorOverride),
+      color: resolveAnnotColor(pdfium, annot, parsedKind.colorOverride, borderStyle?.color),
       author: authorRaw || null,
       createdAt: parsePdfDateToIso(dateRaw),
       ...readShapeNote(pdfium, annot, parsedKind.kind),
