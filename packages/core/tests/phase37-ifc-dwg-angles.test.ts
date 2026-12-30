@@ -86,3 +86,26 @@ describe("phase 37.2 IFC BIM, DWG compatibility & CAD angle/arc measurement", ()
     expect(measureArcRadius({ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 2 })).toBeNull();
   });
 });
+
+it.each([1e-150, 1e4, 1e150])(
+  "#4265 distinguishes small angles and angles close to 180 degrees at length %s",
+  (length) => {
+    const center = { x: 0, y: 0 };
+    const a = { x: length, y: 0 };
+    const skew = length * 1e-8;
+    const acute = measureAngleDeg(center, a, { x: length, y: skew });
+    const obtuse = measureAngleDeg(center, a, { x: -length, y: skew });
+    expect(acute.radians).toBeCloseTo(1e-8, 15);
+    expect(acute.reflexDegrees).toBeLessThan(360);
+    expect(Math.PI - obtuse.radians).toBeCloseTo(1e-8, 15);
+    expect(obtuse.degrees).toBeLessThan(180);
+    expect(measureAngleDeg(center, a, a).degrees).toBe(0);
+    expect(measureAngleDeg(center, a, { x: -length, y: 0 }).degrees).toBe(180);
+    expect(measureAngleDeg(center, a, { x: 0, y: length }).degrees).toBe(90);
+    expect(measureAngleDeg(center, a, center)).toEqual({
+      degrees: 0,
+      radians: 0,
+      reflexDegrees: 360,
+    });
+  },
+);

@@ -29,8 +29,13 @@ export function measureAngleDeg(
   if (!(lenA > 0 && lenB > 0) || !Number.isFinite(lenA) || !Number.isFinite(lenB)) {
     return { degrees: 0, radians: 0, reflexDegrees: 360 };
   }
-  const cos = Math.max(-1, Math.min(1, (ax * bx + ay * by) / (lenA * lenB)));
-  const radians = Math.acos(cos);
+  const ux = ax / lenA;
+  const uy = ay / lenA;
+  const vx = bx / lenB;
+  const vy = by / lenB;
+  const cross = ux * vy - uy * vx;
+  const dot = ux * vx + uy * vy;
+  const radians = Math.atan2(Math.abs(cross), dot);
   const degrees = (radians * 180) / Math.PI;
   return { degrees, radians, reflexDegrees: 360 - degrees };
 }
