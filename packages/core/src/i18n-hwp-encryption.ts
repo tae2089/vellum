@@ -25,6 +25,37 @@ export interface HwpEncryptionUiMessages {
   hwpExportEncryptedNotice?: string;
   hwpExportPlaintextNotice?: string;
   hwpExportFailedNotice?: string;
+  modeEdit?: string;
+  hwpEditTools?: string;
+  hwpToolText?: string;
+  hwpToolFormat?: string;
+  hwpToolParagraph?: string;
+  hwpToolTable?: string;
+  hwpToolImage?: string;
+  hwpToolMemo?: string;
+  hwpToolExport?: string;
+  hwpUnsavedBadge?: string;
+  hwpParagraphLabel?: string;
+  hwpDeleteParagraph?: string;
+  hwpAlignLeft?: string;
+  hwpAlignRight?: string;
+  hwpAlignJustify?: string;
+  hwpFontSize?: string;
+  hwpTextColor?: string;
+  hwpLineSpacing?: string;
+  hwpTableRows?: string;
+  hwpTableCols?: string;
+  hwpDeleteRow?: string;
+  hwpDeleteCol?: string;
+  hwpSelectImage?: string;
+  hwpImageWidth?: string;
+  hwpImageHeight?: string;
+  hwpImageAlt?: string;
+  hwpInsertImage?: string;
+  hwpMemoAuthor?: string;
+  hwpMemoContent?: string;
+  hwpExportAction?: string;
+  hwpExportPdfNotice?: string;
 }
 
 export const hwpEncryptionKoUi: HwpEncryptionUiMessages = {
@@ -36,6 +67,37 @@ export const hwpEncryptionKoUi: HwpEncryptionUiMessages = {
   hwpExportEncryptedNotice: "비밀번호로 암호화되어 내보냈습니다.",
   hwpExportPlaintextNotice: "암호화 없이 내보냈습니다.",
   hwpExportFailedNotice: "내보내기에 실패했습니다. 보안을 위해 입력한 비밀번호를 지웠습니다.",
+  modeEdit: "편집",
+  hwpEditTools: "HWP 편집 도구",
+  hwpToolText: "텍스트",
+  hwpToolFormat: "서식",
+  hwpToolParagraph: "문단",
+  hwpToolTable: "표",
+  hwpToolImage: "이미지",
+  hwpToolMemo: "메모",
+  hwpToolExport: "내보내기",
+  hwpUnsavedBadge: "미적용 변경 있음",
+  hwpParagraphLabel: "문단",
+  hwpDeleteParagraph: "문단 삭제",
+  hwpAlignLeft: "왼쪽 정렬",
+  hwpAlignRight: "오른쪽 정렬",
+  hwpAlignJustify: "양쪽 정렬",
+  hwpFontSize: "글자 크기",
+  hwpTextColor: "글자 색",
+  hwpLineSpacing: "줄 간격",
+  hwpTableRows: "행",
+  hwpTableCols: "열",
+  hwpDeleteRow: "행 삭제",
+  hwpDeleteCol: "열 삭제",
+  hwpSelectImage: "이미지 선택",
+  hwpImageWidth: "너비",
+  hwpImageHeight: "높이",
+  hwpImageAlt: "설명",
+  hwpInsertImage: "이미지 삽입",
+  hwpMemoAuthor: "작성자",
+  hwpMemoContent: "메모 내용",
+  hwpExportAction: "내보내기",
+  hwpExportPdfNotice: "PDF로 변환해 내보냈습니다.",
 };
 
 export const hwpEncryptionEnUi: HwpEncryptionUiMessages = {
@@ -47,4 +109,35 @@ export const hwpEncryptionEnUi: HwpEncryptionUiMessages = {
   hwpExportEncryptedNotice: "Exported with password encryption.",
   hwpExportPlaintextNotice: "Exported without encryption.",
   hwpExportFailedNotice: "Export failed. Password fields have been cleared for security.",
+  modeEdit: "Edit",
+  hwpEditTools: "HWP edit tools",
+  hwpToolText: "Text",
+  hwpToolFormat: "Format",
+  hwpToolParagraph: "Paragraph",
+  hwpToolTable: "Table",
+  hwpToolImage: "Image",
+  hwpToolMemo: "Memo",
+  hwpToolExport: "Export",
+  hwpUnsavedBadge: "Unsaved changes",
+  hwpParagraphLabel: "Paragraph",
+  hwpDeleteParagraph: "Delete Para",
+  hwpAlignLeft: "Align Left",
+  hwpAlignRight: "Align Right",
+  hwpAlignJustify: "Justify",
+  hwpFontSize: "Font size",
+  hwpTextColor: "Text color",
+  hwpLineSpacing: "Line spacing",
+  hwpTableRows: "Rows",
+  hwpTableCols: "Cols",
+  hwpDeleteRow: "Delete Row",
+  hwpDeleteCol: "Delete Col",
+  hwpSelectImage: "Choose image",
+  hwpImageWidth: "Width",
+  hwpImageHeight: "Height",
+  hwpImageAlt: "Description",
+  hwpInsertImage: "Insert image",
+  hwpMemoAuthor: "Author",
+  hwpMemoContent: "Memo text",
+  hwpExportAction: "Export",
+  hwpExportPdfNotice: "Exported as PDF.",
 };
