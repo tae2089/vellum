@@ -111,7 +111,11 @@ function drawLine(
     setFont(ctx, segment, size, stack);
     ctx.fillText(segment.text, x, baseline);
     const rule = Math.max(1, size / 14);
-    if (segment.underline) ctx.fillRect(x, baseline + size * 0.12, width, rule);
+    if (segment.underline || segment.doubleUnderline) {
+      const underlineY = baseline + size * 0.12;
+      ctx.fillRect(x, underlineY, width, rule);
+      if (segment.doubleUnderline) ctx.fillRect(x, underlineY + 2 * rule, width, rule);
+    }
     if (segment.strike) ctx.fillRect(x, baseline - size * 0.28, width, rule);
     x += width;
   }
