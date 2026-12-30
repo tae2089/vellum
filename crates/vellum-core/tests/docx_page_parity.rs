@@ -196,3 +196,29 @@ fn keeps_the_formatting_of_each_math_run() {
     let shown: Vec<(&str, &str)> = runs.iter().map(|r| (r.0.as_str(), r.1.as_str())).collect();
     assert_eq!(shown, [("x+", "#ff0000"), ("ℝ", "#111827")]);
 }
+
+#[test]
+fn omml_escaped_ampersand_does_not_color_the_generated_script_operator() {
+    let a = "<m:r><m:t>a</m:t></m:r>";
+    let b = "<m:r><m:t>b</m:t></m:r>";
+    let amp = r#"<m:r><w:rPr><w:color w:val="FF0000"/></w:rPr><m:t>&amp;</m:t></m:r>"#;
+    for (math, following) in [
+        (format!("{a}{amp}{b}"), "b"),
+        (
+            format!("{a}<m:sSup><m:e>{amp}</m:e><m:sup>{b}</m:sup></m:sSup>"),
+            "^b",
+        ),
+    ] {
+        let style = math_runs(&math);
+        let runs: Vec<_> = style.iter().map(|r| (r.0.as_str(), r.1.as_str())).collect();
+        assert_eq!(
+            runs,
+            [("a", "#111827"), ("&", "#ff0000"), (following, "#111827")]
+        );
+    }
+    let styled = format!("<m:sSup><m:e>{amp}</m:e><m:sup>{amp}</m:sup></m:sSup>");
+    let uniform = math_runs(&styled);
+    assert_eq!(uniform[0].0, "&^&");
+    assert_eq!(uniform[0].1, "#ff0000");
+    assert_eq!(uniform.len(), 1);
+}

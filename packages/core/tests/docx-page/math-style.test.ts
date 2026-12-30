@@ -54,6 +54,39 @@ describe("#2651 math run formatting", () => {
     ]);
   });
 
+  it("keeps an escaped ampersand's color on its source run around generated symbols #4246", () => {
+    const red = '<w:color w:val="FF0000"/>';
+    const a = run("a");
+    const amp = run("&amp;", "", red);
+    const b = run("b");
+    const cases: Array<[string, string, string]> = [
+      [a + amp + b, "a", "b"],
+      [`${a}<m:sSup><m:e>${amp}</m:e><m:sup>${b}</m:sup></m:sSup>`, "a", "^b"],
+      [
+        `${a}<m:d><m:dPr><m:begChr m:val="&amp;"/></m:dPr><m:e>${amp + b}</m:e></m:d>`,
+        "a&amp;",
+        "b)",
+      ],
+    ];
+    for (const [math, before, after] of cases) {
+      expect(convert(math)).toEqual([
+        [before, "<w:i/>"],
+        ["&amp;", `${red}<w:i/>`],
+        [after, "<w:i/>"],
+      ]);
+    }
+  });
+
+  it("preserves a uniform formula color on generated symbols", () => {
+    const red = '<w:color w:val="FF0000"/>';
+    const sameColor = "<w:color w:val='ff0000'/>";
+    const formula = `<m:sSup><m:e>${run("a", "", red)}</m:e><m:sup>${run("b", "", sameColor)}</m:sup></m:sSup>`;
+    expect(convert(formula)).toEqual([
+      ["a^", `${red}<w:i/>`],
+      ["b", `${sameColor}<w:i/>`],
+    ]);
+  });
+
   it("keeps double-struck characters beside and inside a stacked fraction", () => {
     const red = '<w:color w:val="FF0000"/>';
     const fraction = `<m:f><m:num>${run("&#x43;", doubleStruck)}</m:num><m:den>${run("b")}</m:den></m:f>`;

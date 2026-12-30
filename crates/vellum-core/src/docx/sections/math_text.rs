@@ -30,6 +30,7 @@ pub(crate) const SEQUENCE: [&str; 18] = [
 #[derive(Clone)]
 pub(crate) enum Node {
     Text(String),
+    Run(String, usize),
     Frac(Vec<Node>, Vec<Node>, bool),
     /// Base, subscript and superscript.
     Script(Vec<Node>, Option<Vec<Node>>, Option<Vec<Node>>),
@@ -112,8 +113,8 @@ fn run_properties(run: &str) -> String {
 
 pub(crate) struct Parser<'b> {
     pub(crate) budget: &'b mut usize,
-    /// The text and properties of each math run, in document order.
-    pub(crate) runs: Vec<(String, String)>,
+    /// Word run properties indexed by the source runs in the parsed formula.
+    pub(crate) runs: Vec<String>,
 }
 
 impl Parser<'_> {
@@ -168,8 +169,9 @@ impl Parser<'_> {
                 if text.is_empty() {
                     return None;
                 }
-                self.runs.push((text.clone(), run_properties(blk)));
-                Node::Text(text)
+                let source = self.runs.len();
+                self.runs.push(run_properties(blk));
+                Node::Run(text, source)
             }
             "f" => {
                 let bar = val(child(body, "fPr").unwrap_or(""), "type") != Some("noBar");
