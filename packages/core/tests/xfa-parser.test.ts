@@ -154,3 +154,46 @@ describe("XFA text and CDATA boundaries (#4203)", () => {
     ]);
   });
 });
+
+describe("XFA template and datasets boundaries (#4206)", () => {
+  it("returns a dataset field element as a value without adding the fake template field", () => {
+    const xml = '<xfa:datasets><xfa:data><field name="fake">test</field></xfa:data></xfa:datasets>';
+    expect(parseXfaXml(xml).fields).toMatchObject([{ name: "field", value: "test" }]);
+  });
+
+  it("does not use template-like data elements to set field metadata or page index", () => {
+    const xml = `<d:datasets xmlns:d="http://www.xfa.org/schema/xfa-data/1.0/"><d:data>
+      <pageArea><field name="fake">test</field></pageArea>
+    </d:data></d:datasets>
+    <template><subform name="form">
+      <field name="real"><value><text>Real default</text></value></field>
+    </subform></template>`;
+    const { fields } = parseXfaXml(xml);
+    expect(fields).toMatchObject([
+      { name: "real", value: "Real default" },
+      { name: "field", value: "test" },
+    ]);
+    expect(fields[0]?.pageIndex).toBeUndefined();
+  });
+
+  it("skips secondary namespace-qualified datasets and keeps a standalone field fragment", () => {
+    const xml = `<p:datasets xmlns:p="http://www.xfa.org/schema/xfa-data/1.0/">
+      <p:data><note>saved</note></p:data>
+      <p:data><field name="fake">ignored secondary data</field></p:data>
+    </p:datasets>
+    <field name="standalone"><value><text>Fragment</text></value></field>`;
+    expect(parseXfaXml(xml).fields).toMatchObject([
+      { name: "standalone", value: "Fragment" },
+      { name: "note", value: "saved" },
+    ]);
+  });
+
+  it("keeps binding template values in a standalone legacy data packet", () => {
+    const xml = `<field name="real"><value><text>Default</text></value></field>
+      <data><real>Saved</real><field name="fake">test</field></data>`;
+    expect(parseXfaXml(xml).fields).toMatchObject([
+      { name: "real", value: "Saved" },
+      { name: "field", value: "test" },
+    ]);
+  });
+});
