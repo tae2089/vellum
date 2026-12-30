@@ -206,6 +206,44 @@ describe("PR 13 regressions: 3D, CAD arc, snap & MPR (#805, #866-#874)", () => {
     expect(snapFar?.distance).toBeCloseTo(0, 6);
   });
 
+  it("finds a cursor-local intersection beyond the global candidate cap in either input order #4168", () => {
+    const segments = [
+      { a: { x: 0, y: 0 }, b: { x: 502, y: 0 } },
+      ...Array.from({ length: 501 }, (_, i) => ({
+        a: { x: i + 1, y: -1 },
+        b: { x: i + 1, y: 1 },
+      })),
+    ];
+    expect(collectSnapTargets(segments, ["intersection"])).toHaveLength(500);
+    const cursor = { x: 501, y: 0 };
+    for (const ordered of [segments, [...segments].reverse()]) {
+      for (const tolerancePx of [0.01, 502]) {
+        expect(
+          snapPointToSegments(cursor, ordered, { kinds: ["intersection"], tolerancePx }),
+        ).toMatchObject({ kind: "intersection", ...cursor, distance: 0 });
+      }
+    }
+  });
+
+  it("limits intersection checks when a dense neighborhood has no crossing #4168", () => {
+    let reads = 0;
+    const segments = Array.from({ length: 1200 }, (_, i) => ({
+      a: { x: -2, y: i / 1200 },
+      b: {
+        get x() {
+          reads += 1;
+          return 2;
+        },
+        y: i / 1200,
+      },
+    }));
+    expect(
+      snapPointToSegments({ x: 0, y: 0 }, segments, { kinds: ["intersection"], tolerancePx: 2 }),
+    ).toBeNull();
+    // Each pair computation reads two far endpoints. The cap bounds even misses.
+    expect(reads).toBeLessThan(2 * 500 * 500 + 20 * segments.length);
+  });
+
   it("#873 promotes mixed MPR frame dtypes losslessly and #874 rejects short frames", () => {
     const vol = buildVolumeFromFrames([new Uint8Array([1, 2]), new Int16Array([-1, 300])], 2, 1);
     expect([...extractMprSlice(vol, "axial", 1).pixels]).toEqual([-1, 300]);

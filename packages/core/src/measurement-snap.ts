@@ -28,6 +28,7 @@ const KIND_PRIORITY: Record<SnapTargetKind, number> = {
   midpoint: 2,
 };
 const MAX_INTERSECTIONS = 500;
+const MAX_LOCAL_PAIR_CHECKS = (MAX_INTERSECTIONS * (MAX_INTERSECTIONS - 1)) / 2;
 const EPS = 1e-9;
 
 function crossFromLine(point: MeasurementPoint, origin: MeasurementPoint, dx: number, dy: number) {
@@ -143,6 +144,80 @@ export function collectSnapTargets(
   return out;
 }
 
+function comparePoints(a: MeasurementPoint, b: MeasurementPoint): number {
+  return a.x - b.x || a.y - b.y;
+}
+
+function segmentDistanceLowerBound(
+  cursor: MeasurementPoint,
+  a: MeasurementPoint,
+  b: MeasurementPoint,
+) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const length = Math.hypot(dx, dy);
+  if (!(length > 0)) return Infinity;
+  const ux = dx / length;
+  const uy = dy / length;
+  const ox = cursor.x - a.x;
+  const oy = cursor.y - a.y;
+  const along = Math.max(0, Math.min(length, ox * ux + oy * uy));
+  // Match the scaled endpoint allowance in computeSegmentIntersection.
+  return Math.max(0, Math.hypot(ox - along * ux, oy - along * uy) - length * EPS);
+}
+
+function nearbySegments(
+  cursor: MeasurementPoint,
+  segments: readonly MeasurementSegment[],
+  tolerance: number,
+) {
+  const nearby: { segment: MeasurementSegment; lowerBound: number }[] = [];
+  for (const candidate of segments) {
+    if (!candidate) continue;
+    const { a, b } = candidate;
+    const segment = comparePoints(a, b) <= 0 ? { a, b } : { a: b, b: a };
+    const lowerBound = segmentDistanceLowerBound(cursor, segment.a, segment.b);
+    if (Number.isFinite(lowerBound) && lowerBound <= tolerance)
+      nearby.push({ segment, lowerBound });
+  }
+  return nearby.sort(
+    (a, b) =>
+      a.lowerBound - b.lowerBound ||
+      comparePoints(a.segment.a, b.segment.a) ||
+      comparePoints(a.segment.b, b.segment.b),
+  );
+}
+
+function findNearbyIntersection(
+  cursor: MeasurementPoint,
+  segments: readonly MeasurementSegment[],
+  tolerance: number,
+): SnapTarget | null {
+  const nearby = nearbySegments(cursor, segments, tolerance);
+  let best: SnapTarget | null = null;
+  let checks = 0;
+  for (let i = 1; i < nearby.length; i++) {
+    // This is the larger lower bound of each pair in this row. Later rows
+    // cannot improve a result closer than this bound.
+    const { segment, lowerBound } = nearby[i];
+    if (lowerBound > (best?.distance ?? tolerance)) break;
+    for (let j = 0; j < i; j++) {
+      if (checks++ >= MAX_LOCAL_PAIR_CHECKS) return best;
+      const other = nearby[j].segment;
+      const point = computeSegmentIntersection(other, segment);
+      if (!point) continue;
+      const distance = Math.hypot(point.x - cursor.x, point.y - cursor.y);
+      if (
+        distance <= tolerance &&
+        distance < (best?.distance ?? Infinity) - EPS &&
+        !isSharedEndpoint(point, other, segment)
+      )
+        best = { ...point, kind: "intersection", distance };
+    }
+  }
+  return best;
+}
+
 /**
  * Snaps a cursor coordinate to the closest CAD geometric target within `tolerancePx`.
  * Ties within 1.5 px prefer `endpoint` > `intersection` > `midpoint`.
@@ -156,7 +231,15 @@ export function snapPointToSegments(
   const tolerance = options.tolerancePx ?? 12;
   const scale = options.pixelsPerUnit ?? 1;
   if (!(tolerance > 0 && scale > 0 && Number.isFinite(scale)) || segments.length === 0) return null;
-  const targets = collectSnapTargets(segments, options.kinds ?? DEFAULT_KINDS);
+  const kinds = options.kinds ?? DEFAULT_KINDS;
+  const targets = collectSnapTargets(
+    segments,
+    kinds.filter((kind) => kind !== "intersection"),
+  );
+  if (kinds.includes("intersection")) {
+    const intersection = findNearbyIntersection(cursor, segments, tolerance / scale);
+    if (intersection) targets.push(intersection);
+  }
   let best: SnapTarget | null = null;
   for (const t of targets) {
     const distance = Math.hypot(t.x - cursor.x, t.y - cursor.y);
