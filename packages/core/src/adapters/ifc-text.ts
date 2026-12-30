@@ -344,7 +344,7 @@ export function extractIfcHeaderValueWithStats(
   const span = findHeaderRawSpan(text, key.toUpperCase(), tick);
   if (!span) return { value: "", truncated: false, steps };
   const raw = text.slice(span.start, span.end);
-  const firstStr = extractStepStringsLinear(raw, tick)[0];
+  const firstStr = extractStepStringsLinear(raw, tick, options?.onUnsupportedCodePage)[0];
   const candidate = firstStr ?? raw.trim();
   const capped = truncateIfcString(candidate, maxChars);
   return { value: capped.value, truncated: capped.truncated, steps };

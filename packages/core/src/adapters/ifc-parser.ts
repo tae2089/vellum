@@ -265,6 +265,9 @@ export function parseIfcStepDocumentWithStats(
     const res = extractIfcHeaderValueWithStats(source, key, {
       maxChars: state.maxHeaderChars,
       onStep: state.onStep,
+      onUnsupportedCodePage: () => {
+        state.unsupportedCodePage = true;
+      },
     });
     state.steps += res.steps;
     if (res.truncated) state.truncatedValue = true;
