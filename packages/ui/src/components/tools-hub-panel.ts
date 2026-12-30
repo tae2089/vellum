@@ -10,15 +10,13 @@ import {
 } from "@vellum-sdk/core";
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { ToolsDrawer } from "../controllers/tools-drawer.js";
-import { renderViewerHwpEditor } from "../controllers/viewer-hwp-editor.js";
 import { toolsHubStyles } from "../styles/tools-hub-styles.js";
 import { touchTargetStyles } from "../styles/touch-target-styles.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { mailAttachmentsOf } from "./attachment-panel.js";
 import { type ViewerModuleOptions, viewerModule } from "./viewer-module.js";
 
-export type ToolsHubTab =
-  "layers" | "attachments" | "measurements" | "diff" | "security" | "hwp-edit";
+export type ToolsHubTab = "layers" | "attachments" | "measurements" | "diff" | "security";
 
 export const DEFAULT_ENABLED_TOOLS: readonly ToolsHubTab[] = [
   "layers",
@@ -40,8 +38,6 @@ export function resolveToolsHubLabel(tab: ToolsHubTab, messages: VellumUiMessage
       return messages.toolDiff;
     case "security":
       return messages.toolSecurity;
-    case "hwp-edit":
-      return messages.toolHwpEdit;
   }
 }
 
@@ -248,19 +244,12 @@ export class VellumToolsHubElement extends LitElement {
             <vellum-signer-workflow-panel .messages=${this.messages}></vellum-signer-workflow-panel>
           </div>
         `;
-      case "hwp-edit":
-        return renderViewerHwpEditor(this);
     }
   }
 
   protected render(): TemplateResult {
     const tabs = this.getVisibleTabs();
-    const resolvedTab =
-      this.docked && this.activeTab === "hwp-edit"
-        ? "hwp-edit"
-        : tabs.includes(this.activeTab)
-          ? this.activeTab
-          : (tabs[0] ?? "layers");
+    const resolvedTab = tabs.includes(this.activeTab) ? this.activeTab : (tabs[0] ?? "layers");
 
     const title = this.docked
       ? resolveToolsHubLabel(resolvedTab, this.messages)

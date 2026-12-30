@@ -107,7 +107,7 @@ export class VellumViewerElement extends ViewerApi {
   protected implRunCommand = (command: ViewerCommand) => this.commands.run(command);
   protected implGetControlState = () => this.commands.state();
   private emitError = (err: unknown) => dispatchOperationError(this, err);
-  /** @internal */ readonly renderer = new ViewportRenderController(this);
+  private readonly renderer = new ViewportRenderController(this);
   private readonly linkOptions = viewerLinkOptions(this);
   private readonly scrollSync = new ViewportScrollSync();
   private readonly touchGestures = new TouchGestureController();
@@ -332,7 +332,7 @@ export class VellumViewerElement extends ViewerApi {
       emitPageChange: (page) => this.emit("page-change", { page }),
     });
   }
-  /** @internal */ refreshAfterDocumentChange(): void {
+  private refreshAfterDocumentChange(): void {
     this.renderer.clearTexts();
     this.search.clear();
     this.triggerRerender();

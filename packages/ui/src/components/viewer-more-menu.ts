@@ -217,7 +217,6 @@ const TOOL_ICONS = {
   measurements: "measure",
   diff: "compare",
   security: "lock",
-  "hwp-edit": "edit",
 } as const satisfies Record<ToolItem["tab"], IconName>;
 
 function renderToolItems(tools: ToolItem[], messages: VellumUiMessages) {

@@ -223,7 +223,6 @@ export const koMessages: VellumMessages = {
     toolMeasurements: "측정",
     toolDiff: "문서 비교",
     toolSecurity: "보안",
-    toolHwpEdit: "HWP 편집",
     formBuilderTitle: "폼 빌더",
     addField: "필드 추가",
     fieldName: "필드 이름",
