@@ -1,5 +1,6 @@
 import { VellumError } from "./errors.js";
 import type { XfaDataElementSpan } from "./xfa-data-span.js";
+import { decodeXmlEntities } from "./xml-entities.js";
 
 const XML_NAME_RE = /^[\p{L}_:][\p{L}\p{N}_.:-]*$/u;
 const XML_NAME_CHAR_RE = /[\p{L}\p{N}_.:-]/u;
@@ -57,16 +58,28 @@ function matchesTagAt(xml: string, pos: number, tag: string, isClose: boolean): 
   return after === ">" || after === "/" || /\s/.test(after);
 }
 
+export function readXfaCdata(
+  xml: string,
+  lt: number,
+): { start: number; end: number; next: number; closed: boolean } | null {
+  if (!xml.startsWith("<![CDATA[", lt)) return null;
+  const start = lt + "<![CDATA[".length;
+  const close = xml.indexOf("]]>", start);
+  if (close < 0) return { start, end: xml.length, next: xml.length, closed: false };
+  return { start, end: close, next: close + "]]>".length, closed: true };
+}
+
 export function skipSpecialXmlNode(xml: string, lt: number): number | null {
   if (xml.startsWith("<!--", lt)) {
     const endC = xml.indexOf("-->", lt + 4);
     if (endC < 0) throw new VellumError("PAGE_OPERATION_FAILED", "Unclosed XML comment.");
     return endC + 3;
   }
-  if (xml.startsWith("<![CDATA[", lt)) {
-    const endD = xml.indexOf("]]>", lt + 9);
-    if (endD < 0) throw new VellumError("PAGE_OPERATION_FAILED", "Unclosed XML CDATA section.");
-    return endD + 3;
+  const cdata = readXfaCdata(xml, lt);
+  if (cdata) {
+    if (!cdata.closed)
+      throw new VellumError("PAGE_OPERATION_FAILED", "Unclosed XML CDATA section.");
+    return cdata.next;
   }
   return null;
 }
@@ -210,11 +223,11 @@ function readTagTokenAt(
   dataBlock: string,
   lt: number,
 ): { token: XfaDataToken | null; next: number } {
-  if (dataBlock.startsWith("<![CDATA[", lt)) {
-    const endC = dataBlock.indexOf("]]>", lt + 9);
+  const cdata = readXfaCdata(dataBlock, lt);
+  if (cdata) {
     return {
-      token: { kind: "text", value: dataBlock.slice(lt + 9, endC >= 0 ? endC : dataBlock.length) },
-      next: endC >= 0 ? endC + 3 : dataBlock.length,
+      token: { kind: "text", value: dataBlock.slice(cdata.start, cdata.end) },
+      next: cdata.next,
     };
   }
   const skipped = skipSpecialXmlNode(dataBlock, lt);
@@ -233,7 +246,7 @@ function readTagTokenAt(
   return { token, next: gt + 1 };
 }
 
-/** Tokenizes `<xfa:data>`/`<data>` outside comments, preserving CDATA text and quoted `>` (#1007, #1011, #1012). */
+/** Tokenizes dataset XML and decodes text references only outside CDATA (#4203). */
 export function tokenizeXfaDataBlock(
   xml: string,
   dataSpan: XfaDataElementSpan | null,
@@ -245,10 +258,10 @@ export function tokenizeXfaDataBlock(
   while (i < dataBlock.length) {
     const lt = dataBlock.indexOf("<", i);
     if (lt < 0) {
-      if (i < dataBlock.length) tokens.push({ kind: "text", value: dataBlock.slice(i) });
+      tokens.push({ kind: "text", value: decodeXmlEntities(dataBlock.slice(i)) });
       break;
     }
-    if (lt > i) tokens.push({ kind: "text", value: dataBlock.slice(i, lt) });
+    if (lt > i) tokens.push({ kind: "text", value: decodeXmlEntities(dataBlock.slice(i, lt)) });
     const step = readTagTokenAt(dataBlock, lt);
     if (step.token) tokens.push(step.token);
     i = step.next;
