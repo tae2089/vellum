@@ -165,6 +165,7 @@ export function renderExtendedShape(
               fill="none"
               stroke=${toRgba(annot.color)}
               stroke-width="0.4"
+              @click=${selectClick}
             />
           `}
         </svg>
