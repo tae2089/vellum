@@ -1,8 +1,9 @@
 import { HtmlTextBuilder } from "./email-html-builder.js";
 import {
   decodeHtmlEntities,
-  isAsciiLetter,
+  findTagEnd,
   isAsciiWs,
+  isHtmlTagStart,
   parseTagNameAndAttrs,
   sanitizeSafeHref,
   startsWithAsciiCaseInsensitive,
@@ -57,25 +58,6 @@ function consumeSkipTag(
   return { next: i + 1, closed: false };
 }
 
-/** Finds the `>` that ends a tag, ignoring any inside quoted attribute values. */
-function findTagEnd(html: string, start: number, limit: number, step: () => void): number {
-  let j = start;
-  let quote = 0;
-  while (j < limit) {
-    step();
-    const tc = html.charCodeAt(j);
-    if (quote !== 0) {
-      if (tc === quote) quote = 0;
-    } else if (tc === 34 || tc === 39) {
-      quote = tc;
-    } else if (tc === 62) {
-      break;
-    }
-    j += 1;
-  }
-  return j;
-}
-
 function consumeTag(
   html: string,
   i: number,
@@ -85,7 +67,7 @@ function consumeTag(
   step: () => void,
 ): number {
   const next = html.charCodeAt(i + 1);
-  if (!(next === 47 || next === 33 || next === 63 || isAsciiLetter(next))) {
+  if (!isHtmlTagStart(next)) {
     if (!st.visibility.hidden) builder.emitText("<", st.inPre);
     return i + 1;
   }
