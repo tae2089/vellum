@@ -2,8 +2,12 @@
 
 use crate::model3d::{ClipAxis, ClipPlane3d, KeepSide, Mesh3dData};
 
-const DUP_EPS: f64 = 1e-9;
-const MIN_AREA_TWICE: f64 = 1e-9;
+fn push_unique(out: &mut Vec<[f64; 3]>, p: [f64; 3], dup_eps: f64) {
+    if out.last().is_some_and(|prev| dist3(p, *prev) < dup_eps) {
+        return;
+    }
+    out.push(p);
+}
 
 fn signed_distance(p: [f64; 3], plane: ClipPlane3d) -> f64 {
     let coord = match plane.axis {
@@ -33,13 +37,6 @@ fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {
     (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
-fn push_unique(out: &mut Vec<[f64; 3]>, p: [f64; 3]) {
-    if out.last().is_some_and(|prev| dist3(p, *prev) < DUP_EPS) {
-        return;
-    }
-    out.push(p);
-}
-
 fn triangle_area_twice(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
     let ux = b[0] - a[0];
     let uy = b[1] - a[1];
@@ -53,7 +50,7 @@ fn triangle_area_twice(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
     (nx * nx + ny * ny + nz * nz).sqrt()
 }
 
-fn clip_triangle(poly: [[f64; 3]; 3], plane: ClipPlane3d, out: &mut Vec<[f64; 3]>) {
+fn clip_triangle(poly: [[f64; 3]; 3], plane: ClipPlane3d, dup_eps: f64, out: &mut Vec<[f64; 3]>) {
     out.clear();
     for i in 0..3 {
         let cur = poly[i];
@@ -62,14 +59,14 @@ fn clip_triangle(poly: [[f64; 3]; 3], plane: ClipPlane3d, out: &mut Vec<[f64; 3]
         let dp = signed_distance(prev, plane);
         if dc >= 0.0 {
             if dp < 0.0 {
-                push_unique(out, lerp_vec3(prev, cur, dp / (dp - dc)));
+                push_unique(out, lerp_vec3(prev, cur, dp / (dp - dc)), dup_eps);
             }
-            push_unique(out, cur);
+            push_unique(out, cur, dup_eps);
         } else if dp >= 0.0 {
-            push_unique(out, lerp_vec3(prev, cur, dp / (dp - dc)));
+            push_unique(out, lerp_vec3(prev, cur, dp / (dp - dc)), dup_eps);
         }
     }
-    if out.len() >= 2 && dist3(out[0], out[out.len() - 1]) < DUP_EPS {
+    if out.len() >= 2 && dist3(out[0], out[out.len() - 1]) < dup_eps {
         out.pop();
     }
 }
@@ -79,6 +76,9 @@ fn clip_triangle(poly: [[f64; 3]; 3], plane: ClipPlane3d, out: &mut Vec<[f64; 3]
 #[must_use]
 #[allow(clippy::cast_possible_truncation)]
 pub fn clip_mesh_by_plane(mesh: &Mesh3dData, plane: ClipPlane3d) -> Mesh3dData {
+    let r = mesh.radius.max(1e-6);
+    let dup_eps = (r * 1e-7).max(1e-12);
+    let min_area_twice = (r * r * 1e-10).max(1e-18);
     let face_count = mesh.face_count();
     let mut positions = Vec::with_capacity(face_count.min(4096) * 3);
     let mut indices = Vec::with_capacity(face_count.min(4096) * 3);
@@ -93,13 +93,13 @@ pub fn clip_mesh_by_plane(mesh: &Mesh3dData, plane: ClipPlane3d) -> Mesh3dData {
         let p0 = mesh.vertex(tri[0] as usize);
         let p1 = mesh.vertex(tri[1] as usize);
         let p2 = mesh.vertex(tri[2] as usize);
-        clip_triangle([p0, p1, p2], plane, &mut poly);
+        clip_triangle([p0, p1, p2], plane, dup_eps, &mut poly);
         if poly.len() < 3 {
             continue;
         }
         kept_tris.clear();
         for i in 1..(poly.len() - 1) {
-            if triangle_area_twice(poly[0], poly[i], poly[i + 1]) > MIN_AREA_TWICE {
+            if triangle_area_twice(poly[0], poly[i], poly[i + 1]) > min_area_twice {
                 kept_tris.push([0_u32, i as u32, (i + 1) as u32]);
             }
         }

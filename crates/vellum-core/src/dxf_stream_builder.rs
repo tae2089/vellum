@@ -36,6 +36,7 @@ pub(crate) struct EntityBuilder {
     text_truncated_count: usize,
     closed: bool,
     points: Vec<DxfPoint>,
+    bulges: Vec<f64>,
     pending_x: Option<f64>,
     spline: SplineBuilder,
     hatch: HatchBuilder,
@@ -71,6 +72,7 @@ impl EntityBuilder {
         self.text_truncated_count = 0;
         self.closed = false;
         self.points.clear();
+        self.bulges.clear();
         self.pending_x = None;
         if kind == "SPLINE" {
             self.spline.reset();
@@ -127,9 +129,17 @@ impl EntityBuilder {
                 }
             }
             42 => {
-                if let Ok(v) = val.parse::<f64>() {
-                    self.sy = v;
-                    self.has_sy = true;
+                if let Ok(v) = val.parse::<f64>()
+                    && v.is_finite()
+                {
+                    if self.kind == "LWPOLYLINE" {
+                        if let Some(last) = self.bulges.last_mut() {
+                            *last = v;
+                        }
+                    } else {
+                        self.sy = v;
+                        self.has_sy = true;
+                    }
                 }
             }
             44 => self.col_spacing = val.parse().unwrap_or(self.col_spacing),
@@ -180,6 +190,7 @@ impl EntityBuilder {
             if self.kind == "LWPOLYLINE" {
                 if let Some(x) = self.pending_x.take() {
                     self.points.push(DxfPoint { x, y: v });
+                    self.bulges.push(0.0);
                 }
             } else {
                 self.y1 = v;
@@ -273,7 +284,7 @@ impl EntityBuilder {
                 layer,
                 color_index,
                 true_color,
-                points: std::mem::take(&mut self.points),
+                points: tessellate_bulges(&self.points, &self.bulges, self.closed),
                 closed: self.closed,
             },
             "TEXT" | "MTEXT" if !self.text.is_empty() => {
@@ -299,4 +310,53 @@ impl EntityBuilder {
         };
         vec![RawDxfItem::Entity(entity)]
     }
+}
+
+fn tessellate_bulges(points: &[DxfPoint], bulges: &[f64], closed: bool) -> Vec<DxfPoint> {
+    if !bulges.iter().any(|b| b.abs() > 1e-6) || points.len() < 2 {
+        return points.to_vec();
+    }
+    let segs = if closed {
+        points.len()
+    } else {
+        points.len() - 1
+    };
+    let mut out = Vec::with_capacity(points.len());
+    for i in 0..segs {
+        let a = &points[i];
+        let b = &points[(i + 1) % points.len()];
+        out.push(a.clone());
+        let bulge = bulges.get(i).copied().unwrap_or(0.0);
+        if bulge.abs() <= 1e-6 {
+            continue;
+        }
+        let chord = (b.x - a.x).hypot(b.y - a.y);
+        if chord <= 1e-9 {
+            continue;
+        }
+        let theta = 4.0 * bulge.atan();
+        let radius = chord / (2.0 * (theta * 0.5).sin().abs().max(1e-9));
+        let mid_x = f64::midpoint(a.x, b.x);
+        let mid_y = f64::midpoint(a.y, b.y);
+        let d = radius * (theta * 0.5).cos();
+        let dir = if bulge >= 0.0 { 1.0 } else { -1.0 };
+        let (nx, ny) = (-(b.y - a.y) / chord, (b.x - a.x) / chord);
+        let (cx, cy) = (mid_x + nx * d * dir, mid_y + ny * d * dir);
+        let start_ang = (a.y - cy).atan2(a.x - cx);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let steps = (theta.abs() / (PI / 12.0)).ceil().clamp(4.0, 24.0) as usize;
+        for s in 1..steps {
+            #[allow(clippy::cast_precision_loss)]
+            let ang = start_ang + theta * (s as f64) / (steps as f64);
+            let (sin_v, cos_v) = ang.sin_cos();
+            out.push(DxfPoint {
+                x: cx + cos_v * radius,
+                y: cy + sin_v * radius,
+            });
+        }
+    }
+    if !closed && let Some(last) = points.last() {
+        out.push(last.clone());
+    }
+    out
 }

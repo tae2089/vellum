@@ -22,6 +22,8 @@ pub(crate) struct HatchBuilder {
     edge_type: i32,
     px: Option<f64>,
     py: Option<f64>,
+    px2: Option<f64>,
+    py2: Option<f64>,
     arc_radius: Option<f64>,
     arc_start_deg: f64,
     arc_end_deg: Option<f64>,
@@ -57,10 +59,73 @@ impl HatchBuilder {
     fn reset_arc_state(&mut self) {
         self.px = None;
         self.py = None;
+        self.px2 = None;
+        self.py2 = None;
         self.arc_radius = None;
         self.arc_start_deg = 0.0;
         self.arc_end_deg = None;
         self.arc_ccw = true;
+    }
+
+    fn flush_line_edge(&mut self, include_end: bool) {
+        let (x1, y1, x2, y2) = (self.px, self.py, self.px2, self.py2);
+        self.reset_arc_state();
+        if let (Some(x1), Some(y1), Some(x2), Some(y2)) = (x1, y1, x2, y2) {
+            if self
+                .current
+                .last()
+                .is_none_or(|p| (p.x - x1).hypot(p.y - y1) > 1e-9)
+            {
+                self.current.push(DxfPoint { x: x1, y: y1 });
+            }
+            if include_end && (x1 - x2).hypot(y1 - y2) > 1e-9 {
+                self.current.push(DxfPoint { x: x2, y: y2 });
+            }
+        }
+    }
+
+    fn flush_ellipse_edge(&mut self) {
+        let (cx, cy, mx, my, ratio) = (self.px, self.py, self.px2, self.py2, self.arc_radius);
+        let (start_deg, end_deg, ccw) = (
+            self.arc_start_deg,
+            self.arc_end_deg.unwrap_or(360.0),
+            self.arc_ccw,
+        );
+        self.reset_arc_state();
+        let (Some(cx), Some(cy), Some(mx), Some(my)) = (cx, cy, mx, my) else {
+            return;
+        };
+        let r = ratio.unwrap_or(1.0).clamp(1e-4, 1.0);
+        let mut sweep = end_deg - start_deg;
+        if sweep <= 0.0 {
+            sweep += 360.0;
+        }
+        let sweep = sweep.min(360.0);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let steps = (sweep / 15.0).round().clamp(12.0, 48.0) as usize;
+        let dir = if ccw { 1.0 } else { -1.0 };
+        let (min_x, min_y) = (-my * r, mx * r);
+        for i in 0..=steps {
+            #[allow(clippy::cast_precision_loss)]
+            let rad = (start_deg + dir * sweep * (i as f64) / (steps as f64)) * PI / 180.0;
+            let (sin, cos) = rad.sin_cos();
+            self.current.push(DxfPoint {
+                x: cx + mx * cos + min_x * sin,
+                y: cy + my * cos + min_y * sin,
+            });
+        }
+    }
+
+    fn flush_active_edge(&mut self, next_edge: Option<i32>) {
+        if !self.edge_mode {
+            return;
+        }
+        match self.edge_type {
+            1 => self.flush_line_edge(next_edge != Some(2)),
+            2 => self.flush_arc_edge(),
+            3 => self.flush_ellipse_edge(),
+            _ => {}
+        }
     }
 
     fn flush_arc_edge(&mut self) {
@@ -105,9 +170,7 @@ impl HatchBuilder {
     }
 
     fn flush_loop(&mut self) {
-        if self.edge_mode && self.edge_type == 2 {
-            self.flush_arc_edge();
-        }
+        self.flush_active_edge(None);
         if self.current.len() >= 2 {
             self.loops.push(std::mem::take(&mut self.current));
         } else {
@@ -121,15 +184,13 @@ impl HatchBuilder {
 
     fn apply_edge_code(&mut self, code: i32, v: f64) -> bool {
         if code == 72 && self.edge_mode {
-            if self.edge_type == 2 {
-                self.flush_arc_edge();
-            }
             #[allow(clippy::cast_possible_truncation)]
             let et = v as i32;
+            self.flush_active_edge(Some(et));
             self.edge_type = et;
             return true;
         }
-        if !self.edge_mode || self.edge_type != 2 {
+        if !self.edge_mode || !matches!(self.edge_type, 2 | 3) {
             return false;
         }
         match code {
@@ -150,7 +211,7 @@ impl HatchBuilder {
                 let flag = v as i32;
                 self.arc_ccw = flag != 0;
                 if self.arc_end_deg.is_some() {
-                    self.flush_arc_edge();
+                    self.flush_active_edge(None);
                 }
                 true
             }
@@ -162,27 +223,32 @@ impl HatchBuilder {
         if self.in_seed {
             return;
         }
-        if code == 10 {
-            if self.edge_mode && self.edge_type == 2 && self.arc_end_deg.is_some() {
-                self.flush_arc_edge();
+        match code {
+            10 => {
+                if self.edge_mode && matches!(self.edge_type, 2 | 3) && self.arc_end_deg.is_some() {
+                    self.flush_active_edge(None);
+                }
+                self.px = Some(v);
             }
-            self.px = Some(v);
-            return;
-        }
-        if code == 20
-            && let Some(x) = self.px
-        {
-            if self.edge_mode && self.edge_type == 2 {
-                self.py = Some(v);
-            } else if self
-                .expected_verts
-                .is_none_or(|cap| self.current.len() < cap)
-            {
-                self.current.push(DxfPoint { x, y: v });
-                self.px = None;
-            } else {
-                self.px = None;
+            20 => {
+                let Some(x) = self.px else { return };
+                if self.edge_mode && matches!(self.edge_type, 1..=3) {
+                    self.py = Some(v);
+                } else if self
+                    .expected_verts
+                    .is_none_or(|cap| self.current.len() < cap)
+                {
+                    self.current.push(DxfPoint { x, y: v });
+                    self.px = None;
+                } else {
+                    self.px = None;
+                }
             }
+            11 if self.edge_mode && matches!(self.edge_type, 1 | 3) => self.px2 = Some(v),
+            21 if self.edge_mode && matches!(self.edge_type, 1 | 3) => {
+                self.py2 = Some(v);
+            }
+            _ => {}
         }
     }
 
@@ -264,11 +330,27 @@ impl HatchBuilder {
                 solid: true,
             });
         } else if !fill_loops.is_empty() {
+            let (mut min_x, mut max_x, mut min_y, mut max_y) = (
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+            );
+            for l in &fill_loops {
+                for p in l {
+                    min_x = min_x.min(p.x);
+                    max_x = max_x.max(p.x);
+                    min_y = min_y.min(p.y);
+                    max_y = max_y.max(p.y);
+                }
+            }
+            let extent = (max_x - min_x).max(max_y - min_y).max(1e-6);
+            let spacing = (self.scale * 6.0).min(extent * 0.5).max(extent / 256.0);
             out.extend(
                 build_hatch_fill_lines(
                     &fill_loops,
                     self.angle_deg,
-                    (self.scale * 6.0).max(4.0),
+                    spacing,
                     &layer,
                     color_index,
                     &mut warnings,

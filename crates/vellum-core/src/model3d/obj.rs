@@ -66,15 +66,16 @@ fn parse_js_int_prefix(token: &[u8]) -> Option<i64> {
 fn parse_face_indices(
     line: &[u8],
     after_cmd: usize,
-    vert_count: usize,
+    vert_remap: &[Option<u32>],
     max_obj_face_vertices: usize,
     out: &mut Vec<u32>,
-) -> Result<(), Model3dError> {
+) -> Result<bool, Model3dError> {
     out.clear();
     let mut token_count = 0_usize;
     let mut pos = skip_ws(line, after_cmd);
-    let vert_count_i64 = i64::try_from(vert_count)
+    let vert_count_i64 = i64::try_from(vert_remap.len())
         .map_err(|_| Model3dError::open_failed("3D model vertex index overflow."))?;
+    let mut valid = true;
     while pos < line.len() {
         let end = read_token_end(line, pos);
         token_count += 1;
@@ -88,28 +89,35 @@ fn parse_face_indices(
             .position(|&b| b == b'/')
             .map(|off| pos + off);
         let num_end = slash.unwrap_or(end);
-        if let Some(raw) = parse_js_int_prefix(&line[pos..num_end]) {
-            let resolved = if raw < 0 {
-                vert_count_i64 + raw
-            } else {
-                raw - 1
-            };
-            if resolved >= 0
-                && resolved < vert_count_i64
-                && let Ok(idx) = u32::try_from(resolved)
-            {
-                out.push(idx);
-            }
+        let Some(raw) = parse_js_int_prefix(&line[pos..num_end]) else {
+            valid = false;
+            pos = skip_ws(line, end);
+            continue;
+        };
+        let resolved = if raw < 0 {
+            vert_count_i64 + raw
+        } else {
+            raw - 1
+        };
+        if resolved >= 0
+            && resolved < vert_count_i64
+            && let Ok(raw_idx) = usize::try_from(resolved)
+            && let Some(&Some(idx)) = vert_remap.get(raw_idx)
+        {
+            out.push(idx);
+        } else {
+            valid = false;
         }
         pos = skip_ws(line, end);
     }
-    Ok(())
+    Ok(valid && out.len() >= 3)
 }
 
 fn process_vertex_line(
     line: &[u8],
     cmd_end: usize,
     positions: &mut Vec<f32>,
+    vert_remap: &mut Vec<Option<u32>>,
     indices: &[u32],
     limits: Model3dLimits,
 ) -> Result<(), Model3dError> {
@@ -117,37 +125,47 @@ fn process_vertex_line(
     let mut coords = [0.0_f32; 3];
     for slot in &mut coords {
         if pos >= line.len() {
+            vert_remap.push(None);
             return Ok(());
         }
         let end = read_token_end(line, pos);
         *slot = parse_obj_float(&line[pos..end]);
         pos = skip_ws(line, end);
     }
+    if coords.iter().any(|c| !c.is_finite()) {
+        vert_remap.push(None);
+        return Ok(());
+    }
     let next_vert = (positions.len() / 3) + 1;
     let face_count = indices.len() / 3;
     assert_3d_limits(0, next_vert, face_count, limits)?;
+    let new_idx = u32::try_from(positions.len() / 3)
+        .map_err(|_| Model3dError::open_failed("3D model vertex index overflow."))?;
     positions.extend_from_slice(&coords);
+    vert_remap.push(Some(new_idx));
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn process_face_line(
     line: &[u8],
     cmd_end: usize,
     positions: &[f32],
+    vert_remap: &[Option<u32>],
     indices: &mut Vec<u32>,
     face_buf: &mut Vec<u32>,
     poly_buf: &mut Vec<[f64; 3]>,
     limits: Model3dLimits,
 ) -> Result<(), Model3dError> {
     let vert_count = positions.len() / 3;
-    parse_face_indices(
+    let ok = parse_face_indices(
         line,
         cmd_end,
-        vert_count,
+        vert_remap,
         limits.max_obj_face_vertices,
         face_buf,
     )?;
-    if face_buf.len() < 3 {
+    if !ok {
         return Ok(());
     }
     let base_faces = indices.len() / 3;
@@ -180,6 +198,7 @@ fn process_face_line(
 fn process_obj_line(
     line: &[u8],
     positions: &mut Vec<f32>,
+    vert_remap: &mut Vec<Option<u32>>,
     indices: &mut Vec<u32>,
     face_buf: &mut Vec<u32>,
     poly_buf: &mut Vec<[f64; 3]>,
@@ -194,9 +213,9 @@ fn process_obj_line(
         return Ok(());
     }
     match line[start] {
-        b'v' => process_vertex_line(line, cmd_end, positions, indices, limits),
+        b'v' => process_vertex_line(line, cmd_end, positions, vert_remap, indices, limits),
         b'f' => process_face_line(
-            line, cmd_end, positions, indices, face_buf, poly_buf, limits,
+            line, cmd_end, positions, vert_remap, indices, face_buf, poly_buf, limits,
         ),
         _ => Ok(()),
     }
@@ -206,6 +225,7 @@ fn process_obj_line(
 pub fn parse_obj_mesh(bytes: &[u8], limits: Model3dLimits) -> Result<Mesh3dData, Model3dError> {
     assert_3d_limits(bytes.len(), 0, 0, limits)?;
     let mut positions = Vec::new();
+    let mut vert_remap = Vec::new();
     let mut indices = Vec::new();
     let mut face_buf = Vec::new();
     let mut poly_buf = Vec::new();
@@ -237,6 +257,7 @@ pub fn parse_obj_mesh(bytes: &[u8], limits: Model3dLimits) -> Result<Mesh3dData,
             process_obj_line(
                 raw,
                 &mut positions,
+                &mut vert_remap,
                 &mut indices,
                 &mut face_buf,
                 &mut poly_buf,
@@ -247,6 +268,7 @@ pub fn parse_obj_mesh(bytes: &[u8], limits: Model3dLimits) -> Result<Mesh3dData,
             process_obj_line(
                 &pending,
                 &mut positions,
+                &mut vert_remap,
                 &mut indices,
                 &mut face_buf,
                 &mut poly_buf,
@@ -263,6 +285,7 @@ pub fn parse_obj_mesh(bytes: &[u8], limits: Model3dLimits) -> Result<Mesh3dData,
         process_obj_line(
             &pending,
             &mut positions,
+            &mut vert_remap,
             &mut indices,
             &mut face_buf,
             &mut poly_buf,

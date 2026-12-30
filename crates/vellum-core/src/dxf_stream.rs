@@ -75,6 +75,7 @@ pub fn parse_dxf_stream(input: &str) -> Result<DxfStreamDocument, DxfStreamError
     } else {
         Section::None
     };
+    let mut expect_section_name = false;
     let mut builder = EntityBuilder::default();
 
     while let Some(code_line) = lines.next() {
@@ -83,17 +84,22 @@ pub fn parse_dxf_stream(input: &str) -> Result<DxfStreamDocument, DxfStreamError
             continue;
         };
         let val = val_line.trim();
-        if code == 2 && section == Section::None {
-            section = match val {
-                "BLOCKS" => Section::Blocks,
-                "ENTITIES" => Section::Entities,
-                _ => Section::None,
-            };
-            continue;
-        }
         if section == Section::None {
+            if code == 0 && val == "SECTION" {
+                expect_section_name = true;
+            } else if expect_section_name && code == 2 {
+                section = match val {
+                    "BLOCKS" => Section::Blocks,
+                    "ENTITIES" => Section::Entities,
+                    _ => Section::None,
+                };
+                expect_section_name = false;
+            } else if code == 0 {
+                expect_section_name = false;
+            }
             continue;
         }
+        expect_section_name = false;
         if code == 0 {
             if builder.kind == "POLYLINE" && val == "VERTEX" {
                 builder.polyline.begin_vertex();
