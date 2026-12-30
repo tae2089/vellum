@@ -5,6 +5,7 @@ import {
   type MeasurementKind,
   type MeasurementSummaryUnit,
 } from "./measurement.js";
+import { normalizeMeasurementIds } from "./measurement-identity.js";
 
 /** Single shareable measurement entry containing only kind, computed value, and display unit (#1117). */
 export interface MeasurementShareSummaryItem {
@@ -30,7 +31,8 @@ function toSummaryItem(item: MeasurementItem): MeasurementShareSummaryItem {
 
 /**
  * Builds a minimal measurement share summary separate from full JSON/XFDF exports (#1117).
- * When `selectedIds` is provided (including an empty array/Set), only matching items are emitted.
+ * Selection uses normalized document IDs. Pass the IDs of the desired items,
+ * or an empty array/Set to share an empty summary.
  */
 export function buildMeasurementShareSummary(
   items: readonly MeasurementItem[],
@@ -40,7 +42,7 @@ export function buildMeasurementShareSummary(
     const idSet = selectedIds instanceof Set ? selectedIds : new Set(selectedIds);
     if (idSet.size === 0) return { version: 1, items: [] };
     const summaryItems: MeasurementShareSummaryItem[] = [];
-    for (const item of items) {
+    for (const item of normalizeMeasurementIds(items)) {
       if (idSet.has(item.id)) summaryItems.push(toSummaryItem(item));
     }
     return { version: 1, items: summaryItems };

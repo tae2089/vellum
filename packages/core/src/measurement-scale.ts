@@ -9,6 +9,7 @@ import {
   type MeasurementSummaryUnit,
   type MeasurementUnit,
 } from "./measurement.js";
+import { normalizeMeasurementIds } from "./measurement-identity.js";
 
 /**
  * Exact physical length conversion factors to millimeters.
@@ -228,14 +229,14 @@ export function compareMeasurementToReferenceScale(
   };
 }
 
-/** Compares all measurement records against the active reference scale without mutating inputs (#1245). */
+/** Compares the document's measurements against the reference scale, using normalized item IDs. */
 export function compareMeasurementsToReferenceScale(
   items: readonly MeasurementItem[],
   referenceScale: MeasurementScale | null | undefined,
   options: ScaleComparisonOptions = {},
 ): MeasurementScaleComparisonReport {
   const refSnapshot = isValidScaleValue(referenceScale) ? { ...referenceScale } : null;
-  const comparisons = items.map((item) =>
+  const comparisons = normalizeMeasurementIds(items).map((item) =>
     compareMeasurementToReferenceScale(item, refSnapshot, options),
   );
   let matchCount = 0;

@@ -1,3 +1,5 @@
+import { normalizeMeasurementIds } from "./measurement-identity.js";
+
 export type MeasurementUnit = "mm" | "cm" | "m" | "in" | "ft" | "px";
 export type MeasurementSummaryUnit = MeasurementUnit | `${MeasurementUnit}²`;
 export type MeasurementKind = "distance" | "perimeter" | "area";
@@ -174,7 +176,7 @@ function isValidMeasurementItem(item: unknown): item is MeasurementItem {
 export function importMeasurementsJson(json: string): MeasurementItem[] {
   const parsed = JSON.parse(json) as { measurements?: unknown };
   if (!parsed || !Array.isArray(parsed.measurements)) return [];
-  return parsed.measurements.filter(isValidMeasurementItem);
+  return normalizeMeasurementIds(parsed.measurements.filter(isValidMeasurementItem));
 }
 
 function escapeXmlAttr(value: string): string {
