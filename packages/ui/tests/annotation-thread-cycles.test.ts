@@ -1,4 +1,4 @@
-import type { Annotation } from "@vellum/core";
+import type { Annotation } from "@vellum-sdk/core";
 import { expect, it } from "vitest";
 import {
   filterAnnotationsList,

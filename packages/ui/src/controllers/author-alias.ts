@@ -1,4 +1,4 @@
-import type { Annotation, VellumUiMessages } from "@vellum/core";
+import type { Annotation, VellumUiMessages } from "@vellum-sdk/core";
 import type { AnnotationController } from "./annotation-controller.js";
 
 /** Tracks stable per-document author ordinal numbers so filters never renumber aliases (#1627). */

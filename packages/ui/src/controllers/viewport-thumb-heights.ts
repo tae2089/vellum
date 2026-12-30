@@ -1,4 +1,4 @@
-import type { PageInfo, Rotation } from "@vellum/core";
+import type { PageInfo, Rotation } from "@vellum-sdk/core";
 
 export function thumbnailScale(page: PageInfo, rotation: Rotation): number {
   // Apply the sidebar's 160px width cap to both dimensions before rendering.

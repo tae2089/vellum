@@ -9,7 +9,7 @@ import {
   type RedactionResult,
   type Rotation,
   type VellumEngine,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import {
   applyApprovedRedactions,
   canApplyRedactions,

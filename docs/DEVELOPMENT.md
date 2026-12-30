@@ -8,7 +8,7 @@
 
 - **1차 목표**: 개인 오픈소스(MIT) 멀티 프레임워크 웹 문서 뷰어 SDK **Vellum**.
 - **우선순위**: 공개 저장소 기반으로 실용적인 사용성과 빠른 검증을 우선하며, GitHub Actions 무료 CI 한도를 고려해 경량·명확한 검증 파이프라인을 유지합니다.
-- **확장성**: 패키지 경계(`@vellum/core`, `@vellum/ui`, `@vellum/react`, `@vellum/vue`, `@vellum/angular`, `@vellum/svelte`)와 공개 API 인터페이스를 깔끔하게 유지합니다.
+- **확장성**: 패키지 경계(`@vellum-sdk/core`, `@vellum-sdk/ui`, `@vellum-sdk/react`, `@vellum-sdk/vue`, `@vellum-sdk/angular`, `@vellum-sdk/svelte`)와 공개 API 인터페이스를 깔끔하게 유지합니다.
 
 ---
 
@@ -22,7 +22,7 @@
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
   ```
-- **진단**: `@vellum/core`는 시작 시 `self.crossOriginIsolated`를 확인하고 헤더가 누락된 경우 명확한 오류 메시지를 제공합니다.
+- **진단**: `@vellum-sdk/core`는 시작 시 `self.crossOriginIsolated`를 확인하고 헤더가 누락된 경우 명확한 오류 메시지를 제공합니다.
 
 ---
 
@@ -32,8 +32,8 @@
 | ------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------- | -------------------------------------- |
 | **Rust 코어 / FFI** | `crates/vellum-core`, `crates/vellum-wasm` | 도메인 IR(Document/Page/Annotation), XFDF/JSON 직렬화, Command/Undo-Redo 스택, 검색/인덱싱 로직 | 브라우저 DOM/UI 의존 코드              |
 | **C++ 브릿지**      | `native/pdfium_bridge.cpp`                 | PDFium(`FPDF_*`) 호출과 Rust staticlib을 잇는 얇은 FFI 래퍼                                     | 복잡한 도메인 상태/비즈니스 로직 누적  |
-| **Headless SDK**    | `packages/core` (`@vellum/core`)           | `VellumEngine`, `DocumentAdapter`, 전용 Web Worker 브릿지, 뷰포트/상태 관리, COOP/COEP 검사     | 특정 UI 프레임워크(React/Vue/Lit) 의존 |
-| **UI 컴포넌트**     | `packages/ui` (`@vellum/ui`)               | Lit Shadow DOM `<vellum-viewer>` 컴포넌트, 슬롯/`::part()` 커스터마이징, 가상 스크롤 UI         | 엔진 내부 렌더링/파싱 로직 직접 구현   |
+| **Headless SDK**    | `packages/core` (`@vellum-sdk/core`)           | `VellumEngine`, `DocumentAdapter`, 전용 Web Worker 브릿지, 뷰포트/상태 관리, COOP/COEP 검사     | 특정 UI 프레임워크(React/Vue/Lit) 의존 |
+| **UI 컴포넌트**     | `packages/ui` (`@vellum-sdk/ui`)               | Lit Shadow DOM `<vellum-viewer>` 컴포넌트, 슬롯/`::part()` 커스터마이징, 가상 스크롤 UI         | 엔진 내부 렌더링/파싱 로직 직접 구현   |
 | **프레임워크 래퍼** | `packages/react`, `packages/vue`           | `<vellum-viewer>`의 props/events/ref를 각 프레임워크 방식으로 감싸는 얇은 어댑터                | 자체 뷰어 상태·비즈니스 로직 중복 구현 |
 
 ---
@@ -74,7 +74,7 @@
 | 항목                     | 명령어 / 설정                                             | 검증 내용                                                                                                                                                                                        |
 | ------------------------ | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **통합 검증**            | `pnpm verify`                                             | 경계 검사 → TS 린트/포맷 → Rust 린트/포맷 → 타입 체크 → Rust 테스트 → 전체 빌드                                                                                                                  |
-| **아키텍처 경계 · 규칙** | `pnpm verify:boundaries` (`scripts/check-boundaries.mjs`) | Rust 코어 DOM 금지, `@vellum/core` UI 의존 금지, UI/래퍼 직접 WASM/PDFium 호출 금지, 래퍼 얇은 계층 유지, Worker WASM 격리, 언어별 파일명(`kebab-case`/`snake_case`), 파일 크기 상한(`<= 400줄`) |
+| **아키텍처 경계 · 규칙** | `pnpm verify:boundaries` (`scripts/check-boundaries.mjs`) | Rust 코어 DOM 금지, `@vellum-sdk/core` UI 의존 금지, UI/래퍼 직접 WASM/PDFium 호출 금지, 래퍼 얇은 계층 유지, Worker WASM 격리, 언어별 파일명(`kebab-case`/`snake_case`), 파일 크기 상한(`<= 400줄`) |
 | **TS/JS/JSON 린트·포맷** | `pnpm lint:ts` / `pnpm format:ts` (`biome.json`)          | Biome 포맷 + 베스트 프랙티스(`noExplicitAny`, `useImportType`/`useExportType`, `noNonNullAssertion`, `useFilenamingConvention`, `useNamingConvention`, `noExcessiveCognitiveComplexity <= 18`)   |
 | **Rust 린트·포맷**       | `pnpm lint:rust` (`Cargo.toml`, `rustfmt.toml`)           | `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` (`pedantic`, `unsafe_op_in_unsafe_fn`, `dbg_macro` deny, `unwrap_used` warn)                              |
 | **C++ 포맷**             | `.clang-format`                                           | Google 기반 C++17 스타일(4-space, ColumnLimit 100) — 에디터/Docker 빌드 일관성                                                                                                                   |
@@ -108,7 +108,7 @@
 | ---------------------- | ------------------------ | ----------------------------------------------------------------------------------------------- |
 | **기계식 검증 (통합)** | `pnpm verify`            | 아키텍처 경계, Biome, rustfmt/clippy, `typecheck`, `test:rust`, `build:all` 모두 통과           |
 | **Rust 단위 테스트**   | `cargo test --workspace` | `vellum-core` 도메인 IR, 직렬화(XFDF/JSON), 명령 스택 로직                                      |
-| **SDK 단위 테스트**    | Vitest (`@vellum/core`)  | 엔진 상태 전이, 어댑터 선택, Worker 메시지 프로토콜, 에러/COOP-COEP 진단                        |
+| **SDK 단위 테스트**    | Vitest (`@vellum-sdk/core`)  | 엔진 상태 전이, 어댑터 선택, Worker 메시지 프로토콜, 에러/COOP-COEP 진단                        |
 | **E2E 테스트**         | Playwright               | 주요 사용자 시나리오(Phase 1 한글 PDF 렌더링, Phase 2 검색, Phase 3 주석 등) 실제 브라우저 검증 |
 | **타입 체크**          | `pnpm typecheck`         | 모노레포 전체 TypeScript 타입 오류 없음                                                         |
 | **전체 빌드**          | `pnpm build:all`         | 모든 패키지(`packages/*`) 및 데모 앱(`apps/*`) 빌드 성공                                        |
@@ -187,7 +187,7 @@ Access-Control-Expose-Headers: Accept-Ranges, Content-Range, Content-Length, ETa
 로컬 파일을 읽는 도중 인수 없이 `abort()`를 호출하면 `await engine.load(...)`에서 코드가 `DOCUMENT_OPEN_FAILED`인 `VellumError`가 발생합니다. 호스트가 `abort(reason)`에 `VellumError`를 전달하면 엔진은 그 오류를 그대로 던집니다. 파일을 선택할 때마다 아래 함수를 호출하면 이전 요청의 취소와 실제 열기 실패를 구분할 수 있습니다.
 
 ```ts
-import { VellumEngine, VellumError } from "@vellum/core";
+import { VellumEngine, VellumError } from "@vellum-sdk/core";
 
 const engine = new VellumEngine();
 let active: AbortController | undefined;

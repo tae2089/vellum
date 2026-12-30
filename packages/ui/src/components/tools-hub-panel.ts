@@ -7,7 +7,7 @@ import {
   type PdfLayer,
   type VellumLocale,
   type VellumUiMessages,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { ToolsDrawer } from "../controllers/tools-drawer.js";
 import { toolsHubStyles } from "../styles/tools-hub-styles.js";

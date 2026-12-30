@@ -17,7 +17,7 @@ function pack() {
     const cwd = resolve("packages", name);
     const meta = json(join(cwd, "package.json"));
     run("pnpm", ["pack", "--pack-destination", dir, "--silent"], cwd);
-    deps[meta.name] = `file:./vellum-${name}-${meta.version}.tgz`;
+    deps[meta.name] = `file:./vellum-sdk-${name}-${meta.version}.tgz`;
     for (const key of Object.keys(meta.exports)) entries.push(meta.name + key.slice(1));
   }
   write(
@@ -51,7 +51,7 @@ function install(packages) {
     "--no-frozen-lockfile",
   ]);
   for (const name of sdkPackages) {
-    const folder = join(dir, "node_modules/@vellum", name);
+    const folder = join(dir, "node_modules/@vellum-sdk", name);
     const meta = json(join(folder, "package.json"));
     if (JSON.stringify(meta.dependencies).match(/viewer-contract|wrapper-generator|workspace:/))
       throw Error(name);
@@ -78,7 +78,7 @@ async function bundle(name, workspace) {
   const input = name + (workspace ? "-workspace.js" : "-viewer.js");
   write(
     input,
-    `export {Vellum${workspace ? "Workspace" : "Viewer"}} from "@vellum/${name}${workspace ? "/workspace" : ""}";`,
+    `export {Vellum${workspace ? "Workspace" : "Viewer"}} from "@vellum-sdk/${name}${workspace ? "/workspace" : ""}";`,
   );
   const out = await build({
     root: dir,

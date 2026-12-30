@@ -1,4 +1,4 @@
-import type { Annotation, DocumentInfo, VellumEngine } from "@vellum/core";
+import type { Annotation, DocumentInfo, VellumEngine } from "@vellum-sdk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { printDocumentHighDpi } from "../src/controllers/print-controller.js";
 

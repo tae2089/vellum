@@ -1,9 +1,9 @@
 {
-  "name": "@vellum/host-vue3",
+  "name": "@vellum-sdk/host-vue3",
   "private": true,
   "type": "module",
   "devDependencies": {
-    "@vellum/vue": "workspace:*",
+    "@vellum-sdk/vue": "workspace:*",
     "vue": "^3.5.13"
   }
 }

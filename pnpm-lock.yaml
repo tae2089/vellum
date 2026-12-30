@@ -38,7 +38,7 @@ importers:
 
   apps/demo-react:
     dependencies:
-      '@vellum/react':
+      '@vellum-sdk/react':
         specifier: workspace:*
         version: link:../../packages/react
       react:
@@ -66,7 +66,7 @@ importers:
 
   apps/demo-vue:
     dependencies:
-      '@vellum/vue':
+      '@vellum-sdk/vue':
         specifier: workspace:*
         version: link:../../packages/vue
       vue:
@@ -85,7 +85,7 @@ importers:
 
   packages/angular:
     dependencies:
-      '@vellum/ui':
+      '@vellum-sdk/ui':
         specifier: workspace:*
         version: link:../ui
       tslib:
@@ -129,7 +129,7 @@ importers:
 
   packages/react:
     dependencies:
-      '@vellum/ui':
+      '@vellum-sdk/ui':
         specifier: workspace:*
         version: link:../ui
     devDependencies:
@@ -145,7 +145,7 @@ importers:
 
   packages/svelte:
     dependencies:
-      '@vellum/ui':
+      '@vellum-sdk/ui':
         specifier: workspace:*
         version: link:../ui
     devDependencies:
@@ -161,7 +161,7 @@ importers:
 
   packages/ui:
     dependencies:
-      '@vellum/core':
+      '@vellum-sdk/core':
         specifier: workspace:*
         version: link:../core
       lit:
@@ -176,7 +176,7 @@ importers:
 
   packages/vue:
     dependencies:
-      '@vellum/ui':
+      '@vellum-sdk/ui':
         specifier: workspace:*
         version: link:../ui
     devDependencies:
@@ -204,7 +204,7 @@ importers:
       '@angular/platform-browser':
         specifier: ^21.0.0
         version: 21.2.28(@angular/common@21.2.28(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@21.2.28(@angular/compiler@21.2.28)(rxjs@7.8.2))
-      '@vellum/angular':
+      '@vellum-sdk/angular':
         specifier: workspace:*
         version: link:../../../packages/angular
       rxjs:
@@ -234,7 +234,7 @@ importers:
       '@angular/platform-browser':
         specifier: ^22.0.0
         version: 22.3.4(@angular/common@22.3.4(@angular/core@22.3.4(@angular/compiler@22.3.4)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.3.4(@angular/compiler@22.3.4)(rxjs@7.8.2))
-      '@vellum/angular':
+      '@vellum-sdk/angular':
         specifier: workspace:*
         version: link:../../../packages/angular
       rxjs:
@@ -249,7 +249,7 @@ importers:
 
   tests/hosts/react18:
     devDependencies:
-      '@vellum/react':
+      '@vellum-sdk/react':
         specifier: workspace:*
         version: link:../../../packages/react
       react:
@@ -261,7 +261,7 @@ importers:
 
   tests/hosts/react19:
     devDependencies:
-      '@vellum/react':
+      '@vellum-sdk/react':
         specifier: workspace:*
         version: link:../../../packages/react
       react:
@@ -273,7 +273,7 @@ importers:
 
   tests/hosts/svelte:
     devDependencies:
-      '@vellum/svelte':
+      '@vellum-sdk/svelte':
         specifier: workspace:*
         version: link:../../../packages/svelte
       svelte:
@@ -282,7 +282,7 @@ importers:
 
   tests/hosts/vue3:
     devDependencies:
-      '@vellum/vue':
+      '@vellum-sdk/vue':
         specifier: workspace:*
         version: link:../../../packages/vue
       vue:
@@ -291,7 +291,7 @@ importers:
 
   tests/hosts/vue34:
     devDependencies:
-      '@vellum/vue':
+      '@vellum-sdk/vue':
         specifier: workspace:*
         version: link:../../../packages/vue
       vue:
@@ -300,7 +300,7 @@ importers:
 
   tests/hosts/wc:
     devDependencies:
-      '@vellum/ui':
+      '@vellum-sdk/ui':
         specifier: workspace:*
         version: link:../../../packages/ui
 
@@ -576,24 +576,28 @@ packages:
     engines: {node: '>=14.21.3'}
     cpu: [arm64]
     os: [linux]
+    libc: [musl]
 
   '@biomejs/cli-linux-arm64@2.6.12':
     resolution: {integrity: sha512-svID4XcOK/+/UHp6g0zdxoomMs2lNKFBVq3/92w95FGUV3AWfcA6Oi/Rl8pqT6h0kUPFqlZTtd/oSlyXQIuIBQ==}
     engines: {node: '>=14.21.3'}
     cpu: [arm64]
     os: [linux]
+    libc: [glibc]
 
   '@biomejs/cli-linux-x64-musl@2.6.12':
     resolution: {integrity: sha512-VJfiN8dhl4X3OIqFPEArb4mDpZIkXZIQ87QuldjNgECPm7qJBYTpWxzGKHK+e5dTEYf7VxMgObzASAUZiQK2DA==}
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [linux]
+    libc: [musl]
 
   '@biomejs/cli-linux-x64@2.6.12':
     resolution: {integrity: sha512-EcrU1ZkYOeGu6lzA5SGqtb2VwJlU3oYg9s5e5X8stKwcPO6KnOT4pZnMAxq6T9iTUbOgT1v5TG2jLjKkM3dTAg==}
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [linux]
+    libc: [glibc]
 
   '@biomejs/cli-win32-arm64@2.6.12':
     resolution: {integrity: sha512-1vENcqyuHk6T7BhHofv5WwEjqJe4l2GFYEsSuWdLPqeliWMuS4/DLJ7tE759KlVukKcX9W1+u22Wngfr/7w5lQ==}

@@ -1,4 +1,4 @@
-import { koMessages, type PageInfo, type PageTextContent } from "@vellum/core";
+import { koMessages, type PageInfo, type PageTextContent } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { renderAttachmentList } from "../src/components/attachment-panel.js";
 import { renderLayerList } from "../src/components/layer-panel.js";

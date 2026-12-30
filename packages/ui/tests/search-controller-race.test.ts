@@ -1,4 +1,4 @@
-import type { VellumEngine } from "@vellum/core";
+import type { VellumEngine } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { SearchController } from "../src/controllers/search-controller.js";
 

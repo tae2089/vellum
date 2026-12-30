@@ -9,7 +9,7 @@ import type {
   VellumDiagnosticSummary,
   VellumEngine,
   VellumErrorCode,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import type { ExternalLinkClickDetail } from "../components/link-layer.js";
 import type { PrintResult } from "../controllers/print-types.js";
 import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-customization.js";

@@ -1,4 +1,4 @@
-import type { Annotation, Rotation } from "@vellum/core";
+import type { Annotation, Rotation } from "@vellum-sdk/core";
 import { html, noChange, nothing } from "lit";
 import { AsyncDirective } from "lit/async-directive.js";
 import { directive, type ElementPart } from "lit/directive.js";

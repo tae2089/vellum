@@ -1,4 +1,4 @@
-import type { FormBuilderFieldType, FormFieldDraft, VellumUiMessages } from "@vellum/core";
+import type { FormBuilderFieldType, FormFieldDraft, VellumUiMessages } from "@vellum-sdk/core";
 
 export function formatOptionsText(options: readonly string[] = []): string {
   return options

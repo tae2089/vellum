@@ -1,4 +1,4 @@
-import type { Annotation, PageInfo, VellumEngine } from "@vellum/core";
+import type { Annotation, PageInfo, VellumEngine } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import { AnnotationController } from "../src/controllers/annotation-controller.js";
 import { insertWatermark } from "../src/controllers/watermarks.js";

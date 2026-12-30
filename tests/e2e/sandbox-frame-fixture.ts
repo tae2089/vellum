@@ -11,7 +11,7 @@ export const frameUrl = `${frameOrigin}/embed.html`;
 export async function openSandbox(page: Page, holdFrame = false) {
   const html = readFileSync("packages/ui/embed.html", "utf8")
     .replaceAll("https://app.example.com", hostOrigin)
-    .replaceAll("@vellum/ui", ui);
+    .replaceAll("@vellum-sdk/ui", ui);
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;

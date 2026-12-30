@@ -1,4 +1,4 @@
-import { formatErrorMessage, type VellumLocale, type VellumUiMessages } from "@vellum/core";
+import { formatErrorMessage, type VellumLocale, type VellumUiMessages } from "@vellum-sdk/core";
 import { html, type TemplateResult } from "lit";
 import type { SearchController, SearchErrorCode } from "../controllers/search-controller.js";
 

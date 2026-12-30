@@ -87,13 +87,13 @@ export function litApi(c) {
 export function litEntry({ name, module, register = [], isolateChildren }) {
   const related = {
     viewer:
-      'export type {ExternalLinkClickDetail} from "./components/link-layer.js";export type {PrintResult} from "./controllers/print-types.js";export type {ViewerCommand,ViewerControlState,ViewerPanel} from "./controllers/viewer-commands.js";export type {DocumentInfo, DocumentSource, TrustedTypesPolicyLike, VellumDiagnosticSummary,VellumLocale} from "@vellum/core";export type {ViewerTheme} from "./vellum-viewer.js";',
-    workspace: `export type { VellumLocale } from "@vellum/core";
+      'export type {ExternalLinkClickDetail} from "./components/link-layer.js";export type {PrintResult} from "./controllers/print-types.js";export type {ViewerCommand,ViewerControlState,ViewerPanel} from "./controllers/viewer-commands.js";export type {DocumentInfo, DocumentSource, TrustedTypesPolicyLike, VellumDiagnosticSummary,VellumLocale} from "@vellum-sdk/core";export type {ViewerTheme} from "./vellum-viewer.js";',
+    workspace: `export type { VellumLocale } from "@vellum-sdk/core";
  export { WorkspaceState,type WorkspaceTab } from "./components/vellum-workspace.js";
  export type { WorkspaceChange, WorkspaceResetOptions } from "./controllers/workspace-reset.js";
  export type { VellumViewerElement, ViewerTheme } from "./vellum-viewer.js";`,
   };
-  return `export {VellumError,getMessages} from "@vellum/core";
+  return `export {VellumError,getMessages} from "@vellum-sdk/core";
  ${register.map((path) => `import "./${path}.js";`).join("\n")}
  export {Vellum${name}Element} from "./${module}.js";
  export type {${name}Events} from "./generated/${name.toLowerCase()}-api.js";

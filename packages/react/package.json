@@ -1,7 +1,10 @@
 {
-  "name": "@vellum/react",
+  "name": "@vellum-sdk/react",
   "version": "0.3.0",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/tae2089/vellum.git"
@@ -30,7 +33,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@vellum/ui": "workspace:*"
+    "@vellum-sdk/ui": "workspace:*"
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0"

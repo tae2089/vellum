@@ -5,8 +5,8 @@ export type {
   TrustedTypesPolicyLike,
   VellumDiagnosticSummary,
   VellumLocale,
-} from "@vellum/core";
-export { getMessages, VellumError } from "@vellum/core";
+} from "@vellum-sdk/core";
+export { getMessages, VellumError } from "@vellum-sdk/core";
 
 export type { ExternalLinkClickDetail } from "./components/link-layer.js";
 export type { PrintResult } from "./controllers/print-types.js";

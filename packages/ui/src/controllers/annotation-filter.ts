@@ -1,4 +1,4 @@
-import type { Annotation, AnnotationColor, VellumUiMessages } from "@vellum/core";
+import type { Annotation, AnnotationColor, VellumUiMessages } from "@vellum-sdk/core";
 
 export const DEFAULT_ANNOTATION_COLORS: Record<string, AnnotationColor> = {
   highlight: { r: 250, g: 204, b: 21, a: 110 },

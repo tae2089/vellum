@@ -3,7 +3,7 @@ import {
   canCreateAnnotation,
   type PageInfo,
   type VellumEngine,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import type { AnnotationController } from "./annotation-controller.js";
 import { queueAnnotationChange } from "./annotation-edits.js";
 import { createAnnotationId } from "./annotation-filter.js";

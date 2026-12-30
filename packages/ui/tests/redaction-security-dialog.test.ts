@@ -1,4 +1,4 @@
-import { enMessages, koMessages } from "@vellum/core";
+import { enMessages, koMessages } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { VellumEncryptionDialogElement } from "../src/components/encryption-dialog.js";
 import {

@@ -3,7 +3,7 @@ import {
   type AnnotationPermissionConfig,
   canEditAnnotation,
   type VellumEngine,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import type { AnnotationController } from "./annotation-controller.js";
 import { type PermissionHost, viewerPermissions } from "./viewer-permissions.js";
 

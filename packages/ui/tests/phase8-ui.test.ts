@@ -1,4 +1,4 @@
-import type { PageLink, ViewerState } from "@vellum/core";
+import type { PageLink, ViewerState } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { renderLinkLayer } from "../src/components/link-layer.js";
 import { renderViewerViewport } from "../src/components/viewer-viewport.js";

@@ -1,4 +1,4 @@
-import { getMessages } from "@vellum/core";
+import { getMessages } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { renderAnnotationToolbar } from "../src/components/annotation-toolbar.js";
 import {

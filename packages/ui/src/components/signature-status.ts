@@ -4,7 +4,7 @@ import {
   type PdfSignatureReport,
   type VellumLocale,
   type VellumUiMessages,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { signatureStatusStyles } from "../styles/signature-status-styles.js";

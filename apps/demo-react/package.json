@@ -1,5 +1,5 @@
 {
-  "name": "@vellum/demo-react",
+  "name": "@vellum-sdk/demo-react",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -9,7 +9,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@vellum/react": "workspace:*",
+    "@vellum-sdk/react": "workspace:*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

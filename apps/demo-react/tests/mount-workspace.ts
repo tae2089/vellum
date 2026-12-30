@@ -2,7 +2,7 @@ import {
   VellumWorkspace,
   type VellumWorkspaceHandle,
   type VellumWorkspaceProps,
-} from "@vellum/react/workspace";
+} from "@vellum-sdk/react/workspace";
 import { createElement, createRef, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";

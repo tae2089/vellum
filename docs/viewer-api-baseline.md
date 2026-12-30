@@ -4,13 +4,13 @@
 
 ## 공개 경로
 
-- @vellum/ui → ./dist/index.js / ./dist/index.d.ts
-- @vellum/ui/viewer → ./dist/viewer.js / ./dist/viewer.d.ts
-- @vellum/ui/workspace → ./dist/workspace.js / ./dist/workspace.d.ts
-- @vellum/react → ./dist/index.js / ./dist/index.d.ts
-- @vellum/react/workspace → ./dist/workspace.js / ./dist/workspace.d.ts
-- @vellum/vue → ./dist/index.js / ./dist/index.d.ts
-- @vellum/vue/workspace → ./dist/workspace.js / ./dist/workspace.d.ts
+- @vellum-sdk/ui → ./dist/index.js / ./dist/index.d.ts
+- @vellum-sdk/ui/viewer → ./dist/viewer.js / ./dist/viewer.d.ts
+- @vellum-sdk/ui/workspace → ./dist/workspace.js / ./dist/workspace.d.ts
+- @vellum-sdk/react → ./dist/index.js / ./dist/index.d.ts
+- @vellum-sdk/react/workspace → ./dist/workspace.js / ./dist/workspace.d.ts
+- @vellum-sdk/vue → ./dist/index.js / ./dist/index.d.ts
+- @vellum-sdk/vue/workspace → ./dist/workspace.js / ./dist/workspace.d.ts
 
 ## Shared
 

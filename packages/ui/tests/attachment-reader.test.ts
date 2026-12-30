@@ -1,4 +1,9 @@
-import { enMessages, koMessages, type PdfAttachment, type PdfAttachmentRow } from "@vellum/core";
+import {
+  enMessages,
+  koMessages,
+  type PdfAttachment,
+  type PdfAttachmentRow,
+} from "@vellum-sdk/core";
 import type { TemplateResult } from "lit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { requestActionConfirmation } from "../src/components/action-confirmation.js";

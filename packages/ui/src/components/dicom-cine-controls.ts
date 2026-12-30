@@ -1,4 +1,4 @@
-import { getMessages, type VellumLocale } from "@vellum/core";
+import { getMessages, type VellumLocale } from "@vellum-sdk/core";
 import { css, html, LitElement, type TemplateResult } from "lit";
 import { touchTargetStyles } from "../styles/touch-target-styles.js";
 

@@ -1,4 +1,4 @@
-import type { DocumentInfo, VellumEngine, ViewerState } from "@vellum/core";
+import type { DocumentInfo, VellumEngine, ViewerState } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { subscribeViewerState } from "../src/controllers/viewer-connect.js";
 

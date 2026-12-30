@@ -1,4 +1,4 @@
-import type { DocumentSource } from "@vellum/core";
+import type { DocumentSource } from "@vellum-sdk/core";
 import type { VellumViewerElement, ViewerTheme } from "../vellum-viewer.js";
 import type { WorkspaceTab } from "./workspace-state.js";
 import {

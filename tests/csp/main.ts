@@ -55,7 +55,7 @@ function createScriptURL(input: string) {
 }
 
 async function mount() {
-  const { VellumViewerElement } = await import("@vellum/ui");
+  const { VellumViewerElement } = await import("@vellum-sdk/ui");
   const viewer = new VellumViewerElement();
   if (report.enforced && trustedTypes) {
     viewer.trustedTypesPolicy = trustedTypes.createPolicy("vellum-host", { createScriptURL });

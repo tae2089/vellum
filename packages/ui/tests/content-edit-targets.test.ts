@@ -3,7 +3,7 @@ import type {
   NormalizedRect,
   PdfImageObjectInfo,
   PdfTextObjectInfo,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import { VellumContentEditOverlayElement } from "../src/components/content-edit-overlay.js";
 

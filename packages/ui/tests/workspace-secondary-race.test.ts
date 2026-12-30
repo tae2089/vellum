@@ -1,4 +1,4 @@
-import type { Annotation, DocumentSource, LoadDocumentOptions } from "@vellum/core";
+import type { Annotation, DocumentSource, LoadDocumentOptions } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { WorkspacePane } from "../src/controllers/workspace-pane.js";
 import {

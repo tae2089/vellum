@@ -3,7 +3,7 @@ import {
   resolveEffectiveUiPermissions,
   resolvePermissionAccessLevel,
   type ViewerState,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import { applySaasViewerHostStyles } from "./viewer-saas-options.js";
@@ -70,7 +70,7 @@ export function updateViewerAccess(host: VellumViewerElement, annotations: Annot
 export function shellAccess(props: {
   readOnly?: boolean;
   supportsRedaction?: boolean;
-  permissions?: import("@vellum/core").EffectiveUiPermissions;
+  permissions?: import("@vellum-sdk/core").EffectiveUiPermissions;
   annotations: AnnotationController;
   viewerState?: ViewerState;
 }) {

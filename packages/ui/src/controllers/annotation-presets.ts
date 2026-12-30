@@ -1,4 +1,4 @@
-import type { Annotation, AnnotationColor, AnnotationPoint } from "@vellum/core";
+import type { Annotation, AnnotationColor, AnnotationPoint } from "@vellum-sdk/core";
 import { clamp01 } from "./annotation-geometry.js";
 
 export type StampPreset = "APPROVED" | "CONFIDENTIAL" | "DRAFT" | "REVIEWED";

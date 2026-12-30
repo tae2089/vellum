@@ -1,4 +1,4 @@
-import type { VellumUiMessages } from "@vellum/core";
+import type { VellumUiMessages } from "@vellum-sdk/core";
 import { html, nothing } from "lit";
 
 export interface PhoneBarProps {

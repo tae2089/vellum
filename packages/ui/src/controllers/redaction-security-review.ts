@@ -4,7 +4,7 @@ import {
   type SaveDocumentOptions,
   toVellumError,
   type VellumUiMessages,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { requestActionConfirmation } from "../components/action-confirmation.js";
 import {
   requestModalEncryptionOptions,

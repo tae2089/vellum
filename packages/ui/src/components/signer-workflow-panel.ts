@@ -8,7 +8,7 @@ import {
   type SignerWorkflowController,
   type SignerWorkflowSnapshot,
   type VellumUiMessages,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
 import { touchTargetStyles } from "../styles/touch-target-styles.js";
 

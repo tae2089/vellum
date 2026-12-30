@@ -4,7 +4,7 @@ import {
   getMessages,
   type MediaTimecodeAnnotation,
   type VellumLocale,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, LitElement, type TemplateResult } from "lit";
 import { HotkeyRegistry } from "../controllers/hotkey-manager.js";
 import { mediaViewerStyles } from "../styles/media-viewer-styles.js";

@@ -1,4 +1,4 @@
-import type { DocumentInfo, Rotation, VellumEngine } from "@vellum/core";
+import type { DocumentInfo, Rotation, VellumEngine } from "@vellum-sdk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ViewportRenderController } from "../src/controllers/viewport-render-controller.js";
 import { thumbnailCanvasSize } from "../src/controllers/viewport-thumb-heights.js";

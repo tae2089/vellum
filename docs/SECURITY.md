@@ -50,7 +50,7 @@ warms the cache. A successful preload does not verify a later document load.
 
 ## 2. Document resource and action helpers
 
-These are opt-in functions exported by `@vellum/core`. Calling a helper checks
+These are opt-in functions exported by `@vellum-sdk/core`. Calling a helper checks
 only its input. It does not intercept requests from every adapter or host.
 
 - `isAllowedInlineDocumentResource(value)` recognizes the inline base64 PNG,
@@ -126,14 +126,14 @@ That legacy API cannot commit a replacement as a single undoable operation.
 
 ### Prepare a JPEG stamp before adding the annotation
 
-Call `createJpegStampCopy(source)` from `@vellum/core` before creating a stamp.
+Call `createJpegStampCopy(source)` from `@vellum-sdk/core` before creating a stamp.
 It decodes the image using its orientation and encodes the resulting pixels as
 a new JPEG. This avoids copying the source JPEG's EXIF fields into the stamp.
 The original file is unchanged. Existing annotations and images passed directly
 to `addAnnotation()` or saved in a PDF do not go through this step automatically.
 
 ```ts
-import { createJpegStampCopy, type AnnotationKind } from "@vellum/core";
+import { createJpegStampCopy, type AnnotationKind } from "@vellum-sdk/core";
 
 async function jpegStamp(source: Blob | Uint8Array): Promise<AnnotationKind> {
   const { imageDataUrl } = await createJpegStampCopy(source);
@@ -191,12 +191,12 @@ system choose the final print job name.
 
 ### Share selected key-value pairs
 
-`selectedKeyValuesToJson` from `@vellum/core` returns a JSON array of
+`selectedKeyValuesToJson` from `@vellum-sdk/core` returns a JSON array of
 `{ pageIndex, key, value }` rows. Specify a zero-based page for each key or
 explicitly use `"all"` for that key on every page.
 
 ```ts
-import { extractStructuredData, selectedKeyValuesToJson } from "@vellum/core";
+import { extractStructuredData, selectedKeyValuesToJson } from "@vellum-sdk/core";
 
 const result = extractStructuredData(spans);
 const json = selectedKeyValuesToJson(result, [
@@ -227,14 +227,14 @@ inside every adapter.
 ## 4. Optional Separate-Origin Iframe Isolation (`<vellum-sandboxed-viewer>`)
 
 Use a dedicated, cookie-free HTTPS origin, for example `https://viewer-sandbox.example.com`.
-Bundle the `embed.html` example shipped in `@vellum/ui` with your application bundler.
+Bundle the `embed.html` example shipped in `@vellum-sdk/ui` with your application bundler.
 Replace `https://app.example.com` with the fixed origin of the parent application.
 Serve the resulting HTML, scripts, Workers and `/vellum-assets/wasm/` on the viewer
 origin. Keep the parent origin in deployment configuration and avoid redirects.
 The frame calls `installSandboxFrame(viewer, hostOrigin)`, which returns a cleanup
 function for apps that unmount the viewer.
 
-Import `@vellum/ui` in the host, then add this element.
+Import `@vellum-sdk/ui` in the host, then add this element.
 
 ```html
 <vellum-sandboxed-viewer

@@ -1,4 +1,4 @@
-import type { VellumLocale } from "@vellum/core";
+import type { VellumLocale } from "@vellum-sdk/core";
 import { html, nothing, render } from "lit";
 import type { PrintBudgetDecision, PrintProgressEvent } from "../controllers/print-controller.js";
 import {

@@ -1,4 +1,4 @@
-import { type Annotation, VellumError } from "@vellum/core";
+import { type Annotation, VellumError } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspacePane } from "../src/controllers/workspace-pane.js";
 import { type WorkspaceChange, WorkspaceReset } from "../src/controllers/workspace-reset.js";

@@ -1,4 +1,4 @@
-import type { PageInfo, Rotation, ViewerState } from "@vellum/core";
+import type { PageInfo, Rotation, ViewerState } from "@vellum-sdk/core";
 import type { ViewMode } from "./viewer-toolbar.js";
 import {
   VIEWPORT_PADDING_PX,

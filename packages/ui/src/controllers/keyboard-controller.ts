@@ -1,4 +1,4 @@
-import type { ViewerState } from "@vellum/core";
+import type { ViewerState } from "@vellum-sdk/core";
 import { DEFAULT_VIEWER_HOTKEYS, eventToKeyCombo } from "./hotkey-manager.js";
 import type { ViewerShellActions } from "./viewer-actions.js";
 

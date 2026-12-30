@@ -1,4 +1,4 @@
-import type { AnnotationPoint } from "@vellum/core";
+import type { AnnotationPoint } from "@vellum-sdk/core";
 
 export type AnnotationTool =
   | "select"

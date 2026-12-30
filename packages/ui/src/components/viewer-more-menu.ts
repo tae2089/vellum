@@ -1,4 +1,4 @@
-import type { VellumUiMessages } from "@vellum/core";
+import type { VellumUiMessages } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import type { AnnotationEdits } from "../controllers/annotation-edits.js";
 import type { AddWatermark } from "../controllers/watermarks.js";

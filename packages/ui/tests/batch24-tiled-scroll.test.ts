@@ -1,4 +1,4 @@
-import type { DocumentInfo, VellumEngine } from "@vellum/core";
+import type { DocumentInfo, VellumEngine } from "@vellum-sdk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ViewportRenderController } from "../src/controllers/viewport-render-controller.js";
 

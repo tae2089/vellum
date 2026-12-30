@@ -9,7 +9,7 @@ import {
   VellumError,
   type VellumErrorCode,
   type VellumLocale,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 
 export interface LoadFailure {
   name: string;

@@ -1,4 +1,4 @@
-import type { Rotation, SearchMatch } from "@vellum/core";
+import type { Rotation, SearchMatch } from "@vellum-sdk/core";
 import { transformNormalizedRect } from "../components/text-layer.js";
 
 /** Scroll offset that shows `start..end`, or the current one when it already does. */

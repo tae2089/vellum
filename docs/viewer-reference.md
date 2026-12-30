@@ -7,7 +7,7 @@
 
 ## Viewer
 
-Web Component는 `@vellum/ui/viewer`에서 `vellum-viewer`를 등록합니다.
+Web Component는 `@vellum-sdk/ui/viewer`에서 `vellum-viewer`를 등록합니다.
 
 ### 속성
 
@@ -98,16 +98,16 @@ Web Component는 `@vellum/ui/viewer`에서 `vellum-viewer`를 등록합니다.
 
 아래 표의 handle은 `event.detail.page`를 읽습니다. Vue에서는 SFC 템플릿을 사용합니다.
 
-| 대상    | 가져올 경로       | 템플릿                                               |
-| ------- | ----------------- | ---------------------------------------------------- |
-| React   | `@vellum/react`   | `<VellumViewer onPageChange={handle} />`             |
-| Vue     | `@vellum/vue`     | `<VellumViewer @pageChange="handle" />`              |
-| Angular | `@vellum/angular` | `<ng-vellum-viewer (pageChange)="handle($event)" />` |
-| Svelte  | `@vellum/svelte`  | `<VellumViewer onPageChange={handle} />`             |
+| 대상    | 가져올 경로           | 템플릿                                               |
+| ------- | --------------------- | ---------------------------------------------------- |
+| React   | `@vellum-sdk/react`   | `<VellumViewer onPageChange={handle} />`             |
+| Vue     | `@vellum-sdk/vue`     | `<VellumViewer @pageChange="handle" />`              |
+| Angular | `@vellum-sdk/angular` | `<ng-vellum-viewer (pageChange)="handle($event)" />` |
+| Svelte  | `@vellum-sdk/svelte`  | `<VellumViewer onPageChange={handle} />`             |
 
 ## Workspace
 
-Web Component는 `@vellum/ui/workspace`에서 `vellum-workspace`를 등록합니다.
+Web Component는 `@vellum-sdk/ui/workspace`에서 `vellum-workspace`를 등록합니다.
 
 ### 속성
 
@@ -166,9 +166,9 @@ Web Component는 `@vellum/ui/workspace`에서 `vellum-workspace`를 등록합니
 
 아래 표의 handle은 `event.detail.code`를 읽습니다. Vue에서는 SFC 템플릿을 사용합니다.
 
-| 대상    | 가져올 경로                 | 템플릿                                             |
-| ------- | --------------------------- | -------------------------------------------------- |
-| React   | `@vellum/react/workspace`   | `<VellumWorkspace onError={handle} />`             |
-| Vue     | `@vellum/vue/workspace`     | `<VellumWorkspace @error="handle" />`              |
-| Angular | `@vellum/angular/workspace` | `<ng-vellum-workspace (error)="handle($event)" />` |
-| Svelte  | `@vellum/svelte/workspace`  | `<VellumWorkspace onError={handle} />`             |
+| 대상    | 가져올 경로                     | 템플릿                                             |
+| ------- | ------------------------------- | -------------------------------------------------- |
+| React   | `@vellum-sdk/react/workspace`   | `<VellumWorkspace onError={handle} />`             |
+| Vue     | `@vellum-sdk/vue/workspace`     | `<VellumWorkspace @error="handle" />`              |
+| Angular | `@vellum-sdk/angular/workspace` | `<ng-vellum-workspace (error)="handle($event)" />` |
+| Svelte  | `@vellum-sdk/svelte/workspace`  | `<VellumWorkspace onError={handle} />`             |

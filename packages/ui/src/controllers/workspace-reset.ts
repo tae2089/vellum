@@ -1,4 +1,4 @@
-import type { Annotation, DocumentSource } from "@vellum/core";
+import type { Annotation, DocumentSource } from "@vellum-sdk/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { WorkspacePane } from "./workspace-pane.js";
 import type { WorkspaceState, WorkspaceTab } from "./workspace-state.js";

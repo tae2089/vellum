@@ -1,4 +1,4 @@
-import type { AnnotationPoint, AnnotationRect, Rotation } from "@vellum/core";
+import type { AnnotationPoint, AnnotationRect, Rotation } from "@vellum-sdk/core";
 import { scaleInkStrokeWidth } from "./touch-gesture-controller.js";
 
 export const MIN_RECT_SIZE = 0.005;

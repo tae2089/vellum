@@ -36,8 +36,8 @@ Please follow the repository's layer boundaries and conventions (see [docs/ARCHI
 
 - **Layer boundaries**:
   - `crates/*` (Rust core / WASM): Domain IR, XFDF/JSON serialization, Undo/Redo, search/indexing, and crypto/compliance logic. No DOM or UI dependencies.
-  - `packages/core` (`@vellum/core`): Headless TypeScript SDK, `DocumentAdapter`, Dedicated Web Worker bridge, and viewport/state management. No UI framework dependencies.
-  - `packages/ui` (`@vellum/ui`) and framework wrappers (`packages/react`, `packages/vue`, `packages/angular`, `packages/svelte`): Shadow DOM UI and thin wrappers only. Do not implement core rendering or parsing logic here.
+  - `packages/core` (`@vellum-sdk/core`): Headless TypeScript SDK, `DocumentAdapter`, Dedicated Web Worker bridge, and viewport/state management. No UI framework dependencies.
+  - `packages/ui` (`@vellum-sdk/ui`) and framework wrappers (`packages/react`, `packages/vue`, `packages/angular`, `packages/svelte`): Shadow DOM UI and thin wrappers only. Do not implement core rendering or parsing logic here.
 - **Threading model**: Heavy PDFium/WASM work must run asynchronously inside a Dedicated Web Worker—never synchronously on the main thread.
 - **Naming & file limits**:
   - TypeScript / JavaScript: `kebab-case` filenames, `camelCase` functions/variables, `PascalCase` types/classes/components.

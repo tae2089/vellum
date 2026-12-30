@@ -1,4 +1,4 @@
-import type { PdfSignatureReport, VellumEngine } from "@vellum/core";
+import type { PdfSignatureReport, VellumEngine } from "@vellum-sdk/core";
 
 export interface ViewerSignaturePolicyHost {
   minRsaKeyBits?: number;

@@ -1,4 +1,4 @@
-import type { PdfAttachment, VellumEngine } from "@vellum/core";
+import type { PdfAttachment, VellumEngine } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildAuthorAliasMap,

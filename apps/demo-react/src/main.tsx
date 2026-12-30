@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { VellumViewer } from "@vellum/react";
+import { VellumViewer } from "@vellum-sdk/react";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { Diagnostics } from "./diagnostics";

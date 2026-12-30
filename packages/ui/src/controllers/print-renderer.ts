@@ -1,4 +1,10 @@
-import type { DocumentInfo, PageInfo, RenderOptions, Rotation, VellumEngine } from "@vellum/core";
+import type {
+  DocumentInfo,
+  PageInfo,
+  RenderOptions,
+  Rotation,
+  VellumEngine,
+} from "@vellum-sdk/core";
 import { drawAnnotationsOnCanvas } from "./print-annotations.js";
 import type { PrintPartialReason, PrintProgressEvent } from "./print-types.js";
 import { isWorksheetComment } from "./worksheet-comment.js";

@@ -1,4 +1,4 @@
-import { type Annotation, enMessages, koMessages, type PresenceUser } from "@vellum/core";
+import { type Annotation, enMessages, koMessages, type PresenceUser } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildShellReviewPanelProps,

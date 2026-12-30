@@ -1,4 +1,4 @@
-import type { PageTextContent, VellumEngine, ViewerState } from "@vellum/core";
+import type { PageTextContent, VellumEngine, ViewerState } from "@vellum-sdk/core";
 import { formatSelection, type SelectionPart } from "./selection-text.js";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";

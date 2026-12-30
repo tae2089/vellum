@@ -1,4 +1,4 @@
-import type { VellumLocale, ViewerState } from "@vellum/core";
+import type { VellumLocale, ViewerState } from "@vellum-sdk/core";
 import type { LinkLayerOptions } from "../components/link-layer.js";
 import { renderViewerShell } from "../components/viewer-shell.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";

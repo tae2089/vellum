@@ -1,4 +1,4 @@
-import { SignerWorkflowController } from "@vellum/core";
+import { SignerWorkflowController } from "@vellum-sdk/core";
 import { LitElement } from "lit";
 import { describe, expect, it, vi } from "vitest";
 import { VellumSignerWorkflowPanelElement } from "../src/components/signer-workflow-panel.js";

@@ -1,4 +1,4 @@
-import type { Annotation, AnnotationKind, AnnotationRect, Rotation } from "@vellum/core";
+import type { Annotation, AnnotationKind, AnnotationRect, Rotation } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import { toDisplayRect } from "../src/controllers/annotation-geometry.js";
 import { translateAnnotation } from "../src/controllers/annotation-translation.js";

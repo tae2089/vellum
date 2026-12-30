@@ -1,4 +1,4 @@
-import { enMessages, FormBuilderController, koMessages } from "@vellum/core";
+import { enMessages, FormBuilderController, koMessages } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { VellumFormBuilderElement } from "../src/components/form-builder.js";
 import {

@@ -1,4 +1,4 @@
-import type { FormField, NormalizedRect, Rotation } from "@vellum/core";
+import type { FormField, NormalizedRect, Rotation } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import { elementStyle, rectStyle } from "../styles/element-style.js";

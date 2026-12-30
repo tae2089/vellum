@@ -1,4 +1,4 @@
-import type { Annotation, Rotation } from "@vellum/core";
+import type { Annotation, Rotation } from "@vellum-sdk/core";
 import type { TemplateResult } from "lit";
 import { describe, expect, it, vi } from "vitest";
 import {

@@ -57,7 +57,7 @@ pub struct TextDiffReport {
     pub change_ratio: f64,
 }
 
-/// Computes per-pixel RGBA difference and produces a heatmap buffer matching `@vellum/core`.
+/// Computes per-pixel RGBA difference and produces a heatmap buffer matching `@vellum-sdk/core`.
 pub fn diff_rgba_buffers(
     before: &[u8],
     after: &[u8],

@@ -6,8 +6,8 @@ import type {
   PageTextContent,
   VellumLocale,
   ViewerState,
-} from "@vellum/core";
-import { formatErrorMessage, getMessages } from "@vellum/core";
+} from "@vellum-sdk/core";
+import { formatErrorMessage, getMessages } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { repeat } from "lit/directives/repeat.js";
 import type { AnnotationController } from "../controllers/annotation-controller.js";
