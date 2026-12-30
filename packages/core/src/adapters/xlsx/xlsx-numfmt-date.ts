@@ -311,26 +311,28 @@ function formatElapsedTime(serial: number, code: string): string {
     .join("");
 }
 
-/** Parses an OOXML ISO-8601 date cell (`t="d"`) into an Excel serial number (#1458). */
+/** Converts explicit offsets to UTC. Dates without an offset keep their stated fields. */
 export function parseIsoDateToSerial(rawValue: string, date1904: boolean): number | null {
   const m =
-    /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:Z)?)?$/i.exec(
+    /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:Z|([+-])(\d{2}):(\d{2}))?)?$/i.exec(
       rawValue.trim(),
     );
   if (!m) return null;
+  const hours = Number(m[9] ?? 0);
+  const minutes = Number(m[10] ?? 0);
+  // Validate extended offsets using the XML Schema dateTime range.
+  if (hours > 14 || minutes > 59 || (hours === 14 && minutes !== 0)) return null;
+  const offsetMs = (m[8] === "-" ? -1 : 1) * (hours * 60 + minutes) * 60_000;
   const ms = m[7] ? Number.parseInt(m[7].padEnd(3, "0").slice(0, 3), 10) : 0;
-  const utcMs = Date.UTC(
-    Number(m[1]),
-    Number(m[2]) - 1,
-    Number(m[3]),
-    Number(m[4] ?? "0"),
-    Number(m[5] ?? "0"),
-    Number(m[6] ?? "0"),
-    ms,
-  );
-  if (date1904) return (utcMs - Date.UTC(1904, 0, 1)) / 86_400_000;
-  const days = (utcMs - Date.UTC(1900, 0, 1)) / 86_400_000 + 1;
-  return days >= 60 ? days + 1 : days;
+  const midnight = new Date(0).setUTCFullYear(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const time = ((Number(m[4] ?? 0) * 60 + Number(m[5] ?? 0)) * 60 + Number(m[6] ?? 0)) * 1_000;
+  const utcMs = midnight + time + ms - offsetMs;
+  const utcDay = Math.floor(utcMs / DAY_MS);
+  const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 31);
+  const days = utcDay - epoch / DAY_MS;
+  // Apply Excel's fictitious leap day only after resolving the UTC calendar day.
+  const serialDay = !date1904 && days >= 60 ? days + 1 : days;
+  return serialDay + (utcMs - utcDay * DAY_MS) / DAY_MS;
 }
 
 /**
