@@ -1,4 +1,4 @@
-const WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
+const WORD_CHAR_RE = /[\p{L}\p{M}\p{N}_]/u;
 const SOFT_HYPHEN_STX = "\u0002";
 const SOFT_HYPHEN_CHAR = "\u00ad";
 /** PDFium's `_FPDFText_GetText` emits U+FFFE where `_FPDFText_GetUnicode` emits U+0002. */
