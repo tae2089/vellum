@@ -1,5 +1,6 @@
 import type { AnnotationPoint } from "@vellum/core";
 import type { AnnotationController, DraftAnnotation } from "./annotation-controller.js";
+import { KEYBOARD_POINTER } from "./annotation-cursor.js";
 
 interface DraftHandlers {
   onPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
@@ -27,6 +28,13 @@ export function bindDraftPointer(
       pointerId: number,
       pointerType?: string,
     ) {
+      const open = currentDraft();
+      // A shape the keyboard left open must not keep the mouse, or another page, from drawing.
+      if (
+        open?.pointerId === KEYBOARD_POINTER &&
+        (pointerId !== KEYBOARD_POINTER || open.pageIndex !== index)
+      )
+        handlers.onPointerEnd(true);
       if (index !== pageIndex || currentDraft()) return false;
       handlers.onPointerStart(index, point, pressure);
       const draft = currentDraft();

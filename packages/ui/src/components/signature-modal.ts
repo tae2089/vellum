@@ -145,8 +145,9 @@ export class VellumSignatureModalElement extends LitElement {
   private previousFocus: HTMLElement | null = null;
 
   protected firstUpdated(): void {
-    this.previousFocus =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // The document only names the viewer; the button that opened this is inside it.
+    const { activeElement } = this.getRootNode() as Document | ShadowRoot;
+    this.previousFocus = activeElement instanceof HTMLElement ? activeElement : null;
     this.renderRoot.querySelector<HTMLButtonElement>('[data-sig-action="close"]')?.focus();
   }
 
@@ -294,7 +295,7 @@ export class VellumSignatureModalElement extends LitElement {
     img.src = dataUrl;
   }
 
-  private handleApply(): void {
+  private handleApply(event: MouseEvent): void {
     let dataUrl = this.uploadedDataUrl;
     if (!dataUrl) {
       const canvas = this.getCanvas();
@@ -307,7 +308,11 @@ export class VellumSignatureModalElement extends LitElement {
     }
     if (!dataUrl) return;
     this.dispatchEvent(
-      new CustomEvent("signature-apply", { detail: { dataUrl }, bubbles: true, composed: true }),
+      new CustomEvent("signature-apply", {
+        detail: { dataUrl, byKeyboard: event.detail === 0 },
+        bubbles: true,
+        composed: true,
+      }),
     );
   }
 

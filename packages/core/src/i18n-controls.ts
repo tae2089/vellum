@@ -1,7 +1,12 @@
+import {
+  type AnnotationKeyUiMessages,
+  annotationKeysEnUi,
+  annotationKeysKoUi,
+} from "./i18n-annotation-keys.js";
 import { type MediaUiMessages, mediaEnUi, mediaKoUi } from "./i18n-media.js";
 
 /** Words of the viewer's own controls: the top bar, its More menu, the page bar and media. */
-export interface ControlUiMessages extends MediaUiMessages {
+export interface ControlUiMessages extends MediaUiMessages, AnnotationKeyUiMessages {
   moreActions?: string;
   themeLabel?: string;
   pageBarLabel?: string;
@@ -17,6 +22,7 @@ export interface ControlUiMessages extends MediaUiMessages {
 
 export const controlEnUi: ControlUiMessages = {
   ...mediaEnUi,
+  ...annotationKeysEnUi,
   moreActions: "More",
   themeLabel: "Theme",
   pageBarLabel: "Page and zoom",
@@ -32,6 +38,7 @@ export const controlEnUi: ControlUiMessages = {
 
 export const controlKoUi: ControlUiMessages = {
   ...mediaKoUi,
+  ...annotationKeysKoUi,
   moreActions: "더보기",
   themeLabel: "화면 테마",
   pageBarLabel: "쪽 이동과 확대",

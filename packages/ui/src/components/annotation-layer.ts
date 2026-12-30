@@ -27,6 +27,14 @@ import { penPressure, pointerToNormalized } from "../controllers/annotation-poin
 import { isWorksheetComment } from "../controllers/worksheet-comment.js";
 import { elementStyle, rectStyle } from "../styles/element-style.js";
 import {
+  cursorLabel,
+  drawByKey,
+  leaveCursor,
+  type PageCursorProps,
+  renderCursor,
+  showCursor,
+} from "./annotation-keyboard.js";
+import {
   editByClick,
   moveByKey,
   moveHandle,
@@ -36,7 +44,7 @@ import {
 } from "./annotation-movement.js";
 import { renderExtendedShape } from "./annotation-shapes.js";
 
-export interface AnnotationLayerProps {
+export interface AnnotationLayerProps extends PageCursorProps {
   mimeType?: string;
   pageIndex: number;
   pageRotation?: Rotation;
@@ -327,6 +335,7 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
     if (!isDrawing) return startMove(event, props);
     if (tool === "ink" && event.button !== 0) return;
     event.preventDefault();
+    props.cursor?.hide();
     const target = event.currentTarget as HTMLElement;
     const drawing = props.onPointerStart(
       pageIndex,
@@ -350,16 +359,22 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
     props.onPointerEnd(event.type !== "pointerup", event.pointerId);
   };
 
+  const label = cursorLabel(props);
   return html`
     <div
       class="annotation-layer ${isDrawing ? "drawing" : ""}"
       part="annotation-layer"
       data-page=${pageIndex}
       data-tool=${tool}
-      tabindex="-1"
+      tabindex=${label && props.isCurrentPage ? "0" : "-1"}
+      role=${label ? "application" : nothing}
+      aria-label=${label ?? nothing}
       ${movementLifetime(props)}
       @dblclick=${(event: MouseEvent) => editByClick(event, props)}
-      @keydown=${(event: KeyboardEvent) => moveByKey(event, props)}
+      @keydown=${(event: KeyboardEvent) =>
+        isDrawing ? drawByKey(event, props) : moveByKey(event, props)}
+      @focus=${(event: FocusEvent) => showCursor(event, props)}
+      @blur=${(event: FocusEvent) => leaveCursor(event, props)}
       @pointerdown=${onPointerDown}
       @pointermove=${onPointerMove}
       @pointerup=${onPointerEnd}
@@ -369,6 +384,7 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
       ${visibleAnnotations.map((annot) => renderAnnotationItem(annot, props))}
       ${moveHandle(props)}
       ${draft && draft.pageIndex === pageIndex ? renderDraft(draft, props) : nothing}
+      ${renderCursor(props)}
     </div>
   `;
 }

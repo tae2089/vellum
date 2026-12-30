@@ -21,6 +21,7 @@ import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-
 import { shellAccess } from "../controllers/viewer-permissions.js";
 import { elementStyle } from "../styles/element-style.js";
 import { annotationChrome } from "./annotation-chrome.js";
+import { renderCursorStatus } from "./annotation-keyboard.js";
 import { buildShellReviewPanelProps } from "./annotation-review-panel.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
 import {
@@ -184,6 +185,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       aria-atomic="true"
       aria-label=${messages.a11yStatusRegion}
     >${computeLiveStatus(st, messages)}</div>
+    ${renderCursorStatus(props.annotations.cursor, messages)}
     ${bar(
       props,
       renderViewerToolbar({

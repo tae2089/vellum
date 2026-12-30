@@ -17,6 +17,7 @@ import {
   canEditAllAnnotations,
   redactionSnapshot,
 } from "./annotation-access.js";
+import { AnnotationCursor } from "./annotation-cursor.js";
 import { queueAnnotationChange } from "./annotation-edits.js";
 import {
   createAnnotationId,
@@ -59,6 +60,7 @@ export class AnnotationController {
   stampPreset: StampPreset = "APPROVED";
   pendingSignatureDataUrl: string | null = null;
   draft: DraftAnnotation | null = null;
+  readonly cursor = new AnnotationCursor(this);
   filterType = "all";
   filterStatus = "all";
   filterAuthor = "";
@@ -380,6 +382,7 @@ export class AnnotationController {
     this.noteText = "";
     this.pendingSignatureDataUrl = null;
     this.draft = null;
+    this.cursor.hide();
     this.filterType = "all";
     this.filterStatus = "all";
     this.filterAuthor = "";

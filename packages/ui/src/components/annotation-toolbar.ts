@@ -8,6 +8,7 @@ import {
 } from "../controllers/annotation-access.js";
 import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
 import { STAMP_PRESETS, type StampPreset } from "../controllers/annotation-presets.js";
+import { byKeyboard, focusForTool, focusPage } from "./annotation-keyboard.js";
 import { icon } from "./icons.js";
 
 export interface AnnotationToolbarProps {
@@ -92,7 +93,11 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
       data-tool=${item}
       aria-pressed=${tool === item ? "true" : "false"}
       ?disabled=${(!annotationsSupported && item !== "select") || (item === "redact" && props.permissions?.canModify === false)}
-      @click=${() => props.onSelectTool(item)}
+      @click=${(event: MouseEvent) => {
+        const root = byKeyboard(event);
+        props.onSelectTool(item);
+        if (root) void focusForTool(root, item);
+      }}
     >${icon(item)}<span>${messages[item]}</span></button>
   `;
   return html`
@@ -122,7 +127,11 @@ export function renderToolOptions(props: ToolOptionsProps): TemplateResult | typ
           (preset) => html`<button type="button" class="stamp-option" data-stamp=${preset}
             aria-pressed=${props.stampPreset === preset ? "true" : "false"}
             ?disabled=${!annotationsSupported}
-            @click=${() => props.onStampPresetChange(preset)}>${stampLabel(preset, messages)}</button>`,
+            @click=${(event: MouseEvent) => {
+              const root = byKeyboard(event);
+              props.onStampPresetChange(preset);
+              if (root) void focusPage(root);
+            }}>${stampLabel(preset, messages)}</button>`,
         )}
       </div>
     `;
@@ -137,6 +146,11 @@ export function renderToolOptions(props: ToolOptionsProps): TemplateResult | typ
         .value=${live(props.noteText)}
         placeholder=${tool === "freeText" ? messages.freeTextPlaceholder : messages.notePlaceholder}
         aria-label=${messages[tool]}
+        @keydown=${(e: KeyboardEvent) => {
+          if (e.key !== "Enter" || e.repeat || e.isComposing || e.keyCode === 229) return;
+          e.preventDefault();
+          void focusPage((e.currentTarget as Element).getRootNode() as ShadowRoot);
+        }}
         @input=${(e: Event) => props.onNoteTextChange((e.target as HTMLInputElement).value)}
       />
     </div>

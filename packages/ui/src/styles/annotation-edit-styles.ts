@@ -71,4 +71,36 @@ export const annotationEditStyles = css`
     border:2px dashed var(--vellum-accent);
     background:color-mix(in srgb, var(--vellum-accent) 10%,transparent);
   }
+  .annotation-cursor {
+    position:absolute;
+    z-index:3;
+    width:24px;
+    height:24px;
+    margin:-12px 0 0 -12px;
+    pointer-events:none;
+  }
+  .annotation-layer:not(:focus) .annotation-cursor {display:none}
+  .annotation-cursor::before,.annotation-cursor::after {
+    content:"";
+    position:absolute;
+    background:var(--vellum-accent);
+    box-shadow:0 0 0 1px var(--vellum-surface);
+  }
+  .annotation-cursor::before {left:0;top:11px;width:24px;height:2px}
+  .annotation-cursor::after {left:11px;top:0;width:2px;height:24px}
+  .annotation-cursor-hint {
+    position:absolute;
+    padding:5px 9px;
+    border:1px solid var(--vellum-border);
+    border-radius:7px;
+    color:var(--vellum-text);
+    background:var(--vellum-surface);
+    box-shadow:var(--vellum-shadow);
+    font-size:12px;
+    white-space:nowrap;
+  }
+  .annotation-cursor-hint.after {left:28px}
+  .annotation-cursor-hint.before {right:28px}
+  .annotation-cursor-hint.below {top:28px}
+  .annotation-cursor-hint.above {bottom:28px}
 `;
