@@ -1,0 +1,798 @@
+{
+  "before": {
+    "chromium": {
+      "en-US": {
+        "requestedLocale": "en-US",
+        "locale": "en-US",
+        "localeCollatesZBeforeUmlaut": false,
+        "forward": {
+          "applied": 6,
+          "live": [
+            "A",
+            "ä",
+            "é",
+            "é",
+            "z"
+          ],
+          "legacy": [
+            "A",
+            "ä",
+            "deleted",
+            "é",
+            "é",
+            "z"
+          ],
+          "compact": [
+            "A",
+            "ä",
+            "deleted",
+            "é",
+            "é",
+            "z"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        },
+        "reverse": {
+          "applied": 6,
+          "live": [
+            "A",
+            "ä",
+            "é",
+            "é",
+            "z"
+          ],
+          "legacy": [
+            "A",
+            "ä",
+            "deleted",
+            "é",
+            "é",
+            "z"
+          ],
+          "compact": [
+            "A",
+            "ä",
+            "deleted",
+            "é",
+            "é",
+            "z"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        }
+      },
+      "sv-SE": {
+        "requestedLocale": "sv-SE",
+        "locale": "sv-SE",
+        "localeCollatesZBeforeUmlaut": true,
+        "forward": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        },
+        "reverse": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        }
+      }
+    },
+    "firefox": {
+      "en-US": {
+        "requestedLocale": "en-US",
+        "locale": "en-US",
+        "localeCollatesZBeforeUmlaut": false,
+        "forward": {
+          "applied": 6,
+          "live": [
+            "A",
+            "ä",
+            "é",
+            "é",
+            "z"
+          ],
+          "legacy": [
+            "A",
+            "ä",
+            "deleted",
+            "é",
+            "é",
+            "z"
+          ],
+          "compact": [
+            "A",
+            "ä",
+            "deleted",
+            "é",
+            "é",
+            "z"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        },
+        "reverse": {
+          "applied": 6,
+          "live": [
+            "A",
+            "ä",
+            "é",
+            "é",
+            "z"
+          ],
+          "legacy": [
+            "A",
+            "ä",
+            "deleted",
+            "é",
+            "é",
+            "z"
+          ],
+          "compact": [
+            "A",
+            "ä",
+            "deleted",
+            "é",
+            "é",
+            "z"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        }
+      },
+      "sv-SE": {
+        "requestedLocale": "sv-SE",
+        "locale": "sv-SE",
+        "localeCollatesZBeforeUmlaut": true,
+        "forward": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        },
+        "reverse": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        }
+      }
+    },
+    "webkit": {
+      "en-US": {
+        "requestedLocale": "en-US",
+        "locale": "en-US",
+        "localeCollatesZBeforeUmlaut": false,
+        "forward": {
+          "applied": 6,
+          "live": [
+            "A",
+            "ä",
+            "é",
+            "é",
+            "z"
+          ],
+          "legacy": [
+            "A",
+            "ä",
+            "deleted",
+            "é",
+            "é",
+            "z"
+          ],
+          "compact": [
+            "A",
+            "ä",
+            "deleted",
+            "é",
+            "é",
+            "z"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        },
+        "reverse": {
+          "applied": 6,
+          "live": [
+            "A",
+            "ä",
+            "é",
+            "é",
+            "z"
+          ],
+          "legacy": [
+            "A",
+            "ä",
+            "deleted",
+            "é",
+            "é",
+            "z"
+          ],
+          "compact": [
+            "A",
+            "ä",
+            "deleted",
+            "é",
+            "é",
+            "z"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        }
+      },
+      "sv-SE": {
+        "requestedLocale": "sv-SE",
+        "locale": "sv-SE",
+        "localeCollatesZBeforeUmlaut": true,
+        "forward": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        },
+        "reverse": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "é",
+            "z",
+            "ä"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        }
+      }
+    }
+  },
+  "after": {
+    "chromium": {
+      "en-US": {
+        "requestedLocale": "en-US",
+        "locale": "en-US",
+        "localeCollatesZBeforeUmlaut": false,
+        "forward": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        },
+        "reverse": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        }
+      },
+      "sv-SE": {
+        "requestedLocale": "sv-SE",
+        "locale": "sv-SE",
+        "localeCollatesZBeforeUmlaut": true,
+        "forward": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        },
+        "reverse": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        }
+      }
+    },
+    "firefox": {
+      "en-US": {
+        "requestedLocale": "en-US",
+        "locale": "en-US",
+        "localeCollatesZBeforeUmlaut": false,
+        "forward": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        },
+        "reverse": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        }
+      },
+      "sv-SE": {
+        "requestedLocale": "sv-SE",
+        "locale": "sv-SE",
+        "localeCollatesZBeforeUmlaut": true,
+        "forward": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        },
+        "reverse": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        }
+      }
+    },
+    "webkit": {
+      "en-US": {
+        "requestedLocale": "en-US",
+        "locale": "en-US",
+        "localeCollatesZBeforeUmlaut": false,
+        "forward": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        },
+        "reverse": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        }
+      },
+      "sv-SE": {
+        "requestedLocale": "sv-SE",
+        "locale": "sv-SE",
+        "localeCollatesZBeforeUmlaut": true,
+        "forward": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        },
+        "reverse": {
+          "applied": 6,
+          "live": [
+            "A",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "legacy": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "compact": [
+            "A",
+            "deleted",
+            "é",
+            "z",
+            "ä",
+            "é"
+          ],
+          "tombstones": [
+            "é",
+            "é"
+          ]
+        }
+      }
+    }
+  }
+}
