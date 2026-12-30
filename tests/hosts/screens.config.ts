@@ -6,7 +6,7 @@ import { address } from "./targets.mjs";
 export default defineConfig({
   testDir: ".",
   testMatch: "*.spec.ts",
-  testIgnore: "*journey.spec.ts",
+  testIgnore: ["*journey.spec.ts", "**/real-document-*.spec.ts"],
   timeout: 45000,
   retries: 1,
   workers: 4,

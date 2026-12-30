@@ -7,6 +7,7 @@ const mode = process.env.VELLUM_HOST_MODE === "preview" ? "preview" : "dev";
 export default defineConfig({
   testDir: ".",
   testMatch: "*.spec.ts",
+  testIgnore: "**/real-document-*.spec.ts",
   timeout: 35000,
   workers: 3,
   projects: targets.flatMap((name: string) =>

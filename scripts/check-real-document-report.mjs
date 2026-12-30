@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const BROWSERS = ["chromium", "firefox", "webkit"];
+export const REAL_DOCUMENT_BROWSERS = ["chromium", "firefox", "webkit"];
 const ANNOTATION = "real-document";
 
 function finding(reason, documentId = null, browser = null) {
@@ -44,7 +44,7 @@ function collectResults(report, expected, documentIds) {
     const annotations = list(test.annotations).filter(({ type }) => type === ANNOTATION);
     // Supporting tests (e.g. the checksum negative control) are checked by the Playwright exit code.
     if (annotations.length === 0) continue;
-    const browser = BROWSERS.find(
+    const browser = REAL_DOCUMENT_BROWSERS.find(
       (name) => test.projectName === name || test.projectName === `wc-${name}`,
     );
     const documents = expected.get(browser);
@@ -77,21 +77,25 @@ function summarizeCoverage(expected) {
   return findings;
 }
 
+export function isRealDocumentInventory(documentIds) {
+  return (
+    Array.isArray(documentIds) &&
+    documentIds.length > 0 &&
+    new Set(documentIds).size === documentIds.length &&
+    documentIds.every((id) => typeof id === "string" && id.length > 0 && id.trim() === id)
+  );
+}
+
 /** Checks coverage against an independent document inventory and browser scope. */
-export function validateRealDocumentReport(report, documentIds, browsers = BROWSERS) {
-  if (
-    !Array.isArray(documentIds) ||
-    documentIds.length === 0 ||
-    new Set(documentIds).size !== documentIds.length ||
-    documentIds.some((id) => typeof id !== "string" || id.length === 0 || id.trim() !== id)
-  ) {
+export function validateRealDocumentReport(report, documentIds, browsers = REAL_DOCUMENT_BROWSERS) {
+  if (!isRealDocumentInventory(documentIds)) {
     return [finding("invalid-inventory")];
   }
   if (
     !Array.isArray(browsers) ||
     browsers.length === 0 ||
     new Set(browsers).size !== browsers.length ||
-    browsers.some((browser) => !BROWSERS.includes(browser))
+    browsers.some((browser) => !REAL_DOCUMENT_BROWSERS.includes(browser))
   ) {
     return [finding("invalid-browser-scope")];
   }
@@ -123,7 +127,11 @@ function runCli([file, ...options]) {
   }
   try {
     const report = JSON.parse(readFileSync(file, "utf8"));
-    return validateRealDocumentReport(report, documents, browsers.length ? browsers : BROWSERS);
+    return validateRealDocumentReport(
+      report,
+      documents,
+      browsers.length ? browsers : REAL_DOCUMENT_BROWSERS,
+    );
   } catch {
     return [finding("malformed-report")];
   }

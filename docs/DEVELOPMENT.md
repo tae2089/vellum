@@ -302,6 +302,24 @@ node scripts/check-real-document-report.mjs /tmp/document-report.json \
 
 기대값을 변경할 때는 사람이 확인한 페이지 수나 표시값, 파일 SHA-256, 제작 앱과 버전, 검토 근거를 함께 갱신합니다. 파일을 교체하는 경우 재배포와 개인정보를 다시 검토하고 기존 픽스처 등록 절차를 따릅니다.
 
+### 대표 호스트 실문서 검사 실행 (#4318)
+
+#4316 및 #4317의 승인된 사례가 등록되면, `tests/hosts/real-documents/pdf-cases.ts`의 `pdfRegressionCases`와 `office-cases.ts`의 `officeRegressionCases`에서 실행할 ID를 읽습니다. 두 목록을 모두 읽을 수 있어야 검사를 시작합니다. 대표 호스트인 웹 컴포넌트의 빌드를 미리보기로 실행하며, 브라우저를 지정하지 않으면 Chromium·Firefox·WebKit에서 같은 목록을 검사합니다.
+
+```sh
+node scripts/run-real-document-tests.mjs
+node scripts/run-real-document-tests.mjs --browser=webkit
+```
+
+실행기는 Playwright JSON과 실패 시 자동으로 생성되는 페이지 스냅숏을 별도의 임시 디렉터리에 넣습니다. 결과 검사가 끝나면 그 디렉터리를 지우고 문서 ID, 브라우저, 실패 유형만 출력합니다. 기존 화면 검사와 호스트 여정에서는 실문서 전용 명세를 제외합니다.
+
+실문서를 등록한 뒤에는 릴리스의 브라우저별 여정 검사 다음 단계로 아래 명령을 연결할 수 있습니다. 기존 여정과 결과 업로드 설정은 그대로 사용할 수 있습니다.
+
+```yaml
+- name: Require representative-host real document cases
+  run: node scripts/run-real-document-tests.mjs --browser="${{ matrix.browser }}"
+```
+
 ### 압축 객체를 쓴 PDF의 변환 결과 확인 (#1149, #1163)
 
 `tests/fixtures/rewrite-streams.pdf`는 문서 카탈로그와 쪽 사전이 객체 스트림에 들어 있는 두 쪽짜리 합성 문서입니다. 저장소 루트에서 SDK를 빌드한 뒤 두 검사를 실행합니다. 독립 해석기 검사에는 Node.js 24와 Python 패키지를 실행할 수 있는 `uv`가 필요합니다.
