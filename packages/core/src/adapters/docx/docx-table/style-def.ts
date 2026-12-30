@@ -1,4 +1,10 @@
-import type { DocxAlign, DocxBorderEdge, DocxLineSpacing, DocxTabStop } from "../docx-types.js";
+import type {
+  DocxAlign,
+  DocxBorderEdge,
+  DocxLineSpacing,
+  DocxRunStyle,
+  DocxTabStop,
+} from "../docx-types.js";
 import type { AutoSpaceFlags } from "./flow-flags.js";
 import type { ParagraphBorderPatch } from "./paragraph-box.js";
 import type { DocxRelativeParaProps } from "./relative-style-props.js";
@@ -30,6 +36,7 @@ export interface DocxStyleDef extends DocxRunEffects, AutoSpaceFlags, DocxRelati
   /** `null` removes an inherited border. */
   textBorder?: DocxBorderEdge | null;
   color?: string;
+  colorSource?: DocxRunStyle["colorSource"];
   fontFamily?: string;
   eastAsiaFontFamily?: string;
   vertAlign?: "superscript" | "subscript";

@@ -18,4 +18,11 @@ describe("#2555 shape colors from the document theme", () => {
     expect(shape.fill).toBe("#00aa00");
     expect(shape.textbox.paragraphs[0]?.runs[0]?.style.color).toBe("#ffeedd");
   });
+  it("does not recolor an explicit run matching the shape's fallback color (#4099)", () => {
+    const xml = wsp.replace("<w:t>x</w:t>", '<w:rPr><w:color w:val="FFFFFF"/></w:rPr><w:t>x</w:t>');
+    const shape = extractShapeFromRun(xml);
+    if (!shape) throw new Error("expected textbox shape");
+    themeShapes([shape], theme);
+    expect(shape.textbox?.paragraphs[0]?.runs[0]?.style.color).toBe("#ffffff");
+  });
 });

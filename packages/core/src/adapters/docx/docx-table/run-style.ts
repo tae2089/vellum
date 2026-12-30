@@ -41,6 +41,27 @@ function resolveRunFonts(
   };
 }
 
+function resolveRunColor(
+  raw: string | null,
+  inherited: DocxStyleDef | undefined,
+  fill: Pick<DocxRunStyle, "textFillColor" | "textGradient">,
+): Pick<DocxRunStyle, "color" | "colorSource"> {
+  const defaultColor = DEFAULT_RUN_STYLE.color;
+  const direct = fill.textFillColor?.slice(0, 7) ?? normalizeHexColor(raw);
+  if (direct)
+    return direct === defaultColor ? { color: direct, colorSource: "explicit" } : { color: direct };
+  const automatic = raw?.toLowerCase() === "auto" && inherited?.colorSource !== "shape";
+  const color = (automatic ? undefined : inherited?.color) ?? defaultColor;
+  const colorSource =
+    inherited?.colorSource === "shape"
+      ? "shape"
+      : color === defaultColor &&
+          (fill.textGradient || (!automatic && inherited?.colorSource === "explicit"))
+        ? "explicit"
+        : undefined;
+  return { color, ...(colorSource ? { colorSource } : {}) };
+}
+
 export function parseRunStyle(runProps: string, inherited?: DocxStyleDef): DocxRunStyle {
   const { rPr: rPrXml, style: styleDef } = scriptView(runProps, inherited);
   const szRaw = getXmlAttr(matchTagBlocks(rPrXml, "w:sz")[0]?.header ?? "", "w:val");
@@ -64,12 +85,7 @@ export function parseRunStyle(runProps: string, inherited?: DocxStyleDef): DocxR
       Number.isFinite(parsedSize) && parsedSize > 0
         ? parsedSize
         : (styleDef?.fontSize ?? DEFAULT_RUN_STYLE.fontSize),
-    color:
-      colorRaw === "auto"
-        ? DEFAULT_RUN_STYLE.color
-        : (normalizeHexColor(colorRaw) ?? styleDef?.color ?? DEFAULT_RUN_STYLE.color),
-    // Other readers of the colour take six digits; drawing uses `textFillColor`.
-    ...(extra.textFillColor ? { color: extra.textFillColor.slice(0, 7) } : {}),
+    ...resolveRunColor(colorRaw, styleDef, extra),
     highlight: extra.highlight ?? null,
     ...resolveRunFonts(rPrXml, styleDef),
     ...(vertAlign ? { vertAlign } : {}),

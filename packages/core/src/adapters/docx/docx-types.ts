@@ -22,6 +22,7 @@ export interface DocxParagraphBorders {
 }
 
 export interface DocxRunStyle extends DocxRunEffects {
+  colorSource?: "auto" | "explicit" | "shape";
   /** Automatic colour made white for a dark page, not by the author (#3442). */
   pageLit?: boolean;
   inline?: DocxImageBlock | DocxShapeBlock;

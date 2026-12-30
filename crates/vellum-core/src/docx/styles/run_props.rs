@@ -4,16 +4,18 @@ use crate::docx::run_effects::{
     parse_east_asian_layout, parse_emphasis_mark, parse_highlight, parse_num_attr_scaled,
     parse_shading_fill_and_pattern, parse_text_border, parse_underline_extra,
 };
+use crate::docx::style_props::DocxTextColor;
 use crate::docx::styles::text_paint::parse_text_paint;
 use crate::docx::styles::{
     DocxStyleDef, ParsedStyles, normalize_hex, parse_toggle, resolve_style, strip_prop_changes,
     w_attr,
 };
-use crate::docx::types::DocxRunStyle;
+use crate::docx::types::{
+    DEFAULT_DOCX_TEXT_COLOR as DEFAULT_COLOR, DocxRunColorSource, DocxRunStyle,
+};
 use crate::pptx::theme::split_block;
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 
-const DEFAULT_COLOR: &str = "#111827";
 const DEFAULT_FONT: &str = "sans-serif";
 
 fn attrs<'a>(xml: &'a str, tag: &str) -> &'a str {
@@ -78,8 +80,8 @@ pub(crate) fn parse_rpr_style(rpr_body_raw: &str) -> DocxStyleDef {
         font_size: half_points(rpr, "sz"),
         // "auto" is a setting of its own: it replaces an inherited colour.
         color: match color {
-            Some("auto") => Some(DEFAULT_COLOR.to_string()),
-            other => other.and_then(normalize_hex),
+            Some("auto") => Some(DocxTextColor::Automatic),
+            other => other.and_then(normalize_hex).map(DocxTextColor::Rgb),
         },
         font_family: font("ascii").or_else(|| font("hAnsi")),
         h_ansi_font: font("hAnsi"),
@@ -158,6 +160,15 @@ pub(crate) fn run_style(def: &DocxStyleDef) -> DocxRunStyle {
         .filter(|_| complex)
         .or_else(|| def.font_family.clone());
     let fill = def.text_fill_color.clone();
+    let defined_color = match &def.color {
+        Some(DocxTextColor::Rgb(color)) => Some(color.as_str()),
+        _ => None,
+    };
+    let explicit_color = fill
+        .as_deref()
+        .and_then(|color| color.get(..7))
+        .or(defined_color);
+    let color = explicit_color.unwrap_or(DEFAULT_COLOR);
     DocxRunStyle {
         bold: bold.unwrap_or(false),
         italic: italic.unwrap_or(false),
@@ -178,12 +189,10 @@ pub(crate) fn run_style(def: &DocxStyleDef) -> DocxRunStyle {
         position_pt: nonzero(def.position_pt),
         font_size: size.unwrap_or(10.0),
         // Other readers of the colour take six digits; drawing uses the fill.
-        color: fill
-            .as_deref()
-            .and_then(|color| color.get(..7))
-            .or(def.color.as_deref())
-            .unwrap_or(DEFAULT_COLOR)
-            .to_string(),
+        color: color.to_string(),
+        color_source: (color.eq_ignore_ascii_case(DEFAULT_COLOR)
+            && (explicit_color.is_some() || def.text_gradient.is_some()))
+        .then_some(DocxRunColorSource::Explicit),
         highlight: named(&def.highlight),
         font_family: font.unwrap_or_else(|| DEFAULT_FONT.to_string()),
         shading: named(&def.shading),
