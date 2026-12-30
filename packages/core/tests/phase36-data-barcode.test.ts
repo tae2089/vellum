@@ -8,6 +8,7 @@ import {
   structuredDataToJson,
   type TextSpanBox,
   tableToCsv,
+  VellumError,
 } from "../src/index.js";
 import { decodeRawLatin1 } from "../src/pdf-raw-latin1.js";
 
@@ -76,5 +77,35 @@ describe("phase 36.3 structured data extraction & vector barcode/QR", () => {
     const raw = decodeRawLatin1(withBoth);
     expect(raw).toContain("re f");
     expect(raw).toContain("/Contents [");
+  });
+});
+
+describe.each(["qr", "code128"] as const)("#4183 %s PDF stamp placement", (kind) => {
+  const base = createPdfFromMarkdown("# Barcode placement");
+  const placement = { kind, pageIndex: 0, payload: "A", x: 0, y: 0, width: 100, height: 100 };
+
+  it.each([
+    ["NaN x", { x: Number.NaN }],
+    ["negative infinity in x", { x: Number.NEGATIVE_INFINITY }],
+    ["infinite y", { y: Number.POSITIVE_INFINITY }],
+    ["infinite width", { width: Number.POSITIVE_INFINITY }],
+    ["NaN height", { height: Number.NaN }],
+    ["zero width", { width: 0 }],
+    ["zero height", { height: 0 }],
+    ["negative width", { width: -100 }],
+    ["negative height", { height: -100 }],
+    ["an overflowing right edge", { x: Number.MAX_VALUE, width: Number.MAX_VALUE }],
+    ["an overflowing top edge", { y: Number.MAX_VALUE, height: Number.MAX_VALUE }],
+  ] as const)("rejects %s before producing a PDF", (_scenario, invalid) => {
+    const stamp = () => stampBarcodeOnPdf(base, { ...placement, ...invalid });
+    expect(stamp).toThrow(VellumError);
+    expect(stamp).toThrow(expect.objectContaining({ code: "PAGE_OPERATION_FAILED" }));
+  });
+
+  it.each([0, -8])("accepts finite placement at x=%s and y=0", (x) => {
+    const stamped = stampBarcodeOnPdf(base, { ...placement, x });
+    const appended = decodeRawLatin1(stamped.subarray(base.length));
+    expect(appended).toContain(`${x} 0 100 100 re f`);
+    expect(appended).toMatch(/0 g\n-?[0-9.]+ -?[0-9.]+ [0-9.]+ [0-9.]+ re f/);
   });
 });
