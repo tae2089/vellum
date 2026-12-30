@@ -169,11 +169,11 @@ jobs:
         env:
           IS_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
-          for pkg in packages/core packages/ui packages/react packages/vue packages/angular packages/svelte; do
+          for pkg in core ui react vue angular svelte; do
             if [ "$IS_DRY_RUN" = "true" ]; then
-              pnpm --dir "$pkg" publish --access public --no-git-checks --dry-run
+              pnpm --filter "@vellum-sdk/$pkg" publish --access public --no-git-checks --dry-run
             else
-              pnpm --dir "$pkg" publish --access public --provenance --no-git-checks
+              pnpm --filter "@vellum-sdk/$pkg" publish --access public --provenance --no-git-checks
             fi
           done
 
