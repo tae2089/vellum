@@ -241,7 +241,33 @@ export const annotationChromeStyles = css`
   }
   .hwp-num-input { width: 58px; }
   .hwp-field { display: inline-flex; align-items: center; gap: var(--vellum-space-1); font-size: var(--vellum-text-sm); color: var(--vellum-text-muted); }
-  .hwp-short-input { width: 164px; }
+  .hwp-input-sizer {
+    display: inline-grid;
+    align-items: center;
+    max-width: 100%;
+  }
+  .hwp-input-sizer::after,
+  .hwp-input-sizer > .hwp-short-input {
+    grid-area: 1 / 1;
+    box-sizing: border-box;
+    font: inherit;
+    padding: 0 var(--vellum-space-2);
+    border: 1px solid transparent;
+  }
+  .hwp-input-sizer::after {
+    content: attr(data-placeholder) " ";
+    visibility: hidden;
+    white-space: pre;
+    pointer-events: none;
+    height: 0;
+    overflow: hidden;
+  }
+  .hwp-input-sizer > .hwp-short-input {
+    width: 100%;
+    min-width: 12ch;
+    max-width: 100%;
+    border-color: var(--vellum-border);
+  }
   .hwp-opt-btn { font-size: var(--vellum-text-sm); font-weight: 600; }
   .hwp-color-wrap {
     display: inline-flex;

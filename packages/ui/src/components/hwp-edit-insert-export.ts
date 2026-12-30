@@ -122,11 +122,14 @@ export function renderImageOptions(
             state.imageHeight = Math.max(16, Number((e.target as HTMLInputElement).value) || 200);
           }} />
       </label>
-      <input type="text" class="note-input hwp-short-input" placeholder=${messages.hwpImageAlt ?? "Description"}
-        aria-label=${messages.hwpImageAlt ?? "Description"} .value=${state.imageAlt}
-        @input=${(e: Event) => {
-          state.imageAlt = (e.target as HTMLInputElement).value;
-        }} />
+      <span class="hwp-input-sizer" data-placeholder=${messages.hwpImageAlt ?? "Description"}>
+        <input type="text" class="note-input hwp-short-input"
+          placeholder=${messages.hwpImageAlt ?? "Description"}
+          aria-label=${messages.hwpImageAlt ?? "Description"} .value=${state.imageAlt}
+          @input=${(e: Event) => {
+            state.imageAlt = (e.target as HTMLInputElement).value;
+          }} />
+      </span>
       <button type="button" class="text-btn primary-btn" data-action="hwp-insert-image" ?disabled=${!state.imageBytes}
         @click=${(e: Event) => {
           if (!state.imageBytes) return;
@@ -148,12 +151,14 @@ export function renderImageOptions(
 export function renderMemoOptions(state: HwpEditState, messages: VellumUiMessages): TemplateResult {
   return html`
     <div class="tool-options hwp-options" role="group" aria-label=${messages.hwpToolMemo ?? "Memo"}>
-      <input type="text" class="note-input hwp-short-input" data-hwp-memo-author
-        placeholder=${messages.hwpMemoAuthor ?? "Author"} aria-label=${messages.hwpMemoAuthor ?? "Author"}
-        .value=${state.memoAuthor}
-        @input=${(e: Event) => {
-          state.memoAuthor = (e.target as HTMLInputElement).value;
-        }} />
+      <span class="hwp-input-sizer" data-placeholder=${messages.hwpMemoAuthor ?? "Author"}>
+        <input type="text" class="note-input hwp-short-input" data-hwp-memo-author
+          placeholder=${messages.hwpMemoAuthor ?? "Author"} aria-label=${messages.hwpMemoAuthor ?? "Author"}
+          .value=${state.memoAuthor}
+          @input=${(e: Event) => {
+            state.memoAuthor = (e.target as HTMLInputElement).value;
+          }} />
+      </span>
       <input type="text" class="note-input" data-hwp-memo-text
         placeholder=${messages.hwpMemoContent ?? "Memo text"} aria-label=${messages.hwpMemoContent ?? "Memo text"}
         .value=${state.memoText}
@@ -208,12 +213,16 @@ export function renderExportOptions(
         `,
       )}
       <span class="hwp-divider" aria-hidden="true"></span>
-      <input type="password" class="note-input hwp-short-input" name="hwpExportPassword" autocomplete="new-password"
-        placeholder=${messages.hwpPasswordPlaceholder ?? "Password (optional)"}
-        aria-label=${messages.hwpPasswordPlaceholder ?? "Password (optional)"} ?disabled=${!canEncrypt} />
-      <input type="password" class="note-input hwp-short-input" name="hwpExportConfirm" autocomplete="new-password"
-        placeholder=${messages.hwpPasswordConfirmPlaceholder ?? "Confirm password"}
-        aria-label=${messages.hwpPasswordConfirmPlaceholder ?? "Confirm password"} ?disabled=${!canEncrypt} />
+      <span class="hwp-input-sizer" data-placeholder=${messages.hwpPasswordPlaceholder ?? "Password (optional)"}>
+        <input type="password" class="note-input hwp-short-input" name="hwpExportPassword" autocomplete="new-password"
+          placeholder=${messages.hwpPasswordPlaceholder ?? "Password (optional)"}
+          aria-label=${messages.hwpPasswordPlaceholder ?? "Password (optional)"} ?disabled=${!canEncrypt} />
+      </span>
+      <span class="hwp-input-sizer" data-placeholder=${messages.hwpPasswordConfirmPlaceholder ?? "Confirm password"}>
+        <input type="password" class="note-input hwp-short-input" name="hwpExportConfirm" autocomplete="new-password"
+          placeholder=${messages.hwpPasswordConfirmPlaceholder ?? "Confirm password"}
+          aria-label=${messages.hwpPasswordConfirmPlaceholder ?? "Confirm password"} ?disabled=${!canEncrypt} />
+      </span>
       <button type="button" class="text-btn primary-btn" data-action="hwp-run-export"
         @click=${(e: Event) => {
           const group = (e.currentTarget as HTMLElement).closest("[data-hwp-export-group]");
