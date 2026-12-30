@@ -7,6 +7,7 @@ import {
   parseRhwpErrorPayload,
   resolveHwpPictureMeta,
 } from "./hwp-edit-helpers.js";
+import { applyExtraHwpEditOp } from "./hwp-edit-ops-extra.js";
 import type {
   HwpEditOperation,
   HwpEditResult,
@@ -16,9 +17,13 @@ import type {
 
 export type {
   HwpCharFormat,
+  HwpDocumentEditSnapshot,
   HwpEditOperation,
   HwpEditResult,
+  HwpMemoSummary,
   HwpParaFormat,
+  HwpPictureSummary,
+  HwpTableSummary,
   RhwpBlankFactory,
   RhwpEditableDocument,
 } from "./hwp-edit-types.js";
@@ -42,70 +47,8 @@ function throwRhwpError(raw: unknown, op: HwpEditOperation["op"]): never {
   throw new VellumError("PAGE_OPERATION_FAILED", msg);
 }
 
-function assertRhwpOk(raw: unknown, op: HwpEditOperation["op"]): void {
+export function assertRhwpOk(raw: unknown, op: HwpEditOperation["op"]): void {
   if (parseRhwpErrorPayload(raw)) throwRhwpError(raw, op);
-}
-
-interface RhwpControlEntry {
-  ctrlId?: string;
-  list?: number;
-  para?: number;
-  controlIndex?: number;
-}
-
-function resolveTableCoords(
-  doc: RhwpEditableDocument,
-  command: {
-    op: "deleteTableRow" | "deleteTableColumn";
-    tableIndex: number;
-    sectionIndex?: number;
-    paraIndex?: number;
-    controlIndex?: number;
-  },
-): { sectionIndex: number; paraIndex: number; controlIndex: number } {
-  if (
-    command.sectionIndex !== undefined &&
-    command.paraIndex !== undefined &&
-    command.controlIndex !== undefined
-  ) {
-    return {
-      sectionIndex: command.sectionIndex,
-      paraIndex: command.paraIndex,
-      controlIndex: command.controlIndex,
-    };
-  }
-  if (!Number.isInteger(command.tableIndex) || command.tableIndex < 0) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      `Invalid tableIndex (${command.tableIndex}) for ${command.op}.`,
-    );
-  }
-  const rawControls = requireMethod(doc, "getControls").call(doc);
-  let controls: RhwpControlEntry[] = [];
-  try {
-    const parsed: unknown = JSON.parse(rawControls);
-    if (Array.isArray(parsed)) controls = parsed as RhwpControlEntry[];
-  } catch (cause) {
-    throw new VellumError("PAGE_OPERATION_FAILED", "Failed to parse HWP control list.", { cause });
-  }
-  const tables = controls.filter((c) => c.ctrlId === "tbl");
-  const target = tables[command.tableIndex];
-  if (
-    !target ||
-    typeof target.para !== "number" ||
-    typeof target.controlIndex !== "number" ||
-    (target.list !== undefined && typeof target.list !== "number")
-  ) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      `Table index ${command.tableIndex} not found (available: ${tables.length}).`,
-    );
-  }
-  return {
-    sectionIndex: command.sectionIndex ?? target.list ?? 0,
-    paraIndex: target.para,
-    controlIndex: target.controlIndex,
-  };
 }
 
 function applyReplaceParagraphText(
@@ -230,54 +173,6 @@ function applyDeleteText(
   );
 }
 
-function applyTableEdit(
-  doc: RhwpEditableDocument,
-  command: Extract<
-    HwpEditOperation,
-    { op: "createTable" | "deleteTableRow" | "deleteTableColumn" }
-  >,
-): void {
-  if (command.op === "createTable") {
-    // @rhwp/core createTable expects (section, para, charOffset, rows, cols) (#1111).
-    assertRhwpOk(
-      requireMethod(doc, "createTable").call(
-        doc,
-        command.sectionIndex,
-        command.paraIndex,
-        command.charOffset ?? 0,
-        command.rows,
-        command.cols,
-      ),
-      command.op,
-    );
-    return;
-  }
-  const coords = resolveTableCoords(doc, command);
-  if (command.op === "deleteTableRow") {
-    assertRhwpOk(
-      requireMethod(doc, "deleteTableRow").call(
-        doc,
-        coords.sectionIndex,
-        coords.paraIndex,
-        coords.controlIndex,
-        command.rowIndex,
-      ),
-      command.op,
-    );
-    return;
-  }
-  assertRhwpOk(
-    requireMethod(doc, "deleteTableColumn").call(
-      doc,
-      coords.sectionIndex,
-      coords.paraIndex,
-      coords.controlIndex,
-      command.colIndex,
-    ),
-    command.op,
-  );
-}
-
 function applyMemoEdit(
   doc: RhwpEditableDocument,
   command: Extract<HwpEditOperation, { op: "insertMemo" | "insertMemoReply" }>,
@@ -375,9 +270,31 @@ export function applyHwpEditOperation(
         );
         break;
       case "createTable":
+        assertRhwpOk(
+          requireMethod(doc, "createTable").call(
+            doc,
+            command.sectionIndex,
+            command.paraIndex,
+            command.charOffset ?? 0,
+            command.rows,
+            command.cols,
+          ),
+          command.op,
+        );
+        break;
+      case "insertTableRow":
+      case "insertTableColumn":
       case "deleteTableRow":
       case "deleteTableColumn":
-        applyTableEdit(doc, command);
+      case "resizePicture":
+      case "deletePicture":
+      case "updateMemo":
+      case "deleteMemo":
+        applyExtraHwpEditOp(doc, command, assertRhwpOk);
+        break;
+      case "inspectDocument":
+      case "undo":
+      case "redo":
         break;
       case "insertPicture":
         applyInsertPicture(doc, command);

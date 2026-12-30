@@ -5,7 +5,6 @@ import {
   applyHwpParaFormatChange,
   getHwpEditState,
   type HwpEditState,
-  type HwpEditTool,
   isHwpMimeType,
   resolveViewerFromNode,
   runHwpEditCommand,
@@ -19,23 +18,9 @@ import {
   renderMemoOptions,
   renderTableOptions,
 } from "./hwp-edit-insert-export.js";
-import { type IconName, icon } from "./icons.js";
+import { hwpToolLabel, renderHwpRail, renderParagraphSelect } from "./hwp-edit-rail.js";
 import { renderStyledSelect } from "./styled-select.js";
 import type { ViewerShellProps } from "./viewer-shell.js";
-
-const RAIL_GROUPS: ReadonlyArray<ReadonlyArray<{ tool: HwpEditTool; iconName: IconName }>> = [
-  [
-    { tool: "text", iconName: "freeText" },
-    { tool: "format", iconName: "underline" },
-  ],
-  [
-    { tool: "paragraph", iconName: "continuous" },
-    { tool: "table", iconName: "rectangle" },
-    { tool: "image", iconName: "file" },
-    { tool: "memo", iconName: "note" },
-  ],
-  [{ tool: "export", iconName: "exportFile" }],
-];
 
 const FONT_SIZES = [9, 10, 11, 12, 14, 16, 18, 20, 24];
 const LINE_SPACINGS = [120, 140, 160, 180, 200];
@@ -45,25 +30,6 @@ const ALIGNS: ReadonlyArray<NonNullable<HwpParaFormat["align"]>> = [
   "right",
   "justify",
 ];
-
-function toolLabel(tool: HwpEditTool, messages: VellumUiMessages): string {
-  switch (tool) {
-    case "text":
-      return messages.hwpToolText ?? "Text";
-    case "format":
-      return messages.hwpToolFormat ?? "Format";
-    case "paragraph":
-      return messages.hwpToolParagraph ?? "Paragraph";
-    case "table":
-      return messages.hwpToolTable ?? "Table";
-    case "image":
-      return messages.hwpToolImage ?? "Image";
-    case "memo":
-      return messages.hwpToolMemo ?? "Memo";
-    case "export":
-      return messages.hwpToolExport ?? "Export";
-  }
-}
 
 function alignLabel(
   align: NonNullable<HwpParaFormat["align"]>,
@@ -85,36 +51,11 @@ function rerender(event: Event): void {
   resolveViewerFromNode(event.currentTarget)?.requestUpdate();
 }
 
-function renderRail(state: HwpEditState, messages: VellumUiMessages): TemplateResult {
-  return html`
-    <div class="annotation-toolbar hwp-rail" part="hwp-toolbar" role="toolbar" aria-orientation="vertical"
-      aria-label=${messages.hwpEditTools ?? "HWP edit tools"}>
-      ${RAIL_GROUPS.map(
-        (group, idx) => html`
-          <div class="tool-group ${idx === RAIL_GROUPS.length - 1 ? "tool-end" : ""}">
-            ${group.map(
-              ({ tool, iconName }) => html`
-                <button type="button" class="tool-btn ${state.tool === tool ? "active" : ""}"
-                  data-hwp-tool=${tool} aria-pressed=${state.tool === tool ? "true" : "false"}
-                  @click=${(e: Event) => {
-                    state.tool = tool;
-                    rerender(e);
-                  }}>${icon(iconName)}<span>${toolLabel(tool, messages)}</span></button>
-              `,
-            )}
-          </div>
-        `,
-      )}
-    </div>
-  `;
-}
-
 function renderTextOptions(state: HwpEditState, messages: VellumUiMessages): TemplateResult {
-  const paraLabel = messages.hwpParagraphLabel ?? "Paragraph";
   return html`
     <div class="tool-options hwp-options" role="group" data-hwp-inline-editor
-      aria-label=${toolLabel("text", messages)}>
-      <span class="hwp-chip">${paraLabel} ${state.paraIndex + 1}</span>
+      aria-label=${hwpToolLabel("text", messages)}>
+      ${renderParagraphSelect(state, messages)}
       ${
         state.dirty
           ? html`<span class="hwp-badge-warn" role="status">${messages.hwpUnsavedBadge ?? "Unsaved changes"}</span>`
@@ -159,7 +100,7 @@ function renderTextOptions(state: HwpEditState, messages: VellumUiMessages): Tem
 
 function renderFormatOptions(state: HwpEditState, messages: VellumUiMessages): TemplateResult {
   return html`
-    <div class="tool-options hwp-options" role="group" aria-label=${toolLabel("format", messages)}>
+    <div class="tool-options hwp-options" role="group" aria-label=${hwpToolLabel("format", messages)}>
       ${renderStyledSelect({
         displayLabel: `${state.fontSizePt}pt`,
         value: String(state.fontSizePt),
@@ -204,8 +145,8 @@ function renderFormatOptions(state: HwpEditState, messages: VellumUiMessages): T
 
 function renderParagraphOptions(state: HwpEditState, messages: VellumUiMessages): TemplateResult {
   return html`
-    <div class="tool-options hwp-options" role="group" aria-label=${toolLabel("paragraph", messages)}>
-      <span class="hwp-chip">${messages.hwpParagraphLabel ?? "Paragraph"} ${state.paraIndex + 1}</span>
+    <div class="tool-options hwp-options" role="group" aria-label=${hwpToolLabel("paragraph", messages)}>
+      ${renderParagraphSelect(state, messages)}
       <span class="hwp-divider" aria-hidden="true"></span>
       ${ALIGNS.map(
         (align) => html`
@@ -270,7 +211,7 @@ function renderParagraphOptions(state: HwpEditState, messages: VellumUiMessages)
 function renderInlineEditor(state: HwpEditState, messages: VellumUiMessages): TemplateResult {
   return html`
     <div class="hwp-inline-editor" data-hwp-inline-editor>
-      <span class="hwp-chip">${messages.hwpParagraphLabel ?? "Paragraph"} ${state.paraIndex + 1}</span>
+      ${renderParagraphSelect(state, messages)}
       <input type="text" class="note-input hwp-inline-input"
         aria-label=${messages.hwpParagraphEditorLabel ?? "Paragraph text"}
         .value=${state.draftText}
@@ -359,7 +300,7 @@ export function hwpEditChrome(props: ViewerShellProps) {
     available,
     active,
     setActive,
-    rail: active ? renderRail(state, props.messages) : nothing,
+    rail: active ? renderHwpRail(state, props.messages) : nothing,
     options: active ? renderOptions(state, props.messages) : nothing,
     inlineEditor: showInline ? renderInlineEditor(state, props.messages) : nothing,
     banners: active ? renderHwpBanners(state, props.messages) : nothing,

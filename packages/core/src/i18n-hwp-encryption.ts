@@ -58,6 +58,23 @@ export interface HwpEncryptionUiMessages {
   hwpMemoEmptyError?: string;
   hwpMemoOverlapError?: string;
   hwpEditFailed?: string;
+  hwpUndo?: string;
+  hwpRedo?: string;
+  hwpInsertRow?: string;
+  hwpInsertCol?: string;
+  hwpTableTarget?: string;
+  hwpRowIndex?: string;
+  hwpColIndex?: string;
+  hwpPictureTarget?: string;
+  hwpResizeImage?: string;
+  hwpDeleteImage?: string;
+  hwpImageResized?: string;
+  hwpImageDeleted?: string;
+  hwpMemoUpdated?: string;
+  hwpMemoDeleted?: string;
+  hwpMemoSave?: string;
+  hwpMemoDelete?: string;
+  hwpMemoListEmpty?: string;
   hwpExportAction?: string;
   hwpExportPdfNotice?: string;
 }
@@ -104,6 +121,23 @@ export const hwpEncryptionKoUi: HwpEncryptionUiMessages = {
   hwpMemoEmptyError: "메모 내용을 입력해 주세요.",
   hwpMemoOverlapError: "이 문단에는 이미 메모가 있습니다.",
   hwpEditFailed: "편집을 적용하지 못했습니다.",
+  hwpUndo: "실행 취소",
+  hwpRedo: "다시 실행",
+  hwpInsertRow: "+행",
+  hwpInsertCol: "+열",
+  hwpTableTarget: "표",
+  hwpRowIndex: "행 번호",
+  hwpColIndex: "열 번호",
+  hwpPictureTarget: "이미지",
+  hwpResizeImage: "크기 적용",
+  hwpDeleteImage: "이미지 삭제",
+  hwpImageResized: "이미지 크기를 변경했습니다.",
+  hwpImageDeleted: "이미지를 삭제했습니다.",
+  hwpMemoUpdated: "메모를 수정했습니다.",
+  hwpMemoDeleted: "메모를 삭제했습니다.",
+  hwpMemoSave: "저장",
+  hwpMemoDelete: "삭제",
+  hwpMemoListEmpty: "등록된 메모가 없습니다.",
   hwpExportAction: "내보내기",
   hwpExportPdfNotice: "PDF로 변환해 내보냈습니다.",
 };
@@ -150,6 +184,23 @@ export const hwpEncryptionEnUi: HwpEncryptionUiMessages = {
   hwpMemoEmptyError: "Enter memo text before adding.",
   hwpMemoOverlapError: "A memo already exists on this paragraph.",
   hwpEditFailed: "Could not apply edit.",
+  hwpUndo: "Undo",
+  hwpRedo: "Redo",
+  hwpInsertRow: "+Row",
+  hwpInsertCol: "+Col",
+  hwpTableTarget: "Table",
+  hwpRowIndex: "Row #",
+  hwpColIndex: "Col #",
+  hwpPictureTarget: "Image",
+  hwpResizeImage: "Resize",
+  hwpDeleteImage: "Delete Image",
+  hwpImageResized: "Image resized.",
+  hwpImageDeleted: "Image deleted.",
+  hwpMemoUpdated: "Memo updated.",
+  hwpMemoDeleted: "Memo deleted.",
+  hwpMemoSave: "Save",
+  hwpMemoDelete: "Delete",
+  hwpMemoListEmpty: "No memos yet.",
   hwpExportAction: "Export",
   hwpExportPdfNotice: "Exported as PDF.",
 };

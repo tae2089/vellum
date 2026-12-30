@@ -328,16 +328,16 @@ export class VellumEngine {
   setLayerVisibility = (hiddenObjNums: number[]): Promise<void> =>
     this.edits.layers(this.requireAdapter().setLayerVisibility?.(hiddenObjNums));
   applyHwpEdit = (command: hwpOps.HwpEditOperation) =>
-    this.edits.track(async () => {
-      const out = await hwpOps.runEngineHwpEdit(
+    hwpOps
+      .runEngineHwpEdit(
         this.requireAdapter(),
         this.state.document,
         command,
         this.makeDocGuard(),
-      );
-      if (out.document) this.applyDocumentUpdate(out.document);
-      return out.result;
-    });
+        this.edits,
+        (doc) => this.applyDocumentUpdate(doc),
+      )
+      .then((out) => out.result);
   exportHwp = (options: hwpOps.HwpExportOptions) =>
     hwpOps.runEngineHwpExport(this.requireAdapter(), options, this.edits);
   exportHwpPdf = () => hwpOps.runEngineHwpExportPdf(this.requireAdapter());
