@@ -1,5 +1,6 @@
 import { VellumError } from "../../errors.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
+import { formatChartWarnings } from "../office-chart/chart-warnings.js";
 import { attachChartUserShapes, chartDrawingPictures } from "../office-chart/extras/index.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { collectUnrenderableMediaWarnings } from "../office-image-bitmap.js";
@@ -345,9 +346,7 @@ export async function loadPptxCharts(
       ? await chartPictureRelationships(drawing, entries, bytes, budget)
       : undefined;
     const parsed = drawing ? attachChartUserShapes(chart, drawing.xml, pictures) : chart;
-    for (const w of parsed.warnings ?? []) {
-      chartWarnings.push(`Chart skipped (${entry.name}): ${w}`);
-    }
+    chartWarnings.push(...formatChartWarnings(parsed, entry.name));
     chartMap.set(lower, parsed);
   }
   return { chartMap, chartWarnings };

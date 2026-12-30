@@ -1,3 +1,4 @@
+import { formatChartWarnings } from "../adapters/office-chart/chart-warnings.js";
 import { attachChartUserShapes } from "../adapters/office-chart/extras/index.js";
 import { resolveChartTheme } from "../adapters/office-chart/theme-fill.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../adapters/office-charts-omml.js";
@@ -26,11 +27,7 @@ interface RawChartRef {
 
 function readChart(xml: string, raw: RawChartRef, warnings: Set<string>): OoxmlChart {
   let chart = parseOoxmlChartXml(normalizeOfficeXml(xml));
-  if (raw.chartPath) {
-    for (const warning of chart.warnings ?? []) {
-      warnings.add(`Chart skipped (${raw.chartPath}): ${warning}`);
-    }
-  }
+  for (const warning of formatChartWarnings(chart, raw.chartPath)) warnings.add(warning);
   if (raw.userShapesXml) {
     const imgs = raw.userShapesImages ? new Map(Object.entries(raw.userShapesImages)) : undefined;
     chart = attachChartUserShapes(chart, normalizeOfficeXml(raw.userShapesXml), imgs);

@@ -1,6 +1,7 @@
 import { fitGroup } from "../adapters/docx/docx-page/shape-group.js";
 import { fittedHeight } from "../adapters/docx/docx-page/textbox.js";
 import type { DocxRun } from "../adapters/docx/docx-types.js";
+import { formatChartWarnings } from "../adapters/office-chart/chart-warnings.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../adapters/office-charts-omml.js";
 import { hydrateDocxRun } from "./docx-wasm-tokens.js";
 import type { OoxmlWasmExports } from "./office-wasm-bridge.js";
@@ -78,9 +79,7 @@ function readCharts(node: unknown, warnings: Set<string>): void {
   const raw = node as RawChart;
   if (raw.kind === "chart" && raw.chartXml !== undefined) {
     raw.chart = parseOoxmlChartXml(raw.chartXml);
-    for (const reason of raw.chart.warnings ?? []) {
-      warnings.add(`Chart skipped (${raw.chartPath}): ${reason}`);
-    }
+    for (const warning of formatChartWarnings(raw.chart, raw.chartPath)) warnings.add(warning);
     delete raw.chartXml;
     delete raw.chartPath;
     return;
