@@ -1,4 +1,5 @@
 import type { RandomAccessSource } from "../random-access-source.js";
+import { scanTextLine } from "./text-line-scan.js";
 
 const DEFAULT_CHUNK_BYTES = 4 * 1024 * 1024;
 
@@ -39,12 +40,16 @@ export async function streamTextLines(
     async (chunk) => {
       const text = carry + chunk;
       let start = 0;
+      // The retained prefix is already scanned, except for a possible final CR.
+      let scanFrom = Math.max(0, carry.length - 1);
       while (true) {
-        const nl = text.indexOf("\n", start);
-        if (nl < 0) break;
-        const line = text.slice(start, nl > start && text[nl - 1] === "\r" ? nl - 1 : nl);
-        if ((await onLine(line)) === false) return false;
-        start = nl + 1;
+        const { end, next } = scanTextLine(text, scanFrom);
+        if (end === text.length) break;
+        // Leave a CR at the chunk boundary pending until we can distinguish CR from CRLF.
+        if (end + 1 === text.length && text.charCodeAt(end) === 13) break;
+        if ((await onLine(text.slice(start, end))) === false) return false;
+        start = next;
+        scanFrom = next;
       }
       carry = text.slice(start);
       return undefined;
