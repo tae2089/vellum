@@ -1,5 +1,6 @@
 import { decodeXmlEntities } from "../xml-entities.js";
 import { assertOfficeXmlDepth } from "./office-limits.js";
+import { getXmlAttr } from "./office-xml-attributes.js";
 import {
   extractAllTagBodies,
   extractFirstBalancedBody,
@@ -57,8 +58,8 @@ export const SEQUENCE_TAGS = [
 ] as const;
 
 function getOmmlValAttr(xml: string, tag: string, fallback: string): string {
-  const m = new RegExp(`<${tag}\\b[^>]*\\bm:val="([^"]*)"`).exec(xml);
-  return m ? decodeXmlEntities(m[1] ?? "") : fallback;
+  const property = matchBalancedTags(xml, [tag])[0];
+  return property ? (getXmlAttr(property.attrs, "m:val") ?? fallback) : fallback;
 }
 
 function directChildBody(body: string, childTag: string, siblings: readonly string[]): string {
