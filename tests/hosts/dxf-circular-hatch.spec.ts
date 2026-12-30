@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { RenderOptions, VellumEngine } from "../../packages/core/src/index.js";
-import { makeCircularHatchDxf } from "../fixtures/dxf-circular-hatch-fixture.js";
+import { makeCircularHatchDxf } from "../e2e/dxf-circular-hatch-fixture.js";
 
 type Viewer = HTMLElement & { getEngine(): VellumEngine };
 
