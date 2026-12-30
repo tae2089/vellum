@@ -7,6 +7,7 @@ import { expect, it } from "vitest";
 
 const cli = fileURLToPath(new URL("../../../scripts/custom-lint.mjs", import.meta.url));
 const bad = "packages/core/src/adapters/office-chart/compatibility.ts";
+const another = "packages/core/src/adapters/pptx/pptx-theme.ts";
 
 it("reports Office XML tag and attribute regexes without enabling enforcement #4314", () => {
   const root = mkdtempSync(join(tmpdir(), "vellum-office-xml-lint-"));
@@ -41,6 +42,7 @@ it("reports Office XML tag and attribute regexes without enabling enforcement #4
         "const relational = /[<>=]+/.exec(value);",
       ].join("\n"),
     );
+    write(another, tagPattern);
     write("packages/core/src/adapters/office-xml-balance.ts", tagPattern);
     write("packages/core/src/adapters/office-chart/a.test.ts", tagPattern);
     write("packages/core/src/adapters/pdf/example.ts", tagPattern);
@@ -51,7 +53,7 @@ it("reports Office XML tag and attribute regexes without enabling enforcement #4
     const all = lint("--diagnose-office-xml");
     expect(all.status).toBe(0);
     expect(all.stderr).toBe("");
-    expect(all.stdout).toContain("5 Office XML diagnostics");
+    expect(all.stdout).toContain("6 Office XML diagnostics");
     for (const [line, column, form] of [
       [1, 11, "opening-tag"],
       [2, 13, "attribute"],
@@ -61,7 +63,9 @@ it("reports Office XML tag and attribute regexes without enabling enforcement #4
     ]) {
       expect(all.stdout).toContain(`${bad}:${line}:${column}: office-xml-regexp ${form}`);
     }
-    expect(lint("--diagnose-office-xml", join(root, bad)).stdout).toBe(all.stdout);
+    expect(all.stdout).toContain(`${another}:1:11: office-xml-regexp opening-tag`);
+    expect(lint("--diagnose-office-xml", join(root, bad), another).stdout).toBe(all.stdout);
+    expect(lint("--diagnose-office-xml", another, join(root, bad)).stdout).toBe(all.stdout);
     const normal = lint();
     expect(normal.status).toBe(0);
     expect(normal.stdout).toContain("0 findings");

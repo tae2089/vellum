@@ -94,7 +94,7 @@ function isDirectPresenceTest(node) {
 
 export function diagnoseOfficeXml(paths) {
   const files = selectLintFiles(paths, isOfficeSource);
-  const program = createLintProgram(files);
+  const program = createLintProgram([...files].sort());
   const checker = program.getTypeChecker();
   const diagnostics = [];
   for (const source of program.getSourceFiles()) {
