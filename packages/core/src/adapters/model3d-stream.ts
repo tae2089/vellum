@@ -1,6 +1,7 @@
 import { VellumError } from "../errors.js";
 import type { RandomAccessSource } from "../random-access-source.js";
 import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
+import { parseObjPositionIndex } from "./model3d-obj-index.js";
 import { visitAsciiStlVertices } from "./model3d-parsers.js";
 import { buildMeshBounds } from "./model3d-transform.js";
 import { streamTextLines } from "./text-line-stream.js";
@@ -128,22 +129,20 @@ function appendObjFace(
   retainedVertexCount: number,
   faces: TriFace[],
 ): boolean {
-  if (faces.length >= MAX_OBJ_FACES) return false;
-  const idxs = line
-    .split(/\s+/)
+  const tokens = line.match(/[^ \t\v\f\r]+/g);
+  if (tokens?.[0] !== "f") return true;
+  const indices = tokens
     .slice(1)
-    .map((t) => Number.parseInt(t.split("/")[0] ?? "0", 10))
+    .map(parseObjPositionIndex)
     .map((n) => (n < 0 ? declaredVertexCount + n : n - 1));
-  // Retained vertices are a prefix of the declaration order. Dropping just an
-  // omitted index would connect neighboring vertices into a different face.
-  if (idxs.some((n) => n >= retainedVertexCount && n < declaredVertexCount)) return true;
-  const retainedIndices = idxs.filter((n) => n >= 0 && n < retainedVertexCount);
-  for (let i = 1; i + 1 < retainedIndices.length; i++) {
+  // A face is usable only when every index resolves to a retained vertex.
+  if (!indices.every((index) => index >= 0 && index < retainedVertexCount)) return true;
+  for (let i = 1; i + 1 < indices.length; i++) {
     // Keep the triangles already emitted from this polygon and report the omitted suffix.
     if (faces.length >= MAX_OBJ_FACES) return false;
-    const a = retainedIndices[0];
-    const b = retainedIndices[i];
-    const c = retainedIndices[i + 1];
+    const a = indices[0];
+    const b = indices[i];
+    const c = indices[i + 1];
     if (a !== undefined && b !== undefined && c !== undefined) faces.push([a, b, c]);
   }
   return true;
@@ -169,7 +168,7 @@ export async function streamObjMesh(source: RandomAccessSource): Promise<Mesh3d>
     }
     if (
       trimmed.startsWith("f ") &&
-      !appendObjFace(trimmed, declaredVertexCount, vertices.length, faces)
+      !appendObjFace(line, declaredVertexCount, vertices.length, faces)
     ) {
       truncated = true;
       return false;
