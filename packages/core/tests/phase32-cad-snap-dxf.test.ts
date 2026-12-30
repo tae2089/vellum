@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  collectSnapTargets,
   computeSegmentIntersection,
   extractDxfSnapSegments,
   type MeasurementSegment,
@@ -36,6 +37,69 @@ describe("Phase 32.5 — CAD snap measurement & DXF SPLINE/HATCH/LEADER", () => 
     expect(intSnap?.y).toBe(50);
 
     expect(snapPointToSegments({ x: 300, y: 300 }, crossSegments, { tolerancePx: 12 })).toBeNull();
+  });
+
+  it("preserves four distinct micro-coordinate endpoints and their interior intersection #4167", () => {
+    const segments = [
+      { a: { x: 0, y: 0 }, b: { x: 0.0001, y: 0 } },
+      { a: { x: 0.00005, y: -0.00005 }, b: { x: 0.00005, y: 0.00005 } },
+    ];
+    const point = { x: 0.00005, y: 0 };
+    expect(computeSegmentIntersection(segments[0], segments[1])).toEqual(point);
+    expect(collectSnapTargets(segments, ["endpoint", "intersection"])).toEqual([
+      ...segments.flatMap(({ a, b }) => [
+        { ...a, kind: "endpoint" },
+        { ...b, kind: "endpoint" },
+      ]),
+      { ...point, kind: "intersection" },
+    ]);
+    expect(
+      snapPointToSegments(point, segments, { kinds: ["intersection"], tolerancePx: 0.000001 }),
+    ).toEqual({ ...point, kind: "intersection", distance: 0 });
+  });
+
+  it("keeps adjacent representable crossings and deduplicates only genuine shared endpoints #4167", () => {
+    const next = 1 + Number.EPSILON;
+    const horizontal = { a: { x: 0, y: 0 }, b: { x: 2, y: 0 } };
+    const segments = [
+      horizontal,
+      { a: { x: 1, y: -1 }, b: { x: 1, y: 1 } },
+      { a: { x: next, y: -1 }, b: { x: next, y: 1 } },
+      { a: { x: 2, y: -0 }, b: { x: 2, y: 1 } },
+    ];
+    expect(collectSnapTargets(segments, ["endpoint"])).toHaveLength(7);
+    expect(collectSnapTargets(segments, ["intersection"])).toEqual([
+      { x: 1, y: 0, kind: "intersection" },
+      { x: next, y: 0, kind: "intersection" },
+    ]);
+    expect(
+      snapPointToSegments({ x: 2, y: 0 }, segments, {
+        kinds: ["intersection"],
+        tolerancePx: 0.01,
+      }),
+    ).toBeNull();
+    const tee = { a: { x: 1, y: 0 }, b: { x: 1, y: 2 } };
+    expect(collectSnapTargets([horizontal, tee], ["intersection"])).toEqual([
+      { x: 1, y: 0, kind: "intersection" },
+    ]);
+  });
+
+  it("deduplicates exact intersections despite roundoff across pairs #872", () => {
+    const rays = Array.from({ length: 33 }, (_, i) => {
+      const dx = 18 + i * 11;
+      const dy = 2 + i * 7;
+      const before = 1 + ((i * 11) % 37);
+      const after = 1 + ((i * 13) % 37);
+      return {
+        a: { x: 2 - before * dx, y: -5 - before * dy },
+        b: { x: 2 + after * dx, y: -5 + after * dy },
+      };
+    });
+    // All 528 pairs meet at (2, -5) on the original integer geometry.
+    const intersections = collectSnapTargets(rays, ["intersection"]);
+    expect(intersections).toHaveLength(1);
+    expect(intersections[0]?.x).toBeCloseTo(2);
+    expect(intersections[0]?.y).toBeCloseTo(-5);
   });
 
   it("parses DXF SPLINE (De Boor B-spline), LEADER with arrowhead, and HATCH fill lines", () => {

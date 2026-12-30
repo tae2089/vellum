@@ -1,4 +1,5 @@
 import type { MeasurementPoint } from "./measurement.js";
+import { exactIntersectionKey } from "./measurement-intersection-key.js";
 
 export type SnapTargetKind = "endpoint" | "midpoint" | "intersection";
 
@@ -69,7 +70,7 @@ export function computeSegmentIntersection(
 }
 
 function pointKey(kind: SnapTargetKind, x: number, y: number): string {
-  return `${kind}:${Math.round(x * 1000)}:${Math.round(y * 1000)}`;
+  return `${kind}:${x}:${y}`;
 }
 
 function addUniqueTarget(
@@ -87,18 +88,39 @@ function addUniqueTarget(
   return true;
 }
 
-function isSharedEndpoint(
-  pt: MeasurementPoint,
-  s1: MeasurementSegment,
-  s2: MeasurementSegment,
-): boolean {
-  const on1 =
-    Math.hypot(pt.x - s1.a.x, pt.y - s1.a.y) < 1e-4 ||
-    Math.hypot(pt.x - s1.b.x, pt.y - s1.b.y) < 1e-4;
-  const on2 =
-    Math.hypot(pt.x - s2.a.x, pt.y - s2.a.y) < 1e-4 ||
-    Math.hypot(pt.x - s2.b.x, pt.y - s2.b.y) < 1e-4;
-  return on1 && on2;
+function samePoint(a: MeasurementPoint, b: MeasurementPoint): boolean {
+  return a.x === b.x && a.y === b.y;
+}
+
+function shareEndpoint(s1: MeasurementSegment, s2: MeasurementSegment): boolean {
+  return (
+    samePoint(s1.a, s2.a) || samePoint(s1.a, s2.b) || samePoint(s1.b, s2.a) || samePoint(s1.b, s2.b)
+  );
+}
+
+function addUniqueIntersection(
+  out: Omit<SnapTarget, "distance">[],
+  seen: Set<string>,
+  exactSeen: Set<string>,
+  first: MeasurementSegment,
+  second: MeasurementSegment,
+): void {
+  const point = computeSegmentIntersection(first, second);
+  if (
+    !point ||
+    shareEndpoint(first, second) ||
+    seen.has(pointKey("intersection", point.x, point.y))
+  )
+    return;
+  const key = exactIntersectionKey(first, second);
+  if (
+    key !== null &&
+    !exactSeen.has(key) &&
+    addUniqueTarget(out, seen, "intersection", point.x, point.y)
+  ) {
+    // Only count genuinely distinct output intersections toward the cap (#872).
+    exactSeen.add(key);
+  }
 }
 
 function collectIntersections(
@@ -106,19 +128,13 @@ function collectIntersections(
   out: Omit<SnapTarget, "distance">[],
   seen: Set<string>,
 ): void {
-  let found = 0;
-  for (let i = 0; i < segments.length && found < MAX_INTERSECTIONS; i++) {
+  const exactSeen = new Set<string>();
+  for (let i = 0; i < segments.length && exactSeen.size < MAX_INTERSECTIONS; i++) {
     const s1 = segments[i];
     if (!s1) continue;
-    for (let j = i + 1; j < segments.length && found < MAX_INTERSECTIONS; j++) {
+    for (let j = i + 1; j < segments.length && exactSeen.size < MAX_INTERSECTIONS; j++) {
       const s2 = segments[j];
-      if (!s2) continue;
-      const pt = computeSegmentIntersection(s1, s2);
-      if (!pt || isSharedEndpoint(pt, s1, s2)) continue;
-      // Only count newly inserted unique intersections toward the cap (#872).
-      if (addUniqueTarget(out, seen, "intersection", pt.x, pt.y)) {
-        found += 1;
-      }
+      if (s2) addUniqueIntersection(out, seen, exactSeen, s1, s2);
     }
   }
 }
@@ -210,7 +226,7 @@ function findNearbyIntersection(
       if (
         distance <= tolerance &&
         distance < (best?.distance ?? Infinity) - EPS &&
-        !isSharedEndpoint(point, other, segment)
+        !shareEndpoint(other, segment)
       )
         best = { ...point, kind: "intersection", distance };
     }
