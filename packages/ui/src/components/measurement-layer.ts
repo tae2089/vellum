@@ -8,6 +8,7 @@ import {
   type MeasurementScale,
   type MeasurementScaleComparison,
   type MeasurementSegment,
+  normalizeMeasurementIds,
   type SnapTarget,
   snapPointToSegments,
   type VellumLocale,
@@ -64,7 +65,7 @@ export function renderMeasurementShapes(
   items: MeasurementItem[],
   comparisonsById?: ReadonlyMap<string, MeasurementScaleComparison>,
 ) {
-  return items.map((item) => {
+  return normalizeMeasurementIds(items).map((item) => {
     const comparison = comparisonsById?.get(item.id);
     const scaleStatus = comparison?.status;
     const isMismatch = scaleStatus === "mismatch";
@@ -224,7 +225,6 @@ export class VellumMeasurementLayerElement extends LitElement {
 
   @property({ type: Number }) width = 600;
   @property({ type: Number }) height = 400;
-  @property({ type: Array }) measurements: MeasurementItem[] = [];
   @property({ type: Array }) snapSegments: MeasurementSegment[] = [];
   @property({ type: Number }) snapTolerancePx = 12;
   @property({ type: String }) locale: VellumLocale = "en";
@@ -234,6 +234,18 @@ export class VellumMeasurementLayerElement extends LitElement {
   @state() private activeSnap: SnapTarget | null = null;
   private lastPointerClient: MeasurementPoint | null = null;
   private snapResizeObserver?: ResizeObserver;
+
+  private measurementItems: MeasurementItem[] = [];
+
+  /** Reads the measurement records with document-wide unique IDs for selection and sharing. */
+  @property({ type: Array })
+  get measurements(): MeasurementItem[] {
+    return this.measurementItems;
+  }
+
+  set measurements(items: MeasurementItem[]) {
+    this.measurementItems = normalizeMeasurementIds(items ?? []);
+  }
 
   private snapsEqual(a: SnapTarget | null, b: SnapTarget | null): boolean {
     if (a === b) return true;

@@ -119,3 +119,38 @@ describe("XFA exact template attributes (#4205)", () => {
     expect(parseXfaXml(xml).fields).toMatchObject([{ options: ["Display choice"] }]);
   });
 });
+
+describe("XFA text and CDATA boundaries (#4203)", () => {
+  const mixed = "&lt;|<![CDATA[&lt;]]>|&amp;lt;|<![CDATA[&]]>lt;|&#60;";
+  const expected = "<|&lt;|&lt;|&lt;|<";
+
+  it("decodes ordinary dataset text once and preserves CDATA", () => {
+    const xml = `<xfa:datasets><xfa:data>
+      <literal><![CDATA[&lt;]]></literal>
+      <plain>&lt;</plain>
+      <mixed>  ${mixed}  </mixed>
+    </xfa:data></xfa:datasets>`;
+    expect(parseXfaXml(xml).fields).toMatchObject([
+      { name: "literal", value: "&lt;" },
+      { name: "plain", value: "<" },
+      { name: "mixed", value: expected },
+    ]);
+  });
+
+  it("preserves CDATA in choice text, captions, and inline defaults", () => {
+    const xml = `<template>
+      <field name="default">
+        <caption><value><text>  ${mixed}  </text></value></caption>
+        <value><text>  ${mixed}  </text></value>
+      </field>
+      <field name="choice">
+        <ui><choiceList/></ui>
+        <items><text><![CDATA[&lt;]]></text><text>&lt;</text><text>  ${mixed}  </text></items>
+      </field>
+    </template>`;
+    expect(parseXfaXml(xml).fields).toMatchObject([
+      { name: "default", caption: expected, value: expected },
+      { name: "choice", options: ["&lt;", "<", expected] },
+    ]);
+  });
+});

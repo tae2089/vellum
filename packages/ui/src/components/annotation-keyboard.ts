@@ -16,8 +16,6 @@ export interface PageCursorProps {
 
 const STEP_PX = 5;
 const FAR_STEP_PX = 50;
-/** How often to look for a page that is being brought into view. */
-const PAGE_TRIES = 40;
 
 const arrows = new Map([
   ["ArrowLeft", [-1, 0]],
@@ -109,23 +107,84 @@ async function returnToTool(layer: HTMLElement, tool: AnnotationTool): Promise<v
   root.querySelector<HTMLElement>(`button[data-tool="${tool}"]`)?.focus();
 }
 
-async function turnPage(layer: HTMLElement, props: AnnotationLayerProps, by: number) {
-  const root = rootOf(layer);
-  const next = props.pageIndex + by;
-  if (next < 0 || next >= (props.pageCount ?? 0)) return;
-  props.onGoToPage?.(next + 1);
-  for (let tries = 0; tries < PAGE_TRIES; tries += 1) {
-    await settled(root);
-    if (layer.isConnected && root.activeElement !== layer && root.activeElement) return;
+interface PageFocusRequest {
+  layer: HTMLElement;
+  pageIndex: number;
+  cancel: () => void;
+}
+
+const pendingPageFocus = new WeakMap<ShadowRoot, PageFocusRequest>();
+
+function watchPageFocus(
+  root: ShadowRoot,
+  layer: HTMLElement,
+  pageIndex: number,
+  props: AnnotationLayerProps,
+) {
+  const viewer = viewerOf(root);
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const controller = { hostDisconnected: cancel };
+  const observer = new MutationObserver(tryFocus);
+
+  function cancel() {
+    observer.disconnect();
+    lifetime.abort();
+    viewer.removeController(controller);
+    pendingPageFocus.delete(root);
+  }
+
+  function tryFocus() {
+    if (signal.aborted) return;
+    if (root.activeElement && root.activeElement !== layer) return cancel();
+    if (layer.isConnected && layer.dataset.tool !== props.tool) return cancel();
     const target = root.querySelector<HTMLElement>(
-      `.annotation-layer.drawing[data-page="${next}"][tabindex="0"]`,
+      `.annotation-layer.drawing[data-page="${pageIndex}"][tabindex="0"]`,
     );
-    if (target && target === root.activeElement && props.cursor) {
-      // One page at a time keeps its element, so taking the focus again tells nobody.
-      return placeCursor(target, props.cursor, next);
+    if (!target) return;
+    cancel();
+    if (target === root.activeElement && props.cursor) {
+      // One page at a time can reuse the already-focused element.
+      placeCursor(target, props.cursor, pageIndex);
+    } else {
+      focusByKey(target);
     }
-    if (target) return focusByKey(target);
-    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+
+  pendingPageFocus.set(root, { layer, pageIndex, cancel });
+  viewer.addController(controller);
+  viewer.addEventListener("document-load", cancel, { signal });
+  viewer.addEventListener("document-close", cancel, { signal });
+  const cancelOnFocus = (event: Event) => {
+    if (event.composedPath()[0] !== layer) cancel();
+  };
+  // Focus changes within a shadow root need not bubble out to the document.
+  root.addEventListener("focusin", cancelOnFocus, { signal });
+  root.ownerDocument.addEventListener("focusin", cancelOnFocus, { capture: true, signal });
+  observer.observe(root, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ["class", "data-page", "data-tool", "tabindex"],
+  });
+  return { tryFocus, cancel };
+}
+
+function turnPage(layer: HTMLElement, props: AnnotationLayerProps, by: number): void {
+  const root = rootOf(layer);
+  const pending = pendingPageFocus.get(root);
+  const current = pending?.layer === layer ? pending.pageIndex : props.pageIndex;
+  const next = current + by;
+  if (next < 0 || next >= (props.pageCount ?? 0) || !props.onGoToPage) return;
+
+  pending?.cancel();
+  const request = watchPageFocus(root, layer, next, props);
+  try {
+    props.onGoToPage(next + 1);
+    request.tryFocus();
+  } catch (error) {
+    request.cancel();
+    throw error;
   }
 }
 
@@ -193,6 +252,7 @@ export function drawByKey(event: KeyboardEvent, props: AnnotationLayerProps): vo
   const layer = event.currentTarget as HTMLElement;
   if (!cursor || event.defaultPrevented || event.target !== layer || usesShortcut(event)) return;
   if (event.key === "Escape") {
+    pendingPageFocus.get(rootOf(layer))?.cancel();
     cancel(event, props, cursor);
     return;
   }
@@ -202,7 +262,7 @@ export function drawByKey(event: KeyboardEvent, props: AnnotationLayerProps): vo
   event.stopPropagation();
   event.preventDefault();
   if (pageStep) {
-    if (!props.draft && !event.repeat) void turnPage(layer, props, pageStep);
+    if (!props.draft && !event.repeat) turnPage(layer, props, pageStep);
   } else if (cursor.at?.pageIndex !== props.pageIndex) {
     // The mouse hid the cursor: the first key shows where it is and does nothing else.
     placeCursor(layer, cursor, props.pageIndex);

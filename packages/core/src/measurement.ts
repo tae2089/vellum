@@ -1,4 +1,5 @@
 import { VellumError } from "./errors.js";
+import { normalizeMeasurementIds } from "./measurement-identity.js";
 import { escapeXmlAttribute } from "./xml-entities.js";
 
 export type MeasurementUnit = "mm" | "cm" | "m" | "in" | "ft" | "px";
@@ -196,7 +197,7 @@ function isValidMeasurementItem(item: unknown): item is MeasurementItem {
 export function importMeasurementsJson(json: string): MeasurementItem[] {
   const parsed = JSON.parse(json) as { measurements?: unknown };
   if (!parsed || !Array.isArray(parsed.measurements)) return [];
-  return parsed.measurements.filter(isValidMeasurementItem);
+  return normalizeMeasurementIds(parsed.measurements.filter(isValidMeasurementItem));
 }
 
 /** Writes round-trip JavaScript number digits as a plain decimal without display rounding. */

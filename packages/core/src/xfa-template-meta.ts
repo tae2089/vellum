@@ -50,10 +50,6 @@ export function parseXfaFieldGeometry(attrs: XfaAttributes, pageIndex?: number):
 
 const CHOICE_VALUE_TAGS = new Set(["text", "integer", "decimal", "date"]);
 
-function unescapeChoiceItem(raw: string): string {
-  return decodeXmlEntities(raw).trim();
-}
-
 interface ChoiceScanState {
   inItems: boolean;
   isSaveBlock: boolean;
@@ -109,7 +105,7 @@ function stepChoiceTag(
     st.activeTag = tag;
     st.activeText = "";
   } else if (isClose && st.activeTag === tag) {
-    const value = unescapeChoiceItem(st.activeText);
+    const value = st.activeText.trim();
     if (value.length > 0) {
       checkPdfDataLimit("xfa-choice-items", st.currentItems.length + 1, MAX_XFA_CHOICE_ITEMS);
       st.currentItems.push(value);
@@ -117,20 +113,6 @@ function stepChoiceTag(
     st.activeTag = null;
     st.activeText = "";
   }
-}
-
-function consumeChoiceSpecialNode(
-  fieldBody: string,
-  lt: number,
-  st: ChoiceScanState,
-): number | null {
-  const skipped = skipSpecialNodeNonThrowing(fieldBody, lt);
-  if (skipped === null) return null;
-  if (st.activeTag !== null && fieldBody.startsWith("<![CDATA[", lt)) {
-    const end = fieldBody.indexOf("]]>", lt + 9);
-    st.activeText += fieldBody.slice(lt + 9, end >= 0 ? end : fieldBody.length);
-  }
-  return skipped;
 }
 
 /**
@@ -150,12 +132,15 @@ export function extractXfaChoiceOptions(fieldBody: string): string[] | undefined
     fallbackItems: undefined,
     readAttributes: createXfaAttributeReader(),
   };
+  const appendCdata = (text: string) => {
+    if (st.activeTag !== null) st.activeText += text;
+  };
   let i = 0;
   while (i < fieldBody.length) {
     const lt = fieldBody.indexOf("<", i);
     if (lt < 0) break;
-    if (st.activeTag !== null && lt > i) st.activeText += fieldBody.slice(i, lt);
-    const skipped = consumeChoiceSpecialNode(fieldBody, lt, st);
+    if (st.activeTag !== null && lt > i) st.activeText += decodeXmlEntities(fieldBody.slice(i, lt));
+    const skipped = skipSpecialNodeNonThrowing(fieldBody, lt, appendCdata);
     if (skipped !== null) {
       i = skipped;
       continue;

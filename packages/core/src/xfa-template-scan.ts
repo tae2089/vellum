@@ -1,5 +1,5 @@
 import { SaxesParser } from "saxes";
-import { findTagOpenEnd } from "./xfa-xml-scan.js";
+import { findTagOpenEnd, readXfaCdata } from "./xfa-xml-scan.js";
 import { decodeXmlEntities } from "./xml-entities.js";
 
 export type XfaScannedFieldType = "text" | "checkbox" | "choice" | "date" | "numeric" | "signature";
@@ -43,14 +43,19 @@ const TAG_NAME_RE = /^([\p{L}_:][\p{L}\p{N}_.:-]*)/u;
  * Skips XML comments, CDATA sections, and processing instructions without throwing
  * on unclosed delimiters so malformed XFA templates scan in strictly linear O(N) time (#1408, #1489).
  */
-export function skipSpecialNodeNonThrowing(xml: string, lt: number): number | null {
+export function skipSpecialNodeNonThrowing(
+  xml: string,
+  lt: number,
+  onCdata?: (text: string) => void,
+): number | null {
   if (xml.startsWith("<!--", lt)) {
     const end = xml.indexOf("-->", lt + 4);
     return end >= 0 ? end + 3 : xml.length;
   }
-  if (xml.startsWith("<![CDATA[", lt)) {
-    const end = xml.indexOf("]]>", lt + 9);
-    return end >= 0 ? end + 3 : xml.length;
+  const cdata = readXfaCdata(xml, lt);
+  if (cdata) {
+    onCdata?.(xml.slice(cdata.start, cdata.end));
+    return cdata.next;
   }
   if (xml.startsWith("<?", lt)) {
     const end = xml.indexOf("?>", lt + 2);
@@ -173,17 +178,17 @@ function resolveFieldType(st: FieldMetaState): XfaScannedFieldType {
   return "text";
 }
 
-function appendFieldTextChunk(st: FieldMetaState, chunk: string, isBoundary: boolean): void {
+function appendFieldTextChunk(st: FieldMetaState, chunk: string): void {
   if (!chunk) return;
   if (st.caption.depth > 0 && !st.caption.done) {
-    st.caption.text += isBoundary ? " " : chunk;
+    st.caption.text += chunk;
     return;
   }
   if (st.uiDepth > 0 || st.fontDepth > 0) return;
   for (const key of VALUE_PRIORITY) {
     const col = st.values[key];
     if (col.depth > 0 && !col.done) {
-      col.text += isBoundary ? " " : chunk;
+      col.text += chunk;
     }
   }
 }
@@ -221,22 +226,12 @@ function stepFieldMetaTag(st: FieldMetaState, header: XmlTagHeader): void {
   stepCollector(st.values[tag as (typeof VALUE_PRIORITY)[number]], header.isClose);
 }
 
-function consumeFieldMetaSpecial(body: string, lt: number, st: FieldMetaState): number | null {
-  const skipped = skipSpecialNodeNonThrowing(body, lt);
-  if (skipped === null) return null;
-  if (body.startsWith("<![CDATA[", lt)) {
-    const end = body.indexOf("]]>", lt + 9);
-    appendFieldTextChunk(st, body.slice(lt + 9, end >= 0 ? end : body.length), false);
-  }
-  return skipped;
-}
-
 function pickInlineValue(st: FieldMetaState): string {
   for (const key of VALUE_PRIORITY) {
     const col = st.values[key];
     if (!col.done) continue;
-    const decoded = decodeXmlEntities(col.text).trim();
-    if (decoded) return decoded;
+    const text = col.text.trim();
+    if (text) return text;
   }
   return "";
 }
@@ -251,26 +246,27 @@ export function extractXfaFieldMeta(body: string): {
   type: XfaScannedFieldType;
 } {
   const st = createFieldMetaState();
+  const appendCdata = (text: string) => appendFieldTextChunk(st, text);
   let i = 0;
   while (i < body.length) {
     const lt = body.indexOf("<", i);
     if (lt < 0) {
-      appendFieldTextChunk(st, body.slice(i), false);
+      appendFieldTextChunk(st, decodeXmlEntities(body.slice(i)));
       break;
     }
-    if (lt > i) appendFieldTextChunk(st, body.slice(i, lt), false);
-    const skipped = consumeFieldMetaSpecial(body, lt, st);
+    if (lt > i) appendFieldTextChunk(st, decodeXmlEntities(body.slice(i, lt)));
+    const skipped = skipSpecialNodeNonThrowing(body, lt, appendCdata);
     if (skipped !== null) {
       i = skipped;
       continue;
     }
     const header = readXmlTagHeader(body, lt);
     if (!header) break;
-    appendFieldTextChunk(st, " ", true);
+    appendFieldTextChunk(st, " ");
     stepFieldMetaTag(st, header);
     i = header.next;
   }
 
-  const caption = st.caption.done ? decodeXmlEntities(st.caption.text).trim() : "";
+  const caption = st.caption.done ? st.caption.text.trim() : "";
   return { caption, inlineValue: pickInlineValue(st), type: resolveFieldType(st) };
 }

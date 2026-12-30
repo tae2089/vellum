@@ -1,7 +1,6 @@
 import { checkPdfDataLimit } from "./pdf-data-limits.js";
 import type { XfaDataElementSpan } from "./xfa-data-span.js";
 import { tokenizeXfaDataBlock } from "./xfa-xml-scan.js";
-import { decodeXmlEntities } from "./xml-entities.js";
 
 export const MAX_XFA_VALUES = 10_000;
 const MAX_XFA_SUFFIX_DEPTH = 8;
@@ -80,7 +79,7 @@ function recordClosedDataLeaf(
   index: XfaDatasetIndex,
 ): void {
   if (closed.hasChild) return;
-  const val = decodeXmlEntities(closed.text).trim();
+  const val = closed.text.trim();
   recordDataLeaf([...stack, closed], closed.name, val, index);
 }
 
