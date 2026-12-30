@@ -1,8 +1,49 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { deflateSync } from "node:zlib";
 import { expect, test } from "@playwright/test";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { replaceDocument } from "../e2e/replace-document.js";
+
+function createTestPng(): Buffer {
+  const width = 32;
+  const height = 32;
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * (width * 4 + 1);
+    raw[row] = 0;
+    for (let x = 0; x < width; x++) {
+      raw[row + 1 + x * 4] = 0x0e;
+      raw[row + 2 + x * 4] = 0x6b;
+      raw[row + 3 + x * 4] = 0x52;
+      raw[row + 4 + x * 4] = 0xff;
+    }
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    let crc = 0xffffffff;
+    for (const byte of body) {
+      crc ^= byte;
+      for (let k = 0; k < 8; k++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+    const outCrc = Buffer.alloc(4);
+    outCrc.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 0);
+    return Buffer.concat([len, body, outCrc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
 
 test("switches HWP viewer from View to Option D Edit mode and edits text/format/paragraph", async ({
   page,
@@ -65,6 +106,19 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
   await viewer.locator("[data-hwp-table-rows]").fill("2");
   await viewer.locator("[data-hwp-table-cols]").fill("2");
   await viewer.locator('[data-action="hwp-insert-table"]').click();
+
+  // Switch to Image tool, upload a real PNG, verify button enables and inserts without error.
+  await viewer.locator('[data-hwp-tool="image"]').click();
+  const insertImageBtn = viewer.locator('[data-action="hwp-insert-image"]');
+  await expect(insertImageBtn).toBeDisabled();
+  await viewer.locator('[data-hwp-image-group] input[type="file"]').setInputFiles({
+    name: "badge.png",
+    mimeType: "image/png",
+    buffer: createTestPng(),
+  });
+  await expect(viewer.locator(".hwp-options .hwp-chip")).toHaveText("badge.png");
+  await expect(insertImageBtn).toBeEnabled();
+  await insertImageBtn.click();
 
   // Switch to Memo tool & insert a memo.
   await viewer.locator('[data-hwp-tool="memo"]').click();
@@ -132,6 +186,40 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
   await viewer.locator('[data-action="hwp-run-export"]').click();
   const pdfDownload = await pdfDownloadPromise;
   expect(pdfDownload.suggestedFilename()).toMatch(/\.pdf$/i);
+
+  // Export encrypted HWPX, verify dirty flag clears, then reopen via password modal.
+  await viewer.locator('[data-hwp-export-format="hwpx"]').click();
+  await viewer.locator('input[name="hwpExportPassword"]').fill("test1234");
+  await viewer.locator('input[name="hwpExportConfirm"]').fill("test1234");
+  const encDownloadPromise = page.waitForEvent("download");
+  await viewer.locator('[data-action="hwp-run-export"]').click();
+  const encDownload = await encDownloadPromise;
+  const encPath = await encDownload.path();
+  expect(encPath).toBeTruthy();
+  const encBytes = await readFile(encPath as string);
+  await expect(viewer.locator('input[name="hwpExportPassword"]')).toHaveValue("");
+  await expect
+    .poll(() => viewer.evaluate((el: VellumViewerElement) => el.getEngine().isDocumentDirty()))
+    .toBe(false);
+
+  // Reopen the encrypted HWPX directly without triggering an unsaved-changes confirmation.
+  await viewer.locator("#file-picker").setInputFiles({
+    name: "encrypted-roundtrip.hwpx",
+    mimeType: "application/haansofthwpx",
+    buffer: encBytes,
+  });
+  const pwModal = viewer.locator("vellum-password-modal");
+  await expect(pwModal).toBeVisible();
+  await pwModal.locator('input[type="password"]').fill("test1234");
+  await pwModal.locator('button[data-pwd-action="submit"]').click();
+  await expect(viewer.locator(".page-slot canvas").first()).toBeVisible();
+  await expect
+    .poll(async () =>
+      viewer.evaluate(async (el: VellumViewerElement) => {
+        return (await el.getEngine().getPageText(0)).fullText;
+      }),
+    )
+    .toContain(updatedText);
 
   expect(errors, `unexpected browser errors: ${errors.join("\n")}`).toEqual([]);
 });

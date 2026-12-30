@@ -94,12 +94,13 @@ export function renderImageOptions(
     group?.querySelector<HTMLInputElement>('input[type="file"]')?.click();
   };
   const onFile = async (e: Event) => {
+    const viewer = resolveViewerFromNode(e.currentTarget);
     const file = (e.target as HTMLInputElement).files?.[0];
     if (!file) return;
     state.imageFileName = file.name;
     state.imageMimeType = file.type || "image/png";
     state.imageBytes = new Uint8Array(await file.arrayBuffer());
-    rerender(e);
+    viewer?.requestUpdate();
   };
   return html`
     <div class="tool-options hwp-options" role="group" data-hwp-image-group aria-label=${messages.hwpToolImage ?? "Image"}>

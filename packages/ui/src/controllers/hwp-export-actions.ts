@@ -5,6 +5,7 @@ import {
 } from "@vellum-sdk/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { triggerBlobDownload } from "./blob-download.js";
+import { downloadState } from "./document-io.js";
 import type { HwpEditState } from "./hwp-edit-controller.js";
 import { dispatchOperationError } from "./load-failure.js";
 
@@ -82,7 +83,10 @@ export async function runHwpExportAction(
       viewer.requestUpdate();
       return true;
     }
-    const result = await viewer.getEngine().exportHwp({
+    const engine = viewer.getEngine();
+    const generation = engine.getDocumentGeneration?.();
+    const revision = engine.getEditRevision();
+    const result = await engine.exportHwp({
       format,
       password: checked.password,
       includeReport: true,
@@ -91,6 +95,9 @@ export async function runHwpExportAction(
       new Blob([new Uint8Array(result.bytes)], { type: HWP_EXPORT_MIME[format] }),
       deriveHwpExportFileName(title, format),
     );
+    if (engine.getDocumentGeneration?.() === generation && engine.getEditRevision() === revision) {
+      downloadState(engine).unsaved = false;
+    }
     const nextBanners: HwpEditState["banners"] = [
       {
         kind: "success",
