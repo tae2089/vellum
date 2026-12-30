@@ -277,23 +277,49 @@ export function createPdfFromCsv(csv: string, options: PdfGenerateOptions = {}):
   return createPdfFromLines(lines, options);
 }
 
-/** Wraps a raw RGBA bitmap into a single-page PDF preserving alpha via `/SMask` (#760, #813). */
+/**
+ * Wraps a raw RGBA bitmap into a single-page PDF preserving alpha via `/SMask` (#760, #813).
+ * Reads the first `width * height * 4` bytes of a tightly packed pixel buffer and ignores trailing bytes.
+ * @throws {VellumError} RENDER_FAILED if dimensions are invalid or the pixel buffer is truncated.
+ */
 export function createPdfFromImageRgba(
   rgba: Uint8Array | Uint8ClampedArray,
   width: number,
   height: number,
 ): Uint8Array {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) {
+    throw new VellumError(
+      "RENDER_FAILED",
+      "RGBA image dimensions must be positive safe integers.",
+      {
+        details: { width, height },
+      },
+    );
+  }
+
   const pxCount = width * height;
+  const expectedBytes = pxCount * 4;
+  if (!Number.isSafeInteger(expectedBytes)) {
+    throw new VellumError("RENDER_FAILED", "RGBA image dimensions exceed the safe byte count.", {
+      details: { width, height },
+    });
+  }
+  if (rgba.byteLength < expectedBytes) {
+    throw new VellumError("RENDER_FAILED", "RGBA image pixel data is truncated.", {
+      details: { expectedBytes, actualBytes: rgba.byteLength },
+    });
+  }
+
   const rgb = new Uint8Array(pxCount * 3);
   const alpha = new Uint8Array(pxCount);
   let hasAlpha = false;
   for (let i = 0; i < pxCount; i++) {
-    const a = rgba[i * 4 + 3] ?? 255;
+    const a = rgba[i * 4 + 3];
     alpha[i] = a;
     if (a < 255) hasAlpha = true;
-    rgb[i * 3] = rgba[i * 4] ?? 0;
-    rgb[i * 3 + 1] = rgba[i * 4 + 1] ?? 0;
-    rgb[i * 3 + 2] = rgba[i * 4 + 2] ?? 0;
+    rgb[i * 3] = rgba[i * 4];
+    rgb[i * 3 + 1] = rgba[i * 4 + 1];
+    rgb[i * 3 + 2] = rgba[i * 4 + 2];
   }
   return buildBasicPdf((addText, addStream) => {
     const smaskId = hasAlpha

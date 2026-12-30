@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { VellumError } from "../src/errors.js";
 import { extractPdfAttachments } from "../src/pdf-attachments.js";
 import {
   createPdfFromCsv,
@@ -77,5 +78,43 @@ describe("Phase 35.3 — PDF Portfolio, multi-format conversion & Reflow/HTML/MD
     expect(extractPdfToReflowHtml(pages)).toContain("Body &lt;safe&gt;");
     expect(extractPdfToMarkdown(pages)).toContain("## Heading");
     expect(extractPdfToSvg(pages[0] as PageTextContent)).toContain("<svg");
+  });
+});
+
+describe("RGBA PDF input validation (#4146)", () => {
+  const opaqueRed = Uint8Array.of(255, 0, 0, 255);
+
+  it("rejects a pixel view missing a whole pixel or an alpha byte", () => {
+    const clamped = Uint8ClampedArray.of(9, 255, 0, 0, 255, 0, 24, 255, 0, 9);
+    for (const rgba of [opaqueRed, clamped.subarray(1, 8)]) {
+      const generate = () => createPdfFromImageRgba(rgba, 2, 1);
+      expect(generate).toThrow(VellumError);
+      expect(generate).toThrow(expect.objectContaining({ code: "RENDER_FAILED" }));
+    }
+  });
+
+  it.each([
+    { name: "zero width", width: 0, height: 1 },
+    { name: "zero height", width: 1, height: 0 },
+    { name: "negative width and height", width: -1, height: -1 },
+    { name: "negative height", width: 1, height: -1 },
+    { name: "fractional width", width: 1.25, height: 1 },
+    { name: "fractional height", width: 1, height: 1.25 },
+    { name: "NaN width", width: Number.NaN, height: 1 },
+    { name: "infinite height", width: 1, height: Number.POSITIVE_INFINITY },
+    { name: "unsafe width", width: Number.MAX_SAFE_INTEGER + 1, height: 1 },
+    { name: "unsafe RGBA byte count", width: Number.MAX_SAFE_INTEGER, height: 2 },
+  ])("rejects $name with a VellumError before allocating", ({ width, height }) => {
+    const generate = () => createPdfFromImageRgba(opaqueRed, width, height);
+    expect(generate).toThrow(VellumError);
+    expect(generate).toThrow(expect.objectContaining({ code: "RENDER_FAILED" }));
+  });
+
+  it("ignores trailing bytes while preserving the exact image and alpha mask", () => {
+    const twoPixels = Uint8Array.of(255, 0, 0, 255, 0, 24, 255, 0);
+    const padded = Uint8ClampedArray.of(9, ...twoPixels, 3, 62, 7);
+    const pdf = createPdfFromImageRgba(twoPixels, 2, 1);
+    expect(createPdfFromImageRgba(padded.subarray(1), 2, 1)).toEqual(pdf);
+    expect(new TextDecoder().decode(pdf)).toContain("/SMask ");
   });
 });
