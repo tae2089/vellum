@@ -224,12 +224,37 @@ function parseBinaryStl(bytes: Uint8Array, limits: Model3dLimits): Mesh3d {
   return finalizeMesh(vertices, faces);
 }
 
+function isStlWhitespace(byte: number | undefined): boolean {
+  return byte === 32 || (byte !== undefined && byte >= 9 && byte <= 13);
+}
+
+function skipStlWhitespace(bytes: Uint8Array, start: number): number {
+  let i = start;
+  while (isStlWhitespace(bytes[i])) i += 1;
+  return i;
+}
+
+function isStlKeywordAt(bytes: Uint8Array, start: number, keyword: string): boolean {
+  const end = start + keyword.length;
+  if (end > bytes.length || (end < bytes.length && !isStlWhitespace(bytes[end]))) return false;
+  for (let i = 0; i < keyword.length; i++) {
+    if (((bytes[start + i] ?? 0) | 32) !== keyword.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
 function looksLikeAsciiStl(bytes: Uint8Array): boolean {
-  const head = new TextDecoder("utf-8", { fatal: false }).decode(
-    bytes.subarray(0, Math.min(bytes.byteLength, 512)),
-  );
-  if (!head.trimStart().toLowerCase().startsWith("solid")) return false;
-  return /\b(facet|endsolid)\b/i.test(head);
+  // Binary counts and headers can contain control bytes even when the title starts with solid.
+  if (bytes.subarray(0, 84).some((byte) => byte < 32 && !isStlWhitespace(byte))) return false;
+  const bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  const start = skipStlWhitespace(bytes, bom);
+  if (!isStlKeywordAt(bytes, start, "solid")) return false;
+  // The opening record can contain any name. Check the first body record instead.
+  const name = bytes.subarray(start + "solid".length);
+  const lineBreak = name.findIndex((byte) => byte === 10 || byte === 13);
+  if (lineBreak < 0) return false;
+  const body = skipStlWhitespace(bytes, start + "solid".length + lineBreak);
+  return isStlKeywordAt(bytes, body, "facet") || isStlKeywordAt(bytes, body, "endsolid");
 }
 
 /**
@@ -244,13 +269,13 @@ export function parseStlMesh(
   if (typeof input === "string") return parseAsciiStl(input, limits);
   assert3dLimits(input.byteLength, 0, 0, limits);
   if (input.byteLength >= 84) {
-    const isAscii = looksLikeAsciiStl(input);
     const triCount = new DataView(input.buffer, input.byteOffset, input.byteLength).getUint32(
       80,
       true,
     );
     const expected = 84 + triCount * 50;
-    if (!isAscii) {
+    if (expected === input.byteLength && triCount > 0) return parseBinaryStl(input, limits);
+    if (!looksLikeAsciiStl(input)) {
       // Reject spoofed huge triangle counts via limit error before claiming truncation (#1301).
       assert3dLimits(input.byteLength, triCount * 3, triCount, limits);
       if (input.byteLength < expected) {
@@ -261,7 +286,6 @@ export function parseStlMesh(
       }
       return parseBinaryStl(input, limits);
     }
-    if (expected === input.byteLength && triCount > 0) return parseBinaryStl(input, limits);
   }
   return parseAsciiStl(UTF8_DEC.decode(input), limits);
 }
