@@ -15,6 +15,7 @@ import {
 } from "@vellum/core";
 import { css, html, LitElement, type PropertyValues, svg } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { placeAreaMeasurementLabel } from "./measurement-area-label.js";
 
 function computeAnchor(points: MeasurementPoint[]): MeasurementPoint {
   if (points.length === 0) return { x: 0, y: 0 };
@@ -72,13 +73,14 @@ export function renderMeasurementShapes(
     const color = isMismatch ? "#d97706" : (item.color ?? "#2563eb");
     const dash = isMismatch ? "6 4" : undefined;
     const ptsAttr = item.points.map((p) => `${p.x},${p.y}`).join(" ");
+    const area = item.kind === "area";
     const anchor = computeAnchor(item.points);
     const text = item.label ?? formatMeasurement(item);
 
     return svg`
       <g class="measurement-item" data-measurement-id=${item.id} data-kind=${item.kind} data-scale-status=${scaleStatus ?? ""}>
         ${
-          item.kind === "area"
+          area
             ? svg`<polygon points=${ptsAttr} fill=${color} fill-opacity="0.18" stroke=${color} stroke-width="2" stroke-dasharray=${dash ?? "none"} />`
             : svg`<polyline points=${ptsAttr} fill="none" stroke=${color} stroke-width="2" stroke-dasharray=${dash ?? "none"} />`
         }
@@ -86,6 +88,7 @@ export function renderMeasurementShapes(
           (p) =>
             svg`<circle cx=${p.x} cy=${p.y} r="3.5" fill=${color} stroke="#ffffff" stroke-width="1" />`,
         )}
+        ${area ? svg`<line stroke=${color} visibility="hidden" aria-hidden="true" />` : null}
         <text
           x=${anchor.x}
           y=${Math.max(14, anchor.y - 6)}
@@ -269,7 +272,17 @@ export class VellumMeasurementLayerElement extends LitElement {
     }
   }
 
-  protected override updated(): void {
+  protected override updated(changed: PropertyValues<this>): void {
+    if (changed.has("measurements") || changed.has("width") || changed.has("height")) {
+      const view = { width: this.width, height: this.height };
+      const areas = this.measurements.filter(({ kind }) => kind === "area");
+      const groups = this.renderRoot.querySelectorAll<SVGGElement>(
+        '.measurement-item[data-kind="area"]',
+      );
+      groups.forEach((group, index) => {
+        placeAreaMeasurementLabel(group, areas[index].points, view);
+      });
+    }
     if (this.pendingSnapChangeEmit) {
       this.pendingSnapChangeEmit = false;
       this.emitSnapChange();
