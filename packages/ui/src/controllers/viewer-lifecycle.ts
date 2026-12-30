@@ -128,7 +128,7 @@ export async function loadViewerDocument(
 }
 
 export interface ViewerShortcutContext {
-  host: HTMLElement;
+  host: HTMLElement & { hideBars?: boolean };
   event: KeyboardEvent;
   engine: VellumEngine;
   renderRoot: DocumentFragment | HTMLElement;
@@ -157,7 +157,9 @@ export function handleViewerHostKeyDown(ctx: ViewerShortcutContext): void {
   dispatchViewerShortcut(
     ctx.event,
     createViewerKeyArgs(ctx.hasDocument, ctx.annotations, ctx.signatureModalOpen, ctx.searchOpen, {
-      onOpenSearch: () => void openViewerSearch(ctx.renderRoot, ctx.onOpenSearch),
+      onOpenSearch: ctx.host.hideBars
+        ? undefined
+        : () => void openViewerSearch(ctx.renderRoot, ctx.onOpenSearch),
       onUndo: () => ctx.emitMutation(ctx.annotations.undo(ctx.engine)),
       onRedo: () => ctx.emitMutation(ctx.annotations.redo(ctx.engine)),
       onDeleteSelected: () => ctx.emitMutation(ctx.annotations.removeSelected(ctx.engine)),

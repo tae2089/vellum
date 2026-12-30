@@ -69,6 +69,11 @@ export {
   type CustomPanelDefinition,
   UiCustomizationRegistry,
 } from "./controllers/ui-customization.js";
+export type {
+  ViewerCommand,
+  ViewerControlState,
+  ViewerPanel,
+} from "./controllers/viewer-commands.js";
 export * from "./controllers/viewer-saas-options.js";
 export type { WorkspaceChange, WorkspaceResetOptions } from "./controllers/workspace-reset.js";
 export type { ViewerEvents } from "./generated/viewer-api.js";

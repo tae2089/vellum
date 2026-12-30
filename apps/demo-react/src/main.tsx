@@ -3,6 +3,7 @@ import { VellumViewer } from "@vellum/react";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { Diagnostics } from "./diagnostics";
+import { OwnBar } from "./own-bar";
 
 const assetsPath = `${(import.meta.env.BASE_URL || "/").replace(/\/$/, "")}/vellum-assets`;
 
@@ -24,9 +25,18 @@ function App() {
 }
 
 const rootEl = document.getElementById("root");
-const showDiagnostics = new URLSearchParams(location.search).get("diagnostics") === "1";
+const params = new URLSearchParams(location.search);
+
+function Demo() {
+  if (params.get("diagnostics") === "1") return <Diagnostics />;
+  if (params.get("own-bar") === "1") return <OwnBar assetsPath={assetsPath} />;
+  return <App />;
+}
+
 if (rootEl) {
   createRoot(rootEl).render(
-    <React.StrictMode>{showDiagnostics ? <Diagnostics /> : <App />}</React.StrictMode>,
+    <React.StrictMode>
+      <Demo />
+    </React.StrictMode>,
   );
 }

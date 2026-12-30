@@ -1,7 +1,8 @@
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { computeFitWidthZoom } from "./viewport-dom.js";
 
-function narrow(viewer: VellumViewerElement): boolean {
+/** A window where a side panel covers the document. */
+export function narrow(viewer: VellumViewerElement): boolean {
   return (
     viewer.isConnected &&
     viewer.ownerDocument.defaultView?.matchMedia?.("(max-width: 768px)").matches === true

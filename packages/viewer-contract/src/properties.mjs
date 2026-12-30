@@ -45,6 +45,7 @@ function properties(fields) {
 }
 export const viewerProperties = properties({
   ...common,
+  hideBars: flag,
   maskAuthors: { ...flag, reflect: true },
   maskFormValues: { ...flag, reflect: true },
   maxCachedPages: prop("number", 14),

@@ -71,7 +71,8 @@ export interface ViewerShortcutHandlers extends ViewerShortcutActions {
 }
 
 export interface ViewerShortcutActions {
-  onOpenSearch: () => void;
+  /** Left out when the app has its own search field, so that the app gets the key. */
+  onOpenSearch?: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onDeleteSelected: () => void;
@@ -214,6 +215,7 @@ export function dispatchViewerShortcut(
   if (!handlers.hasDocument) return action;
 
   if (action === "open-search") {
+    if (!handlers.onOpenSearch) return null;
     event.preventDefault?.();
     handlers.onOpenSearch();
   } else if (action === "undo" && handlers.canUndo && !handlers.readOnly) {

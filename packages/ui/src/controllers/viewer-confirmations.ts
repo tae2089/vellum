@@ -9,6 +9,13 @@ import { viewerPermissions } from "./viewer-permissions.js";
 
 type Prompt = Pick<Parameters<typeof requestActionConfirmation>[1], "title" | "message" | "action">;
 
+/** How to save from the question. Without the default bars there is no Save button to press. */
+function saveChoice(host: VellumViewerElement, button: HTMLButtonElement | null) {
+  if (button) return () => button.click();
+  if (!host.hideBars || !host.getControlState().available.commands.includes("save")) return;
+  return () => void host.runCommand({ type: "save" });
+}
+
 /** One modal per viewer. A document or search replacement invalidates the original decision. */
 export class ViewerConfirmations implements ReactiveController {
   private pending?: { controller: AbortController; valid: () => boolean };
@@ -44,6 +51,7 @@ export class ViewerConfirmations implements ReactiveController {
       if (!hasFileEdits(engine)) return props.onDropFile(file);
       if (!root || this.pending) return;
       const trigger = root.querySelector<HTMLButtonElement>('[data-action="save-pdf"]:enabled');
+      const save = saveChoice(host, trigger);
       const controller = new AbortController();
       const epoch = host.getLoadEpoch();
       const revision = engine.getEditRevision();
@@ -59,13 +67,13 @@ export class ViewerConfirmations implements ReactiveController {
           message: ui.unsavedFile,
           cancel: ui.cancel,
           action: ui.discardFile,
-          apply: trigger ? ui.savePdf : undefined,
+          apply: save ? ui.savePdf : undefined,
           escapeHint: ui.a11yDialogEscapeHint,
           signal: controller.signal,
           trigger: trigger ?? host,
         });
         if (!valid() || !answer) return;
-        if (answer === "apply") return trigger?.click();
+        if (answer === "apply") return save?.();
         if (revision === engine.getEditRevision() && !engine.getPendingEdits())
           props.onDropFile(file);
       } finally {

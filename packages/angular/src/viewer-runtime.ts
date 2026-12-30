@@ -28,6 +28,7 @@ export interface Inputs {
   theme?: VellumViewerElement["theme"];
   locale?: VellumViewerElement["locale"];
   assetsPath?: VellumViewerElement["assetsPath"];
+  hideBars?: VellumViewerElement["hideBars"];
   maskAuthors?: VellumViewerElement["maskAuthors"];
   maskFormValues?: VellumViewerElement["maskFormValues"];
   maxCachedPages?: VellumViewerElement["maxCachedPages"];
@@ -54,6 +55,7 @@ export interface Callbacks {
   onPdfSave?: (event: ViewerEvents["vellum-pdf-save"]) => void;
   onXfdfExport?: (event: ViewerEvents["vellum-xfdf-export"]) => void;
   onPrintResult?: (event: ViewerEvents["vellum-print-result"]) => void;
+  onControlStateChange?: (event: ViewerEvents["control-state-change"]) => void;
 }
 export type VellumViewerHandle = Pick<
   VellumViewerElement,
@@ -75,6 +77,8 @@ export type VellumViewerHandle = Pick<
   | "mergeDocument"
   | "applyRedactions"
   | "loadDocument"
+  | "runCommand"
+  | "getControlState"
   | "goToPage"
   | "setZoomAnchored"
 > & {
@@ -111,6 +115,8 @@ function handle(get: () => VellumViewerElement | null): VellumViewerHandle {
     mergeDocument: (...args) => mounted().mergeDocument(...args),
     applyRedactions: (...args) => mounted().applyRedactions(...args),
     loadDocument: (...args) => mounted().loadDocument(...args),
+    runCommand: (...args) => mounted().runCommand(...args),
+    getControlState: (...args) => mounted().getControlState(...args),
     goToPage: (...args) => mounted().goToPage(...args),
     setZoomAnchored: (...args) => mounted().setZoomAnchored(...args),
   };
@@ -201,6 +207,10 @@ const setters: Partial<Record<keyof Inputs, (el: VellumViewerElement, next: Inpu
   assetsPath: (el, next) => {
     el.assetsPath = next.assetsPath ?? "/vellum-assets";
   },
+  hideBars: (el, next) => {
+    el.toggleAttribute("hide-bars", next.hideBars ?? false);
+    if (el.hideBars !== (next.hideBars ?? false)) el.hideBars = next.hideBars ?? false;
+  },
   maskAuthors: (el, next) => {
     el.maskAuthors = next.maskAuthors ?? false;
   },
@@ -268,6 +278,7 @@ function listen(el: VellumViewerElement, callbacks: Callbacks) {
     "vellum-pdf-save": callbacks.onPdfSave as EventListener | undefined,
     "vellum-xfdf-export": callbacks.onXfdfExport as EventListener | undefined,
     "vellum-print-result": callbacks.onPrintResult as EventListener | undefined,
+    "control-state-change": callbacks.onControlStateChange as EventListener | undefined,
   };
   for (const [key, listener] of Object.entries(listeners))
     if (listener) el.addEventListener(key, listener);

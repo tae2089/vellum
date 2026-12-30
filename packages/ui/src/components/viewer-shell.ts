@@ -38,6 +38,7 @@ import { type ViewerModuleOptions, viewerModule } from "./viewer-module.js";
 import { computeLiveStatus, renderLoadErrorBanner, resolveEmptyHint } from "./viewer-notices.js";
 import { renderViewerSidebar, type SidebarTab } from "./viewer-sidebar.js";
 import {
+  renderFilePicker,
   renderViewerToolbar,
   type ViewerToolbarProps,
   type ViewerToolsState,
@@ -79,6 +80,8 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState,
   onDismissWarnings?: () => void;
   redacting: boolean;
   hideTitle?: boolean;
+  /** The app draws its own controls. */
+  hideBars?: boolean;
   viewMode: ViewMode;
   theme: ViewerToolbarProps["theme"];
   fileAccept?: string;
@@ -159,6 +162,9 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState,
   onPasswordCancel: () => void;
 }
 
+const bar = (props: ViewerShellProps, content: unknown, instead: unknown = nothing) =>
+  props.hideBars ? instead : content;
+
 export function renderViewerShell(props: ViewerShellProps): TemplateResult {
   const { viewerState: st, messages, sidebarOpen, sidebarTab, searchOpen, theme } = props;
   const doc = st?.document ?? null;
@@ -177,39 +183,43 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       aria-atomic="true"
       aria-label=${messages.a11yStatusRegion}
     >${computeLiveStatus(st, messages)}</div>
-    ${renderViewerToolbar({
-      pageView: pageViewItems(dock),
-      viewerState: st,
-      messages,
-      sidebarOpen,
-      searchOpen,
-      theme,
-      hideTitle: props.hideTitle,
-      mode: chrome.available
-        ? { annotating: chrome.active, onChange: chrome.setActive }
-        : undefined,
-      annotationMenu: chrome.menu,
-      tools: documentTools(props),
-      readOnly,
-      permissions: props.permissions,
-      locale: props.locale,
-      fileAccept: props.fileAccept,
-      disabledElements: disabledSet,
-      customHeaderItems: props.customHeaderItems,
-      signatureReport: props.signatureReport,
-      signaturePanelOpen: props.signaturePanelOpen,
-      onToggleSignaturePanel: props.onToggleSignaturePanel,
-      onToggleSidebar: props.onToggleSidebar,
-      onToggleSearch: props.onToggleSearch,
-      onOpenFileClick: props.onOpenFileClick,
-      onFileInputChange: props.onFileInputChange,
-      onMergePdfClick: props.onMergePdfClick,
-      onMergePdfFile: props.onMergePdfFile,
-      onSavePdf: props.onSavePdf,
-      onFlattenPdf: props.onFlattenPdf,
-      onPrint: props.onPrint,
-      onThemeChange: props.onThemeChange,
-    })}
+    ${bar(
+      props,
+      renderViewerToolbar({
+        pageView: pageViewItems(dock),
+        viewerState: st,
+        messages,
+        sidebarOpen,
+        searchOpen,
+        theme,
+        hideTitle: props.hideTitle,
+        mode: chrome.available
+          ? { annotating: chrome.active, onChange: chrome.setActive }
+          : undefined,
+        annotationMenu: chrome.menu,
+        tools: documentTools(props),
+        readOnly,
+        permissions: props.permissions,
+        locale: props.locale,
+        fileAccept: props.fileAccept,
+        disabledElements: disabledSet,
+        customHeaderItems: props.customHeaderItems,
+        signatureReport: props.signatureReport,
+        signaturePanelOpen: props.signaturePanelOpen,
+        onToggleSignaturePanel: props.onToggleSignaturePanel,
+        onToggleSidebar: props.onToggleSidebar,
+        onToggleSearch: props.onToggleSearch,
+        onOpenFileClick: props.onOpenFileClick,
+        onFileInputChange: props.onFileInputChange,
+        onMergePdfClick: props.onMergePdfClick,
+        onMergePdfFile: props.onMergePdfFile,
+        onSavePdf: props.onSavePdf,
+        onFlattenPdf: props.onFlattenPdf,
+        onPrint: props.onPrint,
+        onThemeChange: props.onThemeChange,
+      }),
+      renderFilePicker(props),
+    )}
     ${
       st?.loading && st.loadProgress
         ? html`
@@ -239,7 +249,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
         onToggleExpand: () => props.onToggleWarnings?.(),
         onDismiss: () => props.onDismissWarnings?.(),
       })}
-    ${chrome.strip}
+    ${bar(props, chrome.strip)}
     ${
       searchOpen
         ? renderSearchBar({
@@ -265,7 +275,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
         if (e.dataTransfer?.files?.[0]) props.onDropFile(e.dataTransfer.files[0]);
       }}
     >
-      ${chrome.rail}
+      ${bar(props, chrome.rail)}
       ${
         sidebarOpen && !disabledSet.has("sidebar")
           ? renderViewerSidebar({
@@ -292,7 +302,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           : nothing
       }
       <div class="stage">
-      ${chrome.options}
+      ${bar(props, chrome.options)}
       <main class="viewport view-${props.viewMode}" part="viewport" tabindex="-1"
         @copy=${(event: ClipboardEvent) => copyPageSelection(event, props)}>
         ${renderWithFormLayerOptions(formLayerOpts, () =>
@@ -324,8 +334,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           }),
         )}
       </main>
-      ${renderViewerDock(dock)}
-      ${renderSheetTabs(st, messages, props.onGoToPage)}
+      ${bar(props, renderViewerDock(dock))}
+      ${bar(props, renderSheetTabs(st, messages, props.onGoToPage))}
       </div>
       ${chrome.comments}
       ${renderToolsPanel(props)}
@@ -349,7 +359,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
           : nothing
       }
     </div>
-    ${chrome.phoneBar}
+    ${bar(props, chrome.phoneBar)}
     ${
       props.signatureModalOpen
         ? viewerModule(

@@ -78,6 +78,7 @@ export abstract class ViewerProperties extends ViewerOptionsElement {
   @property({ attribute: "locale", reflect: false, type: String }) locale: VellumLocale = "en";
   @property({ attribute: "assets-path", reflect: false, type: String }) assetsPath: string =
     "/vellum-assets";
+  @property({ attribute: "hide-bars", reflect: false, type: Boolean }) hideBars: boolean = false;
   @property({ attribute: "mask-authors", reflect: true, type: Boolean }) maskAuthors: boolean =
     false;
   @property({ attribute: "mask-form-values", reflect: true, type: Boolean })

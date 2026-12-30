@@ -40,6 +40,7 @@ type Events = {
   onPdfSave?: (e: ViewerEvents["vellum-pdf-save"]) => void;
   onXfdfExport?: (e: ViewerEvents["vellum-xfdf-export"]) => void;
   onPrintResult?: (e: ViewerEvents["vellum-print-result"]) => void;
+  onControlStateChange?: (e: ViewerEvents["control-state-change"]) => void;
   onMaskAuthorsChange?: (e: ViewerEvents["mask-authors-change"]) => void;
   onMaskFormValuesChange?: (e: ViewerEvents["mask-form-values-change"]) => void;
 };

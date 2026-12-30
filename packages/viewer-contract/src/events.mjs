@@ -18,4 +18,5 @@ export const viewerEvents = {
   "vellum-pdf-save": event("{ bytes: Uint8Array }"),
   "vellum-xfdf-export": event("{ xfdf: string }"),
   "vellum-print-result": event("PrintResult"),
+  "control-state-change": event("ViewerControlState"),
 };

@@ -4,6 +4,7 @@ import { renderViewerShell } from "../components/viewer-shell.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { createViewerAliasBinding } from "./author-alias.js";
 import type { EncryptNotice, ViewerShellActions } from "./viewer-actions.js";
+import { rememberShellProps } from "./viewer-commands.js";
 import type { ViewerConfirmations } from "./viewer-confirmations.js";
 import {
   buildHostShellProps,
@@ -40,12 +41,14 @@ export function renderViewerElement(
     }),
     deps.shellActions,
   );
-  return renderViewerShell({
+  const shell = rememberShellProps(host, {
     ...props,
+    hideBars: host.hideBars,
     ...deps.authorAliases.props(props.messages),
     renderInterruption: deps.renderer.interruption.notice(host.viewerState?.document),
     ...deps.confirmations.actions(props),
     linkOptions: deps.linkOptions,
     ...viewerAccess(host),
   });
+  return renderViewerShell(shell);
 }
