@@ -188,6 +188,30 @@ test("#1241 JSON import preview validates, shows counts only, handles stale revi
   await expect(builder.locator(".list-item")).toHaveCount(2);
 });
 
+test("#4152 local edits to a field snapshot preserve the import review counts", async ({
+  page,
+}) => {
+  const { builder, dialog } = await mountBuilder(page, "en");
+  await builder.locator('button[data-add-field="select"]').click();
+  const originalJson = await builder.evaluate((el) => {
+    const { controller, selectedId } = el as VellumFormBuilderElement;
+    const json = controller.toJson();
+    const field = controller.getField(selectedId ?? "");
+    if (!field) throw new Error("Expected a selected field");
+    field.rect.left = 0.5;
+    field.options?.push("Local option");
+    return json;
+  });
+
+  const pending = builder.evaluate(
+    (el, json) => (el as VellumFormBuilderElement).requestImportJson(json),
+    originalJson,
+  );
+  await expect(dialog.locator("#confirm-message")).toContainText("changed 0, removed 0");
+  await dialog.locator('[data-action="cancel"]').click();
+  expect((await pending).applied).toBe(false);
+});
+
 test("#1356 keyboard enters field list via Tab, selects field with ArrowUp, edits name", async ({
   page,
 }) => {
