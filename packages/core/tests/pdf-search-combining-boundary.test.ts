@@ -84,4 +84,27 @@ describe("PDF whole-word search with combining marks (#4249)", () => {
       }
     },
   );
+
+  it("folds sigma across a line separator while preserving the surrounding mark boundary", () => {
+    const mark = "\u{1d165}";
+    const raw = `😀 Ο\u2028Σ${mark}`;
+    const partial = { pageIndex: 0, startChar: 3, charLen: 3 };
+    const complete = { pageIndex: 0, startChar: 3, charLen: 5 };
+    const handle = createSearchIndex(core);
+    expect(handle).toBeGreaterThan(0);
+    try {
+      expect(setSearchIndexPage(core, handle, 0, raw)).toBe(true);
+      expect(querySearchIndex(core, handle, "ος")).toMatchObject([partial]);
+      expect(querySearchIndex(core, handle, "ος", { wholeWord: true })).toEqual([]);
+      expect(querySearchIndex(core, handle, `ος${mark}`, { wholeWord: true })).toMatchObject([
+        complete,
+      ]);
+      expect(findCrossLineRanges(raw, /ος/giu, true, true)).toEqual([]);
+      expect(findCrossLineRanges(raw, new RegExp(`ος${mark}`, "giu"), true, true)).toEqual([
+        { start: complete.startChar, length: complete.charLen },
+      ]);
+    } finally {
+      destroySearchIndex(core, handle);
+    }
+  });
 });

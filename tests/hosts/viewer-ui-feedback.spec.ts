@@ -15,15 +15,17 @@ interface PageSpec {
   labels: Label[];
 }
 
+type TestFont = "Helvetica" | "Symbol";
+
 /** ASCII only, so each character is one byte in the xref offsets. */
-function buildPdf(pages: PageSpec[], toUnicode?: string): Buffer {
+function buildPdf(pages: PageSpec[], toUnicode?: string, font: TestFont = "Helvetica"): Buffer {
   const kids = pages.map((_, i) => `${4 + i * 2} 0 R`).join(" ");
+  const encoding = toUnicode && font === "Helvetica" ? " /Encoding /WinAnsiEncoding" : "";
+  const mapping = toUnicode ? ` /ToUnicode ${4 + pages.length * 2} 0 R` : "";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`,
-    toUnicode
-      ? `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /ToUnicode ${4 + pages.length * 2} 0 R >>`
-      : "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Type /Font /Subtype /Type1 /BaseFont /${font}${encoding}${mapping} >>`,
   ];
   for (const {
     size: [width, height],
@@ -72,12 +74,12 @@ function testToUnicode(mappings: string[]): string {
   ].join("\n");
 }
 
-async function openPdf(p: Page, pages: PageSpec[], toUnicode?: string) {
+async function openPdf(p: Page, pages: PageSpec[], toUnicode?: string, font?: TestFont) {
   await p.goto("/");
   await p.locator("#file-picker").setInputFiles({
     name: "feedback.pdf",
     mimeType: "application/pdf",
-    buffer: buildPdf(pages, toUnicode),
+    buffer: buildPdf(pages, toUnicode, font),
   });
   await expect(button(p, "Page 1")).toBeVisible();
 }
@@ -292,6 +294,47 @@ test("whole-word PDF search spans a line separator and respects a paragraph sepa
   }
   await expect(status).toHaveText("1 / 1");
   await expect(highlight.first()).toBeVisible();
+});
+
+test("case-insensitive whole-word PDF search equates Greek sigma forms #4252", async ({
+  page: p,
+}) => {
+  await p.setViewportSize({ width: 1000, height: 720 });
+  // Adobe Symbol encodes capital sigma as S, lowercase sigma as s, and final sigma as V.
+  await openPdf(
+    p,
+    [{ size: [520, 240], labels: [["OS os oV", 64, 175]] }],
+    testToUnicode([
+      "<20> <0020>",
+      "<4F> <039F>",
+      "<53> <03A3>",
+      "<56> <03C2>",
+      "<6F> <03BF>",
+      "<73> <03C3>",
+    ]),
+    "Symbol",
+  );
+
+  const text = await p.locator("vellum-viewer").evaluate(async (viewer) => {
+    const engine = (viewer as HTMLElement & { getEngine(): VellumEngine }).getEngine();
+    return (await engine.getPageText(0)).fullText;
+  });
+  expect(text).toContain("ΟΣ οσ ος");
+
+  await button(p, "Search").first().click();
+  await button(p, "Whole Word").click();
+  const input = p.locator(".search-input");
+  await input.fill("ος");
+  await input.press("Enter");
+
+  const status = p.locator("#search-status");
+  if (shots) {
+    await expect(status).toHaveText(/^1 \/ [13]$/);
+    await expect(p.locator(".search-hit.active").first()).toBeVisible();
+    await shot(p, "4252-sigma");
+  }
+  await expect(status).toHaveText("1 / 3");
+  await expect(p.locator(".search-hit")).toHaveCount(3);
 });
 
 test("a failed merge is explained and keeps the document #2606", async ({ page: p }) => {

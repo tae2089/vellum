@@ -25,12 +25,21 @@ fn extract_snippet(chars: &[char], start: usize, len: usize) -> String {
     chars[from..to].iter().collect()
 }
 
-fn build_lower_with_map(original_chars: &[char]) -> (Vec<char>, Vec<usize>) {
+/// Keeps lowercase expansions while applying Unicode simple folds to the resulting scalars.
+pub(crate) fn fold_literal_case(ch: char) -> impl Iterator<Item = char> {
+    ch.to_lowercase().map(|lower| {
+        unicode_case_mapping::case_folded(lower)
+            .and_then(|mapped| char::from_u32(mapped.get()))
+            .unwrap_or(lower)
+    })
+}
+
+fn build_folded_with_map(original_chars: &[char]) -> (Vec<char>, Vec<usize>) {
     let mut folded = Vec::with_capacity(original_chars.len());
     let mut map = Vec::with_capacity(original_chars.len());
     for (orig_idx, ch) in original_chars.iter().enumerate() {
-        for lower in ch.to_lowercase() {
-            folded.push(lower);
+        for mapped in fold_literal_case(*ch) {
+            folded.push(mapped);
             map.push(orig_idx);
         }
     }
@@ -47,7 +56,7 @@ fn find_page_matches(
     let (haystack, hay_to_orig) = if case_sensitive {
         (original_chars.clone(), (0..original_chars.len()).collect())
     } else {
-        build_lower_with_map(&original_chars)
+        build_folded_with_map(&original_chars)
     };
 
     if needle_chars.is_empty() || haystack.len() < needle_chars.len() {
@@ -86,7 +95,7 @@ pub fn search_pages(pages: &[&str], search: &SearchQuery) -> Vec<TextMatchRange>
     let needle_chars: Vec<char> = if search.case_sensitive {
         trimmed.chars().collect()
     } else {
-        trimmed.chars().flat_map(char::to_lowercase).collect()
+        trimmed.chars().flat_map(fold_literal_case).collect()
     };
 
     let mut results = Vec::new();
