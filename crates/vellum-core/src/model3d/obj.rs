@@ -184,7 +184,7 @@ fn process_obj_line(
     limits: Model3dLimits,
 ) -> Result<(), Model3dError> {
     let start = skip_ws(line, 0);
-    if start >= line.len() || line[start] == b'#' {
+    if start >= line.len() {
         return Ok(());
     }
     let cmd_end = read_token_end(line, start);
@@ -226,7 +226,12 @@ pub fn parse_obj_mesh(bytes: &[u8], limits: Model3dLimits) -> Result<Mesh3dData,
         let delta = (raw_end - pos) + usize::from(nl.is_some());
         byte_total = byte_total.saturating_add(delta);
         assert_3d_limits(byte_total, 0, 0, limits)?;
-        let raw = &bytes[pos..line_end];
+        // Only the geometry before a comment can request line continuation.
+        let physical_line = &bytes[pos..line_end];
+        let raw = physical_line
+            .split(|&byte| byte == b'#')
+            .next()
+            .unwrap_or_default();
         let trimmed = trim_end_ws(raw);
         if let Some(without_slash) = trimmed.strip_suffix(b"\\") {
             pending.extend_from_slice(without_slash);

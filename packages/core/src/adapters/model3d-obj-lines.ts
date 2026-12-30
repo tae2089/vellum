@@ -9,21 +9,23 @@ export function readObjCommand(line: string): { kind: "v" | "f"; argsStart: numb
   return argsStart === start + 1 ? { kind, argsStart } : undefined;
 }
 
-/** Joins OBJ physical rows using the same #1503 rules for buffered and range reads. */
+/** Strips per-row OBJ comments before joining physical lines for buffered and range reads. */
 export class ObjLogicalLines {
   private pending = "";
 
   constructor(private readonly checkLineLength: (length: number) => void) {}
 
   append(raw: string): string | undefined {
-    const trimmed = raw.trimEnd();
+    const hash = raw.indexOf("#");
+    const content = hash === -1 ? raw : raw.slice(0, hash);
+    const trimmed = content.trimEnd();
     if (trimmed.endsWith("\\")) {
       this.checkLineLength(this.pending.length + trimmed.length);
       this.pending += `${trimmed.slice(0, -1)} `;
       return undefined;
     }
-    this.checkLineLength(this.pending.length + raw.length);
-    const line = this.pending + raw;
+    this.checkLineLength(this.pending.length + content.length);
+    const line = this.pending + content;
     this.pending = "";
     return line;
   }
