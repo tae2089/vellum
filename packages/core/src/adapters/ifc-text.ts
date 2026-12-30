@@ -1,5 +1,6 @@
 import {
   extractStepArg,
+  skipStepQuotedString,
   tryDecodeStepX2,
   tryDecodeStepX4,
   unwrapStepQuotedString,
@@ -40,15 +41,6 @@ function hexDigitValue(code: number): number {
 
 function isUpperAsciiIdent(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || code === 95;
-}
-
-function isAsciiLetterOrDigit(code: number): boolean {
-  return (
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122) ||
-    (code >= 48 && code <= 57) ||
-    code === 95
-  );
 }
 
 /** Truncates a decoded string to `maxChars` without splitting a UTF-16 surrogate pair. */
@@ -265,33 +257,49 @@ function skipWsLinear(text: string, start: number, tick: () => void): number {
   return i;
 }
 
-function isFollowedBySemicolon(text: string, afterIdx: number): boolean {
-  let look = afterIdx;
-  while (look < text.length && text.charCodeAt(look) <= 32) look += 1;
-  return text.charCodeAt(look) === 59;
+function findHeaderStatementEnd(text: string, start: number, tick: () => void): number {
+  let i = start;
+  while (i < text.length) {
+    tick();
+    const ch = text.charCodeAt(i);
+    if (ch === 59) return i;
+    if (ch === 39) {
+      i = skipStepQuotedString(text, i);
+    } else if (ch === 40) {
+      i = findMatchingParenQuoteAware(text, i, tick);
+      if (i < 0) return -1;
+    } else {
+      i += 1;
+    }
+  }
+  return -1;
 }
 
-function readHeaderClauseSpan(
+function afterHeaderKeyword(text: string, start: number, key: string, tick: () => void): number {
+  return matchesAsciiInsensitive(text, start, key)
+    ? skipWsLinear(text, start + key.length, tick)
+    : -1;
+}
+
+function endsHeaderSection(text: string, start: number, end: number, tick: () => void): boolean {
+  if (afterHeaderKeyword(text, start, "ENDSEC", tick) === end) return true;
+  const data = afterHeaderKeyword(text, start, "DATA", tick);
+  return data === end || text.charCodeAt(data) === 40;
+}
+
+function readHeaderDeclaration(
   text: string,
-  openIdx: number,
+  start: number,
+  end: number,
+  key: string,
   tick: () => void,
 ): { start: number; end: number } | null {
-  let k = openIdx + 1;
-  let inQuote = false;
-  while (k < text.length) {
-    tick();
-    const ch = text.charCodeAt(k);
-    if (inQuote) {
-      if (ch === 39 && text.charCodeAt(k + 1) === 39) k += 1;
-      else if (ch === 39) inQuote = false;
-    } else if (ch === 39) inQuote = true;
-    else if (ch === 59) return null;
-    else if (ch === 41 && isFollowedBySemicolon(text, k + 1)) {
-      return { start: openIdx + 1, end: k };
-    }
-    k += 1;
-  }
-  return null;
+  const open = afterHeaderKeyword(text, start, key, tick);
+  if (text.charCodeAt(open) !== 40) return null;
+  const close = findMatchingParenQuoteAware(text, open, tick);
+  return close > 0 && skipWsLinear(text, close, tick) === end
+    ? { start: open + 1, end: close - 1 }
+    : null;
 }
 
 function findHeaderRawSpan(
@@ -299,19 +307,23 @@ function findHeaderRawSpan(
   upperKey: string,
   tick: () => void,
 ): { start: number; end: number } | null {
-  let i = 0;
-  while (i < text.length) {
-    tick();
-    if (!matchesAsciiInsensitive(text, i, upperKey)) {
-      i += 1;
-      continue;
+  let start = skipWsLinear(text, 0, tick);
+  let explicitHeader = false;
+  let fragment: { start: number; end: number } | null = null;
+  while (start < text.length && text.charCodeAt(start) !== 35) {
+    const end = findHeaderStatementEnd(text, start, tick);
+    if (end < 0 || endsHeaderSection(text, start, end, tick)) break;
+    if (afterHeaderKeyword(text, start, "HEADER", tick) === end) {
+      explicitHeader = true;
+      fragment = null;
+    } else {
+      const span = readHeaderDeclaration(text, start, end, upperKey, tick);
+      if (span && explicitHeader) return span;
+      fragment ??= span;
     }
-    const prevOk = i === 0 || !isAsciiLetterOrDigit(text.charCodeAt(i - 1));
-    const j = skipWsLinear(text, i + upperKey.length, tick);
-    if (prevOk && text.charCodeAt(j) === 40) return readHeaderClauseSpan(text, j, tick);
-    i = j;
+    start = skipWsLinear(text, end + 1, tick);
   }
-  return null;
+  return fragment;
 }
 
 /**

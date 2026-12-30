@@ -292,11 +292,11 @@ describe("Phase 103-4 (#1657) — linear IFC header/property parsing & caps", ()
     expect(x2Large / x2Small).toBeLessThan(2.2);
 
     const smallHdr = extractIfcHeaderValueWithStats(
-      `${"FILE_SCHEMA ".repeat(200)}FILE_SCHEMA(('IFC4'));`,
+      `HEADER;FILE_DESCRIPTION(('${"FILE_SCHEMA ".repeat(200)}'),'2;1');FILE_SCHEMA(('IFC4'));ENDSEC;`,
       "FILE_SCHEMA",
     );
     const largeHdr = extractIfcHeaderValueWithStats(
-      `${"FILE_SCHEMA ".repeat(400)}FILE_SCHEMA(('IFC4'));`,
+      `HEADER;FILE_DESCRIPTION(('${"FILE_SCHEMA ".repeat(400)}'),'2;1');FILE_SCHEMA(('IFC4'));ENDSEC;`,
       "FILE_SCHEMA",
     );
     expect(smallHdr.value).toBe("IFC4");
