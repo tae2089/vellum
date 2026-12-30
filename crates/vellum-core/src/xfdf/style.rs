@@ -1,4 +1,5 @@
 use crate::annotation::Color;
+use crate::pdf_type3_redact::tokenizer::{StreamToken, tokenize_content_stream};
 use crate::xml_entities::{InvalidXmlCharPolicy, decode_xml_entities};
 
 pub(crate) use crate::xml_entities::is_valid_xml_char;
@@ -38,20 +39,23 @@ fn unit_float_to_u8(v: f32) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-fn parse_unit_float(token: &str) -> Option<f32> {
-    token.parse::<f32>().ok().filter(|v| v.is_finite())
+fn parse_unit_float(token: &StreamToken) -> Option<f32> {
+    let StreamToken::Number { raw, .. } = token else {
+        return None;
+    };
+    raw.parse::<f32>().ok().filter(|v| v.is_finite())
 }
 
-fn parse_da_color_op(op: &str, tokens: &[&str], idx: usize) -> Option<Color> {
+fn parse_da_color_op(op: &str, tokens: &[StreamToken], idx: usize) -> Option<Color> {
     match op {
         "rg" if idx >= 3 => Some(Color {
-            r: unit_float_to_u8(parse_unit_float(tokens[idx - 3])?),
-            g: unit_float_to_u8(parse_unit_float(tokens[idx - 2])?),
-            b: unit_float_to_u8(parse_unit_float(tokens[idx - 1])?),
+            r: unit_float_to_u8(parse_unit_float(&tokens[idx - 3])?),
+            g: unit_float_to_u8(parse_unit_float(&tokens[idx - 2])?),
+            b: unit_float_to_u8(parse_unit_float(&tokens[idx - 1])?),
             a: 255,
         }),
         "g" if idx >= 1 => {
-            let g = unit_float_to_u8(parse_unit_float(tokens[idx - 1])?);
+            let g = unit_float_to_u8(parse_unit_float(&tokens[idx - 1])?);
             Some(Color {
                 r: g,
                 g,
@@ -60,10 +64,10 @@ fn parse_da_color_op(op: &str, tokens: &[&str], idx: usize) -> Option<Color> {
             })
         }
         "k" if idx >= 4 => {
-            let c = parse_unit_float(tokens[idx - 4])?.clamp(0.0, 1.0);
-            let m = parse_unit_float(tokens[idx - 3])?.clamp(0.0, 1.0);
-            let y = parse_unit_float(tokens[idx - 2])?.clamp(0.0, 1.0);
-            let k = parse_unit_float(tokens[idx - 1])?.clamp(0.0, 1.0);
+            let c = parse_unit_float(&tokens[idx - 4])?.clamp(0.0, 1.0);
+            let m = parse_unit_float(&tokens[idx - 3])?.clamp(0.0, 1.0);
+            let y = parse_unit_float(&tokens[idx - 2])?.clamp(0.0, 1.0);
+            let k = parse_unit_float(&tokens[idx - 1])?.clamp(0.0, 1.0);
             Some(Color {
                 r: unit_float_to_u8((1.0 - c) * (1.0 - k)),
                 g: unit_float_to_u8((1.0 - m) * (1.0 - k)),
@@ -77,15 +81,20 @@ fn parse_da_color_op(op: &str, tokens: &[&str], idx: usize) -> Option<Color> {
 
 /// Parses font size (`Tf`) and text color (`rg`/`g`/`k`) from a PDF `defaultappearance` string.
 pub(crate) fn parse_default_appearance(da: &str) -> (Option<f32>, Option<Color>) {
-    let tokens: Vec<&str> = da.split_whitespace().collect();
+    let Some(tokens) = tokenize_content_stream(da.as_bytes()) else {
+        return (None, None);
+    };
     let (mut font_size, mut color) = (None, None);
-    for (idx, &tok) in tokens.iter().enumerate() {
-        if tok == "Tf"
+    for (idx, token) in tokens.iter().enumerate() {
+        let StreamToken::Op { raw: op } = token else {
+            continue;
+        };
+        if op == "Tf"
             && idx >= 1
-            && let Some(sz) = parse_unit_float(tokens[idx - 1]).filter(|&v| v > 0.0)
+            && let Some(sz) = parse_unit_float(&tokens[idx - 1]).filter(|&v| v > 0.0)
         {
             font_size = Some(sz);
-        } else if let Some(parsed) = parse_da_color_op(tok, &tokens, idx) {
+        } else if let Some(parsed) = parse_da_color_op(op, &tokens, idx) {
             color = Some(parsed);
         }
     }
