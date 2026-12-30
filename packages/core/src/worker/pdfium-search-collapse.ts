@@ -83,9 +83,18 @@ function consumeLineBreakRun(raw: string, start: number): number {
 }
 
 export function isWholeWordBoundary(text: string, start: number, end: number): boolean {
-  const leftOk = start <= 0 || !WORD_CHAR_RE.test(text[start - 1]);
-  const rightOk = end >= text.length || !WORD_CHAR_RE.test(text[end]);
-  return leftOk && rightOk;
+  // Match offsets are UTF-16. A code point that starts two units before the match
+  // is the left neighbor when it occupies both of those units.
+  const previousPair = text.codePointAt(start - 2);
+  const left =
+    previousPair !== undefined && previousPair > 0xffff
+      ? String.fromCodePoint(previousPair)
+      : (text[start - 1] ?? "");
+  const right = text.codePointAt(end);
+  return (
+    !WORD_CHAR_RE.test(left) &&
+    (right === undefined || !WORD_CHAR_RE.test(String.fromCodePoint(right)))
+  );
 }
 
 export function hasLineBreakOrSoftHyphen(text: string): boolean {
