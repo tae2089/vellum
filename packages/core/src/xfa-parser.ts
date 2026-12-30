@@ -3,7 +3,7 @@ import { scanPdfDictEntries } from "./pdf-dict-strip.js";
 import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { pdfHasAcroFormXfa, resolveLatestPdfTrailer } from "./pdf-trailer-resolve.js";
-import { findFirstDataElementSpan } from "./xfa-data-span.js";
+import { findFirstDataElementSpan, findXfaDataPacketEnds } from "./xfa-data-span.js";
 import {
   findExactIndexedLeaf,
   findMatchingLeavesBySuffix,
@@ -200,6 +200,7 @@ function applyTemplateTag(
 }
 
 function parseTemplateFields(xml: string): TemplateField[] {
+  const dataPacketEnds = findXfaDataPacketEnds(xml);
   const state: TemplateScanState = {
     fields: [],
     subformStack: [],
@@ -212,7 +213,7 @@ function parseTemplateFields(xml: string): TemplateField[] {
   while (i < xml.length) {
     const lt = xml.indexOf("<", i);
     if (lt < 0) break;
-    const skipped = skipSpecialNodeNonThrowing(xml, lt);
+    const skipped = dataPacketEnds.get(lt) ?? skipSpecialNodeNonThrowing(xml, lt);
     if (skipped !== null) {
       i = skipped;
       continue;

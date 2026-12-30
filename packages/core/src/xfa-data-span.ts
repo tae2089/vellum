@@ -95,6 +95,32 @@ export function findXdpRootCloseStart(xml: string): number | null {
   return closeStart;
 }
 
+/** Indexes data packet boundaries so the template scan can skip the entire packet. */
+export function findXfaDataPacketEnds(xml: string): ReadonlyMap<number, number> {
+  const ends = new Map<number, number>();
+  if (!xml.includes("data")) return ends;
+  const parser = createXfaPacketParser();
+  let tagStart = 0;
+  let packet: { tag: SaxesTagNS; start: number } | undefined;
+  parser.on("opentagstart", () => {
+    tagStart = xml.lastIndexOf("<", parser.position - 1);
+  });
+  parser.on("opentag", (tag) => {
+    if (packet || (tag.local !== "datasets" && tag.local !== "data")) return;
+    if (tag.uri === XFA_DATA_NAMESPACE || (tag.uri === "" && tag.prefix === "")) {
+      packet = { tag, start: tagStart };
+    }
+  });
+  parser.on("closetag", (tag) => {
+    if (packet?.tag !== tag) return;
+    ends.set(packet.start, parser.position);
+    packet = undefined;
+  });
+  parser.write(xml).close();
+  if (packet) ends.set(packet.start, xml.length);
+  return ends;
+}
+
 /** Resolves the XFA data QName in scope and retains byte-for-byte source ranges for the writer. */
 export function findFirstDataElementSpan(
   xml: string,
