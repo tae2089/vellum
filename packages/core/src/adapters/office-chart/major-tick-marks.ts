@@ -1,12 +1,32 @@
 import type { PlotRect, ValueRange } from "../office-chart-axes.js";
+import { getXmlAttr } from "../office-xml-attributes.js";
+import type { BalancedTagMatch } from "../office-xml-balance.js";
+import { readOfficeDirectChildren } from "../office-xml-children.js";
+import { officeNamespacePrefix } from "../office-xml-namespaces.js";
 import { categoryPointX, valueAxisCoordinate } from "./axis-crossing.js";
 import type { OoxmlChartAxis } from "./chart-types.js";
 import { dateCategoryFraction } from "./date-categories.js";
 
 export type ChartMajorTickMark = "cross" | "out" | "in" | "none";
 
-export function parseMajorTickMark(xml: string): Pick<OoxmlChartAxis, "majorTickMark"> {
-  const val = /<c:majorTickMark\b[^>]*\bval\s*=\s*["'](cross|out|in|none)["']/.exec(xml)?.[1];
+function isChartMajorTickMark(child: BalancedTagMatch, axisAttrs: string): boolean {
+  const colon = child.tag.indexOf(":");
+  if (child.tag.slice(colon + 1) !== "majorTickMark") return false;
+  const prefix = colon < 0 ? "" : child.tag.slice(0, colon);
+  const declaration = prefix ? `xmlns:${prefix}` : "xmlns";
+  const uri = getXmlAttr(child.attrs, declaration) ?? getXmlAttr(axisAttrs, declaration);
+  // Office parts use a canonical c: prefix after normalization. A local declaration wins.
+  return uri === null ? prefix === "c" : officeNamespacePrefix(uri) === "c";
+}
+
+export function parseMajorTickMark(
+  xml: string,
+  axisAttrs = "",
+): Pick<OoxmlChartAxis, "majorTickMark"> {
+  const mark = readOfficeDirectChildren(xml).find((child) =>
+    isChartMajorTickMark(child, axisAttrs),
+  );
+  const val = mark && getXmlAttr(mark.attrs, "val");
   return val === "cross" || val === "out" || val === "in" || val === "none"
     ? { majorTickMark: val }
     : {};
