@@ -1,6 +1,21 @@
 {
   "name": "@vellum-sdk/svelte",
   "version": "0.3.0",
+  "description": "Svelte 5 wrapper components for the Vellum web document viewer SDK.",
+  "keywords": [
+    "vellum",
+    "svelte",
+    "svelte5",
+    "pdf-viewer",
+    "document-viewer",
+    "wasm",
+    "hwp",
+    "docx"
+  ],
+  "homepage": "https://github.com/tae2089/vellum#readme",
+  "bugs": {
+    "url": "https://github.com/tae2089/vellum/issues"
+  },
   "license": "MIT",
   "publishConfig": {
     "access": "public"

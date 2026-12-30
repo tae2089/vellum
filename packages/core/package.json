@@ -1,6 +1,26 @@
 {
   "name": "@vellum-sdk/core",
   "version": "0.3.0",
+  "description": "Headless multi-framework web document viewer SDK powered by Dual-WASM (PDFium + Rust) in a Dedicated Web Worker.",
+  "keywords": [
+    "vellum",
+    "pdf",
+    "pdf-viewer",
+    "document-viewer",
+    "wasm",
+    "webassembly",
+    "hwp",
+    "hwpx",
+    "docx",
+    "xlsx",
+    "pptx",
+    "pdfium",
+    "rust"
+  ],
+  "homepage": "https://github.com/tae2089/vellum#readme",
+  "bugs": {
+    "url": "https://github.com/tae2089/vellum/issues"
+  },
   "license": "MIT",
   "publishConfig": {
     "access": "public"

@@ -1,6 +1,20 @@
 {
   "name": "@vellum-sdk/angular",
   "version": "0.3.0",
+  "description": "Standalone Angular wrapper components for the Vellum web document viewer SDK.",
+  "keywords": [
+    "vellum",
+    "angular",
+    "pdf-viewer",
+    "document-viewer",
+    "wasm",
+    "hwp",
+    "docx"
+  ],
+  "homepage": "https://github.com/tae2089/vellum#readme",
+  "bugs": {
+    "url": "https://github.com/tae2089/vellum/issues"
+  },
   "license": "MIT",
   "publishConfig": {
     "access": "public"
