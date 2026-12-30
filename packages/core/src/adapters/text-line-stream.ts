@@ -29,11 +29,12 @@ function lineContentEnd(text: string, start: number, end: number): number {
   return end > start && text[end - 1] === "\r" ? end - 1 : end;
 }
 
-function assertLineLength(length: number, limit: number): void {
-  if (length > limit) {
+export function assertStreamLineLength(length: number, maxLineChars: number | undefined): void {
+  if (maxLineChars !== undefined && length > maxLineChars) {
     throw new VellumError(
       "STREAMING_MEMORY_LIMIT_EXCEEDED",
-      `Streaming text line exceeds the ${limit}-character limit.`,
+      `Text line length (${length} UTF-16 code units) exceeds streaming limit (${maxLineChars}).`,
+      { details: { lineChars: length, maxLineChars } },
     );
   }
 }
@@ -49,7 +50,7 @@ export async function streamTextLines(
   options?: { chunkBytes?: number; maxLineChars?: number },
 ): Promise<void> {
   let carry = "";
-  const limit = options?.maxLineChars ?? Number.POSITIVE_INFINITY;
+  const limit = options?.maxLineChars;
   const finished = await streamTextChunks(
     source,
     async (chunk) => {
@@ -62,12 +63,12 @@ export async function streamTextLines(
         if (end === text.length) break;
         // Leave a CR at the chunk boundary pending until we can distinguish CR from CRLF.
         if (end + 1 === text.length && text.charCodeAt(end) === 13) break;
-        assertLineLength(end - start, limit);
+        assertStreamLineLength(end - start, limit);
         if ((await onLine(text.slice(start, end))) === false) return false;
         start = next;
         scanFrom = next;
       }
-      assertLineLength(lineContentEnd(text, start, text.length) - start, limit);
+      assertStreamLineLength(lineContentEnd(text, start, text.length) - start, limit);
       carry = text.slice(start);
       return undefined;
     },
@@ -75,7 +76,7 @@ export async function streamTextLines(
   );
   if (finished && carry.length > 0) {
     const end = lineContentEnd(carry, 0, carry.length);
-    assertLineLength(end, limit);
+    assertStreamLineLength(end, limit);
     await onLine(carry.slice(0, end));
   }
 }
