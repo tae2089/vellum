@@ -20,6 +20,7 @@ import {
 } from "./pdf-object-parser.js";
 import { stripPdfComments } from "./pdf-page-tree-parse.js";
 import { decodeLatin1Fast, decodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { resolveLatestPdfTrailer } from "./pdf-trailer-resolve.js";
 
 // Allow 32 bytes per pair at the existing maximum of 8,192 entries.
 const MAX_HEADER_BYTES = 256 * 1024;
@@ -340,9 +341,8 @@ export function findCatalogObjNumAcrossXref(
   pdfBytes: Uint8Array,
   objects: readonly ParsedIndirectObject[],
 ): number | null {
-  const tailText = decodeLatin1Fast(pdfBytes.subarray(Math.max(0, pdfBytes.byteLength - 65536)));
-  const trailerRoot = [...tailText.matchAll(/\/Root\s+(\d+)\s+\d+\s+R\b/g)].at(-1)?.[1];
-  if (trailerRoot) return Number.parseInt(trailerRoot, 10);
+  const resolved = resolveLatestPdfTrailer(pdfBytes)?.rootObjNum;
+  if (resolved) return resolved;
   for (let i = objects.length - 1; i >= 0; i--) {
     const obj = objects[i];
     if (!obj) continue;

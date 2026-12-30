@@ -39,6 +39,7 @@ import {
   splitObjectStream,
 } from "./pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { resolveLatestPdfTrailer } from "./pdf-trailer-resolve.js";
 import type { PdfEncryptionAlgorithm, PdfEncryptionOptions } from "./types.js";
 
 export interface PdfEncryptionResult {
@@ -128,18 +129,15 @@ function encryptObjectBody(
   return concatBytes([headerPart, streamPrefix, encryptedStream, streamSuffix, tailPart]);
 }
 
-function extractTrailerRefs(text: string): { rootRef: string; infoRef: string | null } {
-  const rootMatches = [...text.matchAll(/\/Root\s+(\d+\s+\d+\s+R)/g)];
-  const lastRoot = rootMatches[rootMatches.length - 1];
-  if (!lastRoot?.[1]) {
+function extractTrailerRefs(pdfBytes: Uint8Array): { rootRef: string; infoRef: string | null } {
+  const trailer = resolveLatestPdfTrailer(pdfBytes);
+  if (!trailer?.rootRef) {
     throw new VellumError(
       "RENDER_FAILED",
       "Unable to locate /Root reference in PDF trailer for encryption.",
     );
   }
-  const infoMatches = [...text.matchAll(/\/Info\s+(\d+\s+\d+\s+R)/g)];
-  const lastInfo = infoMatches[infoMatches.length - 1];
-  return { rootRef: lastRoot[1], infoRef: lastInfo?.[1] ?? null };
+  return { rootRef: trailer.rootRef, infoRef: trailer.infoRef ?? null };
 }
 
 interface SecurityHandlerPlan {
@@ -286,7 +284,7 @@ export function encryptPdfBytes(
       "Cannot encrypt PDF: PDF encryption status could not be determined.",
     );
   }
-  const { rootRef, infoRef } = extractTrailerRefs(fullText);
+  const { rootRef, infoRef } = extractTrailerRefs(pdfBytes);
   const algorithm: PdfEncryptionAlgorithm = options.algorithm ?? "aes-256";
   const documentId =
     options.documentId && options.documentId.length === 16 ? options.documentId : randomBytes(16);

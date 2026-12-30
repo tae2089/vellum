@@ -7,9 +7,18 @@ import type { MetadataReply } from "./worker/pdf-metadata-worker.js";
 type Metadata = Extract<MetadataReply, { kind: "ok" }>["value"];
 type Listed = Extract<MetadataReply, { kind: "listed" }>["value"];
 type Source = Blob | ArrayBuffer | Uint8Array;
+const DEFAULT_METADATA_TIMEOUT_MS = 15_000;
+
 interface Options {
   signal?: AbortSignal;
   trustedTypesPolicy?: TrustedTypesPolicyLike;
+  timeoutMs?: number;
+}
+
+function resolveTimeoutMs(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : DEFAULT_METADATA_TIMEOUT_MS;
 }
 
 /** A deferred row shows the stored byte count until a host requests the original data. */
@@ -29,6 +38,7 @@ function connectRows(
   thread: Worker,
   signal: AbortSignal,
   list: PdfAttachmentMeta[],
+  timeoutMs: number,
 ): PdfAttachmentRow[] {
   const pending = new Map<
     number,
@@ -70,7 +80,7 @@ function connectRows(
     return new Promise<PdfAttachment>((resolve, reject) => {
       if (stopped) return reject(failed());
       const requestId = ++nextId;
-      pending.set(requestId, { id, resolve, reject, timer: setTimeout(stop, 15_000) });
+      pending.set(requestId, { id, resolve, reject, timer: setTimeout(stop, timeoutMs) });
       try {
         thread.postMessage({ type: "read-attachment", requestId, id });
       } catch {
@@ -98,7 +108,13 @@ function unavailable(): PdfAttachment {
   };
 }
 
-function start(thread: Worker, source: Source, deferred: boolean, signal?: AbortSignal) {
+function start(
+  thread: Worker,
+  source: Source,
+  deferred: boolean,
+  timeoutMs: number,
+  signal?: AbortSignal,
+) {
   return new Promise<Metadata | Listed | "encrypted" | null>((resolve, reject) => {
     if (signal?.aborted) return resolve(null);
     function finish(result: Metadata | Listed | "encrypted" | null | VellumError) {
@@ -109,7 +125,7 @@ function start(thread: Worker, source: Source, deferred: boolean, signal?: Abort
     }
     const abort = () => finish(null);
     const fail = () => finish(failed());
-    const timer = setTimeout(fail, 15_000);
+    const timer = setTimeout(fail, timeoutMs);
     signal?.addEventListener("abort", abort, { once: true });
     thread.onerror = (event) => {
       event.preventDefault();
@@ -164,7 +180,8 @@ async function run(
     thread = new Worker(new URL("./worker/pdf-metadata-worker.js", import.meta.url), {
       type: "module",
     });
-    const result = await start(thread, source, deferred, signal);
+    const timeoutMs = resolveTimeoutMs(options.timeoutMs);
+    const result = await start(thread, source, deferred, timeoutMs, signal);
     if (signal?.aborted || !result) return null;
     if (result === "encrypted") return result;
     if (!deferred) return result as Metadata;
@@ -172,7 +189,7 @@ async function run(
     const { pdfAttachments, limitExceeded, ...layers } = result as Listed;
     if (!pdfAttachments.length)
       return { ...layers, pdfAttachments: limitExceeded ? [unavailable()] : [] };
-    const rows = connectRows(thread, signal, pdfAttachments);
+    const rows = connectRows(thread, signal, pdfAttachments, timeoutMs);
     thread = undefined; // Ownership moved to the reader until the document signal is aborted.
     return { ...layers, pdfAttachments: rows };
   } catch (error) {

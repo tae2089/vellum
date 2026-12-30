@@ -178,8 +178,8 @@ function scrubEntryAltAndStreams(
   let dict = stripSideCopyKeys(dictIn, ctx.counters);
   let streamData = streamIn;
   if (tokens.length === 0) return { dict, streamData };
-  if (/\/(?:Alt|ActualText|E)\s*[<(]/.test(dict)) {
-    const alt = stripAltKeysIfMatching(dict, tokens);
+  if (/\/(?:Alt|ActualText|E)\b/.test(dict)) {
+    const alt = stripAltKeysIfMatching(dict, tokens, ctx.rawById);
     if (alt.removed > 0) {
       dict = alt.dict;
       ctx.counters.scrubbedAltCount += alt.removed;
