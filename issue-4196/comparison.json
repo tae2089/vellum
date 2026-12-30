@@ -1,0 +1,140 @@
+{
+  "chromium": {
+    "before": {
+      "printed": [
+        {
+          "first": true,
+          "second": true
+        },
+        {
+          "first": true,
+          "second": true
+        }
+      ],
+      "flattened": [
+        {
+          "first": true,
+          "second": true
+        },
+        {
+          "first": true,
+          "second": true
+        }
+      ]
+    },
+    "after": {
+      "printed": [
+        {
+          "first": true,
+          "second": false
+        },
+        {
+          "first": true,
+          "second": true
+        }
+      ],
+      "flattened": [
+        {
+          "first": true,
+          "second": false
+        },
+        {
+          "first": true,
+          "second": true
+        }
+      ]
+    }
+  },
+  "firefox": {
+    "before": {
+      "printed": [
+        {
+          "first": true,
+          "second": true
+        },
+        {
+          "first": true,
+          "second": true
+        }
+      ],
+      "flattened": [
+        {
+          "first": true,
+          "second": true
+        },
+        {
+          "first": true,
+          "second": true
+        }
+      ]
+    },
+    "after": {
+      "printed": [
+        {
+          "first": true,
+          "second": false
+        },
+        {
+          "first": true,
+          "second": true
+        }
+      ],
+      "flattened": [
+        {
+          "first": true,
+          "second": false
+        },
+        {
+          "first": true,
+          "second": true
+        }
+      ]
+    }
+  },
+  "webkit": {
+    "before": {
+      "printed": [
+        {
+          "first": true,
+          "second": true
+        },
+        {
+          "first": true,
+          "second": true
+        }
+      ],
+      "flattened": [
+        {
+          "first": true,
+          "second": true
+        },
+        {
+          "first": true,
+          "second": true
+        }
+      ]
+    },
+    "after": {
+      "printed": [
+        {
+          "first": true,
+          "second": false
+        },
+        {
+          "first": true,
+          "second": true
+        }
+      ],
+      "flattened": [
+        {
+          "first": true,
+          "second": false
+        },
+        {
+          "first": true,
+          "second": true
+        }
+      ]
+    }
+  }
+}
