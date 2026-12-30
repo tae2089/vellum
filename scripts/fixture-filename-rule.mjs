@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
 import ts from "typescript";
+import { exceptionLocation, indexLintExceptions } from "./lint-exceptions.mjs";
 import {
   constInitializer,
   createLintProgram,
@@ -79,32 +79,12 @@ function basename(file) {
 function readExceptions() {
   const file = "scripts/custom-lint-exceptions.json";
   if (!existsSync(file)) return new Map();
-  const entries = JSON.parse(readFileSync(file, "utf8"));
-  if (!Array.isArray(entries)) throw new Error(`${file} must contain an array`);
-  const exceptions = new Map();
-  for (const entry of entries) {
-    const { path, line, column, issue, reason } = entry ?? {};
-    if (
-      typeof path !== "string" ||
-      isAbsolute(path) ||
-      repoPath(path) !== path ||
-      !isSdkSource(path) ||
-      ![line, column, issue].every((n) => Number.isSafeInteger(n) && n > 0) ||
-      typeof reason !== "string" ||
-      !reason.trim() ||
-      entry.rule !== rule
-    ) {
-      throw new Error(`${file} requires an SDK path, positive line/column/issue, rule and reason`);
-    }
-    const key = location(path, line, column);
-    if (exceptions.has(key)) throw new Error(`Duplicate custom-lint exception ${key}`);
-    exceptions.set(key, entry);
-  }
-  return exceptions;
-}
-
-function location(file, line, column) {
-  return `${file}:${line}:${column}: ${rule}`;
+  return indexLintExceptions(JSON.parse(readFileSync(file, "utf8")), {
+    file,
+    rule,
+    acceptsPath: isSdkSource,
+    requirement: "an SDK path, positive line/column/issue, rule and reason",
+  });
 }
 
 function visitComparisons(node, compare) {
@@ -141,7 +121,7 @@ export function checkFixtureFileNames(paths, allFiles) {
         const { line, character } = source.getLineAndCharacterOfPosition(
           candidate.getStart(source),
         );
-        const key = location(file, line + 1, character + 1);
+        const key = exceptionLocation(file, line + 1, character + 1, rule);
         if (!exceptions.delete(key)) {
           findings.push(
             `${key} SDK behavior depends on fixture ${JSON.stringify(basename(value))}`,

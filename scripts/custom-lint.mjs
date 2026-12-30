@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Project-specific mechanical checks that Biome and check-boundaries.mjs do not cover.
 // Usage: node scripts/custom-lint.mjs [files...]   (no files: every tracked file)
+import { readFileSync } from "node:fs";
 import { checkFixtureFileNames } from "./fixture-filename-rule.mjs";
 import { listGitPaths } from "./git-paths.mjs";
 import { diagnoseOfficeXml } from "./office-xml-rule.mjs";
@@ -14,10 +15,23 @@ const diagnosticModes = new Map([
 const [option] = process.argv.slice(2);
 const mode = diagnosticModes.get(option);
 const args = process.argv.slice(mode ? 3 : 2);
-const files = args.length ? args : listGitPaths(["ls-files"]);
+let registry;
+if (option === "--diagnose-office-xml" && args[0] === "--reviewed-exceptions") {
+  registry = args.splice(0, 2)[1];
+  if (!registry) throw new Error("--reviewed-exceptions requires a JSON file");
+}
+const allFiles = args.length === 0;
+const files = allFiles ? listGitPaths(["ls-files"]) : args;
 if (mode) {
   const [diagnose, description] = mode;
-  const diagnostics = diagnose(files);
+  const diagnostics =
+    diagnose === diagnoseOfficeXml
+      ? diagnose(files, {
+          reviewed: registry ? JSON.parse(readFileSync(registry, "utf8")) : [],
+          registry,
+          allFiles,
+        })
+      : diagnose(files);
   if (diagnostics.length) console.log(diagnostics.join("\n"));
   console.log(`[custom-lint] ${diagnostics.length} ${description} diagnostics`);
 } else {
