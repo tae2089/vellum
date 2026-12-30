@@ -1,6 +1,7 @@
 import type { VellumLocale } from "../../i18n.js";
 import type { PlotRect } from "../office-chart-axes.js";
 import type { ChartBounds, ChartCartesianPlan } from "../office-chart-geometry.js";
+import { getXmlAttr } from "../office-xml-attributes.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
 import type { OoxmlChart, OoxmlChartType } from "./chart-types.js";
 
@@ -55,10 +56,9 @@ export function isHorizontalChartCombo(chart: OoxmlChart): boolean {
 }
 
 function isHorizontalBarPlot({ tag, body }: Plots[number]): boolean {
-  return (
-    (tag === "c:barChart" || tag === "c:bar3DChart") &&
-    /<c:barDir\b[^>]*\bval\s*=\s*["\x27]bar["\x27]/.test(body)
-  );
+  if (tag !== "c:barChart" && tag !== "c:bar3DChart") return false;
+  const dir = matchBalancedTags(body, ["c:barDir"])[0];
+  return dir ? getXmlAttr(dir.attrs, "val") === "bar" : false;
 }
 
 export function isOverlayPlot(tag: string): boolean {
@@ -77,11 +77,13 @@ export function horizontalComboPlots(plots: Plots): boolean {
 
 export function unsupportedChartFeatures(xml: string, plotArea: string, plots: Plots): string[] {
   const features: string[] = [];
-  if (plots.some(({ body }) => /<c:trendline(?:\s|\/?>)/.test(body))) features.push("trendline");
-  if (plots.some(({ body }) => /<c:upDownBars(?:\s|\/?>)/.test(body)))
+  if (plots.some(({ body }) => matchBalancedTags(body, ["c:trendline"]).length > 0))
+    features.push("trendline");
+  if (plots.some(({ body }) => matchBalancedTags(body, ["c:upDownBars"]).length > 0))
     features.push("up/down bars");
   if (matchBalancedTags(plotArea, ["c:dTable"])[0]) features.push("data table");
-  if (plots.some(({ body }) => /<c:errBars(?:\s|\/?>)/.test(body))) features.push("error bars");
+  if (plots.some(({ body }) => matchBalancedTags(body, ["c:errBars"]).length > 0))
+    features.push("error bars");
   const chartDrawing = matchBalancedTags(xml, [
     "c:userShapes",
     "c:chart",

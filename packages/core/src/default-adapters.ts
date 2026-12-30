@@ -2,6 +2,12 @@ import { isCfbfMagic, sniffCfbfKind } from "./adapters/cfbf-reader.js";
 import { ImageDocumentAdapter } from "./adapters/image-adapter.js";
 import { LazyDocumentAdapter } from "./adapters/lazy-adapter.js";
 import { PdfWasmDocumentAdapter } from "./adapters/pdf-wasm-adapter.js";
+import {
+  isHmlXmlMagic,
+  isZipMagic,
+  sniffZipDocumentKind,
+  type ZipDocumentKind,
+} from "./adapters/zip-format-sniff.js";
 import { importBundled, type TrustedTypesPolicyLike } from "./trusted-scripts.js";
 import type { DocumentAdapter } from "./types.js";
 
@@ -10,14 +16,7 @@ const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 const PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 const HWPX_MIME = "application/vnd.hancom.hwpx";
 
-function isZipMagic(bytes: Uint8Array): boolean {
-  return (
-    bytes.length >= 4 &&
-    bytes[0] === 0x50 &&
-    bytes[1] === 0x4b &&
-    (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07)
-  );
-}
+const GENERIC_ZIP_MIMES = new Set(["", "application/octet-stream", "application/zip"]);
 
 function isTiffHeader(bytes: Uint8Array): boolean {
   if (bytes.length < 4) return false;
@@ -45,7 +44,11 @@ function isHwpMatch(mimeType: string, fileName: string, bytes: Uint8Array): bool
   ) {
     return false;
   }
-  if (lowerName.endsWith(".hwpx") || lowerMime.includes("hwpx")) {
+  if (
+    lowerName.endsWith(".hwpx") ||
+    lowerMime.includes("hwpx") ||
+    (GENERIC_ZIP_MIMES.has(lowerMime) && sniffZipDocumentKind(bytes) === "hwpx")
+  ) {
     return typeof Worker !== "undefined";
   }
   if (
@@ -53,7 +56,8 @@ function isHwpMatch(mimeType: string, fileName: string, bytes: Uint8Array): bool
     lowerName.endsWith(".hml") ||
     lowerMime.includes("haansofthwp") ||
     lowerMime.includes("x-hwp") ||
-    lowerMime.includes("haansofthml")
+    lowerMime.includes("haansofthml") ||
+    isHmlXmlMagic(bytes)
   ) {
     return true;
   }
@@ -66,10 +70,13 @@ function isOfficeZipMatch(
   bytes: Uint8Array,
   ext: string,
   mimePrefix: string,
+  zipKind: ZipDocumentKind,
 ): boolean {
   const lowerMime = mimeType.toLowerCase();
   const lowerName = fileName.toLowerCase();
-  return (lowerName.endsWith(ext) || lowerMime.startsWith(mimePrefix)) && isZipMagic(bytes);
+  if (!isZipMagic(bytes)) return false;
+  if (lowerName.endsWith(ext) || lowerMime.startsWith(mimePrefix)) return true;
+  return GENERIC_ZIP_MIMES.has(lowerMime) && sniffZipDocumentKind(bytes) === zipKind;
 }
 
 function bundledAdapter<T>(
@@ -101,7 +108,7 @@ export function createDefaultAdapters(): DocumentAdapter[] {
     new LazyDocumentAdapter({
       id: "docx-rich",
       supportsRandomAccess: true,
-      match: (m, f, b) => isOfficeZipMatch(m, f, b, ".docx", DOCX_MIME),
+      match: (m, f, b) => isOfficeZipMatch(m, f, b, ".docx", DOCX_MIME, "docx"),
       loadAdapter: bundledAdapter(
         "./adapters/docx/docx-adapter.js",
         () => import("./adapters/docx/docx-adapter.js"),
@@ -111,7 +118,7 @@ export function createDefaultAdapters(): DocumentAdapter[] {
     new LazyDocumentAdapter({
       id: "xlsx-office",
       supportsRandomAccess: true,
-      match: (m, f, b) => isOfficeZipMatch(m, f, b, ".xlsx", XLSX_MIME),
+      match: (m, f, b) => isOfficeZipMatch(m, f, b, ".xlsx", XLSX_MIME, "xlsx"),
       loadAdapter: bundledAdapter(
         "./adapters/xlsx/xlsx-adapter.js",
         () => import("./adapters/xlsx/xlsx-adapter.js"),
@@ -121,7 +128,7 @@ export function createDefaultAdapters(): DocumentAdapter[] {
     new LazyDocumentAdapter({
       id: "pptx-office",
       supportsRandomAccess: true,
-      match: (m, f, b) => isOfficeZipMatch(m, f, b, ".pptx", PPTX_MIME),
+      match: (m, f, b) => isOfficeZipMatch(m, f, b, ".pptx", PPTX_MIME, "pptx"),
       loadAdapter: bundledAdapter(
         "./adapters/pptx/pptx-adapter.js",
         () => import("./adapters/pptx/pptx-adapter.js"),
@@ -139,7 +146,9 @@ export function createDefaultAdapters(): DocumentAdapter[] {
           lowerName.endsWith(".docx") ||
           lowerMime.includes("hwpx") ||
           lowerMime.startsWith(HWPX_MIME) ||
-          lowerMime.startsWith(DOCX_MIME);
+          lowerMime.startsWith(DOCX_MIME) ||
+          (GENERIC_ZIP_MIMES.has(lowerMime) &&
+            (sniffZipDocumentKind(b) === "hwpx" || sniffZipDocumentKind(b) === "docx"));
         return matches && isZipMagic(b);
       },
       loadAdapter: bundledAdapter(

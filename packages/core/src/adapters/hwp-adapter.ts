@@ -28,7 +28,6 @@ import {
   type HwpExportResult,
 } from "../worker/hwp-export-ops.js";
 import { HwpWorkerClient } from "../worker/hwp-worker-client.js";
-
 import {
   applyCanvasRenderSize,
   clampDocumentPages,
@@ -40,6 +39,7 @@ import { buildSlimHwpxArchive } from "./hwpx-slim-stream.js";
 import { isStreamingRandomAccessSource } from "./office-media-loader.js";
 import { isZipBuffer } from "./office-zip.js";
 import { initDocumentWorker, WorkerDocumentLoad } from "./worker-document-load.js";
+import { isHmlXmlMagic, sniffZipDocumentKind } from "./zip-format-sniff.js";
 
 export interface HwpWorkerClientLike {
   init(
@@ -134,7 +134,12 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
   canHandle(mimeType: string, fileName: string, bytes: Uint8Array): boolean {
     const lowerMime = mimeType.toLowerCase();
     const lowerName = fileName.toLowerCase();
-    const isHwpx = lowerName.endsWith(".hwpx") || lowerMime.includes("hwpx");
+    const genericZipMime =
+      !lowerMime || lowerMime === "application/octet-stream" || lowerMime === "application/zip";
+    const isHwpx =
+      lowerName.endsWith(".hwpx") ||
+      lowerMime.includes("hwpx") ||
+      (genericZipMime && sniffZipDocumentKind(bytes) === "hwpx");
     if (isHwpx) {
       return this.hasCustomWorkerClient || typeof Worker !== "undefined";
     }
@@ -143,7 +148,8 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
       lowerName.endsWith(".hml") ||
       lowerMime.includes("haansofthwp") ||
       lowerMime.includes("x-hwp") ||
-      lowerMime.includes("haansofthml")
+      lowerMime.includes("haansofthml") ||
+      isHmlXmlMagic(bytes)
     ) {
       return true;
     }

@@ -23,6 +23,7 @@ import {
   readZipEntryText,
 } from "./office-zip.js";
 import { indexZipCentralDirectory, readZipEntryFromSource } from "./office-zip-stream.js";
+import { sniffZipDocumentKind } from "./zip-format-sniff.js";
 
 export { buildOfficeSearchRegex, findPageTextMatches } from "./office-search.js";
 
@@ -149,16 +150,22 @@ export class OfficeDocumentAdapter implements DocumentAdapter {
       lowerMime.includes("hwpx") ||
       lowerMime.startsWith(HWPX_MIME) ||
       lowerMime.startsWith(DOCX_MIME);
-    return (matchesExt || matchesMime) && isZipBuffer(bytes);
+    const genericZipMime =
+      !lowerMime || lowerMime === "application/octet-stream" || lowerMime === "application/zip";
+    const sniffed = genericZipMime ? sniffZipDocumentKind(bytes) : null;
+    const matchesSniff = sniffed === "hwpx" || sniffed === "docx";
+    return (matchesExt || matchesMime || matchesSniff) && isZipBuffer(bytes);
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
     const check = this.loads.begin(options);
     const lowerName = source.fileName.toLowerCase();
+    const lowerMime = source.mimeType.toLowerCase();
     const isHwpx =
       lowerName.endsWith(".hwpx") ||
-      source.mimeType.toLowerCase().includes("hwpx") ||
-      source.mimeType.toLowerCase().startsWith(HWPX_MIME);
+      lowerMime.includes("hwpx") ||
+      lowerMime.startsWith(HWPX_MIME) ||
+      sniffZipDocumentKind(source.bytes) === "hwpx";
     const streaming = isStreamingRandomAccessSource(source);
     const entries = streaming
       ? await indexZipCentralDirectory(source.randomAccess)
