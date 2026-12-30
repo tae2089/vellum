@@ -100,7 +100,7 @@ function renderSidebarToggle({ sidebarOpen, messages, onToggleSidebar }: ViewerT
   const label = sidebarOpen ? messages.hidePanel : messages.showPanel;
   return html`<button
     type="button"
-    class="icon-btn"
+    class="icon-btn sidebar-toggle"
     title=${label}
     aria-label=${label}
     aria-pressed=${sidebarOpen ? "true" : "false"}

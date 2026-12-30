@@ -16,7 +16,7 @@ export class VellumPasswordModalElement extends LitElement {
 
     .password-backdrop {
       position: fixed;
-      inset: 0;
+      inset: 0 0 var(--vellum-keyboard-cover, 0px);
       z-index: 1000;
       display: flex;
       align-items: center;

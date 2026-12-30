@@ -37,7 +37,7 @@ export class VellumSignatureModalElement extends LitElement {
   static styles = css`
     .signature-backdrop {
       position: fixed;
-      inset: 0;
+      inset: 0 0 var(--vellum-keyboard-cover, 0px);
       z-index: 1000;
       display: flex;
       align-items: center;
