@@ -163,6 +163,7 @@ const tsJsSourceFiles = [
   ...collectSubdirFiles(join(ROOT, "packages"), "src", isTsJsFile),
   ...collectSubdirFiles(join(ROOT, "apps"), "src", isTsJsFile),
   ...walkFiles(join(ROOT, "scripts"), (f) => /\.(js|mjs)$/.test(f)),
+  ...walkFiles(join(ROOT, "tools/wrapper-generator"), isTsJsFile),
 ];
 
 const rustSourceFiles = collectSubdirFiles(join(ROOT, "crates"), "src", isRustFile);
