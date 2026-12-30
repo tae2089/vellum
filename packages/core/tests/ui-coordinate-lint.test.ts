@@ -20,7 +20,7 @@ it("reports direct UI coordinate thresholds while preserving measured comparison
 
   try {
     const example = [
-      "function predicate(event, pane, edge, iconSize) {",
+      "function predicate(event: PointerEvent, pane: Element, edge: number, iconSize: number) {",
       "  if (event.clientX > 24) return;",
       "  if (-5 < event.clientY) return;",
       '  if (pane.getBoundingClientRect()["right"] <= 80) return;',
@@ -55,6 +55,31 @@ it("reports direct UI coordinate thresholds while preserving measured comparison
       "  return () => { if (top === 24) return; };",
       "}",
     ].join("\n");
+    const typed = "packages/ui/src/components/typed.ts";
+    write("packages/ui/src/components/event-type.ts", "export type EventSource = MouseEvent;");
+    write("packages/ui/src/dom-events.d.ts", "declare const globalEvent: PointerEvent;");
+    write("packages/ui/tsconfig.json", '{"include":["src"]}');
+    write(
+      typed,
+      [
+        'import type { EventSource } from "./event-type.js";',
+        "interface BillingRecord { clientX: number; clientY: number }",
+        "interface Lookalike { getBoundingClientRect(): DOMRect }",
+        "function compare(record: BillingRecord, fake: Lookalike, event: EventSource, mixed: MouseEvent | BillingRecord, touch: Touch, range: Range, pane: HTMLElement) {",
+        "  if (record.clientX < 24 || record.clientY < 24) return;",
+        "  if (fake.getBoundingClientRect().top < 24) return;",
+        "  if (mixed.clientX < 24) return;",
+        "  if (event.clientX < 21) return;",
+        "  if (touch.clientY < 22) return;",
+        "  if (range.getBoundingClientRect().bottom < 23) return;",
+        "  pane.addEventListener('pointermove', (e) => { if (e.clientX < 25) return; });",
+        "  if (globalEvent.clientY < 26) return;",
+        "}",
+        "function ambiguousRect(source: Element | Lookalike) {",
+        "  if (source.getBoundingClientRect().top < 24) return;",
+        "}",
+      ].join("\n"),
+    );
     write(file, example);
     write("packages/core/src/example.ts", example);
     write("packages/ui/src/components/example.test.ts", example);
@@ -65,7 +90,21 @@ it("reports direct UI coordinate thresholds while preserving measured comparison
     const all = lint("--diagnose-ui-coordinates");
     expect(all.status).toBe(0);
     expect(all.stderr).toBe("");
-    expect(all.stdout).toContain("5 UI coordinate diagnostics");
+    expect(all.stdout).toContain("10 UI coordinate diagnostics");
+    const typedOnly = lint("--diagnose-ui-coordinates", typed);
+    expect(typedOnly.status).toBe(0);
+    expect(typedOnly.stdout).toContain("5 UI coordinate diagnostics");
+    expect(typedOnly.stdout).not.toContain("compared with 24");
+    for (const [line, kind] of [
+      [8, "pointer coordinate"],
+      [9, "pointer coordinate"],
+      [10, "DOMRect edge"],
+      [11, "pointer coordinate"],
+      [12, "pointer coordinate"],
+    ]) {
+      const pattern = new RegExp(`${typed}:${line}:[0-9]+: ui-fixed-coordinate ${kind}`);
+      expect(typedOnly.stdout).toMatch(pattern);
+    }
     for (const [line, column, type] of [
       [2, 23, "pointer coordinate"],
       [3, 7, "pointer coordinate"],
@@ -75,7 +114,9 @@ it("reports direct UI coordinate thresholds while preserving measured comparison
     ]) {
       expect(all.stdout).toContain(`${file}:${line}:${column}: ui-fixed-coordinate ${type}`);
     }
-    expect(lint("--diagnose-ui-coordinates", join(root, file)).stdout).toBe(all.stdout);
+    expect(lint("--diagnose-ui-coordinates", join(root, file), join(root, typed)).stdout).toBe(
+      all.stdout,
+    );
     expect(lint().stdout).toContain("0 findings");
   } finally {
     rmSync(root, { recursive: true, force: true });

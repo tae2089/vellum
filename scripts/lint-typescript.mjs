@@ -14,7 +14,7 @@ export function selectLintFiles(paths, accepts) {
   );
 }
 
-export function createLintProgram(files) {
+export function createLintProgram(files, options = {}) {
   return ts.createProgram(
     [...files].filter((file) => existsSync(file)),
     {
@@ -22,6 +22,7 @@ export function createLintProgram(files) {
       noLib: true,
       noResolve: true,
       types: [],
+      ...options,
     },
   );
 }

@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import ts from "typescript";
 import {
   createLintProgram,
@@ -20,6 +21,33 @@ const comparisons = new Set([
 ]);
 const pointerNames = new Set(["clientX", "clientY"]);
 const rectEdges = new Set(["x", "y", "left", "right", "top", "bottom"]);
+const pointerInterfaces = new Set(["MouseEvent", "PointerEvent", "Touch"]);
+const rectInterfaces = new Set(["DOMRect", "DOMRectReadOnly"]);
+const nativeRectSources = new Set(["Element", "Range"]);
+
+function createCoordinateProgram(files) {
+  const config = ts.getParsedCommandLineOfConfigFile(
+    "packages/ui/tsconfig.json",
+    {},
+    {
+      ...ts.sys,
+      onUnRecoverableConfigFileDiagnostic: () => {},
+    },
+  );
+  // Include the project roots even for an explicit file list so ambient types are the same.
+  return createLintProgram(new Set([...(config?.fileNames ?? []), ...files]), {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
+    strict: true,
+    skipLibCheck: true,
+    ...config?.options,
+    noLib: false,
+    noResolve: false,
+    libReplacement: false,
+  });
+}
 
 function isUiSource(file) {
   return (
@@ -131,21 +159,45 @@ function fixedNumber(node) {
   );
 }
 
-function coordinateKind(node, expression) {
+function domMember(access, checker, domLibrary, interfaces) {
+  const location = ts.isPropertyAccessExpression(access) ? access.name : access.argumentExpression;
+  if (!location) return false;
+  const declarations = checker.getSymbolAtLocation(location)?.getDeclarations();
+  return (
+    declarations?.length > 0 &&
+    declarations.every(
+      (member) =>
+        ts.isInterfaceDeclaration(member.parent) &&
+        interfaces.has(member.parent.name.text) &&
+        member.getSourceFile() === domLibrary,
+    )
+  );
+}
+
+function coordinateKind(node, expression, checker, domLibrary) {
   const value = expression(node);
-  const name = ts.isIdentifier(value) ? value.text : memberName(value);
-  if (pointerNames.has(name)) return "pointer coordinate";
-  if (!rectEdges.has(memberName(value))) return undefined;
+  const name = memberName(value);
+  if (pointerNames.has(name) && domMember(value, checker, domLibrary, pointerInterfaces)) {
+    return "pointer coordinate";
+  }
+  if (!rectEdges.has(name) || !domMember(value, checker, domLibrary, rectInterfaces))
+    return undefined;
   const rect = expression(value.expression);
-  if (ts.isCallExpression(rect) && memberName(rect.expression) === "getBoundingClientRect") {
+  if (
+    ts.isCallExpression(rect) &&
+    memberName(rect.expression) === "getBoundingClientRect" &&
+    domMember(rect.expression, checker, domLibrary, nativeRectSources)
+  ) {
     return "DOMRect edge";
   }
 }
 
 export function diagnoseUiCoordinates(paths) {
   const files = selectLintFiles(paths, isUiSource);
-  const program = createLintProgram(files);
+  const program = createCoordinateProgram(files);
   const checker = program.getTypeChecker();
+  const libDirectory = dirname(ts.getDefaultLibFilePath(program.getCompilerOptions()));
+  const domLibrary = program.getSourceFile(join(libDirectory, "lib.dom.d.ts"));
   const diagnostics = [];
   for (const source of program.getSourceFiles()) {
     const file = repoPath(source.fileName);
@@ -153,7 +205,7 @@ export function diagnoseUiCoordinates(paths) {
     const expression = localAssignments(source, checker);
     const compare = (coordinate, number) => {
       if (!fixedNumber(number)) return;
-      const kind = coordinateKind(coordinate, expression);
+      const kind = coordinateKind(coordinate, expression, checker, domLibrary);
       if (!kind) return;
       const { line, character } = source.getLineAndCharacterOfPosition(number.getStart(source));
       diagnostics.push(
