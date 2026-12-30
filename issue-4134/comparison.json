@@ -1,0 +1,188 @@
+{
+  "chromium": {
+    "before": {
+      "importedIds": [
+        "invalid-mentions",
+        "missing-timestamp",
+        "valid"
+      ],
+      "validUnversioned": [
+        {
+          "id": "valid",
+          "startSec": 0,
+          "author": "Reviewer",
+          "content": "Review the clip",
+          "mentions": [
+            "Lee"
+          ],
+          "createdAt": "2026-01-01T00:00:00Z"
+        }
+      ],
+      "validRoundTrip": [
+        {
+          "id": "valid",
+          "startSec": 0,
+          "author": "Reviewer",
+          "content": "Review the clip",
+          "mentions": [
+            "Lee"
+          ],
+          "createdAt": "2026-01-01T00:00:00Z"
+        }
+      ]
+    },
+    "after": {
+      "importedIds": [
+        "valid"
+      ],
+      "validUnversioned": [
+        {
+          "id": "valid",
+          "startSec": 0,
+          "author": "Reviewer",
+          "content": "Review the clip",
+          "mentions": [
+            "Lee"
+          ],
+          "createdAt": "2026-01-01T00:00:00Z"
+        }
+      ],
+      "validRoundTrip": [
+        {
+          "id": "valid",
+          "startSec": 0,
+          "author": "Reviewer",
+          "content": "Review the clip",
+          "mentions": [
+            "Lee"
+          ],
+          "createdAt": "2026-01-01T00:00:00Z"
+        }
+      ]
+    }
+  },
+  "firefox": {
+    "before": {
+      "importedIds": [
+        "invalid-mentions",
+        "missing-timestamp",
+        "valid"
+      ],
+      "validUnversioned": [
+        {
+          "id": "valid",
+          "startSec": 0,
+          "author": "Reviewer",
+          "content": "Review the clip",
+          "mentions": [
+            "Lee"
+          ],
+          "createdAt": "2026-01-01T00:00:00Z"
+        }
+      ],
+      "validRoundTrip": [
+        {
+          "id": "valid",
+          "startSec": 0,
+          "author": "Reviewer",
+          "content": "Review the clip",
+          "mentions": [
+            "Lee"
+          ],
+          "createdAt": "2026-01-01T00:00:00Z"
+        }
+      ]
+    },
+    "after": {
+      "importedIds": [
+        "valid"
+      ],
+      "validUnversioned": [
+        {
+          "id": "valid",
+          "startSec": 0,
+          "author": "Reviewer",
+          "content": "Review the clip",
+          "mentions": [
+            "Lee"
+          ],
+          "createdAt": "2026-01-01T00:00:00Z"
+        }
+      ],
+      "validRoundTrip": [
+        {
+          "id": "valid",
+          "startSec": 0,
+          "author": "Reviewer",
+          "content": "Review the clip",
+          "mentions": [
+            "Lee"
+          ],
+          "createdAt": "2026-01-01T00:00:00Z"
+        }
+      ]
+    }
+  },
+  "webkit": {
+    "before": {
+      "importedIds": [
+        "invalid-mentions",
+        "missing-timestamp",
+        "valid"
+      ],
+      "validUnversioned": [
+        {
+          "id": "valid",
+          "startSec": 0,
+          "author": "Reviewer",
+          "content": "Review the clip",
+          "mentions": [
+            "Lee"
+          ],
+          "createdAt": "2026-01-01T00:00:00Z"
+        }
+      ],
+      "validRoundTrip": [
+        {
+          "id": "valid",
+          "startSec": 0,
+          "author": "Reviewer",
+          "content": "Review the clip",
+          "mentions": [
+            "Lee"
+          ],
+          "createdAt": "2026-01-01T00:00:00Z"
+        }
+      ]
+    },
+    "after": {
+      "importedIds": [
+        "valid"
+      ],
+      "validUnversioned": [
+        {
+          "id": "valid",
+          "startSec": 0,
+          "author": "Reviewer",
+          "content": "Review the clip",
+          "mentions": [
+            "Lee"
+          ],
+          "createdAt": "2026-01-01T00:00:00Z"
+        }
+      ],
+      "validRoundTrip": [
+        {
+          "id": "valid",
+          "startSec": 0,
+          "author": "Reviewer",
+          "content": "Review the clip",
+          "mentions": [
+            "Lee"
+          ],
+          "createdAt": "2026-01-01T00:00:00Z"
+        }
+      ]
+    }
+  }
+}
