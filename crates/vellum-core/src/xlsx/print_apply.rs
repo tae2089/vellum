@@ -101,11 +101,11 @@ fn built_in_name<'a>(
     sheet_name: &str,
     name: &str,
 ) -> Option<&'a str> {
-    let local_key = format!("{sheet_name}!{name}").to_ascii_lowercase();
+    let local_key = crate::xlsx::workbook_xml::defined_name_key(sheet_name, name);
     if let Some(v) = names.get(&local_key) {
         return Some(v.as_str());
     }
-    let shared_key = format!("!{name}").to_ascii_lowercase();
+    let shared_key = crate::xlsx::workbook_xml::defined_name_key("", name);
     let shared = names.get(&shared_key)?;
     print_ref_owner(shared)
         .is_none_or(|owner| owner.eq_ignore_ascii_case(sheet_name))
