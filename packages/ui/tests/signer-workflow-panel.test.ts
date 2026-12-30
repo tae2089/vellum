@@ -34,6 +34,30 @@ describe("VellumSignerWorkflowPanelElement", () => {
     expect(panel.snapshot?.fields[0]?.value).toBe("KT");
   });
 
+  it.each([
+    ["𠮷田 太郎", "𠮷太"],
+    ["E\u0301mile Durand", "E\u0301D"],
+    ["Anna  Béa Charlie Delta", "ABC"],
+    ["ßmith Franz Keller", "SSF"],
+  ])("derives complete initials for %s (#4133)", async (name, initials) => {
+    const controller = new SignerWorkflowController([{ id: "s1", name, order: 1 }]);
+    controller.assignField({
+      id: "initial",
+      signerId: "s1",
+      type: "initial",
+      pageIndex: 0,
+      rect: { left: 0.1, top: 0.1, width: 0.2, height: 0.05 },
+      required: true,
+    });
+    const panel = new VellumSignerWorkflowPanelElement();
+    panel.controller = controller;
+    const snapshot = controller.getSnapshot();
+    const [signer] = snapshot.signers;
+    const [field] = snapshot.fields;
+    await panel.completeField(signer, field);
+    expect(panel.snapshot?.fields[0]?.value).toBe(initials);
+  });
+
   it("passes documentBytes to pkcs7Hook, deduplicates clicks, formats local date, surfaces errors, and resubscribes (#244, #250)", async () => {
     const controller = new SignerWorkflowController([{ id: "s1", name: "Kim", order: 1 }]);
     controller.assignField({

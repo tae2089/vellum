@@ -52,7 +52,7 @@ function segmentGraphemes(text: string) {
   return segmenter.segment(text);
 }
 
-export function* graphemes(text: string): Iterable<string> {
+export function* graphemes(text: string): Generator<string, void> {
   if (PRINTABLE_ASCII_RE.test(text)) {
     yield* text;
     return;
