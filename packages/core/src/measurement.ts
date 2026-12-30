@@ -114,10 +114,16 @@ export function getMeasurementDisplayUnit(
   return kind === "area" ? `${unit}²` : unit;
 }
 
-export function formatMeasurement(item: MeasurementItem, decimals = 2): string {
+/** Uses two significant digits when default decimal rounding would hide a positive value. */
+export function formatMeasurement(item: MeasurementItem, decimals?: number): string {
   const value = computeMeasurementValue(item);
   const unitSuffix = getMeasurementDisplayUnit(item.kind, item.scale.unit);
-  return `${value.toFixed(decimals)} ${unitSuffix}`;
+  const fixed = value.toFixed(decimals ?? 2);
+  const text =
+    decimals === undefined && value > 0 && Number(fixed) === 0
+      ? Number(value.toPrecision(2)).toString()
+      : fixed;
+  return `${text} ${unitSuffix}`;
 }
 
 export function exportMeasurementsJson(items: MeasurementItem[]): string {

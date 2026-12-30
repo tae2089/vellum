@@ -282,3 +282,27 @@ it("#4268 preserves measurement attribute whitespace and XML literals when parse
   parser.write(xfdf).close();
   expect(seen).toEqual([[id, label]]);
 });
+
+it("#4270 distinguishes small measurements from zero in labels and XFDF titles", () => {
+  const origin = { x: 0, y: 0 };
+  const item = {
+    id: "small",
+    pageIndex: 0,
+    kind: "distance" as const,
+    scale: { pixelsPerUnit: 1000, unit: "m" as const },
+    points: [origin, { x: 1, y: 0 }],
+  };
+  expect(formatMeasurement(item)).toBe("0.001 m");
+  expect(formatMeasurement(item, 2)).toBe("0.00 m");
+  expect(formatMeasurement({ ...item, points: [origin, origin] })).toBe("0.00 m");
+  expect(formatMeasurement({ ...item, kind: "perimeter" })).toBe("0.001 m");
+  expect(
+    formatMeasurement({
+      ...item,
+      kind: "area",
+      points: [...item.points, { x: 0, y: 1 }],
+    }),
+  ).toBe("5e-7 m²");
+  expect(exportMeasurementsXfdf([item])).toContain('title="0.001 m"');
+  expect(exportMeasurementsXfdf([{ ...item, label: "Reference" }])).toContain('title="Reference"');
+});
