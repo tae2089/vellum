@@ -1,7 +1,7 @@
 import { VellumError } from "../errors.js";
 import type { Rotation } from "../types.js";
 import { swizzleBgraToRgba } from "./bgra-swizzle.js";
-import { renderWithoutOverlayText } from "./pdfium-render-overlay.js";
+import { type OverlayAnnotations, renderWithoutOverlayText } from "./pdfium-render-overlay.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { assertSafeRenderDimensions } from "./render-limits.js";
 import { checkedMalloc } from "./wasm-memory.js";
@@ -38,7 +38,7 @@ export function renderPdfPageTile(
   pdfium: PdfiumModule,
   docHandle: number,
   req: TileRenderRequest,
-  drawnElsewhere?: ReadonlySet<string>,
+  drawnElsewhere?: OverlayAnnotations,
 ): TileRenderResult {
   const { pageIndex, fullWidth, fullHeight, tileX, tileY, tileWidth, tileHeight, rotation } = req;
   assertSafeRenderDimensions(tileWidth, tileHeight);

@@ -38,6 +38,7 @@ export {
 } from "./adapters/tiff-adapter.js";
 export { XlsxDocumentAdapter } from "./adapters/xlsx/xlsx-adapter.js";
 export * from "./annotation-image.js";
+export { stickyNoteIconGeometry } from "./annotation-note-icon.js";
 export { resolveStrokeWidthPt } from "./annotation-stroke.js";
 export { layoutFreeText } from "./annotation-text-layout.js";
 export type * from "./annotation-types.js";

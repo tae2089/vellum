@@ -20,7 +20,7 @@ import { WorkerProgressiveController } from "./pdf-worker-progressive.js";
 import { extractPageFormFields, updatePageFormFieldWithRepair } from "./pdfium-forms.js";
 import { extractPageLinks } from "./pdfium-links.js";
 import { movePdfPage, rotatePdfPage } from "./pdfium-page-ops.js";
-import { overlayTextIds } from "./pdfium-render-overlay.js";
+import { overlayAnnotations } from "./pdfium-render-overlay.js";
 import { PdfiumRuntime } from "./pdfium-runtime.js";
 import { renderPdfPageTile } from "./pdfium-tile.js";
 import type { WorkerRequest, WorkerResponse } from "./protocol.js";
@@ -163,15 +163,13 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
       case "render": {
-        await progressive.ensurePageAvail(request.pageIndex, runtime);
+        const { pageIndex, pixelWidth, pixelHeight, rotation } = request;
+        await progressive.ensurePageAvail(pageIndex, runtime);
         current();
-        const pixels = runtime.renderPage(
-          request.pageIndex,
-          request.pixelWidth,
-          request.pixelHeight,
-          request.rotation,
-          request.hideOverlayText ? overlayTextIds(runtime.requireStore().storeHandle) : undefined,
-        );
+        const overlay = request.hideOverlayText
+          ? overlayAnnotations(runtime.requireStore().storeHandle, pageIndex)
+          : undefined;
+        const pixels = runtime.renderPage(pageIndex, pixelWidth, pixelHeight, rotation, overlay);
         workerSelf.postMessage(
           {
             id: request.id,
@@ -190,7 +188,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         current();
         const { pdfium, docHandle } = runtime.requireDoc();
         const drawn = request.hideOverlayText
-          ? overlayTextIds(runtime.requireStore().storeHandle)
+          ? overlayAnnotations(runtime.requireStore().storeHandle, request.pageIndex)
           : undefined;
         const tile = renderPdfPageTile(pdfium, docHandle, request, drawn);
         workerSelf.postMessage(
