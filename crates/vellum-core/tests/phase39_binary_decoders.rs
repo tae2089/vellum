@@ -1,6 +1,7 @@
 use vellum_core::{
-    DiffOpKind, DxfStreamEntity, apply_dicom_lut16_rgba, decode_tiff_page, decrypt_aes_cbc,
-    diff_rgba_buffers, diff_text_lines_linear, encrypt_aes_cbc, encrypt_rc4, parse_dxf_stream,
+    DiffOpKind, DxfStreamEntity, apply_dicom_lut16_rgba, apply_dicom_lut16_rgba_ex,
+    decode_tiff_page, decrypt_aes_cbc, diff_rgba_buffers, diff_text_lines_linear, encrypt_aes_cbc,
+    encrypt_rc4, parse_dxf_stream,
 };
 
 #[test]
@@ -95,4 +96,80 @@ fn tiff_page_decode_dicom_lut16_and_dxf_stream_work() {
     assert_eq!(parsed.entities.len(), 2);
     assert!(matches!(parsed.entities[0], DxfStreamEntity::Line { .. }));
     assert!(matches!(parsed.entities[1], DxfStreamEntity::Circle { .. }));
+}
+
+#[test]
+fn tiff_white_is_zero_planar_rgb_and_signed_12bit_dicom_lut() {
+    let build_tiff = |entries: &[(u16, u16, u32, u32)], pixels: &[u8]| {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"II");
+        buf.extend_from_slice(&42u16.to_le_bytes());
+        buf.extend_from_slice(&8u32.to_le_bytes());
+        let data_off = 8 + 2 + entries.len() * 12 + 4;
+        buf.extend_from_slice(&(u16::try_from(entries.len()).expect("len")).to_le_bytes());
+        for &(tag, typ, cnt, val) in entries {
+            buf.extend_from_slice(&tag.to_le_bytes());
+            buf.extend_from_slice(&typ.to_le_bytes());
+            buf.extend_from_slice(&cnt.to_le_bytes());
+            let v = if tag == 273 {
+                u32::try_from(data_off).expect("offset")
+            } else {
+                val
+            };
+            buf.extend_from_slice(&v.to_le_bytes());
+        }
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(pixels);
+        buf
+    };
+    let gray_inv = build_tiff(
+        &[
+            (256, 3, 1, 2),
+            (257, 3, 1, 1),
+            (258, 3, 1, 8),
+            (259, 3, 1, 1),
+            (262, 3, 1, 0),
+            (273, 4, 1, 0),
+            (277, 3, 1, 1),
+            (278, 3, 1, 1),
+            (279, 4, 1, 2),
+        ],
+        &[0, 255],
+    );
+    let inv_page = decode_tiff_page(&gray_inv, 0).expect("white is zero");
+    assert_eq!(&inv_page.rgba[0..4], &[255, 255, 255, 255]);
+    assert_eq!(&inv_page.rgba[4..8], &[0, 0, 0, 255]);
+
+    let planar = build_tiff(
+        &[
+            (256, 3, 1, 2),
+            (257, 3, 1, 1),
+            (258, 3, 1, 8),
+            (259, 3, 1, 1),
+            (273, 4, 1, 0),
+            (277, 3, 1, 3),
+            (278, 3, 1, 1),
+            (279, 4, 1, 6),
+            (284, 3, 1, 2),
+        ],
+        &[10, 20, 30, 40, 50, 60],
+    );
+    let p_page = decode_tiff_page(&planar, 0).expect("planar rgb");
+    assert_eq!(p_page.rgba, vec![10, 30, 50, 255, 20, 40, 60, 255]);
+
+    // Signed 12-bit with upper unused bits set: 0xF800 -> -2048, 0xF000 -> 0, 0x07FF -> 2047
+    let signed = apply_dicom_lut16_rgba_ex(
+        &[0xF800, 0xF000, 0x07FF],
+        3,
+        1,
+        0.0,
+        4095.0,
+        1.0,
+        0.0,
+        false,
+        1,
+        12,
+    )
+    .expect("signed 12bit");
+    assert_eq!((signed[0], signed[4], signed[8]), (0, 128, 255));
 }

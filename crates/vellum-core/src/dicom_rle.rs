@@ -47,23 +47,21 @@ fn pack_rle_segments(
     samples_per_pixel: usize,
 ) -> Vec<u8> {
     let mut out = vec![0u8; expected_total];
-    if samples_per_pixel == 1 && bytes_per_sample == 2 {
-        let msb = segments.first();
-        let lsb = segments.get(1);
-        for i in 0..pixel_count {
-            out[i * 2] = lsb.and_then(|s| s.get(i).copied()).unwrap_or(0);
-            out[i * 2 + 1] = msb.and_then(|s| s.get(i).copied()).unwrap_or(0);
-        }
-        return out;
-    }
+    // DICOM PS3.5 Annex G: segments ordered by sample `s`, then MSB (`b=0`) to LSB (`b=bps-1`).
+    // Write tightly packed little-endian raw pixel bytes.
     for p in 0..pixel_count {
         for s in 0..samples_per_pixel {
-            let val = segments
-                .get(s)
-                .and_then(|seg| seg.get(p).copied())
-                .unwrap_or(0);
-            if let Some(slot) = out.get_mut(p * samples_per_pixel + s) {
-                *slot = val;
+            let pixel_sample_base = (p * samples_per_pixel + s) * bytes_per_sample;
+            for b in 0..bytes_per_sample {
+                let seg_idx = s * bytes_per_sample + b;
+                let le_off = pixel_sample_base + (bytes_per_sample - 1 - b);
+                let val = segments
+                    .get(seg_idx)
+                    .and_then(|seg| seg.get(p).copied())
+                    .unwrap_or(0);
+                if let Some(slot) = out.get_mut(le_off) {
+                    *slot = val;
+                }
             }
         }
     }
@@ -161,5 +159,28 @@ mod tests {
         let frame = build_rle_frame(&[&r, &g, &b]);
         let decoded = decode_dicom_rle_frame(&frame, 3, 1, 8, 3).expect("rgb");
         assert_eq!(decoded, vec![10, 20, 30, 10, 21, 30, 10, 22, 30]);
+    }
+
+    #[test]
+    fn decodes_16bit_rgb_and_32bit_mono_general_planes() {
+        let frame_rgb16 = build_rle_frame(&[
+            &[0x00, 0x11], // R MSB
+            &[0x00, 0x22], // R LSB
+            &[0x00, 0x33], // G MSB
+            &[0x00, 0x44], // G LSB
+            &[0x00, 0x55], // B MSB
+            &[0x00, 0x66], // B LSB
+        ]);
+        assert_eq!(
+            decode_dicom_rle_frame(&frame_rgb16, 1, 1, 16, 3).expect("rgb16"),
+            vec![0x22, 0x11, 0x44, 0x33, 0x66, 0x55]
+        );
+
+        let frame_m32 =
+            build_rle_frame(&[&[0x00, 0xAA], &[0x00, 0xBB], &[0x00, 0xCC], &[0x00, 0xDD]]);
+        assert_eq!(
+            decode_dicom_rle_frame(&frame_m32, 1, 1, 32, 1).expect("mono32"),
+            vec![0xDD, 0xCC, 0xBB, 0xAA]
+        );
     }
 }

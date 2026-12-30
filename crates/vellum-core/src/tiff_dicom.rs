@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use crate::dicom_lut::{apply_dicom_lut16_rgba, apply_dicom_lut16_rgba_ex};
+
 pub const MAX_TIFF_PAGES: usize = 1024;
 pub const MAX_DECODE_PIXELS: usize = 32_000_000;
 pub const MAX_DECODE_BYTES: usize = 128 * 1024 * 1024;
@@ -143,6 +145,7 @@ struct TiffIfdMeta {
     width: u32,
     height: u32,
     compression: u32,
+    photometric: u32,
     samples: u32,
     bits_per_sample: Vec<u32>,
     rows_per_strip: Option<u32>,
@@ -156,7 +159,7 @@ struct TiffIfdMeta {
 
 fn tag_max_count(tag: u16) -> Option<usize> {
     match tag {
-        256 | 257 | 259 | 277 | 278 | 284 | 322 | 323 => Some(1),
+        256 | 257 | 259 | 262 | 277 | 278 | 284 | 322 | 323 => Some(1),
         258 => Some(MAX_TIFF_SAMPLES_PER_PIXEL as usize),
         273 | 279 | 324 | 325 => Some(MAX_TIFF_CHUNK_COUNT),
         _ => None,
@@ -174,6 +177,7 @@ fn parse_ifd(
         width: 0,
         height: 0,
         compression: 1,
+        photometric: 1,
         samples: 1,
         bits_per_sample: Vec::new(),
         rows_per_strip: None,
@@ -196,6 +200,7 @@ fn parse_ifd(
             257 => meta.height = vals.first().copied().unwrap_or(0),
             258 => meta.bits_per_sample = vals,
             259 => meta.compression = vals.first().copied().unwrap_or(1),
+            262 => meta.photometric = vals.first().copied().unwrap_or(1),
             273 => meta.offsets = vals,
             277 => meta.samples = vals.first().copied().unwrap_or(1),
             278 => meta.rows_per_strip = vals.first().copied(),
@@ -325,15 +330,38 @@ pub fn decode_tiff_page(
     }
 
     let mut rgba = Vec::with_capacity(pixels * 4);
+    let sample_at = |px: usize, s: usize| -> u8 {
+        if meta.planar == 2 {
+            raw[s * pixels + px]
+        } else {
+            raw[px * samples + s]
+        }
+    };
+    let invert_white_is_zero = samples == 1 && meta.photometric == 0;
     for px in 0..pixels {
-        let base = px * samples;
         match samples {
             1 => {
-                let g = raw[base];
+                let g = if invert_white_is_zero {
+                    255 - sample_at(px, 0)
+                } else {
+                    sample_at(px, 0)
+                };
                 rgba.extend_from_slice(&[g, g, g, 255]);
             }
-            3 => rgba.extend_from_slice(&[raw[base], raw[base + 1], raw[base + 2], 255]),
-            _ => rgba.extend_from_slice(&[raw[base], raw[base + 1], raw[base + 2], raw[base + 3]]),
+            3 => {
+                rgba.extend_from_slice(&[
+                    sample_at(px, 0),
+                    sample_at(px, 1),
+                    sample_at(px, 2),
+                    255,
+                ]);
+            }
+            _ => rgba.extend_from_slice(&[
+                sample_at(px, 0),
+                sample_at(px, 1),
+                sample_at(px, 2),
+                sample_at(px, 3),
+            ]),
         }
     }
     Ok(DecodedTiffPage {
@@ -343,47 +371,4 @@ pub fn decode_tiff_page(
         height: meta.height,
         rgba,
     })
-}
-
-/// Applies a precomputed 65,536-entry 16-bit DICOM Window/Level LUT to produce RGBA bytes.
-#[allow(
-    clippy::too_many_arguments,
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
-pub fn apply_dicom_lut16_rgba(
-    pixels: &[u16],
-    width: u32,
-    height: u32,
-    window_center: f64,
-    window_width: f64,
-    rescale_slope: f64,
-    rescale_intercept: f64,
-    monochrome1: bool,
-) -> Result<Vec<u8>, MediaDecoderError> {
-    let total = (width as usize)
-        .checked_mul(height as usize)
-        .ok_or(MediaDecoderError::PixelLimitExceeded(MAX_DECODE_PIXELS))?;
-    if total > MAX_DECODE_PIXELS {
-        return Err(MediaDecoderError::PixelLimitExceeded(MAX_DECODE_PIXELS));
-    }
-    if pixels.len() < total {
-        return Err(MediaDecoderError::TruncatedPayload);
-    }
-    let ww = window_width.max(1.0);
-    let low = window_center - ww / 2.0;
-    let inv_ww = 255.0 / ww;
-    let mut lut = vec![0u8; 65_536];
-    for (idx, slot) in lut.iter_mut().enumerate() {
-        let hu = (idx as f64) * rescale_slope + rescale_intercept;
-        let mapped = ((hu - low) * inv_ww).round().clamp(0.0, 255.0) as u8;
-        *slot = if monochrome1 { 255 - mapped } else { mapped };
-    }
-    let mut rgba = Vec::with_capacity(total * 4);
-    for &p in &pixels[..total] {
-        let g = lut[usize::from(p)];
-        rgba.extend_from_slice(&[g, g, g, 255]);
-    }
-    Ok(rgba)
 }
