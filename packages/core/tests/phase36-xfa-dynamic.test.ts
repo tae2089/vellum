@@ -8,16 +8,17 @@ import {
 } from "../src/index.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../src/pdf-raw-latin1.js";
 
-function makeXfaSamplePdf(): Uint8Array {
+function makeXfaSamplePdf(xml?: string): Uint8Array {
   const xfaXml =
+    xml ??
     '<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/">' +
-    '<template><subform name="form1">' +
-    '<field name="applicant"><caption>Applicant</caption><ui><textEdit/></ui></field>' +
-    '<field name="approved"><caption>Approved</caption><ui><checkButton/></ui></field>' +
-    '<field name="total"><caption>Total</caption><ui><numericEdit/></ui></field>' +
-    "</subform></template>" +
-    "<xfa:datasets><xfa:data><applicant>Kim Minho</applicant><approved>Yes</approved><total>1500</total></xfa:data></xfa:datasets>" +
-    "</xdp:xdp>";
+      '<template><subform name="form1">' +
+      '<field name="applicant"><caption>Applicant</caption><ui><textEdit/></ui></field>' +
+      '<field name="approved"><caption>Approved</caption><ui><checkButton/></ui></field>' +
+      '<field name="total"><caption>Total</caption><ui><numericEdit/></ui></field>' +
+      "</subform></template>" +
+      "<xfa:datasets><xfa:data><applicant>Kim Minho</applicant><approved>Yes</approved><total>1500</total></xfa:data></xfa:datasets>" +
+      "</xdp:xdp>";
   const parts: string[] = [
     "%PDF-1.7\n",
     "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] /XFA 5 0 R >> >>\nendobj\n",
@@ -76,6 +77,23 @@ describe("phase 36.2 XFA dynamic runtime & AcroForm conversion", () => {
     ]);
     expect(safe.values.out).toBeUndefined();
     expect(safe.errors.out).toBeTruthy();
+  });
+
+  it("#4208 converts empty choices and lists without shifting declared option indexes", () => {
+    const xml = `<template><subform>
+      <field name="ordered">
+        <ui><choiceList/></ui><value><text>Outside</text></value>
+        <items><text/><text>A</text><text></text><text>B</text></items>
+      </field>
+      <field name="empty"><ui><choiceList/></ui><items/></field>
+      <field name="missing"><ui><choiceList/></ui></field>
+    </subform></template>`;
+    const converted = convertXfaToAcroFormPdf(makeXfaSamplePdf(xml));
+    const pdf = decodeRawLatin1(converted.bytes);
+    expect(pdf).toContain("/Opt [() (A) () (B) (Outside)]");
+    expect(pdf).toContain("/Opt []");
+    expect(pdf).toContain("/Opt [(Option 1)]");
+    expect(converted.summary.defaultedChoiceCount).toBe(1);
   });
 
   it("converts an XFA PDF to a standard static AcroForm PDF without /XFA", () => {

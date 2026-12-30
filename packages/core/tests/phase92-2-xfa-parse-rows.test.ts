@@ -63,13 +63,45 @@ describe("Phase 92-2: XFA shared entities, linear parsing, subform coords & repe
       const both =
         '<items save="1"><text>1</text><text>2</text></items>' +
         "<items><text>Seoul</text><integer>10</integer><decimal>2.5</decimal><date>2026-12-27</date><text>  </text></items>";
-      expect(extractXfaChoiceOptions(both)).toEqual(["Seoul", "10", "2.5", "2026-12-27"]);
+      expect(extractXfaChoiceOptions(both)).toEqual(["Seoul", "10", "2.5", "2026-12-27", ""]);
 
       const saveOnly = '<items save="1"><text>A</text><text>B</text></items>';
       expect(extractXfaChoiceOptions(saveOnly)).toEqual(["A", "B"]);
 
       const malformed = `<items>${"<text>unclosed".repeat(200)}`;
       expect(extractXfaChoiceOptions(malformed)).toBeUndefined();
+    });
+
+    it("#4208 keeps empty option indexes in display and save-only lists", () => {
+      const onlySaved = '<items save="1"><text/><text>1</text><text></text><text>2</text></items>';
+      const displayed = "<items><text/><text>A</text><text></text><text>B</text></items>";
+      expect(extractXfaChoiceOptions(onlySaved)).toEqual(["", "1", "", "2"]);
+      expect(extractXfaChoiceOptions(onlySaved + displayed)).toEqual(["", "A", "", "B"]);
+    });
+
+    it("#4208 distinguishes no list, an empty list, and an empty item", () => {
+      const xml = `<template>
+        <field name="missing"><ui><choiceList/></ui></field>
+        <field name="empty"><ui><choiceList/></ui><items/></field>
+        <field name="paired"><ui><choiceList/></ui><items></items></field>
+        <field name="blank"><ui><choiceList/></ui><items><text/></items></field>
+      </template>`;
+      expect(parseXfaXml(xml).fields.map((field) => field.options)).toEqual([
+        undefined,
+        [],
+        [],
+        [""],
+      ]);
+    });
+
+    it.each(["<text/>", "<text></text>"])("#4208 counts %s toward the option cap", (entry) => {
+      const atLimit = entry.repeat(MAX_XFA_CHOICE_ITEMS);
+      expect(extractXfaChoiceOptions(`<items>${atLimit}</items>`)).toHaveLength(
+        MAX_XFA_CHOICE_ITEMS,
+      );
+      expect(() => extractXfaChoiceOptions(`<items>${atLimit}${entry}</items>`)).toThrow(
+        VellumError,
+      );
     });
 
     it("enforces choice list count and item count limits", () => {

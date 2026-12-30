@@ -223,9 +223,9 @@ function buildChoiceOptions(
   defaultValue: string,
   warnings: string[],
 ): { options: string[]; defaulted: boolean } {
-  if (field.options && field.options.length > 0) {
+  if (field.options !== undefined) {
     const opts = [...field.options];
-    if (defaultValue && !opts.includes(defaultValue)) opts.unshift(defaultValue);
+    if (opts.length > 0 && defaultValue && !opts.includes(defaultValue)) opts.push(defaultValue);
     return { options: opts, defaulted: false };
   }
   warnings.push(`Choice field "${field.name}" had no XFA <items>; defaulted to single option.`);
