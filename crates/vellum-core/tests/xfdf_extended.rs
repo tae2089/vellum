@@ -312,3 +312,57 @@ fn issue_4214_keeps_css_font_size_separate_from_line_height_and_family() {
         );
     }
 }
+
+#[test]
+fn issue_4216_reads_css_rgb_percentages_with_existing_color_precedence() {
+    let cases = [
+        ("rgb(100%,0%,0%)", "", (255, 0, 0)),
+        ("RGB(0%, 50%, 100%)", "", (0, 128, 255)),
+        ("rgb(-25%,49.9%,125%)", "", (0, 127, 255)),
+        ("rgb(255,0,0)", "", (255, 0, 0)),
+        ("rgb(-1,127.5,260)", "", (0, 128, 255)),
+        ("#1a3", "", (17, 170, 51)),
+        ("#12ab34", "", (18, 171, 52)),
+        ("rgb(100%,0%,0%)", r##"color="#123456""##, (255, 0, 0)),
+        (
+            "rgb(100%,0%,0%)",
+            r##"defaultappearance="0 1 0 rg" color="#123456""##,
+            (0, 255, 0),
+        ),
+    ];
+    for (css_color, attrs, expected) in cases {
+        let xml = format!(
+            r#"<xfdf><annots><freetext page="0" name="color" rect="0.1,0.1,0.4,0.2" defaultstyle="color:{css_color}" {attrs}><contents>Text</contents></freetext></annots></xfdf>"#
+        );
+        let annotations = import_xfdf(&xml).expect("import FreeText");
+        assert_eq!(annotations.len(), 1);
+        let c = annotations[0].color;
+        assert_eq!((c.r, c.g, c.b), expected, "{css_color} {attrs}");
+        assert_eq!(c.a, 255);
+    }
+}
+
+#[test]
+fn issue_4216_invalid_or_unsupported_rgb_syntax_keeps_fallback_color() {
+    let cases = [
+        "rgb(100em,0%,0%)",
+        "rgb(100%,0,0%)",
+        "rgb(100,0%,0)",
+        "rgb(NaN%,0%,0%)",
+        "rgb(100%,0%,1e999%)",
+        "rgb(100%,0%,Infinity%)",
+        "rgb(100.%,0%,0%)",
+        "rgb(100 %,0%,0%)",
+        "rgb(100% 0% 0%)",
+        "rgb(100%,0%,0%,1)",
+        "rgba(100%,0%,0%,1)",
+    ];
+    for css_color in cases {
+        let xml = format!(
+            r##"<xfdf><annots><freetext page="0" name="color" rect="0.1,0.1,0.4,0.2" color="#123456" defaultstyle="color:{css_color}"><contents>Text</contents></freetext></annots></xfdf>"##
+        );
+        let annotations = import_xfdf(&xml).expect("import FreeText");
+        let c = annotations[0].color;
+        assert_eq!((c.r, c.g, c.b, c.a), (18, 52, 86, 255), "{css_color}");
+    }
+}

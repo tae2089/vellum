@@ -35,8 +35,12 @@ pub(crate) fn normalize_line_ending(raw: Option<&str>) -> String {
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn rgb_channel_to_u8(v: f32) -> u8 {
+    v.round().clamp(0.0, 255.0) as u8
+}
+
 fn unit_float_to_u8(v: f32) -> u8 {
-    (v.clamp(0.0, 1.0) * 255.0).round().clamp(0.0, 255.0) as u8
+    rgb_channel_to_u8(v.clamp(0.0, 1.0) * 255.0)
 }
 
 fn parse_unit_float(token: &StreamToken) -> Option<f32> {
@@ -116,21 +120,37 @@ fn parse_css_hex_color(raw: &str) -> Option<Color> {
     None
 }
 
-fn parse_css_rgb_color(raw: &str) -> Option<Color> {
-    let inner = raw.trim().strip_prefix("rgb(")?.strip_suffix(')')?;
-    let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
-    if parts.len() != 3 {
+fn parse_css_number(number: &str) -> Option<f32> {
+    if number
+        .split_once('.')
+        .is_some_and(|(_, fraction)| !fraction.as_bytes().first().is_some_and(u8::is_ascii_digit))
+    {
         return None;
     }
+    number.parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+fn parse_css_rgb_color(raw: &str) -> Option<Color> {
+    let inner = raw.trim().strip_prefix("rgb(")?.strip_suffix(')')?;
+    let mut parts = inner.split(',').map(str::trim);
+    let (red, green, blue) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    // Comma-separated rgb() requires all three channels to use the same unit kind.
+    let percent = red.ends_with('%');
     let ch = |s: &str| -> Option<u8> {
-        let v = s.parse::<f32>().ok().filter(|n| n.is_finite())?;
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        Some(v.round().clamp(0.0, 255.0) as u8)
+        if percent {
+            let value = parse_css_number(s.strip_suffix('%')?)?;
+            return Some(unit_float_to_u8(value / 100.0));
+        }
+        let value = s.parse::<f32>().ok().filter(|n| n.is_finite())?;
+        Some(rgb_channel_to_u8(value))
     };
     Some(Color {
-        r: ch(parts[0])?,
-        g: ch(parts[1])?,
-        b: ch(parts[2])?,
+        r: ch(red)?,
+        g: ch(green)?,
+        b: ch(blue)?,
         a: 255,
     })
 }
@@ -149,13 +169,7 @@ fn parse_css_font_size(val: &str, allow_unitless: bool) -> Option<f32> {
         }
         _ => return None,
     };
-    if number
-        .split_once('.')
-        .is_some_and(|(_, fraction)| !fraction.as_bytes().first().is_some_and(u8::is_ascii_digit))
-    {
-        return None;
-    }
-    let points = number.parse::<f32>().ok()? * points_per_unit;
+    let points = parse_css_number(number)? * points_per_unit;
     (points.is_finite() && points > 0.0).then_some(points)
 }
 
