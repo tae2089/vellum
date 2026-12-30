@@ -297,12 +297,13 @@ function parsePlotsInArea(
     }
     series.push(...parsed);
   }
+  const warning = categoryLimitWarning(budget.omittedCategoryLevels);
   return {
     series: sortOrderedSeries(series),
     barDir,
     grouping,
     hasSecondaryAxis,
-    categoryWarning: categoryLimitWarning(budget.omittedCategoryLevels),
+    notices: warning ? { warnings: [warning] } : {},
   };
 }
 
@@ -379,7 +380,7 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
       ...axesMeta,
       ...resolveChartTitle(titleSource, parsed.series),
       series: parsed.series,
-      ...(parsed.categoryWarning ? { warnings: [parsed.categoryWarning] } : {}),
+      ...parsed.notices,
     });
   } catch (err) {
     if (err instanceof ChartLimitError) {
