@@ -8,6 +8,8 @@ An open-source, multi-framework web document viewer SDK powered by **Dual-WASM (
 
 Render, search, annotate, verify, redact, and edit PDF, HWP/HWPX, and Office documents entirely on the client side with zero server round-trips.
 
+![Vellum Document Viewer Demo](./docs/assets/demo-viewer.png)
+
 ## Highlights
 
 - **Client-side Dual-WASM Engine**: Runs PDFium and pure-Rust `vellum_core` WASM asynchronously in a Dedicated Web Worker—keeping the UI thread responsive and working without COOP/COEP headers by default.
