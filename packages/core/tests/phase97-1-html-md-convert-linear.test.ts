@@ -172,6 +172,15 @@ describe("Phase 97-1 — #1220 HTML to PDF conversion fixes", () => {
     ).toEqual(["Title", "Body", "Quote", "End"]);
   });
 
+  it("decodes uppercase and lowercase hexadecimal character references identically", () => {
+    const html = "<p>&#X41; &#x41; &#X1F600; &#x1F600; &#X110000; &#x110000;</p>";
+    expect(convertHtmlToFormattedLines(html, 11).map((line) => line.text)).toEqual([
+      "A A 😀 😀 &#X110000; &#x110000;",
+    ]);
+    expect(decodeHtmlEntities("&#X110000; &#x110000;")).toBe("\uFFFD \uFFFD");
+    expect(decodeRawLatin1(createPdfFromHtml("<p>&#X41; &#x41;</p>"))).toContain("(A A)");
+  });
+
   it("keeps invalid numeric character references literal in HTML PDF without throwing RangeError", () => {
     const html = "<p>OK &#99999999; &#x110000; &#xD800; &#0; &#xFFFF; &#65; END</p>";
     const lines = convertHtmlToFormattedLines(html, 11);
