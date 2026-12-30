@@ -47,11 +47,21 @@ export function normalizeFontFamilyName(name: string): string {
 }
 
 export function inferFontFormat(file: string): FontFormat {
-  const lower = file.toLowerCase().split("?")[0] ?? "";
+  let pathname: string;
+  try {
+    pathname = new URL(file, "https://local.invalid/").pathname;
+  } catch {
+    pathname = file.split(/[?#]/, 1)[0] ?? "";
+  }
+  const lower = pathname.toLowerCase();
   if (lower.endsWith(".woff2")) return "woff2";
   if (lower.endsWith(".woff")) return "woff";
   if (lower.endsWith(".otf")) return "opentype";
   return "truetype";
+}
+
+export function resolveFontFormat(entry: Pick<FontManifestEntry, "file" | "format">): FontFormat {
+  return entry.format ?? inferFontFormat(entry.file);
 }
 
 export function fontFormatToMimeType(format: FontFormat): string {

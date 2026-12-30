@@ -20,9 +20,9 @@ import {
   type FontManifest,
   type FontManifestEntry,
   fontFormatToMimeType,
-  inferFontFormat,
   normalizeFontFamilyName,
   parseFontManifest,
+  resolveFontFormat,
   resolveFontMatch,
 } from "./font-manifest.js";
 
@@ -335,7 +335,7 @@ export class WebFontLoader {
     if (!cached) return reject();
     const bytes = digest ? await checkedFontBytes(cached, digest) : cached;
     if (!bytes || generation !== this.generation) return reject();
-    const format = entry.format ?? inferFontFormat(entry.file);
+    const format = resolveFontFormat(entry);
     const asset: LoadedFontAsset = { entry, bytes, mimeType: fontFormatToMimeType(format), format };
     return { url, asset };
   }

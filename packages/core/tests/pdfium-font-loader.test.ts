@@ -18,6 +18,29 @@ function fontServer(manifest: unknown, file = (_url: string) => new Response(byt
 }
 
 describe("PDFium font preparation (#1150)", () => {
+  it("selects uncompressed fonts from URL paths and explicit manifest formats #4220", async () => {
+    const fetchImpl = fontServer({
+      fontList: [
+        { id: "WebOne", file: "a.WOFF#Face" },
+        { id: "WebTwo", file: "b.WOFF2?v=2#Face" },
+        { id: "OpenType", file: "c.OTF#Face" },
+        { id: "TrueType", file: "d.TTF?v=3#Face" },
+        { id: "ExplicitOpenType", file: "raw.WOFF2#Face", format: "opentype" },
+        { id: "ExplicitWebOnly", file: "wrapped.TTF#Face", format: "woff2" },
+      ],
+    });
+    const { fonts, match } = await loadPdfiumFonts(base, fetchImpl);
+    expect(fonts.map(({ id }) => id)).toEqual(["OpenType", "TrueType", "ExplicitOpenType"]);
+    expect(match("WebOne", false)).toBeUndefined();
+    expect(match("ExplicitWebOnly", false)).toBeUndefined();
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+      `${base}/fonts.json`,
+      `${base}/c.OTF#Face`,
+      `${base}/d.TTF?v=3#Face`,
+      `${base}/raw.WOFF2#Face`,
+    ]);
+  });
+
   it("resolves a face synchronously with direct, exact, wildcard, Korean and optional fallback rules", async () => {
     const fetchImpl = fontServer({
       fontList: [
