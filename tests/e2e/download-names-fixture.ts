@@ -56,6 +56,8 @@ const dispositions = [
   "attachment; filename=My Report.pdf;foo=bar",
   String.raw`attachment; filename="a;b \"quote\".pdf";foo=bar`,
   `attachment; filename="fallback.pdf"; filename*=UTF-8''${encodeURIComponent("보고서 1.pdf")}`,
+  "attachment; filename=safe.pdf; filename*=UTF-8''%FF.pdf",
+  "attachment; filename*=UTF-8''%FF.pdf; filename=safe.pdf",
 ];
 
 export async function probeDispositionNames(page: Page, ranged = false) {

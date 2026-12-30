@@ -25,6 +25,16 @@ const samples = [
     name: "A; B.pdf",
   },
   {
+    label: "a plain fallback before an invalid UTF-8 filename*",
+    header: "attachment; filename=safe.pdf; filename*=UTF-8''%FF.pdf",
+    name: "safe.pdf",
+  },
+  {
+    label: "a plain fallback after an invalid UTF-8 filename*",
+    header: "attachment; filename*=UTF-8'ko'%C3%28.pdf; filename=safe.pdf",
+    name: "safe.pdf",
+  },
+  {
     label: "filename-like text inside unrelated quoted parameters",
     header:
       "attachment; note=\"draft; filename=other.pdf; filename*=UTF-8''fake.pdf\"; filename=Final Report.pdf",
@@ -97,9 +107,17 @@ describe("Content-Disposition filename parsing (#1446)", () => {
     null,
     "attachment",
     "attachment; x-filename=incorrect.pdf",
+    "attachment; filename*=UTF-8''%FF.pdf",
+    "attachment; filename*=UTF-8''report%2.pdf",
     'inline; note="filename=incorrect.pdf"',
   ])("uses the decoded URL path when the header has no filename (%s)", (header) => {
     expect(extractFileName(url, header)).toBe("URL fallback.pdf");
+  });
+
+  it("tries later headers after a malformed filename* and preserves malformed URL escapes", () => {
+    const malformed = "attachment; filename*=UTF-8''%FF.pdf";
+    expect(extractFileName(url, malformed, "attachment; filename=safe.pdf")).toBe("safe.pdf");
+    expect(extractFileName("https://example.test/%FF.pdf", malformed)).toBe("%FF.pdf");
   });
 });
 
