@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { VellumError } from "../src/errors.js";
 import {
   createPdfFromMarkdown,
   encodeCode128B,
@@ -9,6 +8,7 @@ import {
   structuredDataToJson,
   type TextSpanBox,
   tableToCsv,
+  VellumError,
 } from "../src/index.js";
 import { decodeRawLatin1 } from "../src/pdf-raw-latin1.js";
 
