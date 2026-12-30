@@ -329,7 +329,7 @@ export class VellumMeasurementLayerElement extends LitElement {
     return html`
       ${
         snap
-          ? html`<div class="snap-badge" data-snap-badge>${getSnapLabel(snap.kind, this.locale)} (${Math.round(snap.x)}, ${Math.round(snap.y)})</div>`
+          ? html`<div class="snap-badge" data-snap-badge>${getSnapLabel(snap.kind, this.locale)} (${snap.x}, ${snap.y})</div>`
           : null
       }
       <div class="scale-badge" data-scale-badge>
