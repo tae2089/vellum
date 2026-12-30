@@ -315,6 +315,9 @@ jobs:
       - name: Require all 16 ${{ matrix.browser }} release journeys
         run: node scripts/check-matrix.mjs --full --browser=${{ matrix.browser }}
 
+      - name: Require registered document coverage (${{ matrix.browser }})
+        run: node scripts/run-real-document-tests.mjs --browser=${{ matrix.browser }}
+
       - name: Save browser results and failure traces (${{ matrix.browser }})
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
