@@ -39,7 +39,7 @@ importers:
 
   packages/ui:
     dependencies:
-      '@vellum/core':
+      '@vellum-sdk/core':
         specifier: workspace:*
         version: link:../core
       lit:
@@ -52,7 +52,7 @@ importers:
 
   packages/react:
     dependencies:
-      '@vellum/ui':
+      '@vellum-sdk/ui':
         specifier: workspace:*
         version: link:../ui
     devDependencies:
@@ -62,7 +62,7 @@ importers:
 
   packages/vue:
     dependencies:
-      '@vellum/ui':
+      '@vellum-sdk/ui':
         specifier: workspace:*
         version: link:../ui
     devDependencies:
@@ -120,31 +120,31 @@ curl -fsSL "https://github.com/bblanchon/pdfium-binaries/releases/download/\${PD
 const SYNTHETIC_PUBLISHED_PKGS = [
   {
     path: "packages/core",
-    pkg: { name: "@vellum/core", version: "0.2.0", dependencies: { saxes: "^6.0.0" } },
+    pkg: { name: "@vellum-sdk/core", version: "0.2.0", dependencies: { saxes: "^6.0.0" } },
   },
   {
     path: "packages/ui",
     pkg: {
-      name: "@vellum/ui",
+      name: "@vellum-sdk/ui",
       version: "0.2.0",
-      dependencies: { "@vellum/core": "workspace:*", lit: "^3.2.1" },
+      dependencies: { "@vellum-sdk/core": "workspace:*", lit: "^3.2.1" },
     },
   },
   {
     path: "packages/react",
     pkg: {
-      name: "@vellum/react",
+      name: "@vellum-sdk/react",
       version: "0.2.0",
-      dependencies: { "@vellum/ui": "workspace:*" },
+      dependencies: { "@vellum-sdk/ui": "workspace:*" },
       peerDependencies: { react: "^18.0.0 || ^19.0.0" },
     },
   },
   {
     path: "packages/vue",
     pkg: {
-      name: "@vellum/vue",
+      name: "@vellum-sdk/vue",
       version: "0.2.0",
-      dependencies: { "@vellum/ui": "workspace:*" },
+      dependencies: { "@vellum-sdk/ui": "workspace:*" },
       peerDependencies: { vue: "^3.4.0" },
     },
   },
@@ -171,7 +171,7 @@ describe("Phase 108-2 SBOM enrichment (#1271)", () => {
     expect(sbom.specVersion).toBe("1.1");
 
     const coreEntry = sbom.publishedPackages.find(
-      (p: { name: string }) => p.name === "@vellum/core",
+      (p: { name: string }) => p.name === "@vellum-sdk/core",
     );
     expect(coreEntry.runtimeDependencies).toEqual([
       { ecosystem: "npm", name: "saxes", version: "6.0.0", scope: "runtime", relation: "direct" },
@@ -185,7 +185,7 @@ describe("Phase 108-2 SBOM enrichment (#1271)", () => {
     ]);
 
     const reactEntry = sbom.publishedPackages.find(
-      (p: { name: string }) => p.name === "@vellum/react",
+      (p: { name: string }) => p.name === "@vellum-sdk/react",
     );
     expect(
       reactEntry.runtimeDependencies.some(
@@ -386,12 +386,12 @@ describe("Phase 108-2 SBOM diff (#1107)", () => {
 
 describe("Phase 108-2 release version cross-check (#1210)", () => {
   const makeArtifacts = (overrides = {}) => ({
-    "sdk-core": { name: "@vellum/core", version: "0.2.0" },
-    "sdk-ui": { name: "@vellum/ui", version: "0.2.0" },
-    "sdk-react": { name: "@vellum/react", version: "0.2.0" },
-    "sdk-angular": { name: "@vellum/angular", version: "0.2.0" },
-    "sdk-svelte": { name: "@vellum/svelte", version: "0.2.0" },
-    "sdk-vue": { name: "@vellum/vue", version: "0.2.0" },
+    "sdk-core": { name: "@vellum-sdk/core", version: "0.2.0" },
+    "sdk-ui": { name: "@vellum-sdk/ui", version: "0.2.0" },
+    "sdk-react": { name: "@vellum-sdk/react", version: "0.2.0" },
+    "sdk-angular": { name: "@vellum-sdk/angular", version: "0.2.0" },
+    "sdk-svelte": { name: "@vellum-sdk/svelte", version: "0.2.0" },
+    "sdk-vue": { name: "@vellum-sdk/vue", version: "0.2.0" },
     "asset-manifest": { schemaVersion: 1, sdkVersion: "0.2.0", assets: [] },
     sbom: { bomFormat: "VellumSBOM", specVersion: "1.1", releaseVersion: "0.2.0" },
     ...overrides,
@@ -426,7 +426,7 @@ describe("Phase 108-2 release version cross-check (#1210)", () => {
   it("fails with unavailable when required artifact or version info is missing and hides paths", () => {
     const result = verifyReleaseVersions({
       expectedVersion: "0.2.0",
-      artifacts: makeArtifacts({ sbom: null, "sdk-vue": { name: "@vellum/vue" } }),
+      artifacts: makeArtifacts({ sbom: null, "sdk-vue": { name: "@vellum-sdk/vue" } }),
     });
     expect(result.ok).toBe(false);
     expect(result.overall).toBe("unavailable");

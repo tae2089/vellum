@@ -1,4 +1,4 @@
-import type { MeasurementPoint } from "@vellum/core";
+import type { MeasurementPoint } from "@vellum-sdk/core";
 
 interface Size {
   width: number;

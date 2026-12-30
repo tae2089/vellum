@@ -1,4 +1,4 @@
-import type { PdfAttachment } from "@vellum/core";
+import type { PdfAttachment } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   renderAttachmentList,

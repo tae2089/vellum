@@ -5,7 +5,7 @@ import {
   VellumError,
   type VellumErrorCode,
   type VellumLocale,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { dispatchViewerError } from "./load-failure.js";
 
 export interface RenderHost extends EventTarget {

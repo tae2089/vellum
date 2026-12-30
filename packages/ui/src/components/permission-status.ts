@@ -5,7 +5,7 @@ import {
   type PdfPermissionAccessLevel,
   resolvePermissionAccessLevel,
   type VellumLocale,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 
 export interface PermissionStatusCopy {

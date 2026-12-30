@@ -1,4 +1,4 @@
-import type { VellumUiMessages, ViewerState } from "@vellum/core";
+import type { VellumUiMessages, ViewerState } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { type IconName, icon } from "./icons.js";
 import type { OverflowItem } from "./viewer-more-menu.js";

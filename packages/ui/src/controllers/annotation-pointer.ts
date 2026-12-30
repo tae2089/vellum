@@ -1,4 +1,4 @@
-import type { AnnotationPoint } from "@vellum/core";
+import type { AnnotationPoint } from "@vellum-sdk/core";
 import type { AnnotationController, DraftAnnotation } from "./annotation-controller.js";
 import { type AnnotationPlacement, KEYBOARD_POINTER } from "./annotation-cursor.js";
 

@@ -1,7 +1,7 @@
-import { getMessages, reflowParagraphLines, type VellumLocale } from "@vellum/core";
+import { getMessages, reflowParagraphLines, type VellumLocale } from "@vellum-sdk/core";
 import { html, type TemplateResult } from "lit";
 
-/** Renders live multi-line paragraph reflow preview using `@vellum/core`'s `reflowParagraphLines`. */
+/** Renders live multi-line paragraph reflow preview using `@vellum-sdk/core`'s `reflowParagraphLines`. */
 export function renderReflowPreview(
   draftText: string,
   maxWidthPts = 240,

@@ -1,4 +1,4 @@
-import type { PageLink } from "@vellum/core";
+import type { PageLink } from "@vellum-sdk/core";
 import { nothing, type TemplateResult } from "lit";
 import { describe, expect, it, vi } from "vitest";
 import {

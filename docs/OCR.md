@@ -1,6 +1,6 @@
 # OCR Pipeline, Reporting & Searchable PDF Scope
 
-This document describes the OCR reporting summary, searchable PDF confidence threshold scope, execution guards, page-index validation, and merge deduplication behavior in `@vellum/core`.
+This document describes the OCR reporting summary, searchable PDF confidence threshold scope, execution guards, page-index validation, and merge deduplication behavior in `@vellum-sdk/core`.
 
 ## 1. Textless Confidence Summary (`#1139`)
 

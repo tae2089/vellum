@@ -8,7 +8,7 @@ import {
   type Rotation,
   resolveStrokeWidthPt,
   type VellumUiMessages,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, nothing, svg, type TemplateResult } from "lit";
 import {
   type AnnotationTool,

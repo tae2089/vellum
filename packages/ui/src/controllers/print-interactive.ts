@@ -1,4 +1,4 @@
-import type { Rotation, VellumEngine, VellumLocale } from "@vellum/core";
+import type { Rotation, VellumEngine, VellumLocale } from "@vellum-sdk/core";
 import {
   openPrintProgressDialog,
   type PrintProgressDialogHandle,

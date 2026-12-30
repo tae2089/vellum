@@ -1,9 +1,9 @@
 # Interpreting PDF/A and PDF/UA checks
 
-Use `summarizePdfCompliance` from `@vellum/core` or `@vellum/core/compliance` to decide which checks need review. A pass covers the eight checks below. For formal certification, use a validator for the required standard and conformance level.
+Use `summarizePdfCompliance` from `@vellum-sdk/core` or `@vellum-sdk/core/compliance` to decide which checks need review. A pass covers the eight checks below. For formal certification, use a validator for the required standard and conformance level.
 
 ```ts
-import { summarizePdfCompliance, type PdfComplianceReport } from "@vellum/core";
+import { summarizePdfCompliance, type PdfComplianceReport } from "@vellum-sdk/core";
 
 export function review(report: Partial<PdfComplianceReport>) {
   const summary = summarizePdfCompliance(report);

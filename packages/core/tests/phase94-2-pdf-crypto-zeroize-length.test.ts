@@ -233,7 +233,7 @@ afterEach(() => {
 });
 
 describe("Phase 94-2: PDF crypto zeroization & API isolation (#1202)", () => {
-  it("removes deterministic entropy/IV args and types from public @vellum/core API", () => {
+  it("removes deterministic entropy/IV args and types from public @vellum-sdk/core API", () => {
     expect("Aes256DeterministicEntropy" in corePublic).toBe(false);
     expect("aesCbcEncryptPkcs7WithIvForTest" in corePublic).toBe(false);
     expect("buildAes256SecurityEntriesWithEntropyForTest" in corePublic).toBe(false);

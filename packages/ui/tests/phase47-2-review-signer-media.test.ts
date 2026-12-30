@@ -1,4 +1,9 @@
-import { type Annotation, enMessages, koMessages, SignerWorkflowController } from "@vellum/core";
+import {
+  type Annotation,
+  enMessages,
+  koMessages,
+  SignerWorkflowController,
+} from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { renderAnnotationReviewPanel } from "../src/components/annotation-review-panel.js";
 import { VellumMediaViewerElement } from "../src/components/media-viewer.js";
@@ -117,7 +122,7 @@ describe("Phase 47-2 UI fixes", () => {
     expect(notice).toContain(koMessages.errors.UNSUPPORTED_FORMAT);
     const banner = collectMarkupText(
       renderLoadErrorBanner({
-        viewerState: { loaded: true } as import("@vellum/core").ViewerState,
+        viewerState: { loaded: true } as import("@vellum-sdk/core").ViewerState,
         loadErrorNotice: notice,
         messages: koMessages.ui,
         onDismissLoadError: vi.fn(),

@@ -6,7 +6,7 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 
 - **Core Engine**: Prebuilt PDFium WASM (`pdfium.js` + `pdfium.wasm`, PDFium 162) paired with Rust (`crates/vellum-core`, `crates/vellum-wasm` → `vellum_core.mjs` + `vellum_core.wasm`).
 - **Execution Model**: Dedicated Web Worker with Transferable buffers / `SharedArrayBuffer` so heavy PDF rendering, search, annotation serialization, and redaction never block the UI thread.
-- **SDK & UI**: Headless TypeScript SDK (`@vellum/core`), Shadow DOM Web Component (`@vellum/ui` `<vellum-viewer>`), and generated wrappers for React, Vue, Angular and Svelte. See the [component API](docs/viewer-reference.md) and [migration guide](docs/wrapper-migration.md).
+- **SDK & UI**: Headless TypeScript SDK (`@vellum-sdk/core`), Shadow DOM Web Component (`@vellum-sdk/ui` `<vellum-viewer>`), and generated wrappers for React, Vue, Angular and Svelte. See the [component API](docs/viewer-reference.md) and [migration guide](docs/wrapper-migration.md).
 
 ## Key Features (Phases 1–26)
 
@@ -36,13 +36,13 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 
 ### Security Defaults & Recommended Options
 
-- **Signature verification policy & error handling (`#902`, `#987`, `#1277`, `#1636`)**: By default, when no `revocationProvider` is injected, revocation status is displayed as `not_checked` ("폐기 여부 미확인"). Pass `requireRevocationCheck`, `minRsaKeyBits` (default `2048`), and `minEcKeyBits` (default `256`) consistently on `VellumEngine`, `engine.verifySignatures(...)`, `<vellum-viewer>` (`require-revocation-check`, `min-rsa-key-bits`, `min-ec-key-bits`), `@vellum/react`, and `@vellum/vue`. Partial options preserve engine-configured `trustedRootFingerprints` unless explicitly overridden (including explicit `[]`). Signatures whose policy compliance cannot be confirmed (unconfirmed revocation when required, weak or missing/invalid key bits, or invalid dates/numbers) are never summarized as verified. Verification failures surface as a distinct `verification_failed` state in Korean and English (separate from no-signature/empty state), and one failing signature does not block displaying sibling signatures.
+- **Signature verification policy & error handling (`#902`, `#987`, `#1277`, `#1636`)**: By default, when no `revocationProvider` is injected, revocation status is displayed as `not_checked` ("폐기 여부 미확인"). Pass `requireRevocationCheck`, `minRsaKeyBits` (default `2048`), and `minEcKeyBits` (default `256`) consistently on `VellumEngine`, `engine.verifySignatures(...)`, `<vellum-viewer>` (`require-revocation-check`, `min-rsa-key-bits`, `min-ec-key-bits`), `@vellum-sdk/react`, and `@vellum-sdk/vue`. Partial options preserve engine-configured `trustedRootFingerprints` unless explicitly overridden (including explicit `[]`). Signatures whose policy compliance cannot be confirmed (unconfirmed revocation when required, weak or missing/invalid key bits, or invalid dates/numbers) are never summarized as verified. Verification failures surface as a distinct `verification_failed` state in Korean and English (separate from no-signature/empty state), and one failing signature does not block displaying sibling signatures.
 - **PDF permissions (`#988`)**: Encrypted PDF permission flags (`print`, `copy`, `modify`, `annotate`) and `openedWithOwnerPassword` are exposed via `getDocumentPermissionSummary()`. `EngineOptions.respectPermissions` defaults to `false`; enabling it disables restricted UI actions as an advisory hint (not DRM enforcement).
 - **Fuzzing & property tests (`#1017`)**: See [`docs/FUZZING.md`](./docs/FUZZING.md).
 
 ## Usage
 
-### Web Component (`@vellum/ui`)
+### Web Component (`@vellum-sdk/ui`)
 
 ```html
 <vellum-viewer
@@ -56,12 +56,12 @@ A multi-framework, high-performance open-source web document viewer SDK powered 
 
 ### Workspace options
 
-Import `@vellum/ui/workspace` to register both elements. Use the named `VellumWorkspace` component from `@vellum/react/workspace`, `@vellum/vue/workspace`, `@vellum/angular/workspace` or `@vellum/svelte/workspace` in a framework. Each wrapper exposes `getElement()` through its component ref.
+Import `@vellum-sdk/ui/workspace` to register both elements. Use the named `VellumWorkspace` component from `@vellum-sdk/react/workspace`, `@vellum-sdk/vue/workspace`, `@vellum-sdk/angular/workspace` or `@vellum-sdk/svelte/workspace` in a framework. Each wrapper exposes `getElement()` through its component ref.
 
 Both panes inherit the workspace's viewer options before opening a tab, including when the secondary pane is recreated. The document size limit applies to each load and the memory budget to each pane. Replace arrays when updating options. After changing workspace properties, await `workspace.updateComplete` before calling a child viewer directly.
 
 ```ts
-import "@vellum/ui/workspace";
+import "@vellum-sdk/ui/workspace";
 
 const workspace = document.createElement("vellum-workspace");
 workspace.readOnly = true;
@@ -103,21 +103,21 @@ if (cleared) host.switchAccount();
 
 The host receives `WorkspaceChange` entries with `tabId`, `title`, `pane` (primary, secondary or inactive), `source` and `annotations`. Keep both pane versions when they diverge. A declined or failed save, a pending edit, or a change during saving leaves the workspace open and returns `false`. Retry after pending work settles. Use `await workspace.resetWorkspace({ discardChanges: true })` only after explicit confirmation. Cancellation requires no call.
 
-### React (`@vellum/react`)
+### React (`@vellum-sdk/react`)
 
 ```tsx
-import { VellumViewer } from "@vellum/react";
+import { VellumViewer } from "@vellum-sdk/react";
 
 export function App() {
   return <VellumViewer src="/sample.pdf" assetsPath="/vellum-assets" locale="en" />;
 }
 ```
 
-### Vue 3 (`@vellum/vue`)
+### Vue 3 (`@vellum-sdk/vue`)
 
 ```vue
 <script setup lang="ts">
-import { VellumViewer } from "@vellum/vue";
+import { VellumViewer } from "@vellum-sdk/vue";
 </script>
 
 <template>
@@ -127,7 +127,7 @@ import { VellumViewer } from "@vellum/vue";
 
 ### Angular and Svelte
 
-Import the named `VellumViewer` from `@vellum/angular` or `@vellum/svelte`. Angular uses the standalone selector `ng-vellum-viewer`. Svelte 5 binds a handle with `bind:this`. See [examples for both components](docs/viewer-reference.md).
+Import the named `VellumViewer` from `@vellum-sdk/angular` or `@vellum-sdk/svelte`. Angular uses the standalone selector `ng-vellum-viewer`. Svelte 5 binds a handle with `bind:this`. See [examples for both components](docs/viewer-reference.md).
 
 ### Viewer options
 
@@ -179,10 +179,10 @@ Subscribe on a single viewer with `viewer.addEventListener("viewer-diagnostic", 
 
 Add `?diagnostics=1` to either demo URL to try two independent viewers. Open an empty file to trigger a summary. The examples keep the latest summary and count in local component state and do not send diagnostics anywhere.
 
-### Headless SDK (`@vellum/core`)
+### Headless SDK (`@vellum-sdk/core`)
 
 ```ts
-import { VellumEngine } from "@vellum/core";
+import { VellumEngine } from "@vellum-sdk/core";
 
 const engine = new VellumEngine({ assetsPath: "/vellum-assets", locale: "en" });
 const doc = await engine.load("/sample.pdf");
@@ -193,7 +193,7 @@ const savedBytes = await engine.saveDocument();
 ### Check a batch of Bates numbers before stamping
 
 ```ts
-import { findDuplicateBatesNumbers } from "@vellum/core";
+import { findDuplicateBatesNumbers } from "@vellum-sdk/core";
 
 const duplicates = findDuplicateBatesNumbers([
   { pageCount: 3, options: { prefix: "ST-", startNumber: 7, digits: 3 } },
@@ -220,12 +220,12 @@ or account for missing font glyphs.
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `crates/vellum-core` | Pure Rust domain IR (documents, pages, annotations, HWPX/DOCX), XFDF/JSON, Undo/Redo, inverted-index/regex search, SHA-256 signature verification, content-stream redaction |
 | `crates/vellum-wasm` | C ABI FFI staticlib compiled for `wasm32-unknown-emscripten` (`vellum_core.wasm`)                                                                                           |
-| `@vellum/core`       | Headless TS SDK, `DocumentAdapter`, Dedicated Web Worker bridge, `VellumEngine`, i18n & errors                                                                              |
-| `@vellum/ui`         | Lit Shadow DOM `<vellum-viewer>` component, controllers, ARIA & keyboard shortcuts                                                                                          |
-| `@vellum/react`      | Thin React wrapper around `<vellum-viewer>`                                                                                                                                 |
-| `@vellum/angular`    | Standalone Angular 21 and 22 components                                                                                                                                     |
-| `@vellum/svelte`     | Svelte 5 components                                                                                                                                                         |
-| `@vellum/vue`        | Thin Vue 3 wrapper around `<vellum-viewer>`                                                                                                                                 |
+| `@vellum-sdk/core`       | Headless TS SDK, `DocumentAdapter`, Dedicated Web Worker bridge, `VellumEngine`, i18n & errors                                                                              |
+| `@vellum-sdk/ui`         | Lit Shadow DOM `<vellum-viewer>` component, controllers, ARIA & keyboard shortcuts                                                                                          |
+| `@vellum-sdk/react`      | Thin React wrapper around `<vellum-viewer>`                                                                                                                                 |
+| `@vellum-sdk/angular`    | Standalone Angular 21 and 22 components                                                                                                                                     |
+| `@vellum-sdk/svelte`     | Svelte 5 components                                                                                                                                                         |
+| `@vellum-sdk/vue`        | Thin Vue 3 wrapper around `<vellum-viewer>`                                                                                                                                 |
 
 ## Host Security Headers (`SharedArrayBuffer` — Optional)
 

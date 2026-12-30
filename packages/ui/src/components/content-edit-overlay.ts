@@ -6,7 +6,7 @@ import {
   type PdfImageObjectInfo,
   type PdfTextObjectInfo,
   type VellumLocale,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { css, html, LitElement, nothing, type TemplateResult } from "lit";
 import { renderImageEditor, validImageRect } from "./content-edit-image.js";
 import { renderReflowPreview } from "./content-edit-reflow.js";

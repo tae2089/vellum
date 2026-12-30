@@ -5,7 +5,7 @@ import {
   splitFileNameExtension,
   type VellumEngine,
   VellumError,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { triggerBlobDownload } from "./blob-download.js";
 
 function buildPdfDownloadName(title: string | undefined, suffix: string): string {

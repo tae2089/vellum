@@ -7,7 +7,7 @@ import {
   type VellumLocale,
   type VellumUiMessages,
   type XfaFieldItem,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { actionConfirmationStyles } from "../styles/action-confirmation-styles.js";
 import { formBuilderStyles } from "../styles/form-builder-styles.js";

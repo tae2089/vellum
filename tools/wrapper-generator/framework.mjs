@@ -4,7 +4,7 @@ export function model(c) {
   const { name, properties, events, methods, tag } = c;
   const component = `Vellum${name}`;
   const element = `${component}Element`;
-  const path = `@vellum/ui/${name.toLowerCase()}`;
+  const path = `@vellum-sdk/ui/${name.toLowerCase()}`;
   const keys = Object.entries(properties);
   const callbacks = Object.keys(events).map((key) => [key, callbackName(key)]);
   const signatures = callbacks
@@ -42,7 +42,7 @@ export function model(c) {
   const code = `import {getMessages,VellumError${c.isolateChildren ? `,own${name}Listener` : ""}} from "${path}";
  import type {${element},${name}Events${properties.src ? ",DocumentSource" : ""}} from "${path}";
  export type * from "${path}";
- export type {TrustedTypesPolicyLike} from "@vellum/ui/viewer";
+ export type {TrustedTypesPolicyLike} from "@vellum-sdk/ui/viewer";
  export interface Inputs{${inputs}}
  export interface Callbacks{${signatures}}
  export type ${component}Handle=Pick<${element},${

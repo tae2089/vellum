@@ -2,7 +2,7 @@ import {
   VellumWorkspace,
   type VellumWorkspaceHandle,
   type VellumWorkspaceProps,
-} from "@vellum/vue/workspace";
+} from "@vellum-sdk/vue/workspace";
 import { createApp, h, nextTick, shallowRef } from "vue";
 
 export async function mountWorkspace(options: VellumWorkspaceProps) {

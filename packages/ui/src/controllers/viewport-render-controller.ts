@@ -6,7 +6,7 @@ import type {
   Rotation,
   VellumEngine,
   VellumLocale,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { DEFAULT_MAX_CACHED_PAGES, PageCacheController } from "./page-cache-controller.js";
 import {
   abortAllTracked,

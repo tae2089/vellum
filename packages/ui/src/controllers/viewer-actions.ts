@@ -9,7 +9,7 @@ import {
   VellumError,
   type VellumLocale,
   type ViewerState,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { createReviewMutationHandlers } from "../components/annotation-review-actions.js";
 import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { ViewerToolsState, ViewMode } from "../components/viewer-toolbar.js";

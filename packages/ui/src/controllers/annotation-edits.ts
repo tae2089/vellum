@@ -6,7 +6,7 @@ import {
   type PageInfo,
   type Rotation,
   type VellumEngine,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import type { AnnotationController } from "./annotation-controller.js";
 import { translateAnnotation } from "./annotation-translation.js";
 

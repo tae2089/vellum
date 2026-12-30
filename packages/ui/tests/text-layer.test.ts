@@ -1,4 +1,4 @@
-import type { NormalizedRect, PageTextContent } from "@vellum/core";
+import type { NormalizedRect, PageTextContent } from "@vellum-sdk/core";
 import type { TemplateResult } from "lit";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { renderTextLayer, transformNormalizedRect } from "../src/components/text-layer.js";

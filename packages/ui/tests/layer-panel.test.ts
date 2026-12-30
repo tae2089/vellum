@@ -1,4 +1,4 @@
-import { enMessages, koMessages, type PdfLayer } from "@vellum/core";
+import { enMessages, koMessages, type PdfLayer } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import { renderLayerList } from "../src/components/layer-panel.js";
 

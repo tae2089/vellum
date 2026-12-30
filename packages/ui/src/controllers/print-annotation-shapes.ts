@@ -4,7 +4,7 @@ import {
   type Rotation,
   resolveStrokeWidthPt,
   stickyNoteIconGeometry,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { toDisplayPoint, toDisplayRect } from "./annotation-geometry.js";
 
 export function rgba(color: AnnotationColor, alphaOverride?: number): string {

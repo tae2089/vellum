@@ -4,7 +4,7 @@ import {
   type TrustedTypesPolicyLike,
   VellumError,
   type VellumUiMessages,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, render } from "lit";
 import type { VellumEncryptionDialogElement } from "./encryption-dialog.js";
 import { loadEncryptionDialogModule } from "./viewer-module.js";

@@ -1,7 +1,10 @@
 {
-  "name": "@vellum/angular",
+  "name": "@vellum-sdk/angular",
   "version": "0.3.0",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/tae2089/vellum.git"
@@ -29,7 +32,7 @@
     "typecheck": "ngc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@vellum/ui": "workspace:*",
+    "@vellum-sdk/ui": "workspace:*",
     "tslib": "^2.8.1"
   },
   "peerDependencies": {

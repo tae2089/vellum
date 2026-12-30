@@ -1,4 +1,4 @@
-import { getMessages } from "@vellum/core";
+import { getMessages } from "@vellum-sdk/core";
 import { expect, it } from "vitest";
 import { AnnotationController } from "../src/controllers/annotation-controller.js";
 

@@ -1,4 +1,4 @@
-import { canCreateAnnotation } from "@vellum/core";
+import { canCreateAnnotation } from "@vellum-sdk/core";
 import { html, nothing, type ReactiveElement } from "lit";
 import { shellAccess } from "../controllers/viewer-permissions.js";
 import {

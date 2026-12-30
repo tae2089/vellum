@@ -40,7 +40,7 @@ Cross-Origin-Embedder-Policy: require-corp
 The standalone `<vellum-hwp-editor>` emits `hwp-export` for HWP, HWPX and HML. Register the listener **directly on the editor** and read `event.detail` synchronously, before the first `await`. Pass the report back to the same editor using the request ID from the event.
 
 ```ts
-import type { HwpExportEventDetail } from "@vellum/ui";
+import type { HwpExportEventDetail } from "@vellum-sdk/ui";
 
 editor.addEventListener("hwp-export", async (event) => {
   const detail = (event as CustomEvent<HwpExportEventDetail | null>).detail;

@@ -5,7 +5,7 @@ import {
   layoutFreeText,
   type Rotation,
   resolveStrokeWidthPt,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import {
   markupLine,
   signatureRotation,

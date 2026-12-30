@@ -1,4 +1,4 @@
-import type { VellumUiMessages } from "@vellum/core";
+import type { VellumUiMessages } from "@vellum-sdk/core";
 import { css, html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { trapFocusInContainer } from "../controllers/a11y-controller.js";

@@ -4,7 +4,7 @@
 
 ## 1. 배포 SBOM 생성 및 실행 의존성 검증 (`#1271`)
 
-배포되는 6개 SDK 패키지(`@vellum/core`, `@vellum/ui`, `@vellum/react`, `@vellum/vue`, `@vellum/angular`, `@vellum/svelte`)의 직접/하위 실행 의존성, 개발 의존성 구분, 잠금 파일(`pnpm-lock.yaml`, `Cargo.lock`)의 확정 버전, 그리고 `native/build-wasm.sh`에 고정된 PDFium 실행 파일의 버전·출처를 포함해 SBOM을 생성하고 검증합니다.
+배포되는 6개 SDK 패키지(`@vellum-sdk/core`, `@vellum-sdk/ui`, `@vellum-sdk/react`, `@vellum-sdk/vue`, `@vellum-sdk/angular`, `@vellum-sdk/svelte`)의 직접/하위 실행 의존성, 개발 의존성 구분, 잠금 파일(`pnpm-lock.yaml`, `Cargo.lock`)의 확정 버전, 그리고 `native/build-wasm.sh`에 고정된 PDFium 실행 파일의 버전·출처를 포함해 SBOM을 생성하고 검증합니다.
 
 ```sh
 # SBOM 생성 + 필수 실행 의존성/PDFium 누락 검사

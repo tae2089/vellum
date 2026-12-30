@@ -2,7 +2,7 @@
 
 For existing Vellum apps, see the [breaking wrapper API changes](wrapper-migration.md).
 
-This guide maps common commercial web PDF viewer options (e.g. Nutrient / PSPDFKit / Apryse WebViewer) to Vellum's open-source SDK (`@vellum/core`, `@vellum/ui`, `@vellum/react`, `@vellum/vue`).
+This guide maps common commercial web PDF viewer options (e.g. Nutrient / PSPDFKit / Apryse WebViewer) to Vellum's open-source SDK (`@vellum-sdk/core`, `@vellum-sdk/ui`, `@vellum-sdk/react`, `@vellum-sdk/vue`).
 
 ## 1. Non-COOP/COEP Default Mode (`#1036`)
 
@@ -45,7 +45,7 @@ For PDFs with unembedded Korean fonts, set `customFontUrl` before loading the
 document. Start with a mounted `<vellum-viewer>` without a `src` attribute.
 
 ```ts
-import "@vellum/ui/viewer";
+import "@vellum-sdk/ui/viewer";
 
 const viewer = document.querySelector("vellum-viewer")!;
 viewer.customFontUrl = "/pdf-fonts";
@@ -90,7 +90,7 @@ style and fallback you want to allow. The SDK ignores hashes supplied by the
 downloaded manifest.
 
 ```ts
-import "@vellum/ui/viewer";
+import "@vellum-sdk/ui/viewer";
 import { approvedKoreanSha256 } from "./release-config.js";
 
 const viewer = document.querySelector("vellum-viewer")!;
@@ -132,7 +132,7 @@ Direct users of `WebFontLoader` can release one result at a time. Use the
 returned family names while the result is held.
 
 ```ts
-import { WebFontLoader } from "@vellum/core";
+import { WebFontLoader } from "@vellum-sdk/core";
 
 const fonts = new WebFontLoader();
 const first = await fonts.loadFontsForDocument(["Example Korean"], "/pdf-fonts");
@@ -156,7 +156,7 @@ PDFium's custom faces live inside the PDF Worker and end with that Worker.
 
 ### Shared Office Worker lifetime
 
-Call `setOfficeWorkerIdleTimeout(30_000)` from `@vellum/core` to release the shared
+Call `setOfficeWorkerIdleTimeout(30_000)` from `@vellum-sdk/core` to release the shared
 Office Worker after 30 seconds without work. This setting applies to all viewers using
 the same SDK module. The default is `0`, which keeps the Worker ready. Use an integer
 from 1 to 2,147,483,647 milliseconds. Other values disable idle shutdown.
@@ -261,8 +261,8 @@ listener. See [HWP export](HWP_LIMITATIONS.md) for the host integration.
 ## 3. React & Vue Example
 
 ```tsx
-import { preloadVellum } from "@vellum/core";
-import { VellumViewer } from "@vellum/react";
+import { preloadVellum } from "@vellum-sdk/core";
+import { VellumViewer } from "@vellum-sdk/react";
 
 preloadVellum({ assetsPath: "/vellum-assets" });
 

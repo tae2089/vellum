@@ -1,4 +1,4 @@
-import type { AnnotationPoint, VellumLocale, VellumUiMessages } from "@vellum/core";
+import type { AnnotationPoint, VellumLocale, VellumUiMessages } from "@vellum-sdk/core";
 import { html, nothing, type ReactiveElement, type TemplateResult } from "lit";
 import { keyed } from "lit/directives/keyed.js";
 import type { AnnotationTool } from "../controllers/annotation-controller.js";

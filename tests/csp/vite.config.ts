@@ -18,7 +18,7 @@ export default defineConfig({
   publicDir: fileURLToPath(new URL("../../apps/demo-react/public", import.meta.url)),
   resolve: {
     alias: {
-      "@vellum/ui": fileURLToPath(new URL("../../packages/ui/dist/index.js", import.meta.url)),
+      "@vellum-sdk/ui": fileURLToPath(new URL("../../packages/ui/dist/index.js", import.meta.url)),
     },
   },
   preview: { headers: coopCoepHeaders },

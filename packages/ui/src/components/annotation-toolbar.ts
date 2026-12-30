@@ -1,4 +1,4 @@
-import type { AnnotationHistoryState, VellumUiMessages } from "@vellum/core";
+import type { AnnotationHistoryState, VellumUiMessages } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import {
@@ -12,7 +12,7 @@ import { byKeyboard, focusForTool, focusPage } from "./annotation-keyboard.js";
 import { icon } from "./icons.js";
 
 export interface AnnotationToolbarProps {
-  permissions?: import("@vellum/core").EffectiveUiPermissions;
+  permissions?: import("@vellum-sdk/core").EffectiveUiPermissions;
   tool: AnnotationTool;
   history: AnnotationHistoryState;
   canEditAll?: boolean;
@@ -36,7 +36,7 @@ export interface ToolOptionsProps {
 }
 
 export interface RedactionStripProps {
-  permissions?: import("@vellum/core").EffectiveUiPermissions;
+  permissions?: import("@vellum-sdk/core").EffectiveUiPermissions;
   pendingRedactionCount: number;
   canApplyRedactions?: boolean;
   annotationsSupported?: boolean;

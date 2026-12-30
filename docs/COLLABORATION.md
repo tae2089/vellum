@@ -9,7 +9,7 @@ This guide covers the optional tombstone-only CRDT snapshot format (`#1256`) and
 By default, `map.snapshot()` keeps the legacy format (including `payload` on deleted records). To omit deleted annotation body text from **newly generated** snapshots, pass `{ omitDeletedPayload: true }`:
 
 ```ts
-import { LwwAnnotationMap, isTombstoneOnlyRecord, toTombstoneSnapshot } from "@vellum/core";
+import { LwwAnnotationMap, isTombstoneOnlyRecord, toTombstoneSnapshot } from "@vellum-sdk/core";
 
 const map = new LwwAnnotationMap<{ text: string }>("replica-a");
 map.upsert("note-1", { text: "Keep this comment" }, 100);
@@ -71,7 +71,7 @@ import {
   AnnotationCollabBridge,
   type AnnotationSyncTarget,
   type AnnotationSyncTransport,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 
 function createGuardedCollabSession(
   target: AnnotationSyncTarget,

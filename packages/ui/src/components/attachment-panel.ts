@@ -7,7 +7,7 @@ import {
   splitFileNameExtension,
   VellumError,
   type VellumUiMessages,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, LitElement, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { createAttachmentDownloadGuard } from "../controllers/attachment-download-guard.js";

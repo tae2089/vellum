@@ -4,7 +4,7 @@ import type {
   VellumEngine,
   VellumLocale,
   ViewerState,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import type { AnnotationController } from "./annotation-controller.js";
 import { buildLoadDocContext } from "./viewer-host-actions.js";
 import { loadViewerDocument } from "./viewer-lifecycle.js";

@@ -1,4 +1,4 @@
-import { type Annotation, getMessages, VellumError, type ViewerState } from "@vellum/core";
+import { type Annotation, getMessages, VellumError, type ViewerState } from "@vellum-sdk/core";
 import { dispatchViewerError } from "./load-failure.js";
 import type { ViewerMountHost, ViewerMountRuntime } from "./viewer-connect.js";
 import { inheritRecoveryFlag, restoreTabViewport } from "./workspace-tab-snapshot.js";

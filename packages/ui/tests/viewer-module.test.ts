@@ -1,4 +1,4 @@
-import { enMessages, VellumError } from "@vellum/core";
+import { enMessages, VellumError } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import type { AsyncDirective } from "lit/async-directive.js";
 import { PartType } from "lit/directive.js";

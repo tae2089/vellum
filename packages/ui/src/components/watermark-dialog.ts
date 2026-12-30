@@ -1,4 +1,4 @@
-import type { Annotation, VellumUiMessages } from "@vellum/core";
+import type { Annotation, VellumUiMessages } from "@vellum-sdk/core";
 import { html, nothing } from "lit";
 import { keyed } from "lit/directives/keyed.js";
 import type { AnnotationEdits } from "../controllers/annotation-edits.js";

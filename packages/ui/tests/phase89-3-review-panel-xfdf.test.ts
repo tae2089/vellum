@@ -1,4 +1,4 @@
-import { type Annotation, enMessages, koMessages, type ViewerState } from "@vellum/core";
+import { type Annotation, enMessages, koMessages, type ViewerState } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { annotationChrome } from "../src/components/annotation-chrome.js";
 import { renderAnnotationReviewPanel } from "../src/components/annotation-review-panel.js";

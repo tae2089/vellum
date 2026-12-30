@@ -1,4 +1,4 @@
-import type { DocumentInfo, Rotation, VellumEngine, VellumLocale } from "@vellum/core";
+import type { DocumentInfo, Rotation, VellumEngine, VellumLocale } from "@vellum-sdk/core";
 import type { AnnotationController } from "./annotation-controller.js";
 import { cancelPdfMetadata } from "./viewer-tools-zoom.js";
 import type { ViewportRenderController } from "./viewport-render-controller.js";

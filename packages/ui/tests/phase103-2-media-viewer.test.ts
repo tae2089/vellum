@@ -1,4 +1,4 @@
-import { createMediaAnnotation } from "@vellum/core";
+import { createMediaAnnotation } from "@vellum-sdk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { VellumMediaViewerElement } from "../src/components/media-viewer.js";
 import {

@@ -1,4 +1,4 @@
-import { enMessages, type PdfSignatureReport } from "@vellum/core";
+import { enMessages, type PdfSignatureReport } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import {
   renderSignatureBadge,

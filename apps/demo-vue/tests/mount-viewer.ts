@@ -1,4 +1,4 @@
-import { VellumViewer, type VellumViewerHandle } from "@vellum/vue";
+import { VellumViewer, type VellumViewerHandle } from "@vellum-sdk/vue";
 import { createApp, h, nextTick, shallowRef } from "vue";
 
 type ViewerProps = InstanceType<typeof VellumViewer>["$props"];

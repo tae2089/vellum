@@ -3,7 +3,7 @@ import {
   compareMeasurementsToReferenceScale,
   getMessages,
   type MeasurementItem,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import {
   formatScaleBadgeText,

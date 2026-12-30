@@ -1,5 +1,5 @@
-import type { Annotation, FormField } from "@vellum/core";
-import { enMessages } from "@vellum/core";
+import type { Annotation, FormField } from "@vellum-sdk/core";
+import { enMessages } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { renderAnnotationLayer } from "../src/components/annotation-layer.js";
 import { renderFormLayer } from "../src/components/form-layer.js";

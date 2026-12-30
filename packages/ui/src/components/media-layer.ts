@@ -1,4 +1,4 @@
-import { getMessages, type PageInfo, type Rotation, type VellumLocale } from "@vellum/core";
+import { getMessages, type PageInfo, type Rotation, type VellumLocale } from "@vellum-sdk/core";
 import { css, html, LitElement, nothing } from "lit";
 import { elementStyle, rectStyle } from "../styles/element-style.js";
 import { rotateNormalizedRect } from "./form-layer.js";

@@ -1,4 +1,4 @@
-import { type DocumentSource, openPdfMetadataInWorker, type VellumEngine } from "@vellum/core";
+import { type DocumentSource, openPdfMetadataInWorker, type VellumEngine } from "@vellum-sdk/core";
 import type { ViewMode } from "../components/viewer-toolbar.js";
 import {
   computeAnchoredZoomScrollTop,

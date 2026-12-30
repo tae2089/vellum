@@ -1,4 +1,4 @@
-import type { Annotation, DocumentSource } from "@vellum/core";
+import type { Annotation, DocumentSource } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   restorePaneDocument,

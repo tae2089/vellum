@@ -11,7 +11,7 @@ import {
   type VellumEngine,
   type VellumLocale,
   type ViewerState,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { ViewMode } from "../components/viewer-toolbar.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";

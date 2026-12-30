@@ -1,4 +1,4 @@
-import { getMessages } from "@vellum/core";
+import { getMessages } from "@vellum-sdk/core";
 import { requestActionConfirmation } from "../components/action-confirmation.js";
 import type { WorkspaceApi } from "../generated/workspace-api.js";
 import { downloadState } from "./document-io.js";

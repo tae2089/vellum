@@ -2,7 +2,7 @@ import {
   formatErrorMessage,
   SANDBOX_PROTOCOL_VERSION,
   type SandboxFrameToHostMessage,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as printing from "../src/controllers/print-controller.js";
 import { installSandboxFrame } from "../src/sandbox-frame.js";

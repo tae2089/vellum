@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mergeViewerLoadOptions } from "../src/controllers/viewer-load-helper.js";
 import { VellumViewerElement } from "../src/viewer.js";
 
-describe("@vellum/ui/viewer slim entrypoint and load options", () => {
+describe("@vellum-sdk/ui/viewer slim entrypoint and load options", () => {
   it("exports VellumViewerElement from the viewer-only entrypoint", () => {
     expect(VellumViewerElement).toBeDefined();
     expect(typeof VellumViewerElement).toBe("function");

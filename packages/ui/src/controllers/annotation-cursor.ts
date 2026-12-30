@@ -3,7 +3,7 @@ import {
   canCreateAnnotation,
   type VellumLocale,
   type VellumUiMessages,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import type { AnnotationController } from "./annotation-controller.js";
 
 /** Stands for the keyboard where a draft names its pointer. Browsers never give a negative id. */

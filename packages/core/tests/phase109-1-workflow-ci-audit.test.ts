@@ -136,23 +136,23 @@ describe("Phase 109-1: workflow pinning and checkout checks (#1208)", () => {
 describe("Phase 109-1: package, WASM asset, and fixture manifest CI gates (#1272)", () => {
   it("detects missing required WASM runtime assets and unexpected extra files", () => {
     const coreRequired = ["dist/index.js", "dist/index.d.ts", ...REQUIRED_WASM_ASSETS];
-    expect(validatePackedFileList("@vellum/core", [...coreRequired], coreRequired)).toEqual([]);
+    expect(validatePackedFileList("@vellum-sdk/core", [...coreRequired], coreRequired)).toEqual([]);
 
     const missingWasm = coreRequired.filter((f) => f !== "assets/wasm/vellum_core.wasm");
-    const missingErrs = validatePackedFileList("@vellum/core", missingWasm, coreRequired);
+    const missingErrs = validatePackedFileList("@vellum-sdk/core", missingWasm, coreRequired);
     expect(missingErrs).toContain(
-      "[@vellum/core] missing required file: assets/wasm/vellum_core.wasm",
+      "[@vellum-sdk/core] missing required file: assets/wasm/vellum_core.wasm",
     );
 
     const extraErrs = validatePackedFileList(
-      "@vellum/core",
+      "@vellum-sdk/core",
       [...coreRequired, "src/internal.ts", ".env.local"],
       coreRequired,
     );
     expect(extraErrs.some((e) => e.includes("src/internal.ts"))).toBe(true);
     expect(extraErrs.some((e) => e.includes(".env.local"))).toBe(true);
 
-    expect(validatePackedFileList("@vellum/core", [], coreRequired)[0]).toContain(
+    expect(validatePackedFileList("@vellum-sdk/core", [], coreRequired)[0]).toContain(
       "missing build artifacts",
     );
   });

@@ -1,4 +1,4 @@
-import "@vellum/ui/viewer";
+import "@vellum-sdk/ui/viewer";
 import { start } from "../ui.js";
 
 start("vellum-viewer");

@@ -3,7 +3,7 @@ import type {
   FormFieldDraft,
   VellumUiMessages,
   XfaFieldItem,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { requestActionConfirmation } from "./action-confirmation.js";
 import { formatFieldTypeLabel } from "./form-builder-helpers.js";
 

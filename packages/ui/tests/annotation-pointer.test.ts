@@ -3,7 +3,7 @@ import {
   type AnnotationPoint,
   getMessages,
   type VellumEngine,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   AnnotationController,

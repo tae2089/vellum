@@ -1,4 +1,4 @@
-import { diffPageTexts, diffRgbaBuffers } from "@vellum/core";
+import { diffPageTexts, diffRgbaBuffers } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import { formatDiffSummary, renderDiffContent } from "../src/components/vellum-diff-viewer.js";
 

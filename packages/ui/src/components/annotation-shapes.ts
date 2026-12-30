@@ -4,7 +4,7 @@ import {
   isSafeAnnotationImageDataUrl,
   type Rotation,
   resolveStrokeWidthPt,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, nothing, svg, type TemplateResult } from "lit";
 import { toDisplayPoint, toDisplayRect } from "../controllers/annotation-controller.js";
 import { elementStyle, rectStyle } from "../styles/element-style.js";

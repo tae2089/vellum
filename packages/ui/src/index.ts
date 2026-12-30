@@ -1,4 +1,4 @@
-export * from "@vellum/core";
+export * from "@vellum-sdk/core";
 export {
   renderAttachmentList,
   triggerAttachmentDownload,

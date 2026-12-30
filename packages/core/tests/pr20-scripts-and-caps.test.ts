@@ -15,14 +15,14 @@ describe("PR 20 CI, supply-chain scripts & limits (#856–#858, #951, #978, #992
   it("validates packed SDK file lists (#856)", () => {
     expect(
       validatePackedFileList(
-        "@vellum/core",
+        "@vellum-sdk/core",
         ["dist/index.js", "dist/index.d.ts", "package.json"],
         ["dist/index.js", "dist/index.d.ts"],
       ),
     ).toEqual([]);
     expect(
       validatePackedFileList(
-        "@vellum/core",
+        "@vellum-sdk/core",
         ["dist/index.js", "src/secret.ts"],
         ["dist/index.js", "dist/index.d.ts"],
       ).length,

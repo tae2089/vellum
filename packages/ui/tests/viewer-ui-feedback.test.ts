@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { type Annotation, enMessages, koMessages } from "@vellum/core";
+import { type Annotation, enMessages, koMessages } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { targets } from "../../../tests/hosts/targets.mjs";
 import { renderAnnotationReviewPanel } from "../src/components/annotation-review-panel.js";

@@ -1,4 +1,4 @@
-import { type Annotation, type DocumentSource, type Rotation, VellumError } from "@vellum/core";
+import { type Annotation, type DocumentSource, type Rotation, VellumError } from "@vellum-sdk/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { type DownloadState, downloadState, restoreDownloadState } from "./document-io.js";
 import { isAllowBreakingSignaturesError } from "./load-failure.js";
@@ -16,7 +16,7 @@ export interface WorkspaceTabSnapshot {
   /** The original source and edited page indices may disagree. Never display a failed capture. */
   incomplete?: boolean;
   /** Original encryption info removed during redaction so restored tabs still prompt on save (#3977). */
-  removedRedactionSecurity?: import("@vellum/core").RedactionRemovedSecurityInfo | null;
+  removedRedactionSecurity?: import("@vellum-sdk/core").RedactionRemovedSecurityInfo | null;
   password?: string;
   view?: ReturnType<typeof captureView>;
   currentPage?: number;

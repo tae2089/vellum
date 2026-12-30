@@ -1,4 +1,4 @@
-import { importBundled, type TrustedTypesPolicyLike, VellumError } from "@vellum/core";
+import { importBundled, type TrustedTypesPolicyLike, VellumError } from "@vellum-sdk/core";
 import { nothing, type TemplateResult } from "lit";
 import { AsyncDirective, directive } from "lit/async-directive.js";
 import type { ToolsHubTab } from "./tools-hub-panel.js";

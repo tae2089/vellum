@@ -1,4 +1,4 @@
-import type { DocumentInfo, PageTextContent, VellumEngine, ViewerState } from "@vellum/core";
+import type { DocumentInfo, PageTextContent, VellumEngine, ViewerState } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { collectDocumentText } from "../src/controllers/document-text.js";
 

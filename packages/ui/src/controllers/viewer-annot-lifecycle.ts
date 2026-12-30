@@ -5,7 +5,7 @@ import {
   type VellumEngine,
   type VellumLocale,
   type ViewerState,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import type { AnnotationPlacement } from "./annotation-cursor.js";

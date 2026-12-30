@@ -1,4 +1,4 @@
-import { HwpWasmDocumentAdapter } from "@vellum/core";
+import { HwpWasmDocumentAdapter } from "@vellum-sdk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { triggerAttachmentDownload } from "../src/components/attachment-panel.js";
 import { createAnnotationId } from "../src/controllers/annotation-filter.js";

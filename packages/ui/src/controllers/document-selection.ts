@@ -1,4 +1,4 @@
-import { formatErrorMessage, type PageTextContent, VellumError } from "@vellum/core";
+import { formatErrorMessage, type PageTextContent, VellumError } from "@vellum-sdk/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { collectDocumentText } from "./document-text.js";
 import { dispatchViewerError } from "./load-failure.js";

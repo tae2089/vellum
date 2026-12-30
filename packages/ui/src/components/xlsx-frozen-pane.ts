@@ -1,4 +1,4 @@
-import type { PageInfo } from "@vellum/core";
+import type { PageInfo } from "@vellum-sdk/core";
 import { html, nothing } from "lit";
 import { elementStyle } from "../styles/element-style.js";
 

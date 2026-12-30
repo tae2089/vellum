@@ -8,7 +8,7 @@ import {
   getMessages,
   koMessages,
   type VellumUiMessages,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 
 export type ReviewActionResult = boolean | string | null | undefined;
 

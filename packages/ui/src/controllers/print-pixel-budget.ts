@@ -1,4 +1,4 @@
-import type { PageInfo, Rotation } from "@vellum/core";
+import type { PageInfo, Rotation } from "@vellum-sdk/core";
 
 export const DEFAULT_PRINT_MAX_TOTAL_PIXELS = 64_000_000;
 export const DEFAULT_PRINT_MAX_PAGE_PIXELS = 16_000_000;

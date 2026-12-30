@@ -1,4 +1,4 @@
-import type { PageInfo } from "@vellum/core";
+import type { PageInfo } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import {
   estimatePagePixels,

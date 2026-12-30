@@ -1,4 +1,4 @@
-import type { Annotation, VellumEngine } from "@vellum/core";
+import type { Annotation, VellumEngine } from "@vellum-sdk/core";
 import { describe, expect, it, vi } from "vitest";
 import { annotationToolbarState } from "../src/components/annotation-toolbar.js";
 import { AnnotationController } from "../src/controllers/annotation-controller.js";

@@ -1,4 +1,4 @@
-import { type DocumentInfo, type VellumEngine, VellumError } from "@vellum/core";
+import { type DocumentInfo, type VellumEngine, VellumError } from "@vellum-sdk/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type PrintResult, printDocumentHighDpi } from "../src/controllers/print-controller.js";
 import { formatPrintResultNotice } from "../src/controllers/print-interactive.js";

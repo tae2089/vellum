@@ -11,7 +11,7 @@ Deterministic seeded mutation tests live in:
 Run directly with:
 
 ```bash
-pnpm --filter @vellum/core test -- pr18-decoder-fuzz.test.ts
+pnpm --filter @vellum-sdk/core test -- pr18-decoder-fuzz.test.ts
 ```
 
 Every test uses a fixed PRNG seed so regressions reproduce identically across local runs and CI. Mutated inputs must terminate within time/output caps and return either valid output, `null`, or a handled error — never hang or leak unbounded memory.

@@ -1,5 +1,5 @@
 {
-  "name": "@vellum/host-svelte",
+  "name": "@vellum-sdk/host-svelte",
   "private": true,
   "type": "module",
   "scripts": {
@@ -7,6 +7,6 @@
   },
   "devDependencies": {
     "svelte": "^5.40.0",
-    "@vellum/svelte": "workspace:*"
+    "@vellum-sdk/svelte": "workspace:*"
   }
 }

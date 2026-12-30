@@ -7,7 +7,7 @@ import {
   type EffectiveUiPermissions,
   type VellumUiMessages,
   type ViewerState,
-} from "@vellum/core";
+} from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import { repeat } from "lit/directives/repeat.js";
