@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { IfcBimDocumentAdapter } from "../src/adapters/cad-bim-formats.js";
 import { DxfCadDocumentAdapter } from "../src/adapters/dxf-adapter.js";
 import { Model3dDocumentAdapter } from "../src/adapters/model3d-adapter.js";
+import { streamObjMesh } from "../src/adapters/model3d-stream.js";
 import { streamTextLines } from "../src/adapters/text-line-stream.js";
 import type { RandomAccessSource } from "../src/random-access-source.js";
 
@@ -50,6 +51,35 @@ function makeSparseSource(
 }
 
 describe("3D / IFC / DXF continuous streaming (#3993)", () => {
+  it("resolves OBJ relative indices in declaration order beyond the retention cap (#4283)", async () => {
+    const vertexCap = 500_000;
+    const bytes = encoder.encode(
+      "v 0 0 0\n".repeat(vertexCap - 3) +
+        [
+          "v 0 0 0",
+          "v 1 0 0",
+          "v 0 1 0",
+          "f -3 -2 -1", // All three declarations are still retained.
+          "v 90 90 0",
+          "v 91 90 0",
+          "v 90 91 0",
+          "f -3 -2 -1", // All three declarations were omitted.
+          "f -4 -5 -6", // These relative references still point into the retained prefix.
+          `f ${vertexCap - 2} ${vertexCap - 1} ${vertexCap + 1} ${vertexCap}`,
+        ].join("\n"),
+    );
+    const sparse = makeSparseSource(bytes.byteLength, [{ offset: 0, bytes }]);
+    const mesh = await streamObjMesh(sparse.source);
+
+    expect(mesh.vertices).toHaveLength(vertexCap);
+    expect(mesh.faces).toEqual([
+      [vertexCap - 3, vertexCap - 2, vertexCap - 1],
+      [vertexCap - 1, vertexCap - 2, vertexCap - 3],
+    ]);
+    expect(mesh.warnings).toEqual(["3D OBJ truncated to fit streaming memory budget."]);
+    expect(sparse.readAllCalls()).toBe(0);
+  });
+
   it("streams UTF-8 lines across chunk boundaries including Korean multibyte text", async () => {
     const raw = encoder.encode("첫줄\r\n두번째줄\n세번째줄");
     const sparse = makeSparseSource(raw.byteLength, [{ offset: 0, bytes: raw }]);
