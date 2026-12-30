@@ -89,3 +89,68 @@ describe("phase 36.2 XFA dynamic runtime & AcroForm conversion", () => {
     expect(raw).toContain("2500");
   });
 });
+
+describe("XFA numeric field values (#4209)", () => {
+  it.each([
+    "1,5kg",
+    "1,5",
+    "1234,567",
+    "1,234,56",
+    "12.3.4",
+    "12 kg",
+    "0x10",
+    "1e309",
+    Number.POSITIVE_INFINITY,
+  ])("rejects %j in numeric contexts without overwriting the target", (qty) => {
+    const result = evaluateXfaRules({ values: { qty, out: 77, other: 3 } }, [
+      { targetField: "out", kind: "calculate", expression: "qty * 2" },
+      { targetField: "approved", kind: "visible", expression: "qty > 0" },
+      { targetField: "independent", kind: "calculate", expression: "other * 2" },
+    ]);
+    expect(result.values).toEqual({ qty, out: 77, other: 3, independent: 6 });
+    expect(result.visibility).toEqual({});
+    expect(result.errors).toEqual({
+      out: expect.stringMatching(/numeric value/i),
+      approved: expect.stringMatching(/numeric value/i),
+    });
+  });
+
+  it.each([
+    [" +1,234,567.25 ", 2_469_134.5],
+    ["-.5", -1],
+    ["2.5e2", 500],
+    ["12.", 24],
+    [12.5, 25],
+    ["", 0],
+    [" \t\n ", 0],
+  ])("coerces %j when it fully matches the supported format", (qty, expected) => {
+    const result = evaluateXfaRules({ values: { qty } }, [
+      { targetField: "out", kind: "calculate", expression: "qty * 2" },
+    ]);
+    expect(result.values.out).toBe(expected);
+    expect(result.errors).toEqual({});
+  });
+
+  it("validates aggregate values while still counting nonnumeric cells", () => {
+    const items = {
+      name: "items",
+      columns: ["amount", "quantity"],
+      rows: [
+        { amount: "1,250.50", quantity: "1,5kg" },
+        { amount: ".5", quantity: "Text" },
+        { quantity: "" },
+      ],
+    };
+    const result = evaluateXfaRules({ values: { exact: 77, unqualified: 88 }, tables: { items } }, [
+      { targetField: "exact", kind: "calculate", expression: "Sum(items.quantity)" },
+      { targetField: "unqualified", kind: "calculate", expression: "Sum(quantity)" },
+      { targetField: "count", kind: "calculate", expression: "Count(items.quantity)" },
+      { targetField: "total", kind: "calculate", expression: "Sum(items.amount)" },
+    ]);
+    expect(result.values).toEqual({ exact: 77, unqualified: 88, count: 3, total: 1251 });
+    expect(result.errors).toEqual({
+      exact: expect.stringMatching(/numeric value/i),
+      unqualified: expect.stringMatching(/numeric value/i),
+    });
+  });
+});
