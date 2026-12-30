@@ -72,6 +72,34 @@
       "piiReview": "approved-synthetic"
     },
     {
+      "file": "library-calc.xlsx",
+      "purpose": "Real-document XLSX regression (LibreOfficeDev Calc 26.8.0.0.alpha0, #4317)",
+      "source": "Original library sample authored for Vellum and exported via LibreOfficeDev Calc 26.8.0.0.alpha0",
+      "redistribution": "MIT (original test document)",
+      "piiReview": "approved-reviewed-no-pii"
+    },
+    {
+      "file": "library-onlyoffice.docx",
+      "purpose": "Real-document DOCX regression (ONLYOFFICE Desktop Editors 10.0.0, #4317)",
+      "source": "Original library sample authored for Vellum and exported via ONLYOFFICE Desktop Editors 10.0.0.169 x2t",
+      "redistribution": "MIT (original test document)",
+      "piiReview": "approved-reviewed-no-pii"
+    },
+    {
+      "file": "library-onlyoffice.xlsx",
+      "purpose": "Real-document XLSX regression (ONLYOFFICE Desktop Editors 10.0.0, #4317)",
+      "source": "Original library sample authored for Vellum and exported via ONLYOFFICE Desktop Editors 10.0.0.169 x2t",
+      "redistribution": "MIT (original test document)",
+      "piiReview": "approved-reviewed-no-pii"
+    },
+    {
+      "file": "library-writer.docx",
+      "purpose": "Real-document DOCX regression (LibreOfficeDev Writer 26.8.0.0.alpha0, #4317)",
+      "source": "Original library sample authored for Vellum and exported via LibreOfficeDev Writer 26.8.0.0.alpha0",
+      "redistribution": "MIT (original test document)",
+      "piiReview": "approved-reviewed-no-pii"
+    },
+    {
       "file": "links-sample.pdf",
       "purpose": "Internal & external PDF link layer E2E",
       "source": "Synthetic PDF with safe links",
