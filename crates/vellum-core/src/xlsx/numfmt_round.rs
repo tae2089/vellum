@@ -51,8 +51,61 @@ pub fn is_valid_numfmt_code(code: &str) -> bool {
     true
 }
 
+/// ECMA-376 §18.8.30 locale-specific built-in format codes for East Asian IDs `27..=36` and `50..=58`.
 #[must_use]
-pub fn builtin_numfmt(id: u32) -> Option<&'static str> {
+pub fn builtin_numfmt_for_locale(id: u32, locale: &str) -> Option<&'static str> {
+    let lang = locale.trim().to_ascii_lowercase();
+    let east_asia = match id {
+        27 | 36 | 50 | 52 | 55 | 57 => {
+            if lang.starts_with("ja") {
+                Some("[$-411]ge.m.d")
+            } else if lang.starts_with("zh-tw")
+                || lang.starts_with("zh-hk")
+                || lang.starts_with("zh-hant")
+            {
+                Some("[$-404]e/m/d")
+            } else if lang.starts_with("zh") {
+                Some(r#"yyyy"年"m"月""#)
+            } else {
+                Some(r#"yyyy"년" m"월""#)
+            }
+        }
+        28 | 29 | 51 | 53 | 54 | 56 | 58 => {
+            if lang.starts_with("ja") || lang.starts_with("zh") {
+                Some(r#"m"月"d"日""#)
+            } else {
+                Some(r#"m"월" d"일""#)
+            }
+        }
+        30 => Some("m-d-yy"),
+        31 => {
+            if lang.starts_with("ja") || lang.starts_with("zh") {
+                Some(r#"yyyy"年"m"月"d"日""#)
+            } else {
+                Some(r#"yyyy"년" m"월" d"일""#)
+            }
+        }
+        32 => {
+            if lang.starts_with("ja") || lang.starts_with("zh") {
+                Some(r#"h"時"mm"分""#)
+            } else {
+                Some(r#"h"시" mm"분""#)
+            }
+        }
+        33 => {
+            if lang.starts_with("ja") || lang.starts_with("zh") {
+                Some(r#"h"時"mm"分"ss"秒""#)
+            } else {
+                Some(r#"h"시" mm"분" ss"초""#)
+            }
+        }
+        34 | 35 => Some("yyyy-mm-dd"),
+        _ => None,
+    };
+    east_asia.or_else(|| builtin_numfmt_common(id))
+}
+
+fn builtin_numfmt_common(id: u32) -> Option<&'static str> {
     match id {
         1 => Some("0"),
         2 => Some("0.00"),
@@ -67,7 +120,7 @@ pub fn builtin_numfmt(id: u32) -> Option<&'static str> {
         11 => Some("0.00E+00"),
         12 => Some("# ?/?"),
         13 => Some("# ??/??"),
-        14 | 34 | 35 => Some("yyyy-mm-dd"),
+        14 => Some("yyyy-mm-dd"),
         15 => Some("d-mmm-yy"),
         16 => Some("d-mmm"),
         17 => Some("mmm-yy"),
@@ -76,12 +129,6 @@ pub fn builtin_numfmt(id: u32) -> Option<&'static str> {
         20 => Some("h:mm"),
         21 => Some("h:mm:ss"),
         22 => Some("yyyy-mm-dd h:mm"),
-        27 | 36 | 50 | 52 | 55 | 57 => Some(r#"yyyy"년" m"월""#),
-        28 | 29 | 51 | 53 | 54 | 56 | 58 => Some(r#"m"월" d"일""#),
-        30 => Some("m-d-yy"),
-        31 => Some(r#"yyyy"년" m"월" d"일""#),
-        32 => Some(r#"h"시" mm"분""#),
-        33 => Some(r#"h"시" mm"분" ss"초""#),
         37 | 38 => Some("#,##0;(#,##0)"),
         39 | 40 => Some("#,##0.00;(#,##0.00)"),
         42 => Some("$#,##0"),
@@ -92,6 +139,11 @@ pub fn builtin_numfmt(id: u32) -> Option<&'static str> {
         48 => Some("##0.0E+0"),
         _ => None,
     }
+}
+
+#[must_use]
+pub fn builtin_numfmt(id: u32) -> Option<&'static str> {
+    builtin_numfmt_for_locale(id, "ko-KR")
 }
 
 /// The digits and exponent of a value with `decimals` digits after the first, rounded half up.
@@ -296,4 +348,30 @@ pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146_097 + doe.cast_signed() - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_east_asian_builtin_numfmt_by_locale() {
+        assert_eq!(
+            builtin_numfmt_for_locale(27, "ko-KR"),
+            Some(r#"yyyy"년" m"월""#)
+        );
+        assert_eq!(
+            builtin_numfmt_for_locale(27, "ja-JP"),
+            Some("[$-411]ge.m.d")
+        );
+        assert_eq!(
+            builtin_numfmt_for_locale(27, "zh-CN"),
+            Some(r#"yyyy"年"m"月""#)
+        );
+        assert_eq!(
+            builtin_numfmt_for_locale(31, "ja-JP"),
+            Some(r#"yyyy"年"m"月"d"日""#)
+        );
+        assert_eq!(builtin_numfmt(27), Some(r#"yyyy"년" m"월""#));
+    }
 }

@@ -22,9 +22,11 @@ pub struct PptxThemeColors {
     pub major_font: Option<String>,
     pub major_ea: Option<String>,
     pub major_cs: Option<String>,
+    pub major_scripts: HashMap<String, String>,
     pub minor_font: Option<String>,
     pub minor_ea: Option<String>,
     pub minor_cs: Option<String>,
+    pub minor_scripts: HashMap<String, String>,
     /// The theme's whole `a:fmtScheme` element, for style matrix references; empty without one.
     pub format_scheme: std::sync::Arc<str>,
     /// The theme part's relationships, for the pictures of its style entries. Whoever reads the
@@ -63,9 +65,11 @@ impl PptxThemeColors {
             major_font: None,
             major_ea: None,
             major_cs: None,
+            major_scripts: HashMap::new(),
             minor_font: None,
             minor_ea: None,
             minor_cs: None,
+            minor_scripts: HashMap::new(),
             format_scheme: "".into(),
             format_rels: HashMap::new(),
         }
@@ -74,6 +78,23 @@ impl PptxThemeColors {
     #[must_use]
     pub fn resolve_font_token(&self, raw: &str) -> Option<String> {
         crate::pptx::theme_extra::resolve_font_token(self, raw)
+    }
+
+    /// Resolves an East Asian theme typeface for an explicit script tag (e.g. `Jpan`, `Hans`, `Hang`),
+    /// falling back to `<a:ea>` and finally `Hang` only when unspecified.
+    #[must_use]
+    pub fn resolve_ea_font(&self, major: bool, script: Option<&str>) -> Option<&str> {
+        let (scripts, ea) = if major {
+            (&self.major_scripts, self.major_ea.as_deref())
+        } else {
+            (&self.minor_scripts, self.minor_ea.as_deref())
+        };
+        if let Some(s) = script
+            && let Some(found) = scripts.get(s)
+        {
+            return Some(found.as_str());
+        }
+        ea.or_else(|| scripts.get("Hang").map(String::as_str))
     }
 
     /// The slot a colour name stands for, through the colour map of the slide.
@@ -164,16 +185,35 @@ pub fn parse_theme_xml(xml: &str) -> PptxThemeColors {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
     };
+    let collect_scripts = |g: &str| {
+        let mut map = HashMap::new();
+        for b in find_tag_blocks(g, "font") {
+            let a = split_block(b).0;
+            if let (Some(script), Some(tf)) = (
+                find_attr(a, "script")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
+                find_attr(a, "typeface")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
+            ) {
+                map.insert(script.to_string(), tf.to_string());
+            }
+        }
+        map
+    };
     if let Some(maj) = find_tag_blocks(xml, "majorFont").into_iter().next() {
         let mb = split_block(maj).1;
         theme.major_font = pick_tf(mb, "latin");
-        theme.major_ea = pick_tf(mb, "ea");
+        theme.major_scripts = collect_scripts(mb);
+        theme.major_ea = pick_tf(mb, "ea").or_else(|| theme.major_scripts.get("Hang").cloned());
         theme.major_cs = pick_tf(mb, "cs");
     }
     if let Some(min) = find_tag_blocks(xml, "minorFont").into_iter().next() {
         let mb = split_block(min).1;
         theme.minor_font = pick_tf(mb, "latin");
-        theme.minor_ea = pick_tf(mb, "ea");
+        theme.minor_scripts = collect_scripts(mb);
+        theme.minor_ea = pick_tf(mb, "ea").or_else(|| theme.minor_scripts.get("Hang").cloned());
         theme.minor_cs = pick_tf(mb, "cs");
     }
     theme
@@ -187,4 +227,26 @@ pub fn parse_slide_background(
     let (bg, grad, _) =
         crate::pptx::theme_extra::parse_slide_background_rich(part_xml, theme, &HashMap::new());
     (bg, grad)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_multi_script_theme_fonts() {
+        let xml = r#"<a:theme><a:themeElements><a:fontScheme>
+          <a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/>
+            <a:font script="Jpan" typeface="Yu Gothic"/>
+            <a:font script="Hans" typeface="Microsoft YaHei"/>
+            <a:font script="Hang" typeface="Malgun Gothic"/>
+          </a:minorFont></a:fontScheme></a:themeElements></a:theme>"#;
+        let t = parse_theme_xml(xml);
+        assert_eq!(t.resolve_ea_font(false, Some("Jpan")), Some("Yu Gothic"));
+        assert_eq!(
+            t.resolve_ea_font(false, Some("Hans")),
+            Some("Microsoft YaHei")
+        );
+        assert_eq!(t.resolve_ea_font(false, None), Some("Malgun Gothic"));
+    }
 }
