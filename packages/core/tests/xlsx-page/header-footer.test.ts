@@ -59,6 +59,93 @@ describe("XLSX print header and footer #3399", () => {
     },
   );
 
+  it("toggles each underline independently and resets formatting on section changes #4261", () => {
+    const sections = parseXlsxHeaderCodes(
+      "&L&B&I&S&Uone&Etwo&Ethree&Uplain&C&Edouble&Eplain&R&Edouble&Uoverlap&Udouble&Enone",
+      numbering,
+    );
+    expect(sections.left[0]).toMatchObject([
+      {
+        text: "one",
+        underline: true,
+        doubleUnderline: false,
+        bold: true,
+        italic: true,
+        strike: true,
+      },
+      {
+        text: "two",
+        underline: true,
+        doubleUnderline: true,
+        bold: true,
+        italic: true,
+        strike: true,
+      },
+      {
+        text: "three",
+        underline: true,
+        doubleUnderline: false,
+        bold: true,
+        italic: true,
+        strike: true,
+      },
+      { text: "plain", underline: false, doubleUnderline: false },
+    ]);
+    expect(sections.center[0]).toMatchObject([
+      {
+        text: "double",
+        underline: false,
+        doubleUnderline: true,
+        bold: false,
+        italic: false,
+        strike: false,
+      },
+      { text: "plain", underline: false, doubleUnderline: false },
+    ]);
+    expect(sections.right[0]).toMatchObject([
+      { text: "double", underline: false, doubleUnderline: true },
+      { text: "overlap", underline: true, doubleUnderline: true },
+      { text: "double", underline: false, doubleUnderline: true },
+      { text: "none", underline: false, doubleUnderline: false },
+    ]);
+  });
+
+  it("draws one stroke for U and two separated strokes for E without duplicating the first #4261", () => {
+    const saved = readXlsxHeaderFooter(
+      "<headerFooter><oddHeader>&amp;L&amp;Uone&amp;Etwo&amp;Udouble&amp;Eplain</oddHeader></headerFooter>",
+    );
+    if (!saved) throw new Error("no header");
+    const strokes: Array<[number, number, number, number]> = [];
+    const ctx = {
+      save() {},
+      restore() {},
+      measureText: () => ({ width: 30 }),
+      fillText() {},
+      fillRect: (x: number, y: number, width: number, height: number) => {
+        strokes.push([x, y, width, height]);
+      },
+    } as unknown as CanvasRenderingContext2D;
+    drawXlsxHeaderFooter(
+      ctx,
+      saved,
+      numbering,
+      { width: 800, height: 1000, left: 70, right: 730, scale: 1 },
+      "sans-serif",
+    );
+
+    expect(strokes.map(([x, , width]) => [x, width])).toEqual([
+      [70, 30],
+      [100, 30],
+      [100, 30],
+      [130, 30],
+      [130, 30],
+    ]);
+    const firstDoubleStroke = strokes[1];
+    if (!firstDoubleStroke) throw new Error("missing underline stroke");
+    const [, firstY, , thickness] = firstDoubleStroke;
+    expect(strokes[2]?.[1]).toBeGreaterThan(firstY + thickness);
+  });
+
   it("draws left, center and right between the margins and keeps odd and even apart", () => {
     const saved = readXlsxHeaderFooter(
       '<headerFooter differentOddEven="1"><oddHeader>&amp;L홀수</oddHeader><evenHeader>&amp;L짝수</evenHeader><evenFooter>&amp;R&amp;P</evenFooter></headerFooter>',
