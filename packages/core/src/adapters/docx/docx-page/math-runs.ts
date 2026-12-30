@@ -4,11 +4,13 @@ import {
   formatOmmlToPlainText,
   type OmmlRun,
   parseOmmlMath,
+  readOmmlOnOff,
   SEQUENCE_TAGS,
   trimOmmlText,
 } from "../../office-omml.js";
 import { getXmlAttr } from "../../office-xml-attributes.js";
 import { extractFirstBalancedBody, matchBalancedTags } from "../../office-xml-balance.js";
+import { readOfficeDirectChildren } from "../../office-xml-children.js";
 import { decodeXmlTextWithCdata, escapeXml } from "../docx-xml-utils.js";
 
 // biome-ignore-start lint/style/useNamingConvention: the keys are the letters being mapped
@@ -33,9 +35,14 @@ function doubleStruck(char: string): string {
 
 /** The `w:rPr` that shows one math run: its own, upright or bold as `m:sty`/`m:nor` say. */
 function runProperties(run: string): string {
-  const own = /<w:rPr>([\s\S]*?)<\/w:rPr>/.exec(run)?.[1] ?? "";
-  const style = /<m:sty\b[^>]*m:val="(\w+)"/.exec(run)?.[1];
-  const upright = /<m:nor\b/.test(run) || style === "p" || style === "b";
+  const children = readOfficeDirectChildren(run);
+  const own = children.find((child) => child.tag === "w:rPr")?.body ?? "";
+  const math = readOfficeDirectChildren(
+    children.find((child) => child.tag === "m:rPr")?.body ?? "",
+  );
+  const styleAttrs = math.find((child) => child.tag === "m:sty")?.attrs ?? "";
+  const style = getXmlAttr(styleAttrs, "m:val") ?? getXmlAttr(styleAttrs, "val");
+  const upright = readOmmlOnOff(math, "m:nor") || style === "p" || style === "b";
   const bold = style === "b" || style === "bi";
   return `${own}${upright ? "" : "<w:i/>"}${bold ? "<w:b/>" : ""}`;
 }
@@ -61,10 +68,12 @@ function stacked(math: string): string {
   const body = extractFirstBalancedBody(math, "m:oMath") ?? math;
   return matchBalancedTags(body, SEQUENCE_TAGS)
     .map((part) => {
-      const nodes = parseOmmlMath(part.full);
+      let own: string | undefined;
+      const nodes = parseOmmlMath(part.full, (_, body) => {
+        own ??= body;
+      });
       const text = formatOmmlToPlainText(nodes);
-      const own = matchBalancedTags(part.full, ["m:r"])[0]?.full ?? "";
-      const rPr = runProperties(own);
+      const rPr = runProperties(own ?? "");
       if (!text) return "";
       if (!hasFraction(nodes)) return formula(part.full, false);
       return textRun(`${rPr}<w:vellumMath w:val="${encodeItems(items(nodes))}"/>`, text);

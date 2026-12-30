@@ -1,3 +1,4 @@
+import { graphemes } from "../../graphemes.js";
 import type { OmmlNode, OmmlRun } from "../office-omml.js";
 
 export interface OmmlTextFragment {
@@ -25,10 +26,60 @@ export function trimOmmlText(parts: OmmlTextFragment[]): OmmlTextFragment[] {
   return kept;
 }
 
-function formatNaryNode(node: Extract<OmmlNode, { kind: "nary" }>): OmmlTextFragment[] {
+const NARY_FENCES = new Map([
+  ["(", ")"],
+  ["[", "]"],
+  ["{", "}"],
+  ["⟨", "⟩"],
+  ["⌈", "⌉"],
+  ["⌊", "⌋"],
+  ["|", "|"],
+  ["‖", "‖"],
+]);
+
+function hasOuterFence(text: string): boolean {
+  const trimmed = text.trim();
+  const open = trimmed[0] ?? "";
+  const close = NARY_FENCES.get(open);
+  if (!close || trimmed.length < 2 || trimmed.at(-1) !== close) return false;
+  const inside = trimmed.slice(1, -1);
+  if (open === close) return !inside.includes(open);
+  let depth = 1;
+  for (const char of inside) {
+    if (char === open) depth++;
+    if (char === close) {
+      depth--;
+      if (depth === 0) return false;
+    }
+  }
+  return depth === 1;
+}
+
+function hasMultipleGraphemes(text: string): boolean {
+  let seenFirst = false;
+  for (const _cluster of graphemes(text)) {
+    if (seenFirst) return true;
+    seenFirst = true;
+  }
+  return false;
+}
+
+function naryBound(parts: OmmlTextFragment[]): OmmlTextFragment[] {
+  const text = outputText(parts);
+  return hasMultipleGraphemes(text) && !hasOuterFence(text) ? surrounded("(", parts, ")") : parts;
+}
+
+function naryFragments(
+  node: Extract<OmmlNode, { kind: "nary" }>,
+  replacement?: string,
+): OmmlTextFragment[] {
   const sub = formatOmmlText(node.subscript ?? []);
   const sup = formatOmmlText(node.superscript ?? []);
   const body = formatOmmlText(node.body);
+  const plain = outputText(body);
+  const shown = replacement === undefined ? body : [generated(replacement)];
+  const operand =
+    !hasOuterFence(plain) && hasTopLevelOperator(plain) ? surrounded("(", shown, ")") : shown;
   if (outputText(sub) && outputText(sup)) {
     return [
       generated(`${node.operator}(`),
@@ -36,12 +87,22 @@ function formatNaryNode(node: Extract<OmmlNode, { kind: "nary" }>): OmmlTextFrag
       generated("…"),
       ...sup,
       generated(") "),
-      ...body,
+      ...operand,
     ];
   }
-  if (outputText(sub)) return [generated(`${node.operator}_`), ...sub, generated(" "), ...body];
-  if (outputText(sup)) return [generated(`${node.operator}^`), ...sup, generated(" "), ...body];
-  return [generated(`${node.operator} `), ...body];
+  if (outputText(sub))
+    return [generated(`${node.operator}_`), ...naryBound(sub), generated(" "), ...operand];
+  if (outputText(sup))
+    return [generated(`${node.operator}^`), ...naryBound(sup), generated(" "), ...operand];
+  return [generated(`${node.operator} `), ...operand];
+}
+
+/** A replacement for a stacked body keeps the scope of the original expression. */
+export function formatNaryNode(
+  node: Extract<OmmlNode, { kind: "nary" }>,
+  replacement?: string,
+): string {
+  return outputText(naryFragments(node, replacement));
 }
 
 function formatDelimiterNode(node: Extract<OmmlNode, { kind: "delimiter" }>): OmmlTextFragment[] {
@@ -66,7 +127,7 @@ function formatDelimiterNode(node: Extract<OmmlNode, { kind: "delimiter" }>): Om
 
 function formatScriptArg(nodes: OmmlNode[]): OmmlTextFragment[] {
   const parts = formatOmmlText(nodes);
-  return outputText(parts).length > 1 ? surrounded("(", parts, ")") : parts;
+  return hasMultipleGraphemes(outputText(parts)) ? surrounded("(", parts, ")") : parts;
 }
 
 const LINEAR_OPERATOR = /[+\-−–±∓×÷·∗*/=≠≈<>≤≥→∪∩∧∨⊕⊗]/;
@@ -148,7 +209,7 @@ function formatFragment(node: OmmlNode): OmmlTextFragment[] {
     case "delimiter":
       return formatDelimiterNode(node);
     case "nary":
-      return formatNaryNode(node);
+      return naryFragments(node);
     case "func":
       return [...formatOmmlText(node.name), ...surrounded("(", formatOmmlText(node.body), ")")];
     case "unsupported":

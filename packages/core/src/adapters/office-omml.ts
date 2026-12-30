@@ -6,6 +6,7 @@ import {
   extractFirstBalancedBody,
   matchBalancedTags,
 } from "./office-xml-balance.js";
+import { readOfficeDirectChildren } from "./office-xml-children.js";
 
 export type OmmlNode =
   | { kind: "run"; text: string }
@@ -81,25 +82,58 @@ function parseDelimiterNode(body: string, depth: number, readRun?: ReadRunSource
   return { kind: "delimiter", begChr, endChr, sepChr, elements };
 }
 
+/** An absent OMML toggle is off. A present toggle with no value is on. */
+export function readOmmlOnOff(
+  properties: ReturnType<typeof readOfficeDirectChildren>,
+  tag: string,
+): boolean {
+  const flag = properties.find((child) => child.tag === tag);
+  if (!flag) return false;
+  const value = getXmlAttr(flag.attrs, "m:val") ?? getXmlAttr(flag.attrs, "val") ?? "1";
+  return ["1", "true", "on"].includes(value.toLowerCase());
+}
+
 function parseNaryNode(body: string, depth: number, readRun?: ReadRunSource): OmmlNode {
-  const pr = directChildBody(body, "m:naryPr", ["m:naryPr", "m:sub", "m:sup", "m:e"]);
-  const operator = getOmmlValAttr(pr, "m:chr", "∫");
-  const subXml = directChildBody(body, "m:sub", ["m:naryPr", "m:sub", "m:sup", "m:e"]);
-  const supXml = directChildBody(body, "m:sup", ["m:naryPr", "m:sub", "m:sup", "m:e"]);
-  const subNodes = subXml.trim() ? parseOmmlSequence(subXml, depth + 1, readRun) : [];
-  const supNodes = supXml.trim() ? parseOmmlSequence(supXml, depth + 1, readRun) : [];
-  const elemNodes = parseOmmlSequence(
-    directChildBody(body, "m:e", ["m:naryPr", "m:sub", "m:sup", "m:e"]),
-    depth + 1,
-    readRun,
+  const children = readOfficeDirectChildren(body);
+  const properties = readOfficeDirectChildren(
+    children.find((c) => c.tag === "m:naryPr")?.body ?? "",
   );
+  const operator =
+    getXmlAttr(properties.find((c) => c.tag === "m:chr")?.attrs ?? "", "m:val") ?? "∫";
+  const parsePart = (tag: string) =>
+    parseOmmlSequence(children.find((c) => c.tag === tag)?.body ?? "", depth + 1, readRun);
+  const sub = readOmmlOnOff(properties, "m:subHide") ? [] : parsePart("m:sub");
+  const sup = readOmmlOnOff(properties, "m:supHide") ? [] : parsePart("m:sup");
   return {
     kind: "nary",
     operator,
-    ...(subNodes.length > 0 ? { subscript: subNodes } : {}),
-    ...(supNodes.length > 0 ? { superscript: supNodes } : {}),
-    body: elemNodes,
+    ...(sub.length > 0 ? { subscript: sub } : {}),
+    ...(sup.length > 0 ? { superscript: sup } : {}),
+    body: parsePart("m:e"),
   };
+}
+
+function parseRadicalNode(body: string, depth: number, readRun?: ReadRunSource): OmmlNode {
+  const children = readOfficeDirectChildren(body);
+  const properties = readOfficeDirectChildren(
+    children.find((c) => c.tag === "m:radPr")?.body ?? "",
+  );
+  const degree = children.find((c) => c.tag === "m:deg")?.body ?? "";
+  return {
+    kind: "radical",
+    ...(degree.trim() && !readOmmlOnOff(properties, "m:degHide")
+      ? { degree: parseOmmlSequence(degree, depth + 1, readRun) }
+      : {}),
+    body: parseOmmlSequence(children.find((c) => c.tag === "m:e")?.body ?? "", depth + 1, readRun),
+  };
+}
+
+function parseRunNode(body: string, readRun?: ReadRunSource): OmmlNode | null {
+  const text = decodeXmlEntities(extractAllTagBodies(body, "m:t").join(""));
+  if (!text) return null;
+  const run: OmmlRun = { kind: "run", text };
+  readRun?.(run, body);
+  return run;
 }
 
 function parseOmmlToken(
@@ -108,96 +142,48 @@ function parseOmmlToken(
   depth: number,
   readRun?: ReadRunSource,
 ): OmmlNode | null {
-  if (tag === "m:r") {
-    const text = extractAllTagBodies(body, "m:t").join("");
-    if (!text) return null;
-    const run: OmmlRun = { kind: "run", text: decodeXmlEntities(text) };
-    readRun?.(run, body);
-    return run;
-  }
+  const parse = (xml: string) => parseOmmlSequence(xml, depth + 1, readRun);
+  if (tag === "m:r") return parseRunNode(body, readRun);
   if (tag === "m:f") {
     const pr = directChildBody(body, "m:fPr", ["m:fPr", "m:num", "m:den"]);
     return {
       kind: "fraction",
       ...(getOmmlValAttr(pr, "m:type", "bar") === "noBar" ? { noBar: true } : {}),
-      numerator: parseOmmlSequence(
-        directChildBody(body, "m:num", ["m:fPr", "m:num", "m:den"]),
-        depth + 1,
-        readRun,
-      ),
-      denominator: parseOmmlSequence(
-        directChildBody(body, "m:den", ["m:fPr", "m:num", "m:den"]),
-        depth + 1,
-        readRun,
-      ),
+      numerator: parse(directChildBody(body, "m:num", ["m:fPr", "m:num", "m:den"])),
+      denominator: parse(directChildBody(body, "m:den", ["m:fPr", "m:num", "m:den"])),
     };
   }
   if (tag === "m:sSup") {
     return {
       kind: "sup",
-      base: parseOmmlSequence(
-        directChildBody(body, "m:e", ["m:sSupPr", "m:e", "m:sup"]),
-        depth + 1,
-        readRun,
-      ),
-      exponent: parseOmmlSequence(
-        directChildBody(body, "m:sup", ["m:sSupPr", "m:e", "m:sup"]),
-        depth + 1,
-        readRun,
-      ),
+      base: parse(directChildBody(body, "m:e", ["m:sSupPr", "m:e", "m:sup"])),
+      exponent: parse(directChildBody(body, "m:sup", ["m:sSupPr", "m:e", "m:sup"])),
     };
   }
   if (tag === "m:sSub") {
     return {
       kind: "sub",
-      base: parseOmmlSequence(
-        directChildBody(body, "m:e", ["m:sSubPr", "m:e", "m:sub"]),
-        depth + 1,
-        readRun,
-      ),
-      subscript: parseOmmlSequence(
-        directChildBody(body, "m:sub", ["m:sSubPr", "m:e", "m:sub"]),
-        depth + 1,
-        readRun,
-      ),
+      base: parse(directChildBody(body, "m:e", ["m:sSubPr", "m:e", "m:sub"])),
+      subscript: parse(directChildBody(body, "m:sub", ["m:sSubPr", "m:e", "m:sub"])),
     };
   }
   if (tag === "m:sSubSup") {
     const sibs = ["m:sSubSupPr", "m:e", "m:sub", "m:sup"];
     return {
       kind: "subSup",
-      base: parseOmmlSequence(directChildBody(body, "m:e", sibs), depth + 1, readRun),
-      subscript: parseOmmlSequence(directChildBody(body, "m:sub", sibs), depth + 1, readRun),
-      exponent: parseOmmlSequence(directChildBody(body, "m:sup", sibs), depth + 1, readRun),
+      base: parse(directChildBody(body, "m:e", sibs)),
+      subscript: parse(directChildBody(body, "m:sub", sibs)),
+      exponent: parse(directChildBody(body, "m:sup", sibs)),
     };
   }
-  if (tag === "m:rad") {
-    const degXml = directChildBody(body, "m:deg", ["m:radPr", "m:deg", "m:e"]);
-    return {
-      kind: "radical",
-      ...(degXml.trim() ? { degree: parseOmmlSequence(degXml, depth + 1, readRun) } : {}),
-      body: parseOmmlSequence(
-        directChildBody(body, "m:e", ["m:radPr", "m:deg", "m:e"]),
-        depth + 1,
-        readRun,
-      ),
-    };
-  }
+  if (tag === "m:rad") return parseRadicalNode(body, depth, readRun);
   if (tag === "m:d") return parseDelimiterNode(body, depth, readRun);
   if (tag === "m:nary") return parseNaryNode(body, depth, readRun);
   if (tag === "m:func") {
     return {
       kind: "func",
-      name: parseOmmlSequence(
-        directChildBody(body, "m:fName", ["m:funcPr", "m:fName", "m:e"]),
-        depth + 1,
-        readRun,
-      ),
-      body: parseOmmlSequence(
-        directChildBody(body, "m:e", ["m:funcPr", "m:fName", "m:e"]),
-        depth + 1,
-        readRun,
-      ),
+      name: parse(directChildBody(body, "m:fName", ["m:funcPr", "m:fName", "m:e"])),
+      body: parse(directChildBody(body, "m:e", ["m:funcPr", "m:fName", "m:e"])),
     };
   }
   if ((UNSUPPORTED_OMML_TAGS as readonly string[]).includes(tag)) {
@@ -223,4 +209,9 @@ export function parseOmmlMath(xml: string, readRun?: ReadRunSource): OmmlNode[] 
   return parseOmmlSequence(inner, 1, readRun);
 }
 
-export { formatOmmlText, formatOmmlToPlainText, trimOmmlText } from "./office-math/linear.js";
+export {
+  formatNaryNode,
+  formatOmmlText,
+  formatOmmlToPlainText,
+  trimOmmlText,
+} from "./office-math/linear.js";

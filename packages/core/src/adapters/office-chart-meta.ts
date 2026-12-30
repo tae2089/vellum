@@ -145,7 +145,7 @@ export function parseChartNumFmt(body: string, keepGeneral = false): string | un
     : undefined;
 }
 
-function parseSingleAxis(body: string): OoxmlChartAxis {
+function parseSingleAxis(body: string, attrs: string): OoxmlChartAxis {
   const scaling = matchBalancedTags(body, ["c:scaling"])[0]?.body ?? "";
   const orientation = /<c:orientation\b[^>]*\bval\s*=\s*["'](minMax|maxMin)["']/.exec(scaling)?.[1];
   const minRaw = /<c:min\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(scaling)?.[1];
@@ -166,7 +166,7 @@ function parseSingleAxis(body: string): OoxmlChartAxis {
     ...parseTickLabelRotation(body),
     ...parseLogBase(scaling),
     ...parseValueAxisTicks(body),
-    ...parseMajorTickMark(body),
+    ...parseMajorTickMark(body, attrs),
     ...(parseBoolTagVal(body, "c:delete") === true ? { deleted: true } : {}),
     ...(tickLblPos ? { tickLblPos } : {}),
     ...(orientation === "minMax" || orientation === "maxMin" ? { orientation } : {}),
@@ -184,7 +184,7 @@ function hasAxisMeta(ax: OoxmlChartAxis | undefined): ax is OoxmlChartAxis {
 function readCategoryAxis(plotArea: string): OoxmlChartAxis | undefined {
   const node = matchBalancedTags(plotArea, ["c:catAx", "c:dateAx"])[0];
   if (!node) return undefined;
-  const axis = parseSingleAxis(node.body);
+  const axis = parseSingleAxis(node.body, node.attrs);
   return node.tag === "c:dateAx" ? { ...axis, dateAxis: true } : axis;
 }
 
@@ -196,9 +196,9 @@ export function parseChartAxesMeta(
   primaryValAxIds?: ReadonlySet<string>,
 ): Pick<OoxmlChart, "catAxis" | "valAxis" | "secondaryValAxis" | "scatterXAxis" | "scatterXAxes"> {
   const catAxis = readCategoryAxis(plotArea);
-  const valueAxes = matchBalancedTags(plotArea, ["c:valAx"]).map(({ body }) => ({
+  const valueAxes = matchBalancedTags(plotArea, ["c:valAx"]).map(({ body, attrs }) => ({
     id: /<c:axId\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(body)?.[1] ?? "",
-    axis: parseSingleAxis(body),
+    axis: parseSingleAxis(body, attrs),
   }));
   const scatterXAxes = new Map(
     valueAxes.filter(({ id }) => scatterXIds.has(id)).map(({ id, axis }) => [id, axis]),

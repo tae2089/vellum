@@ -1,7 +1,8 @@
 //! OMML elements read into nodes.
 
 use crate::pptx::theme::split_block;
-use crate::xml_stream::{decode_entities_bounded, find_attr};
+use crate::xml_entities::{InvalidXmlCharPolicy, decode_xml_entities};
+use crate::xml_stream::{attributes, decode_entities_bounded, find_attr};
 
 /// Nesting beyond this is not read.
 const MAX_DEPTH: usize = 64;
@@ -65,6 +66,26 @@ fn val<'a>(properties: &'a str, tag: &str) -> Option<&'a str> {
     find_attr(attrs, "m:val").or_else(|| find_attr(attrs, "val"))
 }
 
+/// A missing OMML toggle is off. A present toggle with no value is on.
+pub(crate) fn omml_toggle_enabled(properties: &str, tag: &str) -> bool {
+    let Some((_, block)) = direct_math_children(properties)
+        .into_iter()
+        .find(|(name, _)| *name == tag)
+    else {
+        return false;
+    };
+    let header = split_block(block).0;
+    let raw = find_attr(header, "m:val").or_else(|| {
+        attributes(header)
+            .find(|(name, _)| *name == "val")
+            .map(|(_, value)| value)
+    });
+    raw.is_none_or(|value| {
+        let value = decode_xml_entities(value, InvalidXmlCharPolicy::Strip);
+        matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "on")
+    })
+}
+
 /// Whether the formula holds an element matching this qualified or local name.
 pub(crate) fn has_tag(xml: &str, name: &str) -> bool {
     let target = crate::xml_stream::local_name(name);
@@ -91,17 +112,19 @@ fn double_struck(c: char) -> char {
 
 /// The `w:rPr` that shows one math run: its own, upright or bold as `m:sty`/`m:nor` say.
 fn run_properties(run: &str) -> String {
-    let body = split_block(run).1;
-    let own = direct_math_children(body)
-        .into_iter()
-        .find(|(_, full)| full.starts_with("<w:rPr"))
-        .map_or("", |(_, full)| split_block(full).1);
-    let math = direct_math_children(body)
-        .into_iter()
-        .find(|(_, full)| full.starts_with("<m:rPr"))
-        .map_or("", |(_, full)| split_block(full).1);
-    let style = val(math, "sty");
-    let upright = has_tag(math, "m:nor") || matches!(style, Some("p" | "b"));
+    let children = crate::xml_tag_scan::direct_xml_children(split_block(run).1);
+    let property_body = |tag| {
+        children
+            .iter()
+            .find(|(name, _, _)| *name == tag)
+            .map_or("", |(_, _, full)| split_block(full).1)
+    };
+    let own = property_body("w:rPr");
+    let math = property_body("m:rPr");
+    let style =
+        val(math, "sty").map(|value| decode_xml_entities(value, InvalidXmlCharPolicy::Strip));
+    let style = style.as_deref();
+    let upright = omml_toggle_enabled(math, "nor") || matches!(style, Some("p" | "b"));
     let italic = if upright { "" } else { "<w:i/>" };
     let bold = if matches!(style, Some("b" | "bi")) {
         "<w:b/>"
@@ -185,7 +208,10 @@ impl Parser<'_> {
                 Node::Script(base, sub, sup)
             }
             "rad" => {
-                let degree = self.some_part(body, "deg", depth);
+                let properties = child(body, "radPr").unwrap_or("");
+                let degree = (!omml_toggle_enabled(properties, "degHide"))
+                    .then(|| self.some_part(body, "deg", depth))
+                    .flatten();
                 Node::Radical(degree, self.part(body, "e", depth))
             }
             "d" => {
@@ -200,9 +226,14 @@ impl Parser<'_> {
                 Node::Delimiter(marks, elements)
             }
             "nary" => {
-                let operator = val(child(body, "naryPr").unwrap_or(""), "chr").unwrap_or("∫");
-                let sub = self.some_part(body, "sub", depth);
-                let sup = self.some_part(body, "sup", depth);
+                let properties = child(body, "naryPr").unwrap_or("");
+                let operator = val(properties, "chr").unwrap_or("∫");
+                let sub = (!omml_toggle_enabled(properties, "subHide"))
+                    .then(|| self.some_part(body, "sub", depth))
+                    .flatten();
+                let sup = (!omml_toggle_enabled(properties, "supHide"))
+                    .then(|| self.some_part(body, "sup", depth))
+                    .flatten();
                 let inner = self.part(body, "e", depth);
                 Node::Nary(operator.to_string(), sub, sup, inner)
             }
