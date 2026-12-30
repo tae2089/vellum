@@ -210,6 +210,7 @@ export interface WorkerErrorResponse {
     sizeBytes?: number;
     maxDocumentBytes?: number;
     maxRangeBytes?: number;
+    requiresAllowBreakingSignatures?: string;
     requiresOwnerPasswordDecision?: string;
     algorithm?: string;
     permissionFlags?: string;

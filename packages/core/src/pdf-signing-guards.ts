@@ -19,7 +19,7 @@ export async function runWithAbortAndTimeout<T>(
 ): Promise<T> {
   const { timeoutMs, signal, label, errorCode } = options;
   if (signal?.aborted) {
-    throw new VellumError(errorCode, `${label} was aborted.`);
+    throw new VellumError(errorCode, `${label} was aborted.`, { details: { reason: "aborted" } });
   }
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -40,7 +40,11 @@ export async function runWithAbortAndTimeout<T>(
       new Promise<never>((_resolve, reject) => {
         onAbort = () => {
           controller.abort(signal.reason);
-          reject(new VellumError(errorCode, `${label} was aborted.`));
+          reject(
+            new VellumError(errorCode, `${label} was aborted.`, {
+              details: { reason: "aborted" },
+            }),
+          );
         };
         signal.addEventListener("abort", onAbort, { once: true });
       }),
@@ -51,7 +55,11 @@ export async function runWithAbortAndTimeout<T>(
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
           controller.abort(new Error("timeout"));
-          reject(new VellumError(errorCode, `${label} timed out after ${timeoutMs}ms.`));
+          reject(
+            new VellumError(errorCode, `${label} timed out after ${timeoutMs}ms.`, {
+              details: { reason: "timeout" },
+            }),
+          );
         }, timeoutMs);
       }),
     );

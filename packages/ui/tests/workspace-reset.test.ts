@@ -1,4 +1,4 @@
-import type { Annotation } from "@vellum/core";
+import { type Annotation, VellumError } from "@vellum/core";
 import { describe, expect, it, vi } from "vitest";
 import type { WorkspacePane } from "../src/controllers/workspace-pane.js";
 import { type WorkspaceChange, WorkspaceReset } from "../src/controllers/workspace-reset.js";
@@ -133,7 +133,11 @@ describe("Workspace reset (#1189)", () => {
   it("does not bypass normal PDF save errors or make partial exports", async () => {
     const { state, reset, clear, saveDocument } = setup();
     state.dirty = true;
-    saveDocument.mockRejectedValueOnce(new Error("allowBreakingSignatures"));
+    saveDocument.mockRejectedValueOnce(
+      new VellumError("PAGE_OPERATION_FAILED", "allowBreakingSignatures", {
+        details: { requiresAllowBreakingSignatures: "true" },
+      }),
+    );
     const save = vi.fn(() => true);
     expect(await reset.run({ save }, clear)).toBe(false);
     expect(saveDocument).toHaveBeenCalledExactlyOnceWith();
@@ -144,7 +148,11 @@ describe("Workspace reset (#1189)", () => {
   it("keeps internal signed PDF recovery bytes out of host exports across switches", async () => {
     const { viewer, saveDocument, state, ws, reset, sources, clear } = setup();
     state.dirty = true;
-    saveDocument.mockRejectedValueOnce(new Error("allowBreakingSignatures"));
+    saveDocument.mockRejectedValueOnce(
+      new VellumError("PAGE_OPERATION_FAILED", "allowBreakingSignatures", {
+        details: { requiresAllowBreakingSignatures: "true" },
+      }),
+    );
     const first = await captureTabSnapshot(viewer, null, "signed.pdf");
     expect(saveDocument).toHaveBeenLastCalledWith({ allowBreakingSignatures: true });
     state.dirty = false;

@@ -31,20 +31,59 @@ function createMockClient(): HwpWorkerClientLike {
   };
 }
 
+function buildMinimalCfbf(streamName: string): Uint8Array {
+  const buf = new Uint8Array(1536);
+  const dv = new DataView(buf.buffer);
+  buf.set([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1], 0);
+  dv.setUint16(30, 9, true); // 512-byte sectors
+  dv.setUint16(32, 6, true); // 64-byte mini sectors
+  dv.setUint32(44, 1, true); // 1 FAT sector
+  dv.setUint32(48, 0, true); // Dir at sector 0
+  dv.setUint32(56, 4096, true);
+  dv.setUint32(60, 0xfffffffe, true);
+  dv.setUint32(76, 1, true); // FAT at sector 1
+  for (let i = 2; i < 109; i++) dv.setUint32(76 + i * 4, 0xffffffff, true);
+  // Dir sector (offset 512)
+  const writeEntry = (idx: number, name: string, type: number, childId: number) => {
+    const base = 512 + idx * 128;
+    for (let i = 0; i < name.length; i++) dv.setUint16(base + i * 2, name.charCodeAt(i), true);
+    dv.setUint16(base + 64, (name.length + 1) * 2, true);
+    buf[base + 66] = type;
+    dv.setUint32(base + 68, 0xffffffff, true);
+    dv.setUint32(base + 72, 0xffffffff, true);
+    dv.setUint32(base + 76, childId, true);
+    dv.setUint32(base + 116, 0xfffffffe, true);
+  };
+  writeEntry(0, "Root Entry", 5, 1);
+  writeEntry(1, streamName, 2, 0xffffffff);
+  // FAT sector (offset 1024)
+  dv.setUint32(1024, 0xfffffffe, true);
+  dv.setUint32(1028, 0xfffffffd, true);
+  for (let i = 2; i < 128; i++) dv.setUint32(1024 + i * 4, 0xffffffff, true);
+  return buf;
+}
+
 describe("HwpWasmDocumentAdapter", () => {
-  it("detects HWP, HML, and OLE2 CFB binaries", () => {
+  it("detects HWP, HML, and CFBF binaries by directory entry", () => {
     const adapter = new HwpWasmDocumentAdapter(createMockClient());
-    const ole2 = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+    const hwpOle2 = buildMinimalCfbf("FileHeader");
+    const msgOle2 = buildMinimalCfbf("__properties_version1.0");
 
     expect(adapter.canHandle("", "notice.hwp", new Uint8Array())).toBe(true);
     expect(adapter.canHandle("application/x-hwp", "doc.bin", new Uint8Array())).toBe(true);
     expect(adapter.canHandle("", "legacy.hml", new Uint8Array())).toBe(true);
-    expect(adapter.canHandle("application/octet-stream", "unnamed.bin", ole2)).toBe(true);
+    expect(adapter.canHandle("application/octet-stream", "unnamed.bin", hwpOle2)).toBe(true);
+    expect(adapter.canHandle("application/octet-stream", "mail.bin", msgOle2)).toBe(false);
     expect(adapter.canHandle("application/pdf", "report.pdf", new Uint8Array())).toBe(false);
-    // In Node (no Worker global), .hwpx falls back to lightweight OfficeDocumentAdapter
+    // When a custom worker client is injected, .hwpx is handled directly regardless of Worker global.
     expect(adapter.canHandle("application/haansofthwpx", "report.hwpx", new Uint8Array())).toBe(
-      false,
+      true,
     );
+    // Without a custom client or Worker global, HWPX falls back to OfficeDocumentAdapter.
+    const defaultAdapter = new HwpWasmDocumentAdapter();
+    expect(
+      defaultAdapter.canHandle("application/haansofthwpx", "report.hwpx", new Uint8Array()),
+    ).toBe(false);
   });
 
   it("loads, retrieves text, searches, and disposes through worker client", async () => {

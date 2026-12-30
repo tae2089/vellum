@@ -10,6 +10,7 @@ import type {
   SearchResult,
 } from "../types.js";
 import { AdapterLoad } from "./adapter-load.js";
+import { sniffCfbfKind } from "./cfbf-reader.js";
 import { attachmentBytes, attachmentLazyReaders } from "./email-body-parts.js";
 import {
   EMAIL_WARNINGS,
@@ -155,7 +156,8 @@ export class EmailDocumentAdapter implements DocumentAdapter {
     ) {
       return true;
     }
-    return isCfbfMsgMagic(bytes) && lowerName.endsWith(".msg");
+    if (lowerMime && lowerMime !== "application/octet-stream") return false;
+    return sniffCfbfKind(bytes) === "msg";
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {

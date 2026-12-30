@@ -5,6 +5,7 @@ import {
   toVellumError,
   type VellumUiMessages,
 } from "@vellum/core";
+import { requestActionConfirmation } from "../components/action-confirmation.js";
 import {
   requestModalEncryptionOptions,
   requestRedactionSecurityChoice,
@@ -13,7 +14,7 @@ import {
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { runPdfSave } from "./document-io.js";
-import { dispatchOperationError } from "./load-failure.js";
+import { dispatchOperationError, isAllowBreakingSignaturesError } from "./load-failure.js";
 
 export type SecurityExportDecision =
   | { kind: "none" }
@@ -106,18 +107,42 @@ export async function resolveRedactionSecurityExport(args: {
   return { kind: "none" };
 }
 
+export async function confirmSignedSave(
+  root: DocumentFragment | HTMLElement | null | undefined,
+  messages: VellumUiMessages,
+): Promise<boolean> {
+  if (typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot && root.isConnected) {
+    const trigger =
+      (root.activeElement instanceof HTMLElement ? root.activeElement : null) ??
+      root.querySelector<HTMLElement>("button");
+    if (trigger) {
+      return requestActionConfirmation(root, {
+        title: messages.savePdf,
+        message: messages.signedSaveConfirm,
+        action: messages.savePdf,
+        cancel: messages.cancel,
+        escapeHint: messages.a11yDialogEscapeHint,
+        trigger,
+        signal: new AbortController().signal,
+      });
+    }
+  }
+  return typeof window !== "undefined" && typeof window.confirm === "function"
+    ? window.confirm(messages.signedSaveConfirm)
+    : false;
+}
+
 async function saveWithSigConfirm(
+  host: VellumViewerElement,
+  messages: VellumUiMessages,
   engine: ReturnType<VellumViewerElement["getEngine"]>,
   saveOpts: SaveDocumentOptions,
-  confirmMsg: string,
 ): Promise<Uint8Array> {
   try {
     return await engine.saveDocument(saveOpts);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (!msg.includes("allowBreakingSignatures")) throw err;
-    const ok = typeof window !== "undefined" && window.confirm(confirmMsg);
-    if (!ok) throw err;
+    if (!isAllowBreakingSignaturesError(err)) throw err;
+    if (!(await confirmSignedSave(host.shadowRoot, messages))) throw err;
     return engine.saveDocument({ ...saveOpts, allowBreakingSignatures: true });
   }
 }
@@ -162,7 +187,7 @@ export async function runExportWithSecurityDecision(args: {
   const copy = decision.encryption ? "encrypted" : action === "flatten" ? "flattened" : "edited";
   await runPdfSave(
     ctx,
-    () => saveWithSigConfirm(engine, saveOpts, messages.signedSaveConfirm),
+    () => saveWithSigConfirm(host, messages, engine, saveOpts),
     copy,
     onError,
     generic,

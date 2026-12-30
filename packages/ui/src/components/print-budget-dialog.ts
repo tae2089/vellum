@@ -237,9 +237,9 @@ export function requestPrintBudgetDecision(
 
     draw();
     root.append(dialog);
-    try {
+    if (typeof dialog.showModal === "function") {
       dialog.showModal();
-    } catch {
+    } else {
       finish({ strategy: "cancel" });
     }
   });
@@ -289,10 +289,9 @@ export function openPrintProgressDialog(
 
   paint(0, 1);
   root.append(dialog);
-  try {
+  // Headless mocks without showModal still allow DOM assertions.
+  if (typeof dialog.showModal === "function") {
     dialog.showModal();
-  } catch {
-    // Headless mocks without showModal still allow DOM assertions.
   }
 
   return {

@@ -254,3 +254,23 @@ export function parseCfbf(bytes: Uint8Array): CfbfDocument {
     },
   };
 }
+
+/**
+ * Classifies an OLE2 CFBF buffer by inspecting its directory entry names instead of relying
+ * solely on the shared magic header (`FileHeader` -> HWP, `__substg1.0_`/`__properties_version1.0` -> MSG).
+ */
+export function sniffCfbfKind(bytes: Uint8Array): "hwp" | "msg" | "other" | null {
+  if (bytes.byteLength < 512 || !isCfbfMagic(bytes)) return null;
+  try {
+    const { entries } = parseCfbf(bytes);
+    if (entries.some((e) => e.name === "FileHeader")) return "hwp";
+    if (
+      entries.some((e) => e.name.startsWith("__substg1.0_") || e.name === "__properties_version1.0")
+    ) {
+      return "msg";
+    }
+    return "other";
+  } catch {
+    return null;
+  }
+}

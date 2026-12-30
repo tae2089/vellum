@@ -16,6 +16,8 @@ import type { SidebarTab } from "../components/viewer-sidebar.js";
 import type { ViewerToolsState, ViewMode } from "../components/viewer-toolbar.js";
 import type { AnnotationController } from "./annotation-controller.js";
 import { dispatchXfdfExport, pickViewerFile, runPdfSave } from "./document-io.js";
+import { isAllowBreakingSignaturesError } from "./load-failure.js";
+import { confirmSignedSave } from "./redaction-security-review.js";
 import type { SearchController } from "./search-controller.js";
 import { focusThumbnail } from "./thumbnail-navigation.js";
 import { viewerPermissions } from "./viewer-permissions.js";
@@ -128,13 +130,10 @@ async function saveWithSignaturePrompt(
   try {
     return await ctx.saveDocument(opts);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (!msg.includes("allowBreakingSignatures")) throw err;
-    const confirmMsg = getMessages(ctx.host.locale).ui.signedSaveConfirm;
-    if (typeof window !== "undefined" && typeof window.confirm === "function") {
-      if (window.confirm(confirmMsg)) {
-        return ctx.saveDocument({ ...opts, allowBreakingSignatures: true });
-      }
+    if (!isAllowBreakingSignaturesError(err)) throw err;
+    const root = typeof ShadowRoot !== "undefined" ? ctx.renderRoot() : null;
+    if (await confirmSignedSave(root, getMessages(ctx.host.locale).ui)) {
+      return ctx.saveDocument({ ...opts, allowBreakingSignatures: true });
     }
     throw err;
   }

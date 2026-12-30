@@ -34,13 +34,12 @@ import {
   clampDocumentPages,
   resolveCanvasRenderSize,
 } from "./canvas-limits.js";
+import { isCfbfMagic, sniffCfbfKind } from "./cfbf-reader.js";
 import { buildSlimHwpOle2 } from "./hwp-ole2-slim.js";
 import { buildSlimHwpxArchive } from "./hwpx-slim-stream.js";
 import { isStreamingRandomAccessSource } from "./office-media-loader.js";
 import { isZipBuffer } from "./office-zip.js";
 import { initDocumentWorker, WorkerDocumentLoad } from "./worker-document-load.js";
-
-const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
 export interface HwpWorkerClientLike {
   init(
@@ -55,13 +54,6 @@ export interface HwpWorkerClientLike {
   applyEdit?(command: HwpEditOperation): Promise<HwpEditResult>;
   exportDocument?(options: HwpExportOptions): Promise<HwpExportResult>;
   dispose(): void;
-}
-
-function hasOle2Magic(bytes: Uint8Array): boolean {
-  if (bytes.length < OLE2_MAGIC.length) {
-    return false;
-  }
-  return OLE2_MAGIC.every((value, idx) => bytes[idx] === value);
 }
 
 async function rasterizeSvgToCanvas(
@@ -115,6 +107,7 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
   readonly id = "hwp-wasm";
   readonly supportsRandomAccess = true;
   private workerClient: HwpWorkerClientLike;
+  private readonly hasCustomWorkerClient: boolean;
   private readonly requests: WorkerDocumentLoad<HwpWorkerClientLike>;
   private readonly fontLoader: WebFontLoader;
   private pages: PageInfo[] = [];
@@ -129,6 +122,7 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
     workerClient?: HwpWorkerClientLike,
     fontLoader: WebFontLoader = defaultWebFontLoader,
   ) {
+    this.hasCustomWorkerClient = Boolean(workerClient);
     this.workerClient = workerClient ?? new HwpWorkerClient();
     this.requests = new WorkerDocumentLoad<HwpWorkerClientLike>(
       workerClient ? undefined : () => new HwpWorkerClient(),
@@ -141,8 +135,7 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
     const lowerName = fileName.toLowerCase();
     const isHwpx = lowerName.endsWith(".hwpx") || lowerMime.includes("hwpx");
     if (isHwpx) {
-      // Use full @rhwp/core HWPX renderer in browsers; keep lightweight OfficeDocumentAdapter in Node tests
-      return typeof Worker !== "undefined";
+      return this.hasCustomWorkerClient || typeof Worker !== "undefined";
     }
     if (
       lowerName.endsWith(".hwp") ||
@@ -153,10 +146,10 @@ export class HwpWasmDocumentAdapter implements DocumentAdapter {
     ) {
       return true;
     }
-    return (
-      hasOle2Magic(bytes) &&
-      (!lowerMime || lowerMime === "application/octet-stream" || lowerMime.includes("hwp"))
-    );
+    if (lowerMime && lowerMime !== "application/octet-stream" && !lowerMime.includes("hwp")) {
+      return false;
+    }
+    return isCfbfMagic(bytes) && sniffCfbfKind(bytes) === "hwp";
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {

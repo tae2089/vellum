@@ -91,6 +91,7 @@ function entryLimitError(limit: number, budget?: ZipReadBudget) {
   return new VellumError(
     budget?.useFallbackLimits ? "OFFICE_FALLBACK_LIMIT" : "DOCUMENT_OPEN_FAILED",
     `ZIP entry exceeds maximum decompressed size limit (${limit} bytes).`,
+    { details: { reason: "zip_entry_limit" } },
   );
 }
 
