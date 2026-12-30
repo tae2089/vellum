@@ -1,3 +1,9 @@
+import {
+  getPdfDictArrayInner,
+  getPdfDictName,
+  getPdfDictRef,
+  replaceTopLevelPdfDictEntry,
+} from "../pdf-dict-read.js";
 import { isPdfEncryptedOrUnknown } from "../pdf-object-parser.js";
 import { parseAllPdfObjects } from "../pdf-objstm.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
@@ -10,10 +16,7 @@ import {
 } from "./pdf-merge-meta.js";
 
 function getParentRefNum(body: string): number | null {
-  const match = /\/Parent\s+(\d+)\s+\d+\s+R/.exec(body)?.[1];
-  if (!match) return null;
-  const num = Number.parseInt(match, 10);
-  return Number.isFinite(num) ? num : null;
+  return getPdfDictRef(body, "/Parent") ?? null;
 }
 
 function collectPageWidgetNums(
@@ -21,11 +24,13 @@ function collectPageWidgetNums(
   byNum: ReadonlyMap<number, string>,
   out: Set<number>,
 ): void {
-  const inline = /\/Annots\s*\[([\s\S]*?)\]/.exec(pageDictBody)?.[1];
-  const ind = /\/Annots\s+(\d+)\s+\d+\s+R/.exec(pageDictBody)?.[1];
-  const raw = inline ?? (ind ? (byNum.get(Number.parseInt(ind, 10)) ?? "") : "");
+  const inline = getPdfDictArrayInner(pageDictBody, "/Annots");
+  const ind = getPdfDictRef(pageDictBody, "/Annots");
+  const raw = inline ?? (ind !== undefined ? (byNum.get(ind) ?? "") : "");
   for (const { objectNumber } of scanPdfReferences(raw)) {
-    if (/\/Subtype\s*\/Widget\b/.test(byNum.get(objectNumber) ?? "")) out.add(objectNumber);
+    if (getPdfDictName(byNum.get(objectNumber) ?? "", "/Subtype") === "/Widget") {
+      out.add(objectNumber);
+    }
   }
 }
 
@@ -36,7 +41,7 @@ function collectTargetWidgetNums(
 ): number[] {
   if (minPageIndex === undefined) {
     return [...byNum.entries()]
-      .filter(([, body]) => /\/Subtype\s*\/Widget\b/.test(body))
+      .filter(([, body]) => getPdfDictName(body, "/Subtype") === "/Widget")
       .map(([objNum]) => objNum);
   }
   const pages = resolveOrderedPages(rootObjNum, byNum);
@@ -50,22 +55,16 @@ function collectTargetWidgetNums(
 
 function updateKidsEntry(body: string, kidNums: readonly number[]): string {
   const refs = kidNums.map((n) => `${n} 0 R`).join(" ");
-  if (/\/Kids\s*\[[\s\S]*?\]/.test(body)) {
-    return body.replace(/\/Kids\s*\[[\s\S]*?\]/, `/Kids [${refs}]`);
-  }
-  if (/\/Kids\s+\d+\s+\d+\s+R/.test(body)) {
-    return body.replace(/\/Kids\s+\d+\s+\d+\s+R/, `/Kids [${refs}]`);
-  }
+  const updated = replaceTopLevelPdfDictEntry(body, "/Kids", `/Kids [${refs}]`);
+  if (updated.replaced) return updated.text;
   const closeIdx = body.lastIndexOf(">>");
   if (closeIdx < 0) return body;
   return `${body.slice(0, closeIdx)}/Kids [${refs}] ${body.slice(closeIdx)}`;
 }
 
 function rewriteParentRef(body: string, nextParentNum: number | null): string {
-  if (nextParentNum === null) {
-    return body.replace(/\/Parent\s+\d+\s+\d+\s+R\s*/, "");
-  }
-  return body.replace(/\/Parent\s+\d+\s+\d+\s+R/, `/Parent ${nextParentNum} 0 R`);
+  const replacement = nextParentNum === null ? "" : `/Parent ${nextParentNum} 0 R`;
+  return replaceTopLevelPdfDictEntry(body, "/Parent", replacement).text;
 }
 
 function ensureClonedChain(
