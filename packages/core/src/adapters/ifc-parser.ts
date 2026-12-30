@@ -1,6 +1,11 @@
 import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
 import {
+  classifyIfcEntityType,
+  countUnsupportedIfcEntity,
+  describeUnsupportedIfcEntities,
+} from "./ifc-classification.js";
+import {
   createIfcPlacementCache,
   createIfcUnitMaps,
   IFC_PLACEMENT_DEPTH_WARNING,
@@ -21,7 +26,6 @@ import {
   unwrapStepQuotedString,
 } from "./ifc-step-scan.js";
 import {
-  IFC_SUMMARY_ELEMENT_TYPE_SET,
   type IfcElementCounts,
   type IfcModelSummary,
   type IfcParseStatus,
@@ -153,39 +157,6 @@ function parseRelationArgs(type: string, rawArgs: string): IfcRelation | null {
   return { type, parentId, childIds };
 }
 
-const PLACEMENT_SKIP_TYPES = new Set([
-  "IFCCARTESIANPOINT",
-  "IFCAXIS2PLACEMENT2D",
-  "IFCAXIS2PLACEMENT3D",
-  "IFCLOCALPLACEMENT",
-  "IFCPROPERTYSINGLEVALUE",
-  "IFCRELAGGREGATES",
-  "IFCRELCONTAINEDINSPATIALSTRUCTURE",
-  "IFCDIRECTION",
-  "IFCPRODUCTDEFINITIONSHAPE",
-  "IFCSHAPEREPRESENTATION",
-  "IFCSIUNIT",
-  "IFCCONVERSIONBASEDUNIT",
-  "IFCMEASUREWITHUNIT",
-  "IFCDIMENSIONALEXPONENTS",
-  "IFCUNITASSIGNMENT",
-]);
-
-// Keep useful counts for known schema names without echoing arbitrary STEP identifiers.
-const DIAGNOSTIC_TYPES = new Set([
-  "IFCROOF",
-  "IFCSTAIR",
-  "IFCSTAIRFLIGHT",
-  "IFCRAILING",
-  "IFCRAMP",
-  "IFCRAMPFLIGHT",
-  "IFCCURTAINWALL",
-  "IFCFURNISHINGELEMENT",
-  "IFCBUILDINGELEMENTPROXY",
-  "IFCFOOTING",
-  "IFCPILE",
-]);
-
 function ingestPropertySingleValue(
   id: number,
   rawArgs: string,
@@ -221,23 +192,32 @@ function ingestIfcLine(
   unitMaps: ReturnType<typeof createIfcUnitMaps>,
   state: IfcParseState,
 ): void {
-  if (ingestPlacementLine(id, type, rawArgs, maps)) return;
-  if (ingestUnitLine(id, type, rawArgs, unitMaps, parseStepRefs)) return;
-  if (type === "IFCPROPERTYSINGLEVALUE") {
-    ingestPropertySingleValue(id, rawArgs, doc, state);
-  } else if (type === "IFCRELAGGREGATES" || type === "IFCRELCONTAINEDINSPATIALSTRUCTURE") {
-    const rel = parseRelationArgs(type, rawArgs);
-    if (rel) doc.relations.push(rel);
-  } else if (IFC_SUMMARY_ELEMENT_TYPE_SET.has(type)) {
-    doc.entities.push({
-      id,
-      type,
-      name: readEntityName(rawArgs, state) || `${type}#${id}`,
-      rawArgs,
-    });
-  } else if (!PLACEMENT_SKIP_TYPES.has(type)) {
-    const label = DIAGNOSTIC_TYPES.has(type) ? type : "";
-    maps.unsupportedCounts.set(label, (maps.unsupportedCounts.get(label) ?? 0) + 1);
+  switch (classifyIfcEntityType(type)) {
+    case "placement":
+      ingestPlacementLine(id, type, rawArgs, maps);
+      break;
+    case "unit":
+      ingestUnitLine(id, type, rawArgs, unitMaps, parseStepRefs);
+      break;
+    case "property":
+      ingestPropertySingleValue(id, rawArgs, doc, state);
+      break;
+    case "relation": {
+      const rel = parseRelationArgs(type, rawArgs);
+      if (rel) doc.relations.push(rel);
+      break;
+    }
+    case "entity":
+      if (type === "IFCPROJECT") ingestUnitLine(id, type, rawArgs, unitMaps, parseStepRefs);
+      doc.entities.push({
+        id,
+        type,
+        name: readEntityName(rawArgs, state) || `${type}#${id}`,
+        rawArgs,
+      });
+      break;
+    case "unsupported":
+      countUnsupportedIfcEntity(maps.unsupportedCounts, type);
   }
 }
 
@@ -246,18 +226,12 @@ function collectIfcWarnings(
   state: IfcParseState,
   depthExceeded: boolean,
   unitUnknown: boolean,
-  unsupportedCounts: Map<string, number>,
 ): string[] {
   const warnings: string[] = complete ? [] : [documentWarnings.ifcEntity];
   if (state.truncatedValue) warnings.push(IFC_VALUE_TRUNCATED_WARNING);
   if (state.unsupportedCodePage) warnings.push(IFC_CODE_PAGE_WARNING);
   if (depthExceeded) warnings.push(IFC_PLACEMENT_DEPTH_WARNING);
   if (unitUnknown) warnings.push(IFC_UNKNOWN_UNIT_WARNING);
-  for (const [type, count] of unsupportedCounts) {
-    warnings.push(
-      type ? `Unsupported IFC entity ${type}: ${count}` : `Unsupported IFC entity: ${count}`,
-    );
-  }
   return warnings;
 }
 
@@ -324,18 +298,16 @@ export function parseIfcStepDocumentWithStats(
   }
   const unitRes = resolveIfcLengthUnit(unitMaps);
   if (unitRes.unit) doc.lengthUnit = unitRes.unit;
-  doc.unclassifiedCount = [...maps.unsupportedCounts.values()].reduce((a, b) => a + b, 0);
+  const unsupported = describeUnsupportedIfcEntities(maps.unsupportedCounts);
+  doc.unclassifiedCount = unsupported.count;
   doc.parseStatus =
     !complete || state.truncatedValue || placementCache.stats.depthExceeded
       ? "partial"
       : "complete";
-  const warnings = collectIfcWarnings(
-    complete,
-    state,
-    placementCache.stats.depthExceeded,
-    unitRes.unknown,
-    maps.unsupportedCounts,
-  );
+  const warnings = [
+    ...collectIfcWarnings(complete, state, placementCache.stats.depthExceeded, unitRes.unknown),
+    ...unsupported.warnings,
+  ];
   if (warnings.length) doc.warnings = warnings;
   return { doc, steps: state.steps, placementStats: placementCache.stats };
 }
