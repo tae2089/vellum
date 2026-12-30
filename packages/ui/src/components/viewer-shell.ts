@@ -21,6 +21,7 @@ import type { CustomHeaderItem, CustomPanelDefinition } from "../controllers/ui-
 import { shellAccess } from "../controllers/viewer-permissions.js";
 import { elementStyle } from "../styles/element-style.js";
 import { annotationChrome } from "./annotation-chrome.js";
+import { deselectClick, deselectPress } from "./annotation-deselect.js";
 import { renderCursorStatus } from "./annotation-keyboard.js";
 import { buildShellReviewPanelProps } from "./annotation-review-panel.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
@@ -307,6 +308,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       <div class="stage">
       ${bar(props, chrome.options)}
       <main class="viewport view-${props.viewMode}" part="viewport" tabindex="-1"
+        @pointerdown=${deselectPress(props.annotations)}
+        @click=${deselectClick(props.annotations, props.onSelectAnnotation)}
         @copy=${(event: ClipboardEvent) => copyPageSelection(event, props)}>
         ${renderWithFormLayerOptions(formLayerOpts, () =>
           renderViewerViewport({
