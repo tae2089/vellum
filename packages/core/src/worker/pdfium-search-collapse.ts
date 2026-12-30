@@ -82,19 +82,39 @@ function consumeLineBreakRun(raw: string, start: number): number {
   return end;
 }
 
+function joinedHyphenBefore(text: string, end: number): number | undefined {
+  let start = end - 1;
+  if (text[start] === "\n" && text[start - 1] === "\r") start--;
+  if (text[start] === "\r" || text[start] === "\n") start--;
+  return start >= 0 && skipHyphenLengthAt(text, start) === end - start ? start : undefined;
+}
+
 export function isWholeWordBoundary(text: string, start: number, end: number): boolean {
-  // Match offsets are UTF-16. A code point that starts two units before the match
-  // is the left neighbor when it occupies both of those units.
-  const previousPair = text.codePointAt(start - 2);
-  const left =
+  // Check surrounding code points after accounting for the same joins as the Rust index.
+  let left = start;
+  for (
+    let hyphen = joinedHyphenBefore(text, left);
+    hyphen !== undefined;
+    hyphen = joinedHyphenBefore(text, left)
+  ) {
+    left = hyphen;
+  }
+  // Match offsets are UTF-16. A supplementary left neighbor occupies two units.
+  const previousPair = text.codePointAt(left - 2);
+  const previous =
     previousPair !== undefined && previousPair > 0xffff
       ? String.fromCodePoint(previousPair)
-      : (text[start - 1] ?? "");
-  const right = text.codePointAt(end);
-  return (
-    !WORD_CHAR_RE.test(left) &&
-    (right === undefined || !WORD_CHAR_RE.test(String.fromCodePoint(right)))
-  );
+      : (text[left - 1] ?? "");
+  if (WORD_CHAR_RE.test(previous)) return false;
+
+  let right = end;
+  while (right < text.length) {
+    const skip = skipHyphenLengthAt(text, right);
+    if (skip === 0) break;
+    right += skip;
+  }
+  const next = text.codePointAt(right);
+  return next === undefined || !WORD_CHAR_RE.test(String.fromCodePoint(next));
 }
 
 export function hasLineBreakOrSoftHyphen(text: string): boolean {

@@ -14,10 +14,24 @@ pub(crate) fn is_word_char(ch: char) -> bool {
 }
 
 pub(crate) fn is_whole_word_boundary(chars: &[char], start: usize, len: usize) -> bool {
-    let left_ok = start == 0 || !is_word_char(chars[start - 1]);
-    let end = start + len;
-    let right_ok = end >= chars.len() || !is_word_char(chars[end]);
-    left_ok && right_ok
+    // Inspect adjacent characters after the same hyphen joins used by the search views.
+    let mut left = start;
+    while let Some(hyphen) = joined_hyphen_before(chars, left) {
+        left = hyphen;
+    }
+    if left > 0 && is_word_char(chars[left - 1]) {
+        return false;
+    }
+
+    let mut right = start + len;
+    while right < chars.len() {
+        let skip = skip_hyphen_at(chars, right);
+        if skip == 0 {
+            break;
+        }
+        right += skip;
+    }
+    !chars.get(right).is_some_and(|&ch| is_word_char(ch))
 }
 
 pub(crate) fn make_range(
@@ -115,6 +129,17 @@ fn skip_hyphen_at(orig: &[char], i: usize) -> usize {
         };
     }
     0
+}
+
+fn joined_hyphen_before(chars: &[char], end: usize) -> Option<usize> {
+    let mut start = end.checked_sub(1)?;
+    if chars[start] == '\n' && start > 0 && chars[start - 1] == '\r' {
+        start -= 1;
+    }
+    if matches!(chars[start], '\r' | '\n') {
+        start = start.checked_sub(1)?;
+    }
+    (skip_hyphen_at(chars, start) == end - start).then_some(start)
 }
 
 pub(crate) fn build_collapsed_view(orig: &[char]) -> (Vec<char>, Vec<usize>) {
