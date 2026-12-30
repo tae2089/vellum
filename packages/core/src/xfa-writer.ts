@@ -22,11 +22,16 @@ import {
 import { decodeLatin1Fast, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { pdfReferencePairs } from "./pdf-reference-scan.js";
 import {
+  findFirstDataElementSpan,
+  findXdpRootCloseStart,
+  XFA_DATA_NAMESPACE,
+} from "./xfa-data-span.js";
+import {
   assertValidXmlText,
   assertWellFormedXml,
   findExactTagSpans,
-  findFirstDataElementSpan,
   hasChildXmlElement,
+  isXmlWhitespace,
   validateTagName,
 } from "./xfa-xml-scan.js";
 
@@ -42,6 +47,8 @@ export interface SaveXfaValuesResult {
 }
 
 function escapeXmlText(value: string): string {
+  // References distinguish explicitly saved whitespace from empty element indentation.
+  if (isXmlWhitespace(value)) return value.replace(/./gs, (char) => `&#${char.charCodeAt(0)};`);
   return value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -72,22 +79,17 @@ function updateDataInner(dataInner: string, values: Record<string, string>): str
     }
     if (spans.length === 1 && spans[0]) {
       const span = spans[0];
-      if (!span.selfClosing) {
-        const closeTagLen = `</${key}>`.length;
-        const innerSlice = out.slice(
-          span.openTagEnd,
-          Math.max(span.openTagEnd, span.end - closeTagLen),
+      if (!span.selfClosing && hasChildXmlElement(out.slice(span.openTagEnd, span.closeTagStart))) {
+        throw new VellumError(
+          "PAGE_OPERATION_FAILED",
+          `Cannot overwrite XFA group field "${key}" that contains child elements.`,
         );
-        if (hasChildXmlElement(innerSlice)) {
-          throw new VellumError(
-            "PAGE_OPERATION_FAILED",
-            `Cannot overwrite XFA group field "${key}" that contains child elements.`,
-          );
-        }
       }
       const replacement = span.selfClosing
         ? buildSelfClosingWithValue(out.slice(span.start, span.end), key, escapedVal)
-        : `${out.slice(span.start, span.openTagEnd)}${escapedVal}</${key}>`;
+        : out.slice(span.start, span.openTagEnd) +
+          escapedVal +
+          out.slice(span.closeTagStart, span.end);
       out = out.slice(0, span.start) + replacement + out.slice(span.end);
     } else {
       additions.push(`<${key}>${escapedVal}</${key}>`);
@@ -111,19 +113,19 @@ export function updateXfaDatasetsXml(xfaXml: string, values: Record<string, stri
       const updated = `<${dataSpan.tag}${attrs}>${inner}</${dataSpan.tag}>`;
       return xfaXml.slice(0, dataSpan.start) + updated + xfaXml.slice(dataSpan.end);
     }
-    const closeLen = `</${dataSpan.tag}>`.length;
     const openTag = xfaXml.slice(dataSpan.start, dataSpan.openTagEnd);
-    const innerRaw = xfaXml.slice(dataSpan.openTagEnd, dataSpan.end - closeLen);
+    const innerRaw = xfaXml.slice(dataSpan.openTagEnd, dataSpan.closeTagStart);
     const inner = updateDataInner(innerRaw, values);
-    const updated = `${openTag}${inner}</${dataSpan.tag}>`;
+    const closeTag = xfaXml.slice(dataSpan.closeTagStart, dataSpan.end);
+    const updated = `${openTag}${inner}${closeTag}`;
     return xfaXml.slice(0, dataSpan.start) + updated + xfaXml.slice(dataSpan.end);
   }
 
   const inserted = updateDataInner("", values);
-  const block = `<xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data>${inserted}</xfa:data></xfa:datasets>`;
-  const closeXdp = /<\/xdp:xdp>/i.exec(xfaXml);
-  if (closeXdp && closeXdp.index !== undefined) {
-    return xfaXml.slice(0, closeXdp.index) + block + xfaXml.slice(closeXdp.index);
+  const block = `<xfa:datasets xmlns:xfa="${XFA_DATA_NAMESPACE}"><xfa:data>${inserted}</xfa:data></xfa:datasets>`;
+  const closeStart = findXdpRootCloseStart(xfaXml);
+  if (closeStart !== null) {
+    return xfaXml.slice(0, closeStart) + block + xfaXml.slice(closeStart);
   }
   return `${xfaXml}${block}`;
 }

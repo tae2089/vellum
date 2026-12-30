@@ -1,4 +1,5 @@
 import { decodeXmlEntities } from "../../xml-entities.js";
+import { getXmlAttr } from "../office-xml-attributes.js";
 import { matchBalancedTags, type XmlTagMatchStats } from "../office-xml-balance.js";
 import {
   DEFAULT_PAGE_SETUP,
@@ -10,13 +11,7 @@ import {
 } from "./docx-types.js";
 import { decodeXmlTextWithCdata } from "./docx-xml-utils.js";
 
-export { decodeXmlEntities };
-
-export function getXmlAttr(header: string, name: string): string | null {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`\\b${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(header);
-  return match ? decodeXmlEntities(match[1] ?? match[2] ?? "") : null;
-}
+export { decodeXmlEntities, getXmlAttr };
 
 export interface XmlBlock {
   header: string;

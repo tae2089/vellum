@@ -178,3 +178,68 @@ fn a_picture_keeps_its_crop_effects_and_link() {
         json!([{"kind": "duo", "low": [0, 0, 0], "high": [255, 255, 255]}])
     );
 }
+
+#[test]
+fn omml_preserves_only_visible_arguments_in_text_and_stacked_fraction() {
+    let r = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let body = format!(
+        r#"<a:p><a14:m><m:oMath><m:f><m:num><m:rad><m:radPr><m:degHide m:val='false'/></m:radPr><m:deg>{}</m:deg><m:e>{}</m:e></m:rad><m:nary><m:naryPr><m:chr m:val="∫"/><m:subHide m:val="0"/><m:supHide m:val="on"/></m:naryPr><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e>{}</m:e></m:nary></m:num><m:den>{}</m:den></m:f></m:oMath></a14:m></a:p>"#,
+        r("3"),
+        r("x"),
+        r("a"),
+        r("b"),
+        r("y"),
+        r("z")
+    );
+    let run = &text_box(&body)["paragraphs"][0]["runs"][0];
+    assert_eq!(run["text"], "(³√(x)∫_a y/z)");
+    assert_eq!(
+        run["math"],
+        json!([{"num": ["³√(x)∫_a y"], "den": ["z"], "bar": true}])
+    );
+}
+
+#[test]
+fn nary_precedence_is_preserved_in_stacked_fraction_text() {
+    let r = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let body = format!(
+        "<a:p><a14:m><m:oMath><m:nary><m:e><m:f><m:num>{}</m:num><m:den>{}</m:den></m:f>{}</m:e><m:sup>{}</m:sup></m:nary></m:oMath></a14:m></a:p>",
+        r("a"),
+        r("b"),
+        r("+y"),
+        r("n+1"),
+    );
+    let out = text_box(&body);
+    let run = &out["paragraphs"][0]["runs"][0];
+    assert_eq!(run["text"], "∫^(n+1) ((a/b)+y)");
+    assert_eq!(
+        run["math"],
+        json!(["∫^(n+1) (", {"num": ["a"], "den": ["b"], "bar": true}, "+y)"])
+    );
+}
+
+#[test]
+fn omml_scripts_group_displayed_graphemes_in_stack_items() {
+    let r = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let script = format!(
+        "<m:sSubSup><m:e>{}</m:e><m:sub>{}</m:sub><m:sup>{}</m:sup></m:sSubSup>",
+        r("x"),
+        r("i&#x302;"),
+        r("𝑛")
+    );
+    let nary = format!(
+        "<m:nary><m:sup>{}</m:sup><m:e>{}</m:e></m:nary>",
+        r("n&#x302;"),
+        r("x")
+    );
+    let body = format!(
+        "<a:p><a14:m><m:oMath><m:f><m:num>{script}{nary}</m:num><m:den>{}</m:den></m:f></m:oMath></a14:m></a:p>",
+        r("y")
+    );
+    let run = &text_box(&body)["paragraphs"][0]["runs"][0];
+    assert_eq!(run["text"], "(x_i\u{302}^𝑛∫^n\u{302} x/y)");
+    assert_eq!(
+        run["math"],
+        json!([{"num": ["x_i\u{302}^𝑛∫^n\u{302} x"], "den": ["y"], "bar": true}])
+    );
+}

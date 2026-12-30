@@ -3,7 +3,7 @@ import {
   type FormBuilderImportPreview,
   parseAndValidateImportJson,
 } from "./form-builder-import.js";
-import { findNextAvailableFieldRect, rectsOverlap } from "./form-builder-layout.js";
+import { clampFieldRect, findNextAvailableFieldRect, rectsOverlap } from "./form-builder-layout.js";
 import { encodePdfNameToken } from "./form-pdf-radio.js";
 import type { NormalizedRect } from "./types.js";
 
@@ -32,23 +32,6 @@ export interface FormBuilderValidationIssue {
     | "invalid_page"
     | "missing_options";
   message: string;
-}
-
-function clamp01(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(1, value));
-}
-
-/** Clamps a normalized rect so the entire box stays within `[0..1] x [0..1]` (#587). */
-function clampRect(rect: NormalizedRect): NormalizedRect {
-  const left = Math.max(0, Math.min(0.99, clamp01(rect.left)));
-  const top = Math.max(0, Math.min(0.99, clamp01(rect.top)));
-  const width = Math.max(0.01, Math.min(1 - left, Number.isFinite(rect.width) ? rect.width : 0.1));
-  const height = Math.max(
-    0.01,
-    Math.min(1 - top, Number.isFinite(rect.height) ? rect.height : 0.04),
-  );
-  return { left, top, width, height };
 }
 
 function checkRadioExportDuplicate(
@@ -142,6 +125,15 @@ export function validateFormFieldDrafts(
   return issues;
 }
 
+function snapshotField(draft: FormFieldDraft): FormFieldDraft {
+  return {
+    ...draft,
+    rect: { ...draft.rect },
+    ...(draft.options ? { options: [...draft.options] } : {}),
+  };
+}
+
+/** Returned field drafts are detached snapshots. Use controller methods to edit drafts. */
 export class FormBuilderController {
   private drafts: FormFieldDraft[] = [];
   private revision = 0;
@@ -171,13 +163,13 @@ export class FormBuilderController {
     const normalized: FormFieldDraft = {
       ...draft,
       name: draft.name.trim(),
-      rect: clampRect(draft.rect),
+      rect: clampFieldRect(draft.rect),
       ...(draft.options ? { options: [...draft.options] } : {}),
     };
     this.drafts = [...this.drafts.filter((d) => d.id !== normalized.id), normalized];
     this.bumpRevision();
     this.notify();
-    return normalized;
+    return snapshotField(normalized);
   }
 
   updateField(id: string, patch: Partial<Omit<FormFieldDraft, "id">>): FormFieldDraft | null {
@@ -189,7 +181,7 @@ export class FormBuilderController {
       ...patch,
       id: prev.id,
       name: (patch.name ?? prev.name).trim(),
-      rect: patch.rect ? clampRect(patch.rect) : prev.rect,
+      rect: patch.rect ? clampFieldRect(patch.rect) : prev.rect,
       ...(patch.options
         ? { options: [...patch.options] }
         : prev.options
@@ -199,7 +191,7 @@ export class FormBuilderController {
     this.drafts = [...this.drafts.slice(0, idx), next, ...this.drafts.slice(idx + 1)];
     this.bumpRevision();
     this.notify();
-    return next;
+    return snapshotField(next);
   }
 
   moveField(id: string, left: number, top: number): FormFieldDraft | null {
@@ -226,17 +218,14 @@ export class FormBuilderController {
   }
 
   getField(id: string): FormFieldDraft | undefined {
-    return this.drafts.find((d) => d.id === id);
+    const draft = this.drafts.find((d) => d.id === id);
+    return draft ? snapshotField(draft) : undefined;
   }
 
   listFields(pageIndex?: number): FormFieldDraft[] {
     const items =
       pageIndex === undefined ? this.drafts : this.drafts.filter((d) => d.pageIndex === pageIndex);
-    return items.map((d) => ({
-      ...d,
-      rect: { ...d.rect },
-      ...(d.options ? { options: [...d.options] } : {}),
-    }));
+    return items.map(snapshotField);
   }
 
   validate(pageCount?: number): FormBuilderValidationIssue[] {
@@ -262,11 +251,7 @@ export class FormBuilderController {
     );
     if (preview.ok && candidates) {
       this.pendingImports.set(token, {
-        drafts: candidates.map((d) => ({
-          ...d,
-          rect: { ...d.rect },
-          ...(d.options ? { options: [...d.options] } : {}),
-        })),
+        drafts: candidates.map(snapshotField),
         baseRevision: this.revision,
       });
     }
@@ -289,12 +274,7 @@ export class FormBuilderController {
     if (entry.baseRevision !== this.revision) {
       return { applied: false, reason: "stale_preview", drafts: this.listFields() };
     }
-    this.drafts = entry.drafts.map((d) => ({
-      ...d,
-      name: d.name.trim(),
-      rect: clampRect(d.rect),
-      ...(d.options ? { options: [...d.options] } : {}),
-    }));
+    this.drafts = entry.drafts;
     this.bumpRevision();
     this.notify();
     return { applied: true, drafts: this.listFields() };
@@ -315,7 +295,7 @@ export class FormBuilderController {
       return {
         ...d,
         name: String(d.name ?? "").trim(),
-        rect: clampRect(d.rect),
+        rect: clampFieldRect(d.rect),
         ...(Array.isArray(d.options) ? { options: d.options.map(String) } : {}),
       };
     });

@@ -31,6 +31,46 @@ function seedController(): FormBuilderController {
 }
 
 describe("Phase 91-3 core: form builder import preview (#1241), layout (#1526), i18n", () => {
+  it.each(["addField", "updateField", "getField", "moveField", "resizeField"] as const)(
+    "#4152 %s returns a detached field snapshot",
+    (method) => {
+      const controller = seedController();
+      const original = controller.listFields(1)[0];
+      if (!original) throw new Error("Expected a seeded select field");
+      const listener = vi.fn();
+      controller.subscribe(listener);
+      const revisionBefore = controller.getRevision();
+      const snapshots = {
+        addField: () => controller.addField(original),
+        updateField: () => controller.updateField(original.id, { name: "Subscription" }),
+        getField: () => controller.getField(original.id),
+        moveField: () => controller.moveField(original.id, 0.2, 0.3),
+        resizeField: () => controller.resizeField(original.id, 0.2, 0.03),
+      };
+      const snapshot = snapshots[method]();
+      if (!snapshot) throw new Error("Expected a returned field");
+      const revision = controller.getRevision();
+      expect(revision).toBe(revisionBefore + (method === "getField" ? 0 : 1));
+      expect(listener).toHaveBeenCalledTimes(revision - revisionBefore);
+      listener.mockClear();
+
+      const json = controller.toJson();
+      const preview = controller.previewImportJson(json);
+      expect(preview.counts).toMatchObject({ changed: 0, unchanged: 2 });
+      snapshot.name = "Local edit";
+      snapshot.rect.left = 0.5;
+      snapshot.options?.push("Custom");
+
+      expect(controller.getRevision()).toBe(revision);
+      expect(listener).not.toHaveBeenCalled();
+      expect(controller.toJson()).toBe(json);
+      expect(controller.previewImportJson(json).counts).toEqual(preview.counts);
+      expect(controller.applyImportPreview(preview).applied).toBe(true);
+      expect(controller.listFields()).toEqual(JSON.parse(json));
+      expect(controller.getRevision()).toBe(revision + 1);
+    },
+  );
+
   it("#1241 previews diff counts without mutating drafts or leaking field values/raw JSON", () => {
     const controller = seedController();
     const listener = vi.fn();
@@ -81,6 +121,35 @@ describe("Phase 91-3 core: form builder import preview (#1241), layout (#1526), 
     expect(controller.applyImportPreview(preview)).toMatchObject({
       applied: false,
       reason: "validation_failed",
+    });
+  });
+
+  it.each([
+    { width: 0.004, appliedWidth: 0.01, changed: 0 },
+    { width: 0.1, appliedWidth: 0.1, changed: 1 },
+  ])("#4153 previews width $width as a change only if applied bounds differ", (testCase) => {
+    const controller = new FormBuilderController();
+    const original = controller.addField({
+      id: "field",
+      pageIndex: 0,
+      type: "text",
+      name: "Field",
+      rect: { left: 0.2, top: 0.2, width: 0.01, height: 0.05 },
+    });
+    const incoming = { ...original, rect: { ...original.rect, width: testCase.width } };
+    const preview = controller.previewImportJson(JSON.stringify([incoming]));
+    expect(preview.ok).toBe(true);
+    expect(preview.counts).toEqual({
+      added: 0,
+      changed: testCase.changed,
+      removed: 0,
+      unchanged: 1 - testCase.changed,
+      totalIncoming: 1,
+    });
+    expect(controller.getField(original.id)).toEqual(original);
+    expect(controller.applyImportPreview(preview)).toEqual({
+      applied: true,
+      drafts: [{ ...original, rect: { ...original.rect, width: testCase.appliedWidth } }],
     });
   });
 

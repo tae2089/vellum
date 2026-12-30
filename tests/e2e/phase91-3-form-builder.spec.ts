@@ -1,21 +1,8 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import type { FormBuilderController } from "../../packages/core/src/form-builder.js";
 import { getMessages } from "../../packages/core/src/i18n.js";
 import type { VellumFormBuilderElement } from "../../packages/ui/src/components/form-builder.js";
-import { loadDemoComponents } from "./load-demo-components";
-
-async function mountBuilder(page: Page, locale: "ko" | "en" = "en") {
-  await page.goto("/");
-  await loadDemoComponents(page, "vellum-form-builder");
-  await page.evaluate((language) => {
-    const el = document.createElement("vellum-form-builder") as VellumFormBuilderElement;
-    el.locale = language;
-    el.style.cssText = "width:min(460px, 95vw);margin:24px auto;";
-    document.body.replaceChildren(el);
-  }, locale);
-  const builder = page.locator("vellum-form-builder");
-  const dialog = builder.locator('dialog[data-action="confirm-dialog"]');
-  return { builder, dialog };
-}
+import { mountBuilder } from "./form-builder-fixture";
 
 for (const locale of ["ko", "en"] as const) {
   test(`#1240 delete confirm shows page/type only, focuses Cancel, handles Escape/repeat/target change (${locale})`, async ({
@@ -188,6 +175,30 @@ test("#1241 JSON import preview validates, shows counts only, handles stale revi
   await expect(builder.locator(".list-item")).toHaveCount(2);
 });
 
+test("#4152 local edits to a field snapshot preserve the import review counts", async ({
+  page,
+}) => {
+  const { builder, dialog } = await mountBuilder(page, "en");
+  await builder.locator('button[data-add-field="select"]').click();
+  const originalJson = await builder.evaluate((el) => {
+    const { controller, selectedId } = el as VellumFormBuilderElement;
+    const json = controller.toJson();
+    const field = controller.getField(selectedId ?? "");
+    if (!field) throw new Error("Expected a selected field");
+    field.rect.left = 0.5;
+    field.options?.push("Local option");
+    return json;
+  });
+
+  const pending = builder.evaluate(
+    (el, json) => (el as VellumFormBuilderElement).requestImportJson(json),
+    originalJson,
+  );
+  await expect(dialog.locator("#confirm-message")).toContainText("changed 0, removed 0");
+  await dialog.locator('[data-action="cancel"]').click();
+  expect((await pending).applied).toBe(false);
+});
+
 test("#1356 keyboard enters field list via Tab, selects field with ArrowUp, edits name", async ({
   page,
 }) => {
@@ -223,6 +234,37 @@ test("#1356 keyboard enters field list via Tab, selects field with ArrowUp, edit
   );
 });
 
+test("#4153 import review counts match the applied field bounds", async ({ page }) => {
+  const { builder, dialog } = await mountBuilder(page, "en");
+  await builder.evaluate((el) => {
+    (el as VellumFormBuilderElement).controller.addField({
+      id: "field",
+      pageIndex: 0,
+      type: "text",
+      name: "Field",
+      rect: { left: 0.2, top: 0.2, width: 0.01, height: 0.05 },
+    });
+  });
+
+  for (const [width, appliedWidth, changed] of [
+    [0.004, 0.01, 0],
+    [0.1, 0.1, 1],
+  ] as const) {
+    const pending = builder.evaluate((el, width) => {
+      const host = el as VellumFormBuilderElement;
+      const field = host.controller.getField("field");
+      if (!field) throw new Error("Expected a field to import");
+      field.rect.width = width;
+      return host.requestImportJson(JSON.stringify([field]));
+    }, width);
+    await expect(dialog.locator("#confirm-message")).toContainText(`changed ${changed}, removed 0`);
+    await dialog.locator('[data-action="confirm"]').click();
+    const result = await pending;
+    expect(result.applied).toBe(true);
+    expect(result.drafts[0]?.rect.width).toBe(appliedWidth);
+  }
+});
+
 test("#1369 backspacing Option 2 preserves comma/space and typing Cherry produces two options", async ({
   page,
 }) => {
@@ -245,6 +287,49 @@ test("#1369 backspacing Option 2 preserves comma/space and typing Cherry produce
     return host.controller.getField(host.selectedId ?? "")?.options;
   });
   expect(stored).toEqual(["Option 1", "Cherry"]);
+});
+
+test("#4147 custom placement dimensions survive in the field editor", async ({ page }) => {
+  const { builder } = await mountBuilder(page, "en");
+  await builder.evaluate((el) => {
+    const host = el as VellumFormBuilderElement;
+    const Controller = host.controller.constructor as typeof FormBuilderController;
+    const rect = Controller.findNextAvailableRect(host.controller.listFields(0), {
+      width: 0.125,
+      height: 0.0375,
+    });
+    if (!rect) throw new Error("Expected a placement for the requested field");
+    host.controller.addField({ id: "custom", pageIndex: 0, type: "text", name: "Custom", rect });
+    host.selectedId = "custom";
+  });
+  await expect(builder.getByRole("spinbutton", { name: "W" })).toHaveValue("0.125");
+  await expect(builder.getByRole("spinbutton", { name: "H" })).toHaveValue("0.0375");
+});
+
+test("#4148 adds a field in a free gap between grid slots", async ({ page }) => {
+  const { builder } = await mountBuilder(page, "en");
+  await builder.evaluate((el) => {
+    const host = el as VellumFormBuilderElement;
+    host.controller.addField({
+      id: "left",
+      pageIndex: 0,
+      type: "text",
+      name: "Left column",
+      rect: { left: 0, top: 0, width: 0.235, height: 1 },
+    });
+    host.controller.addField({
+      id: "right",
+      pageIndex: 0,
+      type: "text",
+      name: "Right column",
+      rect: { left: 0.545, top: 0, width: 0.455, height: 1 },
+    });
+  });
+  await builder.locator('button[data-add-field="text"]').click();
+  await expect(builder.locator(".list-item")).toHaveCount(3);
+  await expect(builder.getByRole("spinbutton", { name: "X" })).toHaveValue("0.235");
+  await expect(builder.getByRole("spinbutton", { name: "Y" })).toHaveValue("0");
+  await expect(builder.getByRole("spinbutton", { name: "W" })).toHaveValue("0.3");
 });
 
 test("#1526 deleting middle field and adding reuses open slot without overlapping", async ({

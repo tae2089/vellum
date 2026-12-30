@@ -113,7 +113,7 @@ function buildWidgetDict(
   } else if (draft.defaultValue !== undefined && draft.defaultValue !== "") {
     parts.push(`/V ${encodePdfUnicodeString(draft.defaultValue)}`);
   }
-  if (draft.type === "select" && draft.options && draft.options.length > 0) {
+  if (draft.type === "select" && Array.isArray(draft.options)) {
     const opts = draft.options.map((o) => encodePdfUnicodeString(o)).join(" ");
     parts.push(`/Opt [${opts}]`);
   }

@@ -76,6 +76,13 @@ const warningTemplates = [
   ["Unsupported or empty chart: {path}", "지원하지 않거나 비어 있는 차트: {path}"],
   ["Drawing XML missing: {path}", "드로잉 XML을 찾을 수 없습니다: {path}"],
   ["Chart skipped ({path}): {reason}", "차트를 건너뛰었습니다({path}): {reason}"],
+  ["Chart skipped: {reason}", "차트를 건너뛰었습니다: {reason}"],
+  ["Chart ({path}): {reason}", "차트({path}): {reason}"],
+  ["Chart: {reason}", "차트: {reason}"],
+  [
+    "Omitted {nCount} of the chart's category levels because the limit is {nLimit} per series.",
+    "계열당 {nLimit}단계 한도를 넘어 차트 범주 {nCount}단계를 생략했습니다.",
+  ],
   [
     "Chart data point index {index} exceeds limit (0..{nMax}).",
     "차트 데이터 점 인덱스 {index}이(가) 한도(0..{nMax})를 넘었습니다.",
@@ -297,7 +304,10 @@ export const koreanWarnings = {
     "틀 고정을 지원하지 않아, 스크롤하면 고정한 행과 열도 함께 움직입니다.",
   [documentWarnings.xlsxCanvasClamped]:
     "캔버스 크기 제한에 맞추기 위해 XLSX 렌더링 해상도를 낮췄습니다.",
+  [documentWarnings.xlsxPrintAreaOmitted]:
+    "일부 XLSX 인쇄 영역을 모두 표시하거나 인쇄할 수 없습니다.",
   [documentWarnings.xlsxHeaderFooter]: "XLSX 인쇄 머리글과 바닥글의 그림은 인쇄되지 않습니다.",
+  [documentWarnings.xlsxPrintArea]: "유효하지 않은 XLSX 인쇄 영역을 건너뛰었습니다.",
   [documentWarnings.omittedPageLinks]:
     "대상 쪽을 선택하지 않아 추출한 사본에서 일부 링크를 제외했습니다.",
   [documentWarnings.fontIntegrity]:

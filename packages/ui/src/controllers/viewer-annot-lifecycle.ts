@@ -8,6 +8,7 @@ import {
 } from "@vellum/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { AnnotationController } from "./annotation-controller.js";
+import type { AnnotationPlacement } from "./annotation-cursor.js";
 import { clearActiveViewerHost } from "./keyboard-controller.js";
 import { followKeyboard, unfollowKeyboard } from "./keyboard-inset.js";
 import { fitLoadedPane } from "./workspace-layout.js";
@@ -28,13 +29,14 @@ async function addTextAnnotation(
   const doc = engine.getState?.().document;
   pendingText.set(controller, mark.id);
   controller.noteText = "";
-  let added = false;
+  let id = "";
   try {
-    added = Boolean(await controller.addAnnotation(engine, mark));
+    id = await controller.addAnnotation(engine, mark);
+    return id;
   } finally {
     if (pendingText.get(controller) === mark.id) {
       pendingText.delete(controller);
-      if (!added && !controller.noteText && engine.getState?.().document === doc)
+      if (!id && !controller.noteText && engine.getState?.().document === doc)
         controller.noteText = text;
     }
   }
@@ -45,15 +47,22 @@ function placeAnnotation(
   engine: VellumEngine,
   annotation: Annotation,
   emitMutation: (p: Promise<unknown>) => void,
+  onPlaced?: AnnotationPlacement,
 ): void {
   if (annotations.permissions.readOnly) return;
   // Consume only a completed gesture. Worker completion must not reset a newer tool.
   if (!annotations.keepSelectedTool) annotations.setTool("select");
   const text = annotation.kind.type === "note" || annotation.kind.type === "freeText";
+  const document = engine.getState?.().document;
+  const added = text
+    ? addTextAnnotation(annotations, engine, annotation)
+    : annotations.addAnnotation(engine, annotation);
   emitMutation(
-    text
-      ? addTextAnnotation(annotations, engine, annotation)
-      : annotations.addAnnotation(engine, annotation),
+    onPlaced
+      ? added.then((id) => {
+          if (id && engine.getState?.().document === document) onPlaced(id);
+        })
+      : added,
   );
 }
 
@@ -67,6 +76,7 @@ export function handleViewerAnnotStart(
   emitMutation: (p: Promise<unknown>) => void,
   requestUpdate: () => void,
   pressure?: number,
+  onPlaced?: AnnotationPlacement,
 ): void {
   if (viewerState?.loading || annotations.permissions.readOnly) return;
   const note = annotations.startDraft(
@@ -76,7 +86,7 @@ export function handleViewerAnnotStart(
     getMessages(locale).ui.note,
     pressure,
   );
-  if (note) placeAnnotation(annotations, engine, note, emitMutation);
+  if (note) placeAnnotation(annotations, engine, note, emitMutation, onPlaced);
   requestUpdate();
 }
 
@@ -85,9 +95,10 @@ export function handleViewerAnnotEnd(
   engine: VellumEngine,
   emitMutation: (p: Promise<unknown>) => void,
   requestUpdate: () => void,
+  onPlaced?: AnnotationPlacement,
 ): void {
   const created = annotations.finishDraft();
-  if (created) placeAnnotation(annotations, engine, created, emitMutation);
+  if (created) placeAnnotation(annotations, engine, created, emitMutation, onPlaced);
   requestUpdate();
 }
 
@@ -101,7 +112,12 @@ export function createViewerAnnotHandlers(deps: {
 }) {
   const { annotations, getEngine, getViewerState, getLocale, emitMutation, requestUpdate } = deps;
   return {
-    handleAnnotStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) =>
+    handleAnnotStart: (
+      pageIndex: number,
+      point: AnnotationPoint,
+      pressure?: number,
+      onPlaced?: AnnotationPlacement,
+    ) =>
       handleViewerAnnotStart(
         annotations,
         getEngine(),
@@ -112,14 +128,15 @@ export function createViewerAnnotHandlers(deps: {
         emitMutation,
         requestUpdate,
         pressure,
+        onPlaced,
       ),
-    handleAnnotEnd: (cancelled = false) => {
+    handleAnnotEnd: (cancelled = false, onPlaced?: AnnotationPlacement) => {
       if (cancelled) {
         annotations.draft = null;
         requestUpdate();
         return;
       }
-      handleViewerAnnotEnd(annotations, getEngine(), emitMutation, requestUpdate);
+      handleViewerAnnotEnd(annotations, getEngine(), emitMutation, requestUpdate, onPlaced);
     },
   };
 }

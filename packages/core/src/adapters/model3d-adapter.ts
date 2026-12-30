@@ -14,6 +14,7 @@ import {
   isGlbMagic,
   parseGlbMesh,
   parseGltfJsonMesh,
+  readBoundedGltfJsonBytes,
 } from "./model3d-gltf.js";
 import { bindModel3dOrbitControls } from "./model3d-orbit.js";
 import { MAX_OBJ_FACE_VERTICES, parseObjMesh, parseStlMesh } from "./model3d-parsers.js";
@@ -24,7 +25,7 @@ import {
   type RenderMeshStats,
   renderMeshZBuffer,
 } from "./model3d-raster.js";
-import { streamBinaryStlMesh, streamGlbMesh, streamObjMesh } from "./model3d-stream.js";
+import { streamGlbMesh, streamObjMesh, streamStlMesh } from "./model3d-stream.js";
 import { assert3dLimits } from "./model3d-transform.js";
 import { type Model3dFrameState, Model3dWorkerRenderer } from "./model3d-worker-render.js";
 import { isStreamingRandomAccessSource } from "./office-media-loader.js";
@@ -55,6 +56,33 @@ export interface Model3dAdapterOptions {
 
 const VIEW_W = 640;
 const VIEW_H = 480;
+
+const MODEL3D_MIME_TYPES = {
+  glb: "model/gltf-binary",
+  gltf: "model/gltf+json",
+  stl: "model/stl",
+  obj: "model/obj",
+} as const;
+
+type Model3dFormat = keyof typeof MODEL3D_MIME_TYPES;
+
+function model3dMimeEssence(mimeType: string): string {
+  return mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+}
+
+function resolveModel3dFormat(source: LoadedDocumentSource, mimeType: string): Model3dFormat {
+  const fileName = source.fileName.toLowerCase();
+  if (
+    fileName.endsWith(".glb") ||
+    mimeType === MODEL3D_MIME_TYPES.glb ||
+    isGlbMagic(source.bytes)
+  ) {
+    return "glb";
+  }
+  if (fileName.endsWith(".gltf") || mimeType === MODEL3D_MIME_TYPES.gltf) return "gltf";
+  if (fileName.endsWith(".stl") || mimeType === MODEL3D_MIME_TYPES.stl) return "stl";
+  return "obj";
+}
 
 /**
  * Zero-dependency 3D `.obj`/`.stl`/`.gltf`/`.glb` preview adapter with Z-buffer shading,
@@ -87,13 +115,13 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   }
 
   canHandle(mimeType: string, fileName: string): boolean {
-    const lowerMime = mimeType.toLowerCase();
+    const lowerMime = model3dMimeEssence(mimeType);
     const lowerName = fileName.toLowerCase();
     return (
-      lowerMime === "model/obj" ||
-      lowerMime === "model/stl" ||
-      lowerMime === "model/gltf+json" ||
-      lowerMime === "model/gltf-binary" ||
+      lowerMime === MODEL3D_MIME_TYPES.obj ||
+      lowerMime === MODEL3D_MIME_TYPES.stl ||
+      lowerMime === MODEL3D_MIME_TYPES.gltf ||
+      lowerMime === MODEL3D_MIME_TYPES.glb ||
       lowerName.endsWith(".obj") ||
       lowerName.endsWith(".stl") ||
       lowerName.endsWith(".gltf") ||
@@ -239,29 +267,21 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     ctx.restore();
   }
 
-  private parseMeshLocally(source: LoadedDocumentSource): Mesh3d {
-    const lowerName = source.fileName.toLowerCase();
-    const lowerMime = source.mimeType.toLowerCase();
-    if (
-      lowerName.endsWith(".glb") ||
-      lowerMime === "model/gltf-binary" ||
-      isGlbMagic(source.bytes)
-    ) {
-      return parseGlbMesh(source.bytes);
-    }
-    if (lowerName.endsWith(".gltf") || lowerMime === "model/gltf+json") {
-      return parseGltfJsonMesh(new TextDecoder("utf-8").decode(source.bytes));
-    }
-    if (lowerName.endsWith(".stl") || lowerMime === "model/stl") {
-      return parseStlMesh(source.bytes);
-    }
-    return parseObjMesh(new TextDecoder("utf-8").decode(source.bytes));
+  private parseMeshLocally(format: Model3dFormat, bytes: Uint8Array): Mesh3d {
+    if (format === "glb") return parseGlbMesh(bytes);
+    if (format === "gltf") return parseGltfJsonMesh(new TextDecoder("utf-8").decode(bytes));
+    if (format === "stl") return parseStlMesh(bytes);
+    return parseObjMesh(new TextDecoder("utf-8").decode(bytes));
   }
 
-  private buildDocInfo(source: LoadedDocumentSource, warnings?: readonly string[]): DocumentInfo {
+  private buildDocInfo(
+    source: LoadedDocumentSource,
+    format: Model3dFormat,
+    warnings?: readonly string[],
+  ): DocumentInfo {
     return {
       title: source.fileName || "3D Model",
-      mimeType: source.mimeType || "model/gltf-binary",
+      mimeType: source.mimeType.trim() ? source.mimeType : MODEL3D_MIME_TYPES[format],
       pageCount: 1,
       pages: [{ pageIndex: 0, width: VIEW_W, height: VIEW_H, rotation: 0 }],
       outline: [],
@@ -270,15 +290,17 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    if (isStreamingRandomAccessSource(source)) {
-      const lowerName = source.fileName.toLowerCase();
-      const lowerMime = source.mimeType.toLowerCase();
+    const randomAccess = isStreamingRandomAccessSource(source) ? source.randomAccess : undefined;
+    if (!randomAccess) assert3dLimits(source.bytes.byteLength, 0, 0);
+    const mimeType = model3dMimeEssence(source.mimeType);
+    const format = resolveModel3dFormat(source, mimeType);
+    if (format !== "gltf" && randomAccess) {
       const streamed =
-        lowerName.endsWith(".glb") || lowerMime === "model/gltf-binary" || isGlbMagic(source.bytes)
-          ? await streamGlbMesh(source.randomAccess)
-          : lowerName.endsWith(".stl") || lowerMime === "model/stl"
-            ? await streamBinaryStlMesh(source.randomAccess)
-            : await streamObjMesh(source.randomAccess);
+        format === "glb"
+          ? await streamGlbMesh(randomAccess)
+          : format === "stl"
+            ? await streamStlMesh(randomAccess)
+            : await streamObjMesh(randomAccess);
       this.cancelPendingRerender();
       this.workerRenderer.dispose();
       this.mesh = streamed;
@@ -286,11 +308,14 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
       this.meshWarnings = streamed.warnings;
       this.lastRenderStats = null;
       this.liveTargets.clear();
-      return this.buildDocInfo(source, streamed.warnings);
+      return this.buildDocInfo(source, format, streamed.warnings);
     }
-    assert3dLimits(source.bytes.byteLength, 0, 0);
-    if (this.workerRenderer.shouldLoadInWorker(source.bytes.byteLength, this.preferWorker)) {
-      const payload = await this.workerRenderer.loadOffThread(source, options);
+    const bytes = randomAccess ? await readBoundedGltfJsonBytes(randomAccess) : source.bytes;
+    if (this.workerRenderer.shouldLoadInWorker(bytes.byteLength, this.preferWorker)) {
+      const payload = await this.workerRenderer.loadOffThread(
+        { bytes, fileName: source.fileName, mimeType },
+        options,
+      );
       if (payload) {
         this.cancelPendingRerender();
         this.workerRenderer.dispose();
@@ -305,10 +330,10 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
           options,
           this.preferWorker,
         );
-        return this.buildDocInfo(source, payload.warnings);
+        return this.buildDocInfo(source, format, payload.warnings);
       }
     }
-    const parsed = this.parseMeshLocally(source);
+    const parsed = this.parseMeshLocally(format, bytes);
     if (parsed.faces.length === 0) {
       throw new VellumError(
         "DOCUMENT_OPEN_FAILED",
@@ -325,7 +350,7 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     if (this.workerRenderer.shouldUseWorker(parsed, this.preferWorker)) {
       await this.workerRenderer.upload(parsed, options);
     }
-    return this.buildDocInfo(source, parsed.warnings);
+    return this.buildDocInfo(source, format, parsed.warnings);
   }
 
   async renderPage(

@@ -1,4 +1,10 @@
-import { tryDecodeStepX2, tryDecodeStepX4 } from "./ifc-step-scan.js";
+import {
+  extractStepArg,
+  skipStepQuotedString,
+  tryDecodeStepX2,
+  tryDecodeStepX4,
+  unwrapStepQuotedString,
+} from "./ifc-step-scan.js";
 
 /** Maximum characters kept for an extracted IFC STEP header value (#1657). */
 export const MAX_IFC_HEADER_VALUE_CHARS = 4_096;
@@ -37,15 +43,6 @@ function isUpperAsciiIdent(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 48 && code <= 57) || code === 95;
 }
 
-function isAsciiLetterOrDigit(code: number): boolean {
-  return (
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122) ||
-    (code >= 48 && code <= 57) ||
-    code === 95
-  );
-}
-
 /** Truncates a decoded string to `maxChars` without splitting a UTF-16 surrogate pair. */
 export function truncateIfcString(
   value: string,
@@ -55,7 +52,7 @@ export function truncateIfcString(
   if (value.length <= maxChars) return { value, truncated: false };
   let end = maxChars;
   const lastCode = value.charCodeAt(end - 1);
-  if (lastCode >= 0xd800 && lastCode <= 0xdbff && end > 1) end -= 1;
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) end -= 1;
   return { value: value.slice(0, end), truncated: true };
 }
 
@@ -200,37 +197,16 @@ export function extractStepStringsLinear(
   return strings;
 }
 
-function matchIfcTypeParenAt(
-  rawArgs: string,
-  start: number,
-  onStep?: () => void,
-): { openIdx: number; next: number } {
-  let j = start + 3;
-  while (j < rawArgs.length && isUpperAsciiIdent(rawArgs.charCodeAt(j))) {
-    onStep?.();
-    j += 1;
-  }
-  if (j === start + 3) return { openIdx: -1, next: j };
-  while (j < rawArgs.length && rawArgs.charCodeAt(j) <= 32) {
-    onStep?.();
-    j += 1;
-  }
-  return rawArgs.charCodeAt(j) === 40 ? { openIdx: j, next: j } : { openIdx: -1, next: j };
-}
-
-function findIfcTypeOpenParen(rawArgs: string, onStep?: () => void): number {
-  let i = 0;
-  while (i < rawArgs.length) {
-    onStep?.();
-    if (rawArgs.startsWith("IFC", i)) {
-      const res = matchIfcTypeParenAt(rawArgs, i, onStep);
-      if (res.openIdx >= 0) return res.openIdx;
-      i = res.next;
-      continue;
-    }
+function findIfcTypeOpenParen(nominalValue: string, onStep: () => void): number {
+  if (!nominalValue.startsWith("IFC")) return -1;
+  let i = 3;
+  while (i < nominalValue.length && isUpperAsciiIdent(nominalValue.charCodeAt(i))) {
+    onStep();
     i += 1;
   }
-  return -1;
+  if (i === 3) return -1;
+  i = skipWsLinear(nominalValue, i, onStep);
+  return nominalValue.charCodeAt(i) === 40 ? i : -1;
 }
 
 /**
@@ -246,14 +222,18 @@ export function extractPropertySingleValueWithStats(
     steps += 1;
     options?.onStep?.();
   };
-  const openIdx = findIfcTypeOpenParen(rawArgs, tick);
+  const nominalValue = extractStepArg(rawArgs, 2, tick);
+  if (!nominalValue) return { value: "", truncated: false, steps };
+  const openIdx = findIfcTypeOpenParen(nominalValue, tick);
   if (openIdx < 0) return { value: "", truncated: false, steps };
-  const endIdx = findMatchingParenQuoteAware(rawArgs, openIdx, tick);
-  if (endIdx < 0) return { value: "", truncated: false, steps };
-  const inner = rawArgs.slice(openIdx + 1, endIdx - 1).trim();
-  const unwrapped =
-    inner.length >= 2 && inner.startsWith("'") && inner.endsWith("'") ? inner.slice(1, -1) : inner;
-  const decoded = decodeStepStringLinear(unwrapped, tick, options?.onUnsupportedCodePage);
+  const endIdx = findMatchingParenQuoteAware(nominalValue, openIdx, tick);
+  if (endIdx !== nominalValue.length) return { value: "", truncated: false, steps };
+  const inner = nominalValue.slice(openIdx + 1, endIdx - 1).trim();
+  const decoded = decodeStepStringLinear(
+    unwrapStepQuotedString(inner) ?? inner,
+    tick,
+    options?.onUnsupportedCodePage,
+  );
   const capped = truncateIfcString(decoded, maxChars);
   return { value: capped.value, truncated: capped.truncated, steps };
 }
@@ -277,33 +257,49 @@ function skipWsLinear(text: string, start: number, tick: () => void): number {
   return i;
 }
 
-function isFollowedBySemicolon(text: string, afterIdx: number): boolean {
-  let look = afterIdx;
-  while (look < text.length && text.charCodeAt(look) <= 32) look += 1;
-  return text.charCodeAt(look) === 59;
+function findHeaderStatementEnd(text: string, start: number, tick: () => void): number {
+  let i = start;
+  while (i < text.length) {
+    tick();
+    const ch = text.charCodeAt(i);
+    if (ch === 59) return i;
+    if (ch === 39) {
+      i = skipStepQuotedString(text, i);
+    } else if (ch === 40) {
+      i = findMatchingParenQuoteAware(text, i, tick);
+      if (i < 0) return -1;
+    } else {
+      i += 1;
+    }
+  }
+  return -1;
 }
 
-function readHeaderClauseSpan(
+function afterHeaderKeyword(text: string, start: number, key: string, tick: () => void): number {
+  return matchesAsciiInsensitive(text, start, key)
+    ? skipWsLinear(text, start + key.length, tick)
+    : -1;
+}
+
+function endsHeaderSection(text: string, start: number, end: number, tick: () => void): boolean {
+  if (afterHeaderKeyword(text, start, "ENDSEC", tick) === end) return true;
+  const data = afterHeaderKeyword(text, start, "DATA", tick);
+  return data === end || text.charCodeAt(data) === 40;
+}
+
+function readHeaderDeclaration(
   text: string,
-  openIdx: number,
+  start: number,
+  end: number,
+  key: string,
   tick: () => void,
 ): { start: number; end: number } | null {
-  let k = openIdx + 1;
-  let inQuote = false;
-  while (k < text.length) {
-    tick();
-    const ch = text.charCodeAt(k);
-    if (inQuote) {
-      if (ch === 39 && text.charCodeAt(k + 1) === 39) k += 1;
-      else if (ch === 39) inQuote = false;
-    } else if (ch === 39) inQuote = true;
-    else if (ch === 59) return null;
-    else if (ch === 41 && isFollowedBySemicolon(text, k + 1)) {
-      return { start: openIdx + 1, end: k };
-    }
-    k += 1;
-  }
-  return null;
+  const open = afterHeaderKeyword(text, start, key, tick);
+  if (text.charCodeAt(open) !== 40) return null;
+  const close = findMatchingParenQuoteAware(text, open, tick);
+  return close > 0 && skipWsLinear(text, close, tick) === end
+    ? { start: open + 1, end: close - 1 }
+    : null;
 }
 
 function findHeaderRawSpan(
@@ -311,19 +307,23 @@ function findHeaderRawSpan(
   upperKey: string,
   tick: () => void,
 ): { start: number; end: number } | null {
-  let i = 0;
-  while (i < text.length) {
-    tick();
-    if (!matchesAsciiInsensitive(text, i, upperKey)) {
-      i += 1;
-      continue;
+  let start = skipWsLinear(text, 0, tick);
+  let explicitHeader = false;
+  let fragment: { start: number; end: number } | null = null;
+  while (start < text.length && text.charCodeAt(start) !== 35) {
+    const end = findHeaderStatementEnd(text, start, tick);
+    if (end < 0 || endsHeaderSection(text, start, end, tick)) break;
+    if (afterHeaderKeyword(text, start, "HEADER", tick) === end) {
+      explicitHeader = true;
+      fragment = null;
+    } else {
+      const span = readHeaderDeclaration(text, start, end, upperKey, tick);
+      if (span && explicitHeader) return span;
+      fragment ??= span;
     }
-    const prevOk = i === 0 || !isAsciiLetterOrDigit(text.charCodeAt(i - 1));
-    const j = skipWsLinear(text, i + upperKey.length, tick);
-    if (prevOk && text.charCodeAt(j) === 40) return readHeaderClauseSpan(text, j, tick);
-    i = j;
+    start = skipWsLinear(text, end + 1, tick);
   }
-  return null;
+  return fragment;
 }
 
 /**
@@ -344,7 +344,7 @@ export function extractIfcHeaderValueWithStats(
   const span = findHeaderRawSpan(text, key.toUpperCase(), tick);
   if (!span) return { value: "", truncated: false, steps };
   const raw = text.slice(span.start, span.end);
-  const firstStr = extractStepStringsLinear(raw, tick)[0];
+  const firstStr = extractStepStringsLinear(raw, tick, options?.onUnsupportedCodePage)[0];
   const candidate = firstStr ?? raw.trim();
   const capped = truncateIfcString(candidate, maxChars);
   return { value: capped.value, truncated: capped.truncated, steps };

@@ -5,14 +5,13 @@ use std::collections::{BTreeMap, HashMap};
 use crate::xlsx::print::PrintCapture;
 use crate::xlsx::types::XlsxSheetModel;
 use crate::xlsx::types_extra::{XlsxHeaderFooter, XlsxHeaderFooterPair, XlsxPrintArea};
-use crate::xlsx_stream::parse_cell_ref;
+use crate::xlsx_stream::{XLSX_MAX_COLS, XLSX_MAX_ROWS, parse_cell_ref};
 
-const MAX_ROW: u32 = 1_048_575;
-const MAX_COL: u32 = 16_383;
-
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
 struct ParsedArea {
+    #[serde(skip_serializing_if = "Option::is_none")]
     cols: Option<(u32, u32)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     rows: Option<(u32, u32)>,
 }
 
@@ -26,6 +25,9 @@ fn split_area_part(s: &str) -> Option<(&str, &str)> {
 }
 
 fn parse_print_area_item(raw: &str) -> Option<ParsedArea> {
+    if !raw.matches('\'').count().is_multiple_of(2) {
+        return None;
+    }
     let tail = raw.rsplit('!').next().unwrap_or(raw);
     let cleaned: String = tail
         .chars()
@@ -42,43 +44,56 @@ fn parse_print_area_item(raw: &str) -> Option<ParsedArea> {
     }
     let (col_a, row_a) = split_area_part(a)?;
     let (col_b, row_b) = split_area_part(b)?;
+    if col_a.is_empty() != col_b.is_empty() || row_a.is_empty() != row_b.is_empty() {
+        return None;
+    }
     let mut area = ParsedArea::default();
-    if !col_a.is_empty() && !col_b.is_empty() {
+    if !col_a.is_empty() {
         let ca = parse_cell_ref(&format!("{col_a}1")).1;
         let cb = parse_cell_ref(&format!("{col_b}1")).1;
+        if ca.max(cb) >= XLSX_MAX_COLS {
+            return None;
+        }
         area.cols = Some((ca.min(cb), ca.max(cb)));
     }
-    let ra: u32 = row_a.parse().unwrap_or(0);
-    let rb: u32 = row_b.parse().unwrap_or(0);
-    if ra > 0 && rb > 0 {
+    if !row_a.is_empty() {
+        let ra: u32 = row_a.parse().ok()?;
+        let rb: u32 = row_b.parse().ok()?;
+        if ra.min(rb) == 0 || ra.max(rb) > XLSX_MAX_ROWS {
+            return None;
+        }
         area.rows = Some(((ra - 1).min(rb - 1), (ra - 1).max(rb - 1)));
     }
     (area.cols.is_some() || area.rows.is_some()).then_some(area)
 }
 
-fn split_print_area_list(list: &str) -> Vec<ParsedArea> {
-    let mut items = Vec::new();
-    let mut cur = String::new();
+fn split_print_refs(list: &str) -> impl Iterator<Item = &str> {
     let mut in_quote = false;
-    for ch in list.chars() {
+    list.split(move |ch| {
         if ch == '\'' {
             in_quote = !in_quote;
-            cur.push(ch);
-        } else if ch == ',' && !in_quote {
-            if let Some(a) = parse_print_area_item(&cur) {
-                items.push(a);
-            }
-            cur.clear();
-        } else {
-            cur.push(ch);
         }
-    }
-    if !cur.is_empty()
-        && let Some(a) = parse_print_area_item(&cur)
-    {
-        items.push(a);
-    }
-    items
+        ch == ',' && !in_quote
+    })
+}
+
+fn parse_print_areas(list: &str) -> (Vec<ParsedArea>, bool) {
+    let mut invalid = false;
+    let areas: Vec<_> = split_print_refs(list)
+        .filter(|reference| !reference.is_empty())
+        .filter_map(|reference| {
+            let area = parse_print_area_item(reference);
+            invalid |= area.is_none();
+            area
+        })
+        .collect();
+    invalid |= areas.is_empty() && !list.is_empty();
+    (areas, invalid)
+}
+
+fn print_ref_owner(reference: &str) -> Option<String> {
+    let (owner, _) = reference.rsplit_once('!')?;
+    Some(owner.trim().trim_matches('\'').replace("''", "'"))
 }
 
 fn built_in_name<'a>(
@@ -86,19 +101,33 @@ fn built_in_name<'a>(
     sheet_name: &str,
     name: &str,
 ) -> Option<&'a str> {
-    let local_key = format!("{sheet_name}!{name}").to_ascii_lowercase();
+    let local_key = crate::xlsx::workbook_xml::defined_name_key(sheet_name, name);
     if let Some(v) = names.get(&local_key) {
         return Some(v.as_str());
     }
-    let shared_key = format!("!{name}").to_ascii_lowercase();
+    let shared_key = crate::xlsx::workbook_xml::defined_name_key("", name);
     let shared = names.get(&shared_key)?;
-    let Some(bang) = shared.rfind('!') else {
-        return Some(shared.as_str());
-    };
-    let owner = shared[..bang].trim().trim_matches('\'').replace("''", "'");
-    owner
-        .eq_ignore_ascii_case(sheet_name)
+    print_ref_owner(shared)
+        .is_none_or(|owner| owner.eq_ignore_ascii_case(sheet_name))
         .then_some(shared.as_str())
+}
+
+fn print_titles(names: &HashMap<String, String>, sheet_name: &str) -> Vec<ParsedArea> {
+    let local_key = format!("{sheet_name}!_xlnm.print_titles").to_ascii_lowercase();
+    if let Some(local) = names.get(&local_key) {
+        return split_print_refs(local)
+            .filter_map(parse_print_area_item)
+            .collect();
+    }
+    names
+        .get("!_xlnm.print_titles")
+        .into_iter()
+        .flat_map(|shared| split_print_refs(shared))
+        .filter(|reference| {
+            print_ref_owner(reference).is_some_and(|owner| owner.eq_ignore_ascii_case(sheet_name))
+        })
+        .filter_map(parse_print_area_item)
+        .collect()
 }
 
 fn build_header_footer(cap: &PrintCapture, theme_slots: &[String]) -> Option<XlsxHeaderFooter> {
@@ -146,13 +175,38 @@ fn build_header_footer(cap: &PrintCapture, theme_slots: &[String]) -> Option<Xls
     })
 }
 
+fn apply_print_areas(
+    sheet: &mut XlsxSheetModel,
+    settings: &mut BTreeMap<String, serde_json::Value>,
+    areas: &[ParsedArea],
+) {
+    if let Some(area) = areas.last() {
+        let (sr, er) = area.rows.unwrap_or((0, XLSX_MAX_ROWS - 1));
+        let (sc, ec) = area.cols.unwrap_or((0, XLSX_MAX_COLS - 1));
+        sheet.print_area = Some(XlsxPrintArea {
+            start_row: sr,
+            start_col: sc,
+            end_row: er,
+            end_col: ec,
+        });
+    }
+    if areas.len() > 1 {
+        settings.insert("areas".to_string(), serde_json::json!(areas));
+    }
+    if areas.len() == 1
+        && let Some((c0, c1)) = areas[0].cols
+    {
+        settings.insert("cols".to_string(), serde_json::json!([c0, c1]));
+    }
+}
+
 #[allow(clippy::implicit_hasher)]
 pub fn apply_print_capture(
     cap: &PrintCapture,
     sheet: &mut XlsxSheetModel,
     defined_names: &HashMap<String, String>,
     theme_slots: &[String],
-) {
+) -> bool {
     if let Some(fp) = cap.frozen_pane {
         sheet.frozen_pane = Some(fp);
     }
@@ -162,22 +216,11 @@ pub fn apply_print_capture(
     if !cap.col_breaks.is_empty() {
         sheet.manual_col_breaks = Some(cap.col_breaks.iter().copied().collect());
     }
-    let areas = built_in_name(defined_names, &sheet.name, "_xlnm.print_area")
-        .map_or_default(split_print_area_list);
-    if let Some(area) = areas.last() {
-        let (sr, er) = area.rows.unwrap_or((0, MAX_ROW));
-        let (sc, ec) = area.cols.unwrap_or((0, MAX_COL));
-        sheet.print_area = Some(XlsxPrintArea {
-            start_row: sr,
-            start_col: sc,
-            end_row: er,
-            end_col: ec,
-        });
-    }
-
+    let (areas, invalid_area) = built_in_name(defined_names, &sheet.name, "_xlnm.print_area")
+        .map_or_default(parse_print_areas);
     let mut ps: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-    let titles = built_in_name(defined_names, &sheet.name, "_xlnm.print_titles")
-        .map_or_default(split_print_area_list);
+    apply_print_areas(sheet, &mut ps, &areas);
+    let titles = print_titles(defined_names, &sheet.name);
     if let Some((a, b)) = titles
         .iter()
         .find_map(|t| t.cols.is_none().then_some(t.rows).flatten())
@@ -237,11 +280,6 @@ pub fn apply_print_capture(
             }),
         );
     }
-    if areas.len() == 1
-        && let Some((c0, c1)) = areas[0].cols
-    {
-        ps.insert("cols".to_string(), serde_json::json!([c0, c1]));
-    }
     if cap.page_order_over_then_down {
         ps.insert("overThenDown".to_string(), serde_json::json!(true));
     }
@@ -252,4 +290,5 @@ pub fn apply_print_capture(
         ps.insert("paperSize".to_string(), serde_json::json!(p));
     }
     sheet.print_settings = ps;
+    invalid_area
 }

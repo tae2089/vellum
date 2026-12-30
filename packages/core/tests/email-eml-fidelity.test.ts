@@ -166,6 +166,32 @@ describe("Email body decoding", () => {
     expect(detectMsgHtmlCharset(eml(html), "windows-1252")).toBe("euc-kr");
   });
 
+  it.each([
+    "<!-- <meta charset=windows-1252> --><meta charset=utf-8>",
+    '<meta data-charset="euc-kr" charset="utf-8">',
+    '<meta name="description" content="charset=euc-kr"><meta charset=utf-8>',
+    "<meta.other charset=euc-kr><meta charset=utf-8>",
+    '<div title="<meta charset=euc-kr>"></div><meta charset=utf-8>',
+    '<meta title="X > Y" charset=utf-8>',
+    '<meta content="text/html; note=one>two; charset = utf-8" http-equiv="Content-Type">',
+  ])("reads only an actual charset declaration in %j (#4130)", (head) => {
+    const body = "<p>회의록</p>";
+    const html = `<html><head>${head}</head><body>${body}</body></html>`;
+    expect(detectMsgHtmlCharset(new TextEncoder().encode(html), "windows-1252")).toBe("utf-8");
+  });
+
+  it("keeps the fallback for unterminated comments and tags past the 2048-byte scan limit (#4130)", () => {
+    const encode = (html: string) => new TextEncoder().encode(html);
+    const meta = "<meta charset=utf-8>";
+    expect(detectMsgHtmlCharset(encode(`<!-- ${meta}`), "windows-1252")).toBe("windows-1252");
+    expect(
+      detectMsgHtmlCharset(encode(" ".repeat(2048 - meta.length) + meta), "windows-1252"),
+    ).toBe("utf-8");
+    expect(
+      detectMsgHtmlCharset(encode(" ".repeat(2049 - meta.length) + meta), "windows-1252"),
+    ).toBe("windows-1252");
+  });
+
   it("breaks plain text lines at lone CR, LF and CRLF once each (#2567)", () => {
     const body = btoa("Opening\rSecond line\nThird line\r\nFourth line");
     const parsed = parseEmailBytes(

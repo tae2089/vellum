@@ -1,4 +1,6 @@
-use crate::search::TextMatchRange;
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
+
+use crate::search::{TextMatchRange, fold_literal_case};
 use crate::search_index::IndexedSearchQuery;
 
 const SNIPPET_PADDING_CHARS: usize = 20;
@@ -10,14 +12,30 @@ pub(crate) fn extract_snippet(chars: &[char], start: usize, len: usize) -> Strin
 }
 
 pub(crate) fn is_word_char(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
+    ch.is_alphanumeric()
+        || ch == '_'
+        || (!ch.is_ascii() && ch.general_category_group() == GeneralCategoryGroup::Mark)
 }
 
 pub(crate) fn is_whole_word_boundary(chars: &[char], start: usize, len: usize) -> bool {
-    let left_ok = start == 0 || !is_word_char(chars[start - 1]);
-    let end = start + len;
-    let right_ok = end >= chars.len() || !is_word_char(chars[end]);
-    left_ok && right_ok
+    // Inspect adjacent characters after the same hyphen joins used by the search views.
+    let mut left = start;
+    while let Some(hyphen) = joined_hyphen_before(chars, left) {
+        left = hyphen;
+    }
+    if left > 0 && is_word_char(chars[left - 1]) {
+        return false;
+    }
+
+    let mut right = start + len;
+    while right < chars.len() {
+        let skip = skip_hyphen_at(chars, right);
+        if skip == 0 {
+            break;
+        }
+        right += skip;
+    }
+    !chars.get(right).is_some_and(|&ch| is_word_char(ch))
 }
 
 pub(crate) fn make_range(
@@ -55,8 +73,8 @@ pub(crate) fn search_literal_in_view(
         let mut folded = Vec::with_capacity(view.len());
         let mut map = Vec::with_capacity(view.len());
         for (idx, ch) in view.iter().enumerate() {
-            for lower in ch.to_lowercase() {
-                folded.push(lower);
+            for mapped in fold_literal_case(*ch) {
+                folded.push(mapped);
                 map.push(view_to_orig[idx]);
             }
         }
@@ -70,11 +88,12 @@ pub(crate) fn search_literal_in_view(
             let ok_break = !require_line_break || contains_line_break(orig, os, oe);
             if ok_break && (!query.whole_word || is_whole_word_boundary(orig, os, oe - os)) {
                 results.push(make_range(page_index, orig, utf16, os, oe));
+                cursor += needle.len();
+                continue;
             }
-            cursor += needle.len();
-        } else {
-            cursor += 1;
         }
+        // A rejected match can overlap a valid one starting at the next character.
+        cursor += 1;
     }
 }
 
@@ -82,10 +101,14 @@ fn is_soft_hyphen_marker(ch: char) -> bool {
     matches!(ch, '\u{0002}' | '\u{00ad}' | '\u{fffe}')
 }
 
+fn is_line_separator(ch: char) -> bool {
+    matches!(ch, '\n' | '\r' | '\u{2028}')
+}
+
 fn newline_len_at(orig: &[char], pos: usize) -> usize {
     match orig.get(pos) {
         Some('\r') if orig.get(pos + 1) == Some(&'\n') => 2,
-        Some('\n' | '\r') => 1,
+        Some(&ch) if is_line_separator(ch) => 1,
         _ => 0,
     }
 }
@@ -116,18 +139,29 @@ fn skip_hyphen_at(orig: &[char], i: usize) -> usize {
     0
 }
 
+fn joined_hyphen_before(chars: &[char], end: usize) -> Option<usize> {
+    let mut start = end.checked_sub(1)?;
+    if chars[start] == '\n' && start > 0 && chars[start - 1] == '\r' {
+        start -= 1;
+    }
+    if is_line_separator(chars[start]) {
+        start = start.checked_sub(1)?;
+    }
+    (skip_hyphen_at(chars, start) == end - start).then_some(start)
+}
+
 pub(crate) fn build_collapsed_view(orig: &[char]) -> (Vec<char>, Vec<usize>) {
     let mut out = Vec::with_capacity(orig.len());
     let mut map = Vec::with_capacity(orig.len());
     let mut i = 0;
     while i < orig.len() {
-        // Collapse hyphenated breaks (`\u{0002}`, `\u{00ad}`, `-\r?\n`, `-\r`) between non-ws (#505, #1427).
+        // Collapse soft and line-end hyphens between non-whitespace characters (#505, #1427).
         let hyphen_skip = skip_hyphen_at(orig, i);
         if hyphen_skip > 0 {
             i += hyphen_skip;
             continue;
         }
-        // Collapse bare line break (`\r?\n`, `\r`) between non-whitespace chars (#505).
+        // Collapse a bare line separator between non-whitespace characters (#505).
         let nl = newline_len_at(orig, i);
         if nl > 0
             && i > 0
@@ -148,8 +182,8 @@ fn is_inline_ws(ch: char) -> bool {
     matches!(ch, ' ' | '\t')
 }
 
-/// Builds a view that collapses soft/end-of-line hyphens and maps line-break runs
-/// (`[ \t]*[\r\n]+[ \t]*`) to a single ASCII space so cross-line phrase searches match (#1427).
+/// Collapses soft/line-end hyphens and maps line separators with neighboring spaces
+/// or tabs to one ASCII space so cross-line phrase searches match (#1427).
 pub(crate) fn build_spaced_view(orig: &[char]) -> (Vec<char>, Vec<usize>) {
     let mut out = Vec::with_capacity(orig.len());
     let mut map = Vec::with_capacity(orig.len());
@@ -192,7 +226,7 @@ pub(crate) fn build_spaced_view(orig: &[char]) -> (Vec<char>, Vec<usize>) {
 pub(crate) fn contains_line_break(orig: &[char], start: usize, end: usize) -> bool {
     orig[start..end]
         .iter()
-        .any(|&c| matches!(c, '\n' | '\r' | '\u{0002}' | '\u{00ad}' | '\u{fffe}'))
+        .any(|&ch| is_line_separator(ch) || is_soft_hyphen_marker(ch))
 }
 
 pub(crate) fn sort_and_dedup_page_hits(results: &mut Vec<TextMatchRange>, page_start: usize) {

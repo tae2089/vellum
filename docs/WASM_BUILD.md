@@ -27,6 +27,7 @@ node scripts/check-wasm-toolchain.mjs --require-ci-pin
 Matching Rust and Emscripten versions across CI and Docker is not sufficient if a locked crate requires a newer Rust compiler than the pinned image (for example, `Cargo.lock` containing `uuid@1.30.0`, which requires Rust `>= 1.89.0`, previously broke `RUST_VERSION=1.86.0`).
 
 ```bash
+pnpm install --frozen-lockfile
 node scripts/check-msrv-compat.mjs
 # Check offline or against an alternate Rust version:
 node scripts/check-msrv-compat.mjs --rust-version 1.89.0
@@ -39,6 +40,8 @@ Failure categories reported by `check-msrv-compat.mjs`:
 | ----------------------------- | ------------------------------------------------------------------------------------------ |
 | `EDITION_INCOMPATIBLE`        | Workspace `edition` (e.g., `2024` -> Rust `1.85.0`) exceeds pinned `rustVersion`.          |
 | `WORKSPACE_MSRV_INCOMPATIBLE` | Workspace `rust-version` exceeds pinned `rustVersion`.                                     |
+| `WORKSPACE_MSRV_INVALID`      | The specified `rust-version` is not a bare Rust version string.                            |
+| `CARGO_TOML_INVALID`          | The manifest could not be parsed as TOML.                                                  |
 | `DEP_MSRV_INCOMPATIBLE`       | One or more locked crates require a newer Rust version (prints crate name, version, MSRV). |
 | `METADATA_UNAVAILABLE`        | `cargo metadata --format-version=1 --locked` could not run.                                |
 

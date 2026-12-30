@@ -1,8 +1,11 @@
-import { expandPolylineBulges } from "./dxf-bulge.js";
+import { expandPolylineBulges, normalizeDeg } from "./dxf-bulge.js";
 import { applyDxfCommonMeta, buildEntityMeta } from "./dxf-entity-build.js";
 import {
+  buildDefinedHatchFill,
   buildHatchFillLines,
+  fallbackHatchSpacing,
   HATCH_COORD_LIMIT_WARNING,
+  type HatchPatternLine,
   hasValidHatchCoords,
   isValidHatchArcParams,
   MAX_DXF_HATCH_COORD,
@@ -21,6 +24,12 @@ export {
   MAX_DXF_HATCH_FILL_LINES,
   scanHatchFillLines,
 };
+
+// Hatches are flattened before viewport scale is known, so the error is measured
+// in drawing units. Keep the existing per-edge work cap and angular detail floor.
+const HATCH_ARC_CHORD_TOLERANCE = 0.5;
+const MAX_HATCH_ARC_SEGMENTS = 48;
+const HATCH_ARC_SEGMENT_WARNING = `DXF hatch arc segment limit (${MAX_HATCH_ARC_SEGMENTS}) reached. The curve may exceed the chord tolerance.`;
 
 interface HatchLoop {
   points: DxfPoint[];
@@ -45,6 +54,9 @@ interface HatchScan {
   angleDeg: number;
   scale: number;
   patternName: string;
+  patternLineCount: number;
+  currentPatternLine: HatchPatternLine | null;
+  patternLines: HatchPatternLine[];
   solidFlag: number;
   hasSolidFlag: boolean;
   warnings: string[];
@@ -61,6 +73,13 @@ function resetArcState(state: HatchScan): void {
   state.hasArcEnd = false;
 }
 
+function hatchArcSteps(radius: number, sweep: number): number {
+  // Chord sagitta is 2r sin²(θ/4). This form stays precise for large radii.
+  const quarterAngle = Math.asin(Math.sqrt(Math.min(1, HATCH_ARC_CHORD_TOLERANCE / (2 * radius))));
+  const byTolerance = Math.ceil((sweep * Math.PI) / (180 * 4 * quarterAngle));
+  return Math.max(12, Math.round(sweep / 15), byTolerance);
+}
+
 function flushArcEdge(state: HatchScan): void {
   const { px: cx, py: cy, arcRadius: r, arcStartDeg, arcEndDeg, arcCcw } = state;
   resetArcState(state);
@@ -69,12 +88,13 @@ function flushArcEdge(state: HatchScan): void {
     pushHatchWarningOnce(state.warnings, HATCH_COORD_LIMIT_WARNING);
     return;
   }
-  let sweep = arcEndDeg - arcStartDeg;
-  if (sweep <= 0) sweep += 360;
-  if (sweep > 360) sweep = 360;
-  const steps = Math.max(12, Math.min(48, Math.round(sweep / 15)));
+  const span = arcEndDeg - arcStartDeg;
+  const sweep = Math.abs(span) >= 360 ? 360 : normalizeDeg(span) || 360;
+  const requestedSteps = hatchArcSteps(r, sweep);
+  const steps = Math.min(requestedSteps, MAX_HATCH_ARC_SEGMENTS);
+  if (requestedSteps > steps) pushHatchWarningOnce(state.warnings, HATCH_ARC_SEGMENT_WARNING);
   // DXF clockwise arcs (code 73=0) store negated angles and sweep clockwise (#1651).
-  const start = arcCcw ? arcStartDeg : -arcStartDeg;
+  const start = normalizeDeg(arcCcw ? arcStartDeg : -arcStartDeg);
   const dir = arcCcw ? 1 : -1;
   for (let i = 0; i <= steps; i++) {
     const rad = ((start + (dir * sweep * i) / steps) * Math.PI) / 180;
@@ -152,7 +172,55 @@ function applyHatchCoordCode(state: HatchScan, code: number, v: number): void {
   state.px = null;
 }
 
+function applyHatchPatternCode(state: HatchScan, code: number, value: number): boolean {
+  if (code === 78) {
+    flushHatchLoop(state);
+    state.inSeedSection = true;
+    const count = Math.max(0, Math.floor(value));
+    state.patternLineCount = Math.min(count, MAX_DXF_HATCH_FILL_LINES);
+    if (count > MAX_DXF_HATCH_FILL_LINES) {
+      pushHatchWarningOnce(state.warnings, "DXF hatch pattern definition limit reached.");
+    }
+    return true;
+  }
+  if (state.patternLineCount === 0) return false;
+  if (code === 53) {
+    state.currentPatternLine =
+      state.patternLines.length < state.patternLineCount
+        ? { angleDeg: value, baseX: 0, baseY: 0 }
+        : null;
+    if (state.currentPatternLine) state.patternLines.push(state.currentPatternLine);
+    return true;
+  }
+  const current = state.currentPatternLine;
+  if (!current) return false;
+  switch (code) {
+    case 43:
+      current.baseX = value;
+      return true;
+    case 44:
+      current.baseY = value;
+      return true;
+    case 45:
+      current.offsetX = value;
+      return true;
+    case 46:
+      current.offsetY = value;
+      return true;
+    case 79:
+      if (value > 0)
+        pushHatchWarningOnce(
+          state.warnings,
+          "DXF hatch dash patterns are shown as continuous lines.",
+        );
+      return true;
+    default:
+      return false;
+  }
+}
+
 function applyHatchCode(state: HatchScan, code: number, v: number): void {
+  if (applyHatchPatternCode(state, code, v)) return;
   if (code === 70) {
     state.solidFlag = Math.trunc(v);
     state.hasSolidFlag = true;
@@ -164,6 +232,7 @@ function applyHatchCode(state: HatchScan, code: number, v: number): void {
   } else if (code === 98 || code === 75 || code === 76) {
     flushHatchLoop(state);
     state.inSeedSection = true;
+    if (code === 98) state.patternLineCount = 0;
   } else if (code === 93) state.expectedVerts = Math.max(0, Math.floor(v));
   else if (code === 42 && !state.edgeMode && !state.inSeedSection && state.bulges.length > 0) {
     state.bulges[state.bulges.length - 1] = v;
@@ -196,6 +265,9 @@ export function readHatchEntity(
     angleDeg: 45,
     scale: 1,
     patternName: "",
+    patternLineCount: 0,
+    currentPatternLine: null,
+    patternLines: [],
     solidFlag: 0,
     hasSolidFlag: false,
     warnings: [],
@@ -225,19 +297,21 @@ export function readHatchEntity(
   } else if (isSolid && fillLoops.length > 0) {
     out.push({ kind: "hatch", loops: fillLoops, solid: true, ...meta });
   } else if (fillLoops.length > 0) {
+    const definedFill = buildDefinedHatchFill(fillLoops, state.patternLines, meta, state.warnings);
     out.push(
-      ...buildHatchFillLines(
-        fillLoops,
-        state.angleDeg,
-        Math.max(4, state.scale * 6),
-        meta,
-        state.warnings,
-      ),
+      ...(definedFill ??
+        buildHatchFillLines(
+          fillLoops,
+          state.angleDeg,
+          fallbackHatchSpacing(fillLoops, state.scale),
+          meta,
+          state.warnings,
+        )),
     );
   }
   for (const loop of state.loops) {
     out.push({ kind: "lwpolyline", points: loop.points, closed: true, ...meta });
   }
-  if (warningsOut && state.warnings.length > 0) warningsOut.push(...state.warnings);
+  warningsOut?.push(...state.warnings);
   return out;
 }

@@ -1,3 +1,11 @@
+import { VellumError } from "./errors.js";
+import {
+  type CellBounds,
+  type GroupedRow,
+  groupSpansIntoRows,
+  startsSeparateTable,
+} from "./pdf-data-layout.js";
+
 export interface TextSpanBox {
   pageIndex: number;
   text: string;
@@ -27,64 +35,15 @@ export interface StructuredDataResult {
 }
 
 export interface ExtractStructuredOptions {
+  /** Maximum difference between row positions, in span coordinate units. Defaults to using box overlap. */
   rowTolerance?: number;
+  /** Maximum horizontal gap when joining fragments in a cell. Defaults to using nearby box heights. */
   colGapThreshold?: number;
-}
-
-interface GroupedRow {
-  pageIndex: number;
-  y: number;
-  cells: Array<{ x: number; endX: number; text: string }>;
-}
-
-function mergeBucketCells(
-  bucket: TextSpanBox[],
-  colGapThreshold: number,
-): Array<{ x: number; endX: number; text: string }> {
-  bucket.sort((a, b) => a.x - b.x);
-  const cells: Array<{ x: number; endX: number; text: string }> = [];
-  for (const s of bucket) {
-    const prev = cells.at(-1);
-    if (prev && s.x - prev.endX <= colGapThreshold) {
-      prev.text = `${prev.text} ${s.text.trim()}`.trim();
-      prev.endX = Math.max(prev.endX, s.x + s.width);
-    } else {
-      cells.push({ x: s.x, endX: s.x + s.width, text: s.text.trim() });
-    }
-  }
-  return cells;
-}
-
-function groupSpansIntoRows(
-  spans: readonly TextSpanBox[],
-  rowTolerance: number,
-  colGapThreshold: number,
-): GroupedRow[] {
-  const byPage = new Map<number, TextSpanBox[]>();
-  for (const s of spans) {
-    if (!s.text.trim()) continue;
-    const list = byPage.get(s.pageIndex) ?? [];
-    list.push(s);
-    byPage.set(s.pageIndex, list);
-  }
-  const rows: GroupedRow[] = [];
-  for (const [pageIndex, pageSpans] of [...byPage.entries()].sort((a, b) => a[0] - b[0])) {
-    const sorted = [...pageSpans].sort((a, b) => a.y - b.y || a.x - b.x);
-    const buckets: TextSpanBox[][] = [];
-    for (const s of sorted) {
-      const last = buckets.at(-1);
-      if (last?.[0] && Math.abs(last[0].y - s.y) <= rowTolerance) last.push(s);
-      else buckets.push([s]);
-    }
-    for (const bucket of buckets) {
-      rows.push({
-        pageIndex,
-        y: bucket[0]?.y ?? 0,
-        cells: mergeBucketCells(bucket, colGapThreshold),
-      });
-    }
-  }
-  return rows;
+  /** Maximum blank vertical gap between row bounding boxes, in span coordinates.
+   * By default, row heights and neighboring gaps allow one empty row at the local pitch.
+   * Pass Infinity to allow arbitrarily distant rows with matching columns.
+   */
+  maxRowGap?: number;
 }
 
 const URL_SCHEME_BEFORE_RE = /(?:^|[\s(<"'])[a-z][a-z0-9+.-]*$/i;
@@ -176,9 +135,9 @@ function backtrackAlignedRow(
  * and right-aligned / center-aligned / overlapping columns (#1031).
  */
 function alignRowToHeaders(
-  headers: readonly { x: number; endX: number }[],
-  rowCells: readonly { x: number; endX: number; text: string }[],
-  tol: number,
+  headers: readonly CellBounds[],
+  rowCells: readonly (CellBounds & { text: string })[],
+  tol: number | undefined,
 ): string[] | null {
   const k = rowCells.length;
   const m = headers.length;
@@ -194,7 +153,9 @@ function alignRowToHeaders(
     for (let j = i; j <= m; j++) {
       const header = headers[j - 1];
       if (!header) continue;
-      relaxDpCell(dp, choice, i, j, cellDistanceToHeader(header, cell), tol);
+      // Size the default alignment window using both boxes being matched.
+      const limit = tol ?? header.height + cell.height;
+      relaxDpCell(dp, choice, i, j, cellDistanceToHeader(header, cell), limit);
     }
   }
   return Number.isFinite(dp[k]?.[m] ?? inf) ? backtrackAlignedRow(choice, rowCells, m) : null;
@@ -203,8 +164,9 @@ function alignRowToHeaders(
 function measureTableRun(
   rows: readonly GroupedRow[],
   startIdx: number,
-  alignTol: number,
-  headersOverride?: readonly { x: number; endX: number }[],
+  alignTol: number | undefined,
+  maxRowGap: number | undefined,
+  headersOverride?: readonly CellBounds[],
 ): { endIdx: number; dataRows: string[][] } {
   const cur = rows[startIdx];
   const anchor = headersOverride ?? cur?.cells;
@@ -214,7 +176,7 @@ function measureTableRun(
   while (j < rows.length) {
     const next = rows[j];
     if (!next || next.pageIndex !== cur?.pageIndex || next.cells.length < 2) break;
-    if (tryExtractKeyValue(next)) break;
+    if (startsSeparateTable(rows, j, maxRowGap) || tryExtractKeyValue(next)) break;
     const aligned = alignRowToHeaders(anchor, next.cells, alignTol);
     if (!aligned) break;
     dataRows.push(aligned);
@@ -226,16 +188,17 @@ function measureTableRun(
 function tryMeasureEmptyTopLeftTable(
   rows: readonly GroupedRow[],
   startIdx: number,
-  alignTol: number,
+  alignTol: number | undefined,
+  maxRowGap: number | undefined,
 ): { endIdx: number; headers: string[]; dataRows: string[][] } | null {
   const cur = rows[startIdx];
   const next = rows[startIdx + 1];
   if (!cur || !next || cur.pageIndex !== next.pageIndex) return null;
   if (cur.cells.length < 2 || next.cells.length <= cur.cells.length) return null;
-  if (tryExtractKeyValue(next)) return null;
+  if (startsSeparateTable(rows, startIdx + 1, maxRowGap) || tryExtractKeyValue(next)) return null;
   const alignedHeader = alignRowToHeaders(next.cells, cur.cells, alignTol);
   if (alignedHeader?.[0] !== "") return null;
-  const run = measureTableRun(rows, startIdx + 1, alignTol, next.cells);
+  const run = measureTableRun(rows, startIdx + 1, alignTol, maxRowGap, next.cells);
   if (run.dataRows.length < 1) return null;
   return { endIdx: run.endIdx, headers: alignedHeader, dataRows: run.dataRows };
 }
@@ -248,13 +211,15 @@ export function extractStructuredData(
   spans: readonly TextSpanBox[],
   options: ExtractStructuredOptions = {},
 ): StructuredDataResult {
-  const rowTolerance = options.rowTolerance ?? 6;
-  const colGapThreshold = options.colGapThreshold ?? 14;
-  const rows = groupSpansIntoRows(spans, rowTolerance, colGapThreshold);
+  const { colGapThreshold, maxRowGap } = options;
+  if (maxRowGap !== undefined && !(typeof maxRowGap === "number" && maxRowGap >= 0)) {
+    throw new VellumError("PAGE_OPERATION_FAILED", "maxRowGap must be a non-negative number.");
+  }
+  const rows = groupSpansIntoRows(spans, options);
   const tables: ExtractedTable[] = [];
   const keyValues: ExtractedKeyValue[] = [];
   const ungroupedRows: Array<{ pageIndex: number; text: string }> = [];
-  const alignTol = Math.max(18, colGapThreshold * 1.5);
+  const alignTol = colGapThreshold == null ? undefined : Math.max(18, colGapThreshold * 1.5);
 
   let i = 0;
   while (i < rows.length) {
@@ -266,7 +231,7 @@ export function extractStructuredData(
       i += 1;
       continue;
     }
-    const run = measureTableRun(rows, i, alignTol);
+    const run = measureTableRun(rows, i, alignTol, maxRowGap);
     if (run.dataRows.length >= 1) {
       tables.push({
         pageIndex: cur.pageIndex,
@@ -276,7 +241,7 @@ export function extractStructuredData(
       i = run.endIdx;
       continue;
     }
-    const emptyCorner = tryMeasureEmptyTopLeftTable(rows, i, alignTol);
+    const emptyCorner = tryMeasureEmptyTopLeftTable(rows, i, alignTol, maxRowGap);
     if (emptyCorner) {
       tables.push({
         pageIndex: cur.pageIndex,

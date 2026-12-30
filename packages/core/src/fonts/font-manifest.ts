@@ -32,6 +32,9 @@ export const DEFAULT_KOREAN_FONT_PATTERNS: readonly FontMatchPattern[] = [
   { match: "돋움*", target: "NotoSansKR", type: "wildcard" },
   { match: "Batang*", target: "NotoSerifKR", type: "wildcard" },
   { match: "바탕*", target: "NotoSerifKR", type: "wildcard" },
+  { match: "함초롬바탕*", target: "NotoSerifKR", type: "wildcard" },
+  { match: "HCR Batang*", target: "NotoSerifKR", type: "wildcard" },
+  { match: "HCRBatang*", target: "NotoSerifKR", type: "wildcard" },
   { match: "함초롬*", target: "NotoSansKR", type: "wildcard" },
   { match: "HCR*", target: "NotoSansKR", type: "wildcard" },
 ];
@@ -47,11 +50,21 @@ export function normalizeFontFamilyName(name: string): string {
 }
 
 export function inferFontFormat(file: string): FontFormat {
-  const lower = file.toLowerCase().split("?")[0] ?? "";
+  let pathname: string;
+  try {
+    pathname = new URL(file, "https://local.invalid/").pathname;
+  } catch {
+    pathname = file.split(/[?#]/, 1)[0] ?? "";
+  }
+  const lower = pathname.toLowerCase();
   if (lower.endsWith(".woff2")) return "woff2";
   if (lower.endsWith(".woff")) return "woff";
   if (lower.endsWith(".otf")) return "opentype";
   return "truetype";
+}
+
+export function resolveFontFormat(entry: Pick<FontManifestEntry, "file" | "format">): FontFormat {
+  return entry.format ?? inferFontFormat(entry.file);
 }
 
 export function fontFormatToMimeType(format: FontFormat): string {
@@ -126,10 +139,15 @@ export function parseFontManifest(raw: unknown): FontManifest {
   return fallback ? { fontList, matchPatterns, fallback } : { fontList, matchPatterns };
 }
 
+function familyComparisonKey(name: string): string {
+  return name.normalize("NFC").toLowerCase();
+}
+
 function wildcardToRegex(pattern: string): RegExp {
   const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
   const regexSource = escaped.replace(/\*/g, ".*").replace(/\?/g, ".");
-  return new RegExp(`^${regexSource}$`, "i");
+  // Unicode mode makes a wildcard question mark consume one code point.
+  return new RegExp(`^${regexSource}$`, "iu");
 }
 
 export function matchFontPattern(requested: string, pattern: FontMatchPattern): boolean {
@@ -137,24 +155,25 @@ export function matchFontPattern(requested: string, pattern: FontMatchPattern): 
   if (!clean) return false;
   const type = pattern.type ?? "wildcard";
   if (type === "exact") {
-    return clean.toLowerCase() === pattern.match.trim().toLowerCase();
+    return familyComparisonKey(clean) === familyComparisonKey(pattern.match.trim());
   }
   if (type === "regex") {
     try {
+      // Regexes may intentionally distinguish composed and decomposed code points.
       return new RegExp(pattern.match, "i").test(clean);
     } catch {
       return false;
     }
   }
-  return wildcardToRegex(pattern.match).test(clean);
+  return wildcardToRegex(pattern.match.normalize("NFC")).test(clean.normalize("NFC"));
 }
 
 function findEntriesByTarget(target: string, fontList: FontManifestEntry[]): FontManifestEntry[] {
-  const needle = normalizeFontFamilyName(target).toLowerCase();
+  const needle = familyComparisonKey(normalizeFontFamilyName(target));
   return fontList.filter(
     (entry) =>
-      entry.id.toLowerCase() === needle ||
-      normalizeFontFamilyName(entry.family).toLowerCase() === needle,
+      familyComparisonKey(entry.id) === needle ||
+      familyComparisonKey(normalizeFontFamilyName(entry.family)) === needle,
   );
 }
 

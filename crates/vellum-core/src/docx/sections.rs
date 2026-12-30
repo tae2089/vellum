@@ -17,7 +17,7 @@ use crate::docx::page_types::{HeaderSet, HeaderTabs};
 use crate::docx::para_text::strip_alternate_content;
 use crate::docx::paragraphs::{DocxParaEnv, parse_paragraph_blocks};
 use crate::docx::sections::header_template::{Entry, header_entry};
-use crate::docx::sections::settings::{measure_pt, unequal_columns};
+use crate::docx::sections::settings::{measure_pt, section_page_geometry, unequal_columns};
 use crate::docx::styles::{ParsedStyles, parse_border_edge, parse_toggle, w_attr};
 use crate::docx::tables::{TableParseEnv, parse_table_xml_full};
 use crate::docx::types::{DocxBlock, DocxLineNumbering, DocxPageSetup, DocxParagraphBorders};
@@ -243,30 +243,7 @@ pub(crate) fn parse_sect_pr_full(
         );
     let styles_xml = read_text_opt(bytes, entries, &styles_path, budget).unwrap_or_default();
     let styles_xml = styles_xml.as_str();
-    let mut ps = DocxPageSetup::default();
-    // Only positive sizes and margins replace the defaults.
-    let positive = |a: &str, key| measure_pt(a, key).filter(|v| *v > 0.0);
-    if let Some(pg_sz) = find_tag_blocks(sect_pr_xml, "pgSz").into_iter().next() {
-        let a = split_block(pg_sz).0;
-        ps.width_pt = positive(a, "w").unwrap_or(ps.width_pt);
-        ps.height_pt = positive(a, "h").unwrap_or(ps.height_pt);
-        if w_attr(a, "orient").is_some_and(|o| o.eq_ignore_ascii_case("landscape"))
-            && ps.width_pt < ps.height_pt
-        {
-            std::mem::swap(&mut ps.width_pt, &mut ps.height_pt);
-        }
-    }
-    if let Some(pg_mar) = find_tag_blocks(sect_pr_xml, "pgMar").into_iter().next() {
-        let a = split_block(pg_mar).0;
-        ps.margin_top = positive(a, "top").unwrap_or(ps.margin_top);
-        ps.margin_right = positive(a, "right").unwrap_or(ps.margin_right);
-        ps.margin_bottom = positive(a, "bottom").unwrap_or(ps.margin_bottom);
-        ps.margin_left = positive(a, "left").unwrap_or(ps.margin_left);
-        ps.gutter_pt = positive(a, "gutter");
-        ps.margin_left += ps.gutter_pt.unwrap_or(0.0);
-        ps.header_distance = measure_pt(a, "header").filter(|&v| v >= 0.0);
-        ps.footer_distance = measure_pt(a, "footer").filter(|&v| v >= 0.0);
-    }
+    let mut ps = section_page_geometry(sect_pr_xml);
     if let Some(cols) = find_tag_blocks(sect_pr_xml, "cols").into_iter().next() {
         let a = split_block(cols).0;
         let num = w_attr(a, "num")

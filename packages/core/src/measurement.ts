@@ -1,3 +1,7 @@
+import { VellumError } from "./errors.js";
+import { normalizeMeasurementIds } from "./measurement-identity.js";
+import { escapeXmlAttribute } from "./xml-entities.js";
+
 export type MeasurementUnit = "mm" | "cm" | "m" | "in" | "ft" | "px";
 export type MeasurementSummaryUnit = MeasurementUnit | `${MeasurementUnit}²`;
 export type MeasurementKind = "distance" | "perimeter" | "area";
@@ -64,32 +68,65 @@ export function measurePolygonArea(
   if (points.length < 3) return 0;
   const origin = points[0];
   if (!origin) return 0;
+  const ppu = safePpu(scale);
+  const scaledOffset = (coordinate: number, base: number): number => {
+    const offset = coordinate - base;
+    return Number.isFinite(offset) ? offset / ppu : coordinate / ppu - base / ppu;
+  };
   let sum = 0;
   for (let i = 0; i < points.length; i++) {
     const curr = points[i];
     const next = points[(i + 1) % points.length];
     if (curr && next) {
-      // Shift relative to points[0] to prevent catastrophic cancellation far from origin (#1352).
-      sum += (curr.x - origin.x) * (next.y - origin.y) - (next.x - origin.x) * (curr.y - origin.y);
+      // Translate to preserve local detail, then form cross products in physical units.
+      const x = scaledOffset(curr.x, origin.x);
+      const y = scaledOffset(curr.y, origin.y);
+      const nextX = scaledOffset(next.x, origin.x);
+      const nextY = scaledOffset(next.y, origin.y);
+      sum += (x * nextY - nextX * y) / 2;
     }
   }
-  const pxArea = Math.abs(sum) / 2;
-  const ppu = safePpu(scale);
-  return pxArea / (ppu * ppu);
+  if (!Number.isFinite(sum)) {
+    throw new VellumError(
+      "ANNOTATION_FAILED",
+      "Measurement area exceeds the finite numeric range.",
+    );
+  }
+  return Math.abs(sum);
 }
 
+/**
+ * Computes pixels per unit from a reference segment and its known real length.
+ * @throws {VellumError} INVALID_MEASUREMENT_CALIBRATION if the length or scale is
+ * not finite and positive, or if the endpoints are invalid or coincident.
+ */
 export function calibrateScaleFromReference(
   a: MeasurementPoint,
   b: MeasurementPoint,
   knownRealLength: number,
   unit: MeasurementUnit,
 ): MeasurementScale {
-  const px = Math.hypot(b.x - a.x, b.y - a.y);
-  const safeReal = knownRealLength > 0 && Number.isFinite(knownRealLength) ? knownRealLength : 1;
-  return {
-    pixelsPerUnit: px > 0 ? px / safeReal : 1,
-    unit,
-  };
+  if (!Number.isFinite(knownRealLength) || knownRealLength <= 0) {
+    throw new VellumError(
+      "INVALID_MEASUREMENT_CALIBRATION",
+      "Known reference length must be a finite positive number.",
+    );
+  }
+  if (!isValidPoint(a) || !isValidPoint(b)) {
+    throw new VellumError(
+      "INVALID_MEASUREMENT_CALIBRATION",
+      "Reference points must have finite coordinates.",
+    );
+  }
+  const pixels = Math.hypot(b.x - a.x, b.y - a.y);
+  const pixelsPerUnit = pixels / knownRealLength;
+  if (!Number.isFinite(pixelsPerUnit) || pixelsPerUnit <= 0) {
+    throw new VellumError(
+      "INVALID_MEASUREMENT_CALIBRATION",
+      "The reference segment and length must produce a finite positive scale.",
+    );
+  }
+  return { pixelsPerUnit, unit };
 }
 
 export function computeMeasurementValue(item: MeasurementItem): number {
@@ -111,10 +148,16 @@ export function getMeasurementDisplayUnit(
   return kind === "area" ? `${unit}²` : unit;
 }
 
-export function formatMeasurement(item: MeasurementItem, decimals = 2): string {
+/** Uses two significant digits when default decimal rounding would hide a positive value. */
+export function formatMeasurement(item: MeasurementItem, decimals?: number): string {
   const value = computeMeasurementValue(item);
   const unitSuffix = getMeasurementDisplayUnit(item.kind, item.scale.unit);
-  return `${value.toFixed(decimals)} ${unitSuffix}`;
+  const fixed = value.toFixed(decimals ?? 2);
+  const text =
+    decimals === undefined && value > 0 && Number(fixed) === 0
+      ? Number(value.toPrecision(2)).toString()
+      : fixed;
+  return `${text} ${unitSuffix}`;
 }
 
 export function exportMeasurementsJson(items: MeasurementItem[]): string {
@@ -174,30 +217,54 @@ function isValidMeasurementItem(item: unknown): item is MeasurementItem {
 export function importMeasurementsJson(json: string): MeasurementItem[] {
   const parsed = JSON.parse(json) as { measurements?: unknown };
   if (!parsed || !Array.isArray(parsed.measurements)) return [];
-  return parsed.measurements.filter(isValidMeasurementItem);
+  return normalizeMeasurementIds(parsed.measurements.filter(isValidMeasurementItem));
 }
 
-function escapeXmlAttr(value: string): string {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+/** Writes round-trip JavaScript number digits as a plain decimal without display rounding. */
+function formatXfdfNumber(value: number, minDecimals = 0): string {
+  if (!Number.isFinite(value)) {
+    throw new VellumError("ANNOTATION_FAILED", "Measurement XFDF requires finite numbers.");
+  }
+  const [significand = "0", exponent = "0"] = Math.abs(value).toString().split("e");
+  const [whole = "0", fraction = ""] = significand.split(".");
+  const digits = whole + fraction;
+  const point = whole.length + Number(exponent);
+  const integer = point <= 0 ? "0" : digits.slice(0, point).padEnd(point, "0");
+  const decimals = (point <= 0 ? "0".repeat(-point) + digits : digits.slice(point)).padEnd(
+    minDecimals,
+    "0",
+  );
+  return `${value < 0 ? "-" : ""}${integer}${decimals ? `.${decimals}` : ""}`;
 }
 
-export function exportMeasurementsXfdf(items: MeasurementItem[], pageHeight = 792): string {
+/**
+ * Exports measurements with bottom-up PDF coordinates. A numeric height applies to every page.
+ * A map supplies heights by zero-based page index and must cover every item being exported.
+ */
+export function exportMeasurementsXfdf(
+  items: MeasurementItem[],
+  pageHeights: number | ReadonlyMap<number, number> = 792,
+): string {
   const body = items
     .map((item) => {
-      // Export bottom-up PDF Y coordinates so XFDF importers restore top-down positions accurately.
+      const pageHeight =
+        typeof pageHeights === "number" ? pageHeights : pageHeights.get(item.pageIndex);
+      if (pageHeight === undefined || !Number.isFinite(pageHeight) || pageHeight <= 0) {
+        throw new VellumError(
+          "ANNOTATION_FAILED",
+          `A positive, finite page height is required to export measurements for page index ${item.pageIndex}.`,
+          { details: { pageIndex: item.pageIndex } },
+        );
+      }
       const pts = item.points
-        .map((p) => `${p.x.toFixed(2)},${(pageHeight - p.y).toFixed(2)}`)
+        .map((p) => `${formatXfdfNumber(p.x, 2)},${formatXfdfNumber(pageHeight - p.y, 2)}`)
         .join(";");
-      const formatted = escapeXmlAttr(item.label ?? formatMeasurement(item));
+      const formatted = escapeXmlAttribute(item.label ?? formatMeasurement(item));
       const tag =
         item.kind === "area" ? "polygon" : item.kind === "perimeter" ? "polyline" : "line";
       return [
-        `    <${tag} name="${escapeXmlAttr(item.id)}" page="${item.pageIndex}" subject="measurement:${item.kind}" title="${formatted}">`,
-        `      <measure scale="${item.scale.pixelsPerUnit}" unit="${item.scale.unit}" value="${computeMeasurementValue(item).toFixed(4)}"/>`,
+        `    <${tag} name="${escapeXmlAttribute(item.id)}" page="${item.pageIndex}" subject="measurement:${item.kind}" title="${formatted}">`,
+        `      <measure scale="${formatXfdfNumber(item.scale.pixelsPerUnit)}" unit="${item.scale.unit}" value="${formatXfdfNumber(computeMeasurementValue(item), 4)}"/>`,
         `      <vertices>${pts}</vertices>`,
         `    </${tag}>`,
       ].join("\n");

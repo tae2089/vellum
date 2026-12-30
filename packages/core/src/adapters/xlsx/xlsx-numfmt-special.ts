@@ -96,6 +96,53 @@ function readAffixToken(slice: string, i: number): { text: string; next: number 
   return { text: ch === "@" ? "" : ch, next: i + 1 };
 }
 
+/** Find an unquoted and unescaped format token by its source span. */
+export function findFormatToken(
+  code: string,
+  matches: (start: number, end: number) => boolean,
+): number {
+  for (let i = 0; i < code.length; ) {
+    const { next } = readAffixToken(code, i);
+    if (matches(i, next)) return i;
+    i = next;
+  }
+  return -1;
+}
+
+type NumberPart = string | { literal: string };
+
+/** Localize contiguous rendered fields without changing the format's literal text. */
+export function joinNumberParts(parts: readonly NumberPart[], format: (text: string) => string) {
+  let output = "";
+  let number = "";
+  for (const part of parts) {
+    if (typeof part === "string") number += part;
+    else {
+      output += format(number) + part.literal;
+      number = "";
+    }
+  }
+  return output + format(number);
+}
+
+/** Split on semicolons that are outside quoted, escaped, bracketed, gap and fill tokens. */
+export function splitFormatSections(code: string): string[] {
+  const sections: string[] = [];
+  let start = 0;
+  let i = 0;
+  while (i < code.length) {
+    if (code[i] === ";") {
+      sections.push(code.slice(start, i));
+      i++;
+      start = i;
+    } else {
+      i = readAffixToken(code, i).next;
+    }
+  }
+  sections.push(code.slice(start));
+  return sections;
+}
+
 /**
  * Extracts literal display text from an Excel section that contains no numeric
  * placeholders (`0`, `#`, `?`), supporting quoted text, escapes, and empty sections (#716).
@@ -128,30 +175,64 @@ function bestRational(frac: number, maxDen: number): [number, number] {
   return [bestNum, bestDen];
 }
 
+// Use continued-fraction convergents so work grows logarithmically with the denominator.
+// The last convergent and the last allowed intermediate convergent bracket the best result.
+function bestWideRational(value: number, digits: number): [number, number] {
+  if (Number.isInteger(value)) return [value, 1];
+  const limit = Math.min(
+    10 ** Math.min(digits, Math.floor(Math.log10(Number.MAX_SAFE_INTEGER))) - 1,
+    Math.floor(Number.MAX_SAFE_INTEGER / Math.ceil(value)),
+  );
+  let previousNumerator = 0;
+  let previousDenominator = 1;
+  let numerator = 1;
+  let denominator = 0;
+  let tail = value;
+  while (true) {
+    const factor = Math.floor(tail);
+    if (denominator > 0) {
+      const allowed = Math.floor((limit - previousDenominator) / denominator);
+      if (factor > allowed) {
+        const partialNumerator = previousNumerator + allowed * numerator;
+        const partialDenominator = previousDenominator + allowed * denominator;
+        const convergentError = Math.abs(value - numerator / denominator);
+        const partialError = Math.abs(value - partialNumerator / partialDenominator);
+        return partialError < convergentError ||
+          (partialError === convergentError && partialDenominator < denominator)
+          ? [partialNumerator, partialDenominator]
+          : [numerator, denominator];
+      }
+    }
+    [previousNumerator, numerator] = [numerator, previousNumerator + factor * numerator];
+    [previousDenominator, denominator] = [denominator, previousDenominator + factor * denominator];
+    const remainder = tail - factor;
+    if (remainder === 0 || numerator / denominator === value) return [numerator, denominator];
+    tail = 1 / remainder;
+  }
+}
+
 /** Formats mixed or improper Excel fraction patterns such as `# ?/?` or `0 ??/??` (#706). */
-export function tryFormatFraction(
-  absVal: number,
-  stripped: string,
-  prefix: string,
-  suffix: string,
-  sign: string,
-): string | null {
+export function tryFormatFraction(absVal: number, stripped: string): string | null {
   const fracMatch = /^(.*?)\s*([?0#]+)\s*\/\s*([?0#]+|\d+)$/.exec(stripped.trim());
   if (!fracMatch) return null;
   const intTemplate = (fracMatch[1] ?? "").trim();
   const denTemplate = fracMatch[3] ?? "?";
   const fixedDen = /^\d+$/.test(denTemplate) ? Number.parseInt(denTemplate, 10) : 0;
-  const maxDen = fixedDen > 0 ? fixedDen : 10 ** Math.min(3, denTemplate.length) - 1;
 
   const isMixed = intTemplate.length > 0;
   const whole = isMixed ? Math.floor(absVal) : 0;
   const rem = isMixed ? absVal - whole : absVal;
-  const [n, d] = fixedDen > 0 ? [Math.round(rem * fixedDen), fixedDen] : bestRational(rem, maxDen);
-  if (isMixed && n === 0) return `${sign}${prefix}${whole}${suffix}`;
-  if (isMixed && n === d) return `${sign}${prefix}${whole + 1}${suffix}`;
+  const [n, d] =
+    fixedDen > 0
+      ? [Math.round(rem * fixedDen), fixedDen]
+      : denTemplate.length <= 3
+        ? bestRational(rem, 10 ** denTemplate.length - 1)
+        : bestWideRational(rem, denTemplate.length);
+  if (isMixed && n === 0) return String(whole);
+  if (isMixed && n === d) return String(whole + 1);
   const fracPart = `${n}/${d}`;
   const body = isMixed && whole > 0 ? `${whole} ${fracPart}` : fracPart;
-  return `${sign}${prefix}${body}${suffix}`;
+  return body;
 }
 
 type MaskSlot = { kind: "digit"; ch: "0" | "#" | "?" } | { kind: "lit"; ch: string };
@@ -192,7 +273,11 @@ function emptyPlaceholder(ch: "0" | "#" | "?"): string {
  * Digits fill the placeholders from the right and every literal is kept. `integer` holds
  * the rounded number's digits.
  */
-export function tryFormatDigitMask(integer: string, section: string, sign: string): string | null {
+export function tryFormatDigitMask(
+  integer: string,
+  section: string,
+  format: (text: string) => string,
+): string | null {
   const slots = tokenizeDigitMask(section);
   if (!slots) return null;
   const digitSlots = slots.filter((s) => s.kind === "digit");
@@ -202,15 +287,15 @@ export function tryFormatDigitMask(integer: string, section: string, sign: strin
   // Digits beyond the mask go in front of its first placeholder.
   let next = digits.length - digitSlots.length;
   let extra = digits.slice(0, Math.max(0, next));
-  let out = sign;
+  const parts: NumberPart[] = [];
   for (const slot of slots) {
     if (slot.kind === "lit") {
-      out += slot.ch;
+      parts.push({ literal: slot.ch });
       continue;
     }
-    out += extra + (digits[next] ?? emptyPlaceholder(slot.ch));
+    parts.push(extra + (digits[next] ?? emptyPlaceholder(slot.ch)));
     extra = "";
     next += 1;
   }
-  return out;
+  return joinNumberParts(parts, format);
 }

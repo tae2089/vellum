@@ -1,3 +1,4 @@
+import type { EmbeddedTtfMetrics } from "./adapters/docx/docx-pdf-font.js";
 import {
   type ConvertScanStats,
   type FormattedTextLine,
@@ -5,6 +6,7 @@ import {
   stripInlineMarkdown,
   type TextRun,
 } from "./pdf-convert-inline.js";
+import { helveticaWidth1000 } from "./pdf-helvetica-width.js";
 import { decodeXmlNumericEntity } from "./xml-entities.js";
 
 export type { ConvertScanStats, FormattedTextLine, TextRun };
@@ -55,7 +57,7 @@ function decodeNumericEntity(full: string, entity: string, preserveInvalid: bool
  */
 export function decodeHtmlEntities(input: string, options?: DecodeHtmlEntitiesOptions): string {
   const preserveInvalid = Boolean(options?.preserveInvalidNumeric);
-  return input.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, entity: string) => {
+  return input.replace(/&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, entity: string) => {
     if (entity.startsWith("#")) return decodeNumericEntity(full, entity, preserveInvalid);
     return NAMED_ENTITIES[entity.toLowerCase()] ?? full;
   });
@@ -71,84 +73,102 @@ function pushRun(runs: TextRun[], text: string, bold: boolean): void {
   }
 }
 
-/**
- * Helvetica glyph advance approximations (in 1000-unit em fractions) so uppercase ASCII
- * lines (`A`, `X`, `W`, `M`, ...) wrap accurately inside PDF page margins (#999).
- */
-export function estimateCharWidth(ch: string, fontSize: number): number {
-  const code = ch.charCodeAt(0);
-  if (code > 0xff) return fontSize * 1.0;
-  if ("WM".includes(ch)) return fontSize * (ch === "W" ? 0.96 : 0.86);
-  if ("@m%".includes(ch)) return fontSize * 0.88;
-  if ("QGOCDHNRU".includes(ch)) return fontSize * 0.78;
-  if ("ABEKPVXYZ".includes(ch)) return fontSize * 0.72;
-  if ("FLSTJ".includes(ch)) return fontSize * 0.62;
-  if ("w".includes(ch)) return fontSize * 0.76;
-  if ("il.,:;!'|Ijtfr".includes(ch)) return fontSize * 0.34;
-  if (code >= 0x41 && code <= 0x5a) return fontSize * 0.72;
-  return fontSize * 0.58;
+/** Advance in the PDF font's 1000-unit coordinate space. */
+export type PdfGlyphAdvance = (char: string, bold: boolean) => number;
+
+export function createPdfGlyphAdvance(ttf: EmbeddedTtfMetrics | null): PdfGlyphAdvance {
+  if (!ttf) return (char, bold) => helveticaWidth1000(char.charCodeAt(0), bold);
+  const fallback = ttf.cmap.get(0x3f);
+  return (char) => {
+    const gid = ttf.cmap.get(char.codePointAt(0) ?? 0x3f) ?? fallback;
+    // The CID font's /DW is 1000 for a missing glyph without a replacement glyph.
+    return gid === undefined ? 1000 : ttf.getAdvanceWidth1000(gid);
+  };
 }
 
-export function widthOfString(s: string, fontSize: number): number {
-  let w = 0;
-  for (const c of s) w += estimateCharWidth(c, fontSize);
-  return w;
+interface LineRange {
+  start: number;
+  end: number;
 }
 
-function breakLineAtLimit(cur: string, ch: string): { head: string; tail: string } {
-  const lastSpace = ch === " " ? -1 : cur.lastIndexOf(" ");
-  if (lastSpace > 0 && cur.slice(0, lastSpace).trim().length > 0) {
-    return { head: cur.slice(0, lastSpace).trimEnd(), tail: cur.slice(lastSpace + 1) + ch };
-  }
-  return { head: cur.trimEnd(), tail: ch === " " ? "" : ch };
-}
-
-/** Wraps text (including CJK & long uppercase tokens) to fit `maxWidthPt` (#802, #999). */
-export function wrapTextToWidth(text: string, fontSize: number, maxWidthPt: number): string[] {
-  if (!text) return [""];
-  const limit = Math.max(fontSize * 2, maxWidthPt);
-  const lines: string[] = [];
-  let cur = "";
-  let curW = 0;
-
-  for (const ch of text) {
-    const w = estimateCharWidth(ch, fontSize);
-    if (curW + w > limit && cur.length > 0) {
-      const split = breakLineAtLimit(cur, ch);
-      lines.push(split.head);
-      cur = split.tail;
-      curW = widthOfString(cur, fontSize);
-      continue;
+function wrapLineRanges(
+  runs: readonly TextRun[],
+  full: string,
+  widthLimit: number,
+  glyphAdvance: PdfGlyphAdvance,
+): LineRange[] {
+  const ranges: LineRange[] = [];
+  let offset = 0;
+  let start = 0;
+  let width = 0;
+  let lastSpace = -1;
+  let widthThroughSpace = 0;
+  let lastNonWhitespace = -1;
+  const pushLine = (end: number) => {
+    ranges.push({ start, end: start + full.slice(start, end).trimEnd().length });
+  };
+  const appendGlyph = (char: string, advance: number) => {
+    while (offset > start && width + advance > widthLimit) {
+      if (lastSpace > start && char !== " ") {
+        pushLine(lastSpace);
+        start = lastSpace + 1;
+        width -= widthThroughSpace;
+      } else {
+        pushLine(offset);
+        start = offset + (char === " " ? 1 : 0);
+        width = 0;
+      }
+      lastSpace = -1;
     }
-    cur += ch;
-    curW += w;
+    if (offset >= start) {
+      width += advance;
+      if (char === " " && lastNonWhitespace >= start) {
+        lastSpace = offset;
+        widthThroughSpace = width;
+      }
+      if (char.trim()) lastNonWhitespace = offset;
+    }
+    offset += char.length;
+  };
+  for (const run of runs) {
+    const bold = Boolean(run.bold);
+    for (const char of run.text) appendGlyph(char, glyphAdvance(char, bold));
   }
-  if (cur.length > 0 || lines.length === 0) lines.push(cur.trimEnd());
-  return lines;
+  if (offset > start || ranges.length === 0) pushLine(offset);
+  return ranges;
 }
 
-/** Splits inline `TextRun[]` along the line breaks produced by `wrapTextToWidth` (#1000). */
+/** Wraps styled text using the same glyph advances as the PDF text operators. */
 export function wrapRunsToWidth(
   runs: readonly TextRun[],
   fontSize: number,
   maxWidthPt: number,
+  glyphAdvance: PdfGlyphAdvance,
 ): TextRun[][] {
-  const full = runs.map((r) => r.text).join("");
-  const wrapped = wrapTextToWidth(full, fontSize, maxWidthPt);
-  if (wrapped.length === 1 && runs.length > 0) return [runs.map((r) => ({ ...r }))];
-  const perCharBold: boolean[] = [];
-  for (const r of runs) {
-    for (let k = 0; k < r.text.length; k++) perCharBold.push(Boolean(r.bold));
-  }
-  let pos = 0;
-  return wrapped.map((line) => {
-    while (pos < full.length && full[pos] === " " && !line.startsWith(" ")) pos += 1;
-    const out: TextRun[] = [];
-    for (let k = 0; k < line.length; k++) {
-      pushRun(out, line[k] ?? "", perCharBold[pos + k] ?? false);
+  const full = runs.map((run) => run.text).join("");
+  const ranges = wrapLineRanges(
+    runs,
+    full,
+    Math.max(2000, (maxWidthPt / fontSize) * 1000),
+    glyphAdvance,
+  );
+  if (ranges.length === 1 && runs.length > 0) return [runs.map((run) => ({ ...run }))];
+
+  let index = 0;
+  let offset = 0;
+  return ranges.map(({ start, end }) => {
+    const line: TextRun[] = [];
+    while (index < runs.length && offset < end) {
+      const run = runs[index];
+      const runEnd = offset + run.text.length;
+      const from = Math.max(start, offset) - offset;
+      const to = Math.min(end, runEnd) - offset;
+      if (from < to) pushRun(line, run.text.slice(from, to), Boolean(run.bold));
+      if (end < runEnd) break;
+      offset = runEnd;
+      index++;
     }
-    pos += line.length;
-    return out;
+    return line;
   });
 }
 
@@ -214,7 +234,8 @@ export function parseCsvRows(csv: string): string[][] {
     wasQuoted: false,
     rowHasExplicitDelimiter: false,
   };
-  for (let i = 0; i < csv.length; i++) {
+  // Skip the file signature before parsing the first field's quotes.
+  for (let i = csv.startsWith("\uFEFF") ? 1 : 0; i < csv.length; i++) {
     i = stepCsvChar(csv, i, st);
   }
   flushCsvRow(st);

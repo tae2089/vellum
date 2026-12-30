@@ -1,8 +1,8 @@
 import { expect, type Page } from "@playwright/test";
 
 /** Display the actual iframe's print bitmaps at thumbnail size, instead of opening a native dialog. */
-export async function showPrintProof(p: Page) {
-  await p.addInitScript(() => {
+export async function showPrintProof(p: Page, bitmapWidth = 200) {
+  await p.addInitScript((width) => {
     function paperOf(frame: Window, image: HTMLImageElement) {
       const pageStyle = image.parentElement && frame.getComputedStyle(image.parentElement);
       const pageName = pageStyle?.getPropertyValue("page");
@@ -36,8 +36,11 @@ export async function showPrintProof(p: Page) {
               ".print-page img",
             )) {
               const canvas = document.createElement("canvas");
-              canvas.width = 200;
-              canvas.height = Math.max(1, Math.round((img.naturalHeight * 200) / img.naturalWidth));
+              canvas.width = width;
+              canvas.height = Math.max(
+                1,
+                Math.round((img.naturalHeight * width) / img.naturalWidth),
+              );
               canvas.dataset.orientation = img
                 .closest(".landscape, .portrait")
                 ?.classList.contains("landscape")
@@ -58,7 +61,7 @@ export async function showPrintProof(p: Page) {
         return frame;
       },
     });
-  });
+  }, bitmapWidth);
 }
 
 export async function printFromToolbar(p: Page) {

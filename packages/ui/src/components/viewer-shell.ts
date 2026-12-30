@@ -13,6 +13,7 @@ import type {
 import { html, nothing, type TemplateResult } from "lit";
 import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
 import type { AnnotationEdits } from "../controllers/annotation-edits.js";
+import type { DraftHandlers } from "../controllers/annotation-pointer.js";
 import type { StampPreset } from "../controllers/annotation-presets.js";
 import type { LoadErrorProps } from "../controllers/load-failure.js";
 import type { SearchController } from "../controllers/search-controller.js";
@@ -148,9 +149,9 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState,
   onImportXfdfClick: () => void;
   onImportXfdfFile: (event: Event) => void;
   onSelectAnnotation: (id: string | null) => void;
-  onAnnotPointerStart: (pageIndex: number, point: AnnotationPoint, pressure?: number) => void;
+  onAnnotPointerStart: DraftHandlers["onPointerStart"];
   onAnnotPointerMove: (point: AnnotationPoint, pressure?: number) => void;
-  onAnnotPointerEnd: (cancelled?: boolean) => void;
+  onAnnotPointerEnd: DraftHandlers["onPointerEnd"];
   onReviewFilterTypeChange: (value: string) => void;
   onReviewFilterStatusChange: (value: string) => void;
   onReviewFilterAuthorChange: (value: string) => void;
@@ -186,7 +187,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       aria-atomic="true"
       aria-label=${messages.a11yStatusRegion}
     >${computeLiveStatus(st, messages)}</div>
-    ${renderCursorStatus(props.annotations.cursor, messages)}
+    ${renderCursorStatus(props.annotations.cursor, messages, props.locale)}
     ${bar(
       props,
       renderViewerToolbar({

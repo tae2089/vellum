@@ -1,7 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { makeTriangleGltf } from "../../../tests/e2e/model3d-gltf-json-fixture.js";
 import { Model3dDocumentAdapter } from "../src/adapters/model3d-adapter.js";
 import { documentWarnings } from "../src/document-warnings.js";
+import { createBytesRandomAccessSource } from "../src/random-access-source.js";
+import { makeGlb } from "./helpers/glb-fixture.js";
 
 const WASM_ASSETS_DIR = fileURLToPath(new URL("../assets/wasm", import.meta.url));
 const ENC = new TextEncoder();
@@ -20,25 +23,6 @@ function makeBinaryStl(tris: ReadonlyArray<ReadonlyArray<readonly [number, numbe
     });
   });
   return bytes;
-}
-
-function makeGlb(doc: unknown, bin: Uint8Array): Uint8Array {
-  const jsonRaw = ENC.encode(JSON.stringify(doc));
-  const jsonLen = Math.ceil(jsonRaw.length / 4) * 4;
-  const binLen = Math.ceil(bin.length / 4) * 4;
-  const out = new Uint8Array(12 + 8 + jsonLen + 8 + binLen);
-  const dv = new DataView(out.buffer);
-  dv.setUint32(0, 0x46546c67, true);
-  dv.setUint32(4, 2, true);
-  dv.setUint32(8, out.length, true);
-  dv.setUint32(12, jsonLen, true);
-  dv.setUint32(16, 0x4e4f534a, true);
-  out.fill(0x20, 20, 20 + jsonLen);
-  out.set(jsonRaw, 20);
-  dv.setUint32(20 + jsonLen, binLen, true);
-  dv.setUint32(24 + jsonLen, 0x004e4942, true);
-  out.set(bin, 28 + jsonLen);
-  return out;
 }
 
 function createMockCanvas() {
@@ -102,7 +86,7 @@ describe("3D Worker WASM load (`model3d-load`, #3938)", () => {
     adapter.dispose();
 
     const ascii = ENC.encode(
-      "solid tri\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid tri\n",
+      `solid tri\n${" ".repeat(510)}facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid tri\n`,
     );
     await adapter.load(
       { bytes: ascii, fileName: "ascii.stl", mimeType: "model/stl" },
@@ -208,4 +192,70 @@ describe("3D Worker WASM load (`model3d-load`, #3938)", () => {
     expect(ctx.stroke).toHaveBeenCalled();
     adapter.dispose();
   });
+});
+
+describe("3D document MIME metadata (#4127)", () => {
+  const triangle = [
+    [0, 0, 0],
+    [1, 0, 0],
+    [0, 1, 0],
+  ] as const;
+  const positions = new Uint8Array(new Float32Array(triangle.flat()).buffer);
+  const glb = makeGlb(
+    {
+      asset: { version: "2.0" },
+      buffers: [{ byteLength: positions.byteLength }],
+      bufferViews: [{ buffer: 0, byteLength: positions.byteLength }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3" }],
+      meshes: [{ primitives: [{ attributes: { ["POSITION"]: 0 } }] }],
+    },
+    positions,
+  );
+
+  it.each([
+    {
+      fileName: "triangle.obj",
+      expected: "model/obj",
+      bytes: ENC.encode("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3"),
+    },
+    { fileName: "triangle.stl", expected: "model/stl", bytes: makeBinaryStl([triangle]) },
+    {
+      fileName: "triangle.gltf",
+      expected: "model/gltf+json",
+      bytes: ENC.encode(makeTriangleGltf()),
+    },
+    { fileName: "triangle.glb", expected: "model/gltf-binary", bytes: glb },
+    { fileName: "triangle", expected: "model/gltf-binary", bytes: glb },
+  ])(
+    "reports $expected for $fileName in the local, Worker and random-access paths",
+    async ({ fileName, expected, bytes }) => {
+      const declared = expected.toUpperCase();
+      for (const access of ["local", "worker", "random-access"] as const) {
+        const adapter = new Model3dDocumentAdapter({ preferWorker: access === "worker" });
+        const randomAccess = createBytesRandomAccessSource(bytes);
+        const source =
+          access === "random-access"
+            ? { bytes: bytes.subarray(0, 20), fileName, randomAccess }
+            : { bytes, fileName };
+        try {
+          for (const [mimeType, expectedMimeType] of [
+            ["", expected],
+            ["   ", expected],
+            [declared, declared],
+          ] as const) {
+            const info = await adapter.load(
+              { ...source, mimeType },
+              { assetsPath: WASM_ASSETS_DIR },
+            );
+            expect(info.mimeType, `${access} and declared MIME ${JSON.stringify(mimeType)}`).toBe(
+              expectedMimeType,
+            );
+            expect(adapter.getMesh()?.faces).toEqual([[0, 1, 2]]);
+          }
+        } finally {
+          adapter.dispose();
+        }
+      }
+    },
+  );
 });

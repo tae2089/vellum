@@ -1,8 +1,9 @@
 import type { PageTextDiffResult, VisualDiffResult } from "../document-diff.js";
 import {
-  assertDiffPixelLimit,
+  assertDiffRgbaLength,
   assertDiffTokenLimit,
   countDiffLines,
+  hasDiffLineBreak,
 } from "../document-diff-limits.js";
 import {
   applyDicomLut16WithWasm,
@@ -37,8 +38,8 @@ export function diffRgbaBuffersWithFallback(
   threshold: number,
   tsFallback: () => VisualDiffResult,
 ): VisualDiffResult {
-  assertDiffPixelLimit(width, height);
-  if (!getBinaryWasmModule() || before.byteLength !== after.byteLength) {
+  assertDiffRgbaLength(width, height, before.byteLength, after.byteLength);
+  if (!getBinaryWasmModule()) {
     return tsFallback();
   }
   return runBinaryWithWasmFallback(
@@ -54,7 +55,7 @@ export function diffTextLinesWithFallback(
   pageIndex: number,
   tsFallback: () => PageTextDiffResult,
 ): PageTextDiffResult {
-  const isLineMode = beforeText.includes("\n") || afterText.includes("\n");
+  const isLineMode = hasDiffLineBreak(beforeText) || hasDiffLineBreak(afterText);
   if (isLineMode) {
     assertDiffTokenLimit(countDiffLines(beforeText), countDiffLines(afterText));
   }

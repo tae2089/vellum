@@ -6,6 +6,7 @@ use crate::docx::hansi::build_run_style;
 use crate::docx::page_types::{NoteBlock, NoteRun};
 use crate::docx::para_text::{extract_run_text, strip_deleted_revisions};
 use crate::docx::sections::note_text::{Piece, note_pieces};
+use crate::docx::style_props::DocxTextColor;
 use crate::docx::styles::{ParsedStyles, parse_rpr_style, parse_toggle, resolve_style, w_attr};
 use crate::docx::types::{DocxComment, DocxFootnote, DocxRun};
 use crate::pptx::theme::split_block;
@@ -31,7 +32,8 @@ fn collect_note_text_plain(body: &str, decode_budget: &mut usize) -> String {
 fn note_run(piece: &Piece, rels: &HashMap<String, SheetRel>) -> NoteRun {
     let mut def = parse_rpr_style(&piece.rpr);
     def.font_size.get_or_insert(9.0);
-    def.color.get_or_insert_with(|| "#475569".to_string());
+    def.color
+        .get_or_insert_with(|| DocxTextColor::Rgb("#475569".to_string()));
     let link = piece.link.as_deref().and_then(|id| {
         if id.starts_with('#') {
             Some(id.to_string())

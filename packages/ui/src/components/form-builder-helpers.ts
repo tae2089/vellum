@@ -1,10 +1,48 @@
 import type { FormBuilderFieldType, FormFieldDraft, VellumUiMessages } from "@vellum/core";
 
-export function parseOptionsText(raw: string): string[] {
-  return raw
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+export function formatOptionsText(options: readonly string[] = []): string {
+  return options
+    .map((option) => {
+      const quoted = JSON.stringify(option);
+      const canUsePlainText =
+        option.length > 0 &&
+        option === option.trim() &&
+        !option.includes(",") &&
+        quoted.slice(1, -1) === option;
+      return canUsePlainText ? option : quoted;
+    })
+    .join(", ");
+}
+
+/** Reads plain comma-separated entries or JSON-quoted strings. Null indicates invalid syntax. */
+export function parseOptionsText(raw: string): string[] | null {
+  const options: string[] = [];
+  const whitespace = /\s*/y;
+  const quoted = /("(?:[^"\\]|\\.)*")\s*(?:,|$)/y;
+  let cursor = 0;
+  while (cursor < raw.length) {
+    whitespace.lastIndex = cursor;
+    whitespace.exec(raw);
+    cursor = whitespace.lastIndex;
+    if (raw[cursor] === '"') {
+      quoted.lastIndex = cursor;
+      const token = quoted.exec(raw)?.[1];
+      if (!token) return null;
+      try {
+        options.push(JSON.parse(token));
+      } catch {
+        return null;
+      }
+      cursor = quoted.lastIndex;
+    } else {
+      const comma = raw.indexOf(",", cursor);
+      const end = comma === -1 ? raw.length : comma;
+      const option = raw.slice(cursor, end).trim();
+      if (option) options.push(option);
+      cursor = end + 1;
+    }
+  }
+  return options;
 }
 
 export function areStringArraysEqual(a?: readonly string[], b?: readonly string[]): boolean {

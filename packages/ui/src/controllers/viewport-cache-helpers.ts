@@ -5,19 +5,7 @@ export const MAX_CACHED_METADATA_PAGES = 64;
 export const MAX_CACHED_THUMBS = 48;
 export const TILED_RENDER_ZOOM_THRESHOLD = 2.5;
 
-import {
-  attachThumbScrollEndGuard,
-  computeAverageThumbHeight,
-  estimateThumbItemHeight,
-  thumbnailScale,
-} from "./viewport-thumb-heights.js";
-
-export {
-  attachThumbScrollEndGuard,
-  computeAverageThumbHeight,
-  estimateThumbItemHeight,
-  thumbnailScale,
-};
+import { readThumbListMetrics, type ThumbnailListMetrics } from "./viewport-thumb-heights.js";
 
 /** Moves an existing key to the most-recently-used position in a JS Map. */
 export function touchMapKey<K, V>(map: Map<K, V>, key: K): void {
@@ -280,19 +268,20 @@ export async function fetchAndStorePageMetadata(
 export function scrollThumbListToPage(
   root: DocumentFragment | HTMLElement,
   pageNumber: number,
-  estimatedHeightPx: number,
+  offsets: Readonly<Float64Array>,
 ): void {
-  const thumb = root.querySelector<HTMLElement>(`.thumb-item[data-thumb-page="${pageNumber - 1}"]`);
+  const index = pageNumber - 1;
+  const thumb = root.querySelector<HTMLElement>(`.thumb-item[data-thumb-page="${index}"]`);
   if (thumb) {
     thumb.scrollIntoView({ block: "nearest" });
     return;
   }
   const sidebarContent = root.querySelector<HTMLElement>(".sidebar-content");
-  if (!sidebarContent) return;
-  sidebarContent.scrollTop = Math.max(
-    0,
-    (pageNumber - 1) * estimatedHeightPx - sidebarContent.clientHeight / 2,
-  );
+  if (!sidebarContent || index < 0 || index + 1 >= offsets.length) return;
+  const { chrome, gap, paddingTop } = readThumbListMetrics(sidebarContent);
+  const center =
+    paddingTop + (offsets[index] + offsets[index + 1]) / 2 + index * (chrome + gap) + chrome / 2;
+  sidebarContent.scrollTop = Math.max(0, center - sidebarContent.clientHeight / 2);
 }
 
 /** Creates an IntersectionObserver for lazy thumbnail canvas rendering. */
@@ -324,13 +313,18 @@ export function createThumbObserver(
 export function computeThumbCenterPage(
   scrollTop: number,
   clientHeight: number,
-  totalPages: number,
-  estimatedHeightPx: number,
+  offsets: Readonly<Float64Array>,
+  { chrome, gap, paddingTop }: ThumbnailListMetrics,
 ): number {
-  return Math.max(
-    1,
-    Math.min(totalPages, Math.floor((scrollTop + clientHeight / 2) / estimatedHeightPx) + 1),
-  );
+  const center = scrollTop + clientHeight / 2 - paddingTop;
+  let low = 0;
+  let high = offsets.length - 1;
+  while (low + 1 < high) {
+    const middle = low + Math.floor((high - low) / 2);
+    if (offsets[middle] + middle * (chrome + gap) <= center) low = middle;
+    else high = middle;
+  }
+  return low + 1;
 }
 
 /** Collects `.page-slot` elements intersecting the viewport expanded by `margin` px. */
@@ -365,15 +359,4 @@ export function isThumbCanvasCached(
     canvas.width > 0 &&
     canvas.height > 0
   );
-}
-
-export function shiftedThumbCenter(
-  scrollTop: number,
-  clientHeight: number,
-  totalPages: number,
-  height: number,
-  previous: number | null,
-) {
-  const center = computeThumbCenterPage(scrollTop, clientHeight, totalPages, height);
-  return previous !== null && Math.abs(center - previous) < 5 ? null : center;
 }

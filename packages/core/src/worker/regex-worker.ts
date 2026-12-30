@@ -3,6 +3,7 @@ export interface RegexRequest {
   text: string;
   regex: RegExp;
   remaining: number;
+  wholeGraphemes?: boolean;
 }
 
 export type RegexReply = {
@@ -10,16 +11,29 @@ export type RegexReply = {
   scans: number;
 } | null;
 
-function search({ text, regex, remaining }: RegexRequest): RegexReply {
+function search({ text, regex, remaining, wholeGraphemes }: RegexRequest): RegexReply {
   const matches = [];
-  let scans = 0;
-  // matchAll performs Unicode-aware advancement for empty matches.
-  for (const match of text.matchAll(regex)) {
-    if (++scans > remaining) return null;
-    if (match[0].length) matches.push({ start: match.index, length: match[0].length });
+  const segments =
+    wholeGraphemes && typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+      ? new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)
+      : undefined;
+  const isBoundary = (offset: number) =>
+    offset === text.length || segments?.containing(offset)?.index === offset;
+  const unicode = regex.unicode || regex.flags.includes("v");
+  for (let scans = 1; scans <= remaining; scans++) {
+    const match = regex.exec(text);
+    if (!match) return { matches, scans };
+    const length = match[0].length;
+    const start = match.index;
+    if (length && (!segments || (isBoundary(start) && isBoundary(start + length)))) {
+      matches.push({ start, length });
+    } else {
+      // Empty matches and rejected candidates must advance without skipping an overlap.
+      const codePoint = text.codePointAt(start) ?? 0;
+      regex.lastIndex = start + (unicode && codePoint > 0xffff ? 2 : 1);
+    }
   }
-  if (++scans > remaining) return null;
-  return { matches, scans };
+  return null;
 }
 
 interface NodePort {

@@ -9,6 +9,7 @@ import {
   type MeasurementSummaryUnit,
   type MeasurementUnit,
 } from "./measurement.js";
+import { normalizeMeasurementIds } from "./measurement-identity.js";
 
 /**
  * Exact physical length conversion factors to millimeters.
@@ -89,6 +90,12 @@ export function scaleToPixelsPerMm(scale: MeasurementScale): number | null {
   return scale.pixelsPerUnit / mmPerUnit;
 }
 
+function trimDecimalZeros(value: string): string {
+  const [mantissa = "", exponent] = value.split("e");
+  const trimmed = mantissa.includes(".") ? mantissa.replace(/\.?0+$/, "") : mantissa;
+  return exponent === undefined ? trimmed : `${trimmed}e${exponent}`;
+}
+
 /**
  * Formats a `pixelsPerUnit` scale ratio to a readable precision with trailing decimal zeros stripped (#1666).
  * Preserves significant digits for very small positive scales so values like `0.004` do not render as `0`.
@@ -96,12 +103,8 @@ export function scaleToPixelsPerMm(scale: MeasurementScale): number | null {
 export function formatScaleValue(pixelsPerUnit: number, maxDecimals = 2): string {
   if (!Number.isFinite(pixelsPerUnit) || pixelsPerUnit <= 0) return "1";
   const safeDecimals = Math.max(0, Math.min(6, Math.trunc(maxDecimals)));
-  const fixed = pixelsPerUnit.toFixed(safeDecimals);
-  const trimmed = fixed.includes(".") ? fixed.replace(/\.?0+$/, "") : fixed;
-  if (trimmed !== "" && trimmed !== "0" && Number(trimmed) !== 0) return trimmed;
-  const precise = pixelsPerUnit.toPrecision(3);
-  if (precise.includes("e")) return precise.replace(/\.?0+(?=e)/, "");
-  return precise.includes(".") ? precise.replace(/\.?0+$/, "") : precise;
+  const fixed = trimDecimalZeros(pixelsPerUnit.toFixed(safeDecimals));
+  return Number(fixed) !== 0 ? fixed : trimDecimalZeros(pixelsPerUnit.toPrecision(3));
 }
 
 function resolveComparisonFactor(
@@ -115,7 +118,17 @@ function resolveComparisonFactor(
   const recordPpm = scaleToPixelsPerMm(recordScale);
   const refPpm = scaleToPixelsPerMm(referenceScale);
   if (recordPpm === null || refPpm === null) return null;
-  return { record: recordPpm, reference: refPpm };
+  if (recordPpm > 0 && refPpm > 0) return { record: recordPpm, reference: refPpm };
+
+  // Compare proportional factors when conversion to pixels/mm underflows.
+  const recordMm = MEASUREMENT_UNIT_TO_MM[recordScale.unit];
+  const refMm = MEASUREMENT_UNIT_TO_MM[referenceScale.unit];
+  if (recordMm === undefined || refMm === undefined) return null;
+  const max = Math.max(recordScale.pixelsPerUnit, referenceScale.pixelsPerUnit);
+  return {
+    record: recordScale.pixelsPerUnit / max / recordMm,
+    reference: referenceScale.pixelsPerUnit / max / refMm,
+  };
 }
 
 function computeRelativeDifference(
@@ -123,10 +136,11 @@ function computeRelativeDifference(
   recordFactor: number,
   referenceFactor: number,
 ): number {
-  const a = kind === "area" ? recordFactor * recordFactor : recordFactor;
-  const b = kind === "area" ? referenceFactor * referenceFactor : referenceFactor;
-  const maxVal = Math.max(a, b);
-  return maxVal > 0 ? Math.abs(a - b) / maxVal : 0;
+  const larger = Math.max(recordFactor, referenceFactor);
+  const smaller = Math.min(recordFactor, referenceFactor);
+  if (!(larger > 0)) return 0;
+  const linearDifference = (larger - smaller) / larger;
+  return kind === "area" ? linearDifference * (1 + smaller / larger) : linearDifference;
 }
 
 /**
@@ -228,14 +242,14 @@ export function compareMeasurementToReferenceScale(
   };
 }
 
-/** Compares all measurement records against the active reference scale without mutating inputs (#1245). */
+/** Compares the document's measurements against the reference scale, using normalized item IDs. */
 export function compareMeasurementsToReferenceScale(
   items: readonly MeasurementItem[],
   referenceScale: MeasurementScale | null | undefined,
   options: ScaleComparisonOptions = {},
 ): MeasurementScaleComparisonReport {
   const refSnapshot = isValidScaleValue(referenceScale) ? { ...referenceScale } : null;
-  const comparisons = items.map((item) =>
+  const comparisons = normalizeMeasurementIds(items).map((item) =>
     compareMeasurementToReferenceScale(item, refSnapshot, options),
   );
   let matchCount = 0;

@@ -198,12 +198,11 @@ pub(crate) fn parse_textbox_content(
     for p_blk in find_tag_blocks(&content, "p") {
         let mut p =
             parse_paragraph_xml_with_rels(p_blk, styles, numbering, rels, run_count, max_runs);
-        if let Some(color) = color
-            && find_tag_blocks(p_blk, "color").is_empty()
-        {
+        if let Some(color) = color {
             for run in &mut p.runs {
-                if run.style.color == "#111827" {
+                if run.style.uses_automatic_color() {
                     color.clone_into(&mut run.style.color);
+                    run.style.color_source = Some(crate::docx::types::DocxRunColorSource::Shape);
                 }
             }
         }

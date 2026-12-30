@@ -1,5 +1,7 @@
 import { expect, test, vi } from "vitest";
+import { formatValueAxisTick } from "../../src/adapters/office-chart/value-axis-ticks.js";
 import { computeAxisRange } from "../../src/adapters/office-chart-axes.js";
+import { formatChartNumber } from "../../src/adapters/office-chart-format.js";
 import {
   parseOoxmlChartXml,
   renderOoxmlChartToCanvas,
@@ -77,4 +79,39 @@ test("#2516 pads automatic line and stacked totals while keeping percentage boun
     maxVal: 100,
     majorStep: 25,
   });
+});
+
+test.each([undefined, "General"])("#4095 separates tiny General ticks (%s)", (format) => {
+  const step = 1e-7;
+  const labels = [-step, 0, step, 2 * step].map((value) =>
+    formatChartNumber(value, format, { step }),
+  );
+  expect(labels).toEqual(["-1e-7", "0", "1e-7", "2e-7"]);
+});
+
+test("#4095 scales the precision along with the axis display units", () => {
+  const axis = { displayUnit: 1000 };
+  const labels = [-0.0001, 0, 0.0001, 0.0002].map((value) =>
+    formatValueAxisTick(value, 0.0001, axis, false, undefined),
+  );
+  expect(labels).toEqual(["-1e-7", "0", "1e-7", "2e-7"]);
+});
+
+test("#4095 preserves fractional intervals, nonzero offsets and subnormal ticks", () => {
+  expect(formatChartNumber(1.25e-7, undefined, { step: 1.25e-7 })).toBe("1.25e-7");
+  expect(formatChartNumber(1.0000001, undefined, { step: 1e-7 })).toBe("1.0000001");
+  expect(formatChartNumber(1.0000002, undefined, { step: 1e-7 })).toBe("1.0000002");
+  expect(
+    formatChartNumber(Number.MIN_VALUE, undefined, {
+      step: Number.MIN_VALUE,
+    }),
+  ).toBe("5e-324");
+});
+
+test("#4095 leaves regular ticks and explicit formats intact", () => {
+  expect(formatChartNumber(200, undefined, { step: 100 })).toBe("200");
+  expect(formatChartNumber(0.25, "General", { step: 0.25 })).toBe("0.25");
+  expect(formatChartNumber(1e-7, "0.00", { step: 1e-7 })).toBe("0.00");
+  expect(formatChartNumber(1e-7, "0.00E+00", { step: 1e-7 })).toBe("1.00E-07");
+  expect(formatChartNumber(1, "yyyy-mm-dd", { step: 1e-7, date1904: true })).toBe("1904-01-02");
 });

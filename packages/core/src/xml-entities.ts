@@ -1,3 +1,15 @@
+/** Escapes a double-quoted XML attribute, preserving whitespace during XML normalization. */
+export function escapeXmlAttribute(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll("\t", "&#x9;")
+    .replaceAll("\r", "&#xD;")
+    .replaceAll("\n", "&#xA;");
+}
+
 const NAMED_XML_ENTITIES: Record<string, string> = {
   amp: "&",
   lt: "<",
@@ -119,7 +131,18 @@ export function decodeXmlEntities(raw: string): string {
   return decodeXmlEntitiesCore(raw);
 }
 
-function decodeXmlEntitiesCore(raw: string, stats?: XmlEntityDecodeStats): string {
+type XmlEntityVisitor = (sourceEnd: number, decodedEnd: number) => void;
+
+/** Decodes XML entities and reports each entity's exclusive source and decoded offsets. */
+export function decodeXmlEntitiesWithOffsets(raw: string, onEntity: XmlEntityVisitor): string {
+  return decodeXmlEntitiesCore(raw, undefined, onEntity);
+}
+
+function decodeXmlEntitiesCore(
+  raw: string,
+  stats?: XmlEntityDecodeStats,
+  onEntity?: XmlEntityVisitor,
+): string {
   const firstAmp = raw.indexOf("&");
   if (firstAmp < 0) {
     if (stats) stats.scannedChars += raw.length;
@@ -139,6 +162,7 @@ function decodeXmlEntitiesCore(raw: string, stats?: XmlEntityDecodeStats): strin
     if (semi >= 0) {
       const decoded = parseEntityBody(raw.slice(amp + 1, semi));
       if (decoded !== null) {
+        onEntity?.(semi + 1, out.length + decoded.length);
         out += decoded;
         if (stats) stats.decodedCount += 1;
         cursor = semi + 1;

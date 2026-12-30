@@ -15,6 +15,18 @@ describe("Slice 28.1 mobile touch gestures & stylus pressure (#349)", () => {
     expect(heavy).toBeLessThanOrEqual(0.004 * 2.2);
   });
 
+  it("keeps the configured width for neutral pressure and bounds the pressure response #4102", () => {
+    const base = 0.004;
+    expect(scaleInkStrokeWidth(base, [0.5])).toBe(base);
+    expect(scaleInkStrokeWidth(base, [0.25, 0.75])).toBe(base);
+    expect(scaleInkStrokeWidth(base, [0, -1, Number.NaN, 1.1])).toBe(base);
+    expect(scaleInkStrokeWidth(0.004123, [0.5])).toBe(0.004123);
+    const widths = [0.001, 0.25, 0.5, 0.75, 1].map((pressure) =>
+      scaleInkStrokeWidth(base, [pressure]),
+    );
+    expect(widths).toEqual([0.002, 0.003, 0.004, 0.0056, 0.0072]);
+  });
+
   it("captures pen pressure during AnnotationController ink draft", () => {
     const ctrl = new AnnotationController();
     ctrl.setTool("ink");

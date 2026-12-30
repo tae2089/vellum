@@ -291,3 +291,67 @@ fn issue_1545_reports_dropped_contents_on_markup_and_shapes() {
         3
     );
 }
+
+#[test]
+fn issue_4212_reads_only_real_default_appearance_operators() {
+    let cases = [
+        (
+            "comment-to-eof",
+            "/F1 12 Tf 0 g % /F2 36 Tf 1 g",
+            12.0,
+            (0, 0, 0),
+        ),
+        (
+            "literal-string",
+            r"/F1 12 Tf 0 g (literal % \( /F2 36 Tf 1 g \) ) Tj",
+            12.0,
+            (0, 0, 0),
+        ),
+        (
+            "array-operands",
+            "/F1 12 Tf 0 g [(text) /F2 36 Tf 1 g (more text)] TJ",
+            12.0,
+            (0, 0, 0),
+        ),
+        (
+            "carriage-return",
+            "/F1 12 Tf 0 g% /F2 36 Tf 1 g&#13; /F3 16 Tf .2 .4 .8 rg",
+            16.0,
+            (51, 102, 204),
+        ),
+        (
+            "line-feed",
+            "/F1 12 Tf 0 g % /F2 36 Tf 1 g&#10; /F3 18 Tf .5 g",
+            18.0,
+            (128, 128, 128),
+        ),
+        (
+            "crlf",
+            "/F1 12 Tf 0 g % /F2 36 Tf 1 g&#13;&#10; /F3 20 Tf 0 .5 0 0 k",
+            20.0,
+            (255, 128, 255),
+        ),
+    ];
+
+    for (name, da, expected_size, expected_rgb) in cases {
+        let xml = format!(
+            r#"<xfdf><annots><freetext page="0" name="{name}" rect="100,600,300,640" defaultappearance="{da}"><contents>Text</contents></freetext></annots></xfdf>"#
+        );
+        let report = import_xfdf_with_page_sizes(&xml, &[(612.0, 792.0)]).expect("import FreeText");
+        assert_eq!(report.annotations.len(), 1, "{name}");
+        let annotation = &report.annotations[0];
+        assert!(
+            matches!(
+                &annotation.kind,
+                AnnotationKind::FreeText { font_size, .. } if (*font_size - expected_size).abs() < 1e-4
+            ),
+            "{name}: {:?}",
+            annotation.kind
+        );
+        assert_eq!(
+            (annotation.color.r, annotation.color.g, annotation.color.b),
+            expected_rgb,
+            "{name}"
+        );
+    }
+}

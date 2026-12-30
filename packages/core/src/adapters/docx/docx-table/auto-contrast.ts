@@ -21,7 +21,9 @@ export function isDark(color: string): boolean {
 export function contrastRuns(runs: DocxRun[], background: string | undefined): DocxRun[] {
   return runs.map((run) => {
     const behind = run.style.highlight ?? run.style.shading ?? background;
-    if (run.style.color !== DEFAULT_RUN_STYLE.color || !behind || !isDark(behind)) return run;
+    const { color, colorSource } = run.style;
+    const automatic = (!colorSource || colorSource === "auto") && color === DEFAULT_RUN_STYLE.color;
+    if (!automatic || !behind || !isDark(behind)) return run;
     return { ...run, style: { ...run.style, color: LIGHT_TEXT } };
   });
 }

@@ -6,29 +6,63 @@ export function thumbnailScale(page: PageInfo, rotation: Rotation): number {
   return Math.min(140 / page.width, 160 / viewWidth, 0.35);
 }
 
-const THUMB_ITEM_CHROME_PX = 36;
-
-/** Estimates rendered thumbnail item height from page aspect ratio and sidebar scale (#4077). */
-export function estimateThumbItemHeight(page: PageInfo, rotation: Rotation = 0): number {
+export function thumbnailCanvasSize(page: PageInfo, rotation: Rotation = 0) {
   const scale = thumbnailScale(page, rotation);
   const swapped = rotation === 90 || rotation === 270;
-  const canvasHeight = Math.round((swapped ? page.width : page.height) * scale);
-  return Math.max(64, Math.min(260, canvasHeight + THUMB_ITEM_CHROME_PX));
+  return {
+    width: Math.max(1, Math.round((swapped ? page.height : page.width) * scale)),
+    height: Math.max(1, Math.round((swapped ? page.width : page.height) * scale)),
+  };
 }
 
-/** Computes average thumbnail item height across up to 64 pages (#4077). */
-export function computeAverageThumbHeight(
+export interface ThumbnailListMetrics {
+  chrome: number;
+  gap: number;
+  paddingTop: number;
+}
+
+/** Measures the rendered row's non-canvas height so spacer geometry matches the current theme. */
+export function readThumbListMetrics(list: HTMLElement): ThumbnailListMetrics {
+  const { paddingTop, rowGap } = getComputedStyle(list);
+  const row = list.querySelector(".thumb-item");
+  const canvas = row?.querySelector(".thumb-canvas");
+  const chrome =
+    row && canvas
+      ? Math.max(0, row.getBoundingClientRect().height - canvas.getBoundingClientRect().height)
+      : 0;
+  const gap = Number.parseFloat(rowGap) || 0;
+  for (const [property, value] of [
+    ["--vellum-thumb-row-chrome", chrome],
+    ["--vellum-thumb-row-gap", gap],
+  ] as const) {
+    const pixels = `${value}px`;
+    if (list.style.getPropertyValue(property) !== pixels) list.style.setProperty(property, pixels);
+  }
+  return { chrome, gap, paddingTop: Number.parseFloat(paddingTop) || 0 };
+}
+
+export function thumbnailSpacerHeight(canvasHeight: number, rows: number): string {
+  return `calc(${canvasHeight}px + ${rows} * var(--vellum-thumb-row-chrome, 0px) + ${rows - 1} * var(--vellum-thumb-row-gap, 0px))`;
+}
+
+const offsetsByPageList = new WeakMap<
+  readonly PageInfo[],
+  { rotation: Rotation; offsets: Readonly<Float64Array> }
+>();
+
+/** Shared canvas height prefix sums for the sidebar spacers and scroll coordinates. */
+export function thumbnailOffsets(
   pages: readonly PageInfo[],
   rotation: Rotation = 0,
-): number {
-  if (pages.length === 0) return 160;
-  const sampleCount = Math.min(pages.length, 64);
-  let total = 0;
-  for (let i = 0; i < sampleCount; i++) {
-    const page = pages[i];
-    if (page) total += estimateThumbItemHeight(page, rotation);
+): Readonly<Float64Array> {
+  const cached = offsetsByPageList.get(pages);
+  if (cached?.rotation === rotation) return cached.offsets;
+  const offsets = new Float64Array(pages.length + 1);
+  for (let index = 0; index < pages.length; index++) {
+    offsets[index + 1] = offsets[index] + thumbnailCanvasSize(pages[index], rotation).height;
   }
-  return Math.max(64, Math.round(total / sampleCount));
+  offsetsByPageList.set(pages, { rotation, offsets });
+  return offsets;
 }
 
 /**

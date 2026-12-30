@@ -26,6 +26,7 @@ import {
   type HwpExportResult,
   type RhwpExportableDocument,
 } from "./hwp-export-ops.js";
+import { installMeasureTextWidth } from "./hwp-text-width.js";
 import { importRuntime, RuntimeInit } from "./runtime-assets.js";
 
 const DEFAULT_PAGE_WIDTH = 595;
@@ -72,23 +73,6 @@ interface RawRhwpOutlineItem {
   page?: number;
   pageIndex?: number;
   children?: RawRhwpOutlineItem[];
-}
-
-function installMeasureTextWidth(): void {
-  const scope = globalThis as { measureTextWidth?: (font: string, text: string) => number };
-  if (typeof scope.measureTextWidth === "function") return;
-  let ctx: OffscreenCanvasRenderingContext2D | null = null;
-  let lastFont = "";
-  scope.measureTextWidth = (font: string, text: string): number => {
-    if (typeof OffscreenCanvas === "undefined") return text.length * 8;
-    ctx ??= new OffscreenCanvas(1, 1).getContext("2d");
-    if (!ctx) return text.length * 8;
-    if (font !== lastFont) {
-      ctx.font = font;
-      lastFont = font;
-    }
-    return ctx.measureText(text).width;
-  };
 }
 
 export function parseRhwpPageText(raw: string): string {

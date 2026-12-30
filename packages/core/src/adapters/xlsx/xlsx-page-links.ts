@@ -5,6 +5,7 @@ import type { XlsxCell } from "./xlsx-types.js";
 
 interface LinkPage {
   sheetIndex: number;
+  printAreaIndex?: number;
   rowStart: number;
   rowEnd: number;
   layout: XlsxGridLayout | null;
@@ -45,8 +46,13 @@ function columnPage(pages: readonly LinkPage[], sheet: number, row: number, col:
   for (let i = firstPage(pages, sheet); pages[i]?.sheetIndex === sheet; i++) {
     const page = pages[i];
     const [start, end] = page?.layout?.visibleCols ?? [0, 0];
-    const lastColumns = end === page?.layout?.colWidths.length;
-    if (page && page.rowEnd > row && col >= start && (col < end || lastColumns)) return i;
+    if (!page) continue;
+    if (page.printAreaIndex !== undefined) {
+      if (row >= page.rowStart && row < page.rowEnd && col >= start && col < end) return i;
+    } else {
+      const lastColumns = end === page.layout?.colWidths.length;
+      if (page.rowEnd > row && col >= start && (col < end || lastColumns)) return i;
+    }
   }
   return pages.length;
 }

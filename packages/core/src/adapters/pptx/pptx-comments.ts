@@ -2,6 +2,7 @@ import type { Annotation } from "../../annotation-types.js";
 import { getXmlAttr, matchTagBlocks } from "../docx/docx-xml.js";
 import { decodeXmlTextWithCdata } from "../docx/docx-xml-utils.js";
 import type { ZipEntryMeta, ZipReadBudget } from "../office-zip.js";
+import { type PptxCommentPosition, placePptxComments } from "./pptx-comment-positions.js";
 import { getCachedZipXml } from "./pptx-style-cache.js";
 
 type ReadPart = (path: string) => Promise<string>;
@@ -54,7 +55,8 @@ export async function readSlideComments(
 ): Promise<Annotation[]> {
   const path = relatedPart(relsXml, rels, "comments");
   if (!path) return [];
-  const notes: Annotation[] = [];
+  const notes: Omit<Annotation, "rect">[] = [];
+  const positions: PptxCommentPosition[] = [];
   const raw = await readPart(path);
   for (const cm of matchTagBlocks(raw, "p:cm")) {
     const contents = decodeXmlTextWithCdata(
@@ -63,27 +65,21 @@ export async function readSlideComments(
     if (!contents) continue;
     const authorId = getXmlAttr(cm.header, "authorId");
     const pos = matchTagBlocks(cm.body, "p:pos")[0]?.header ?? "";
+    positions.push({ x: coordinate(pos, "x", size.width), y: coordinate(pos, "y", size.height) });
     notes.push({
       id: `pptx-comment-${pageIndex}-${notes.length}`,
       pageIndex,
       author: authors.get(authorId ?? "") ?? null,
       createdAt: getXmlAttr(cm.header, "dt"),
-      rect: {
-        x: coordinate(pos, "x", size.width, 0.9),
-        y: coordinate(pos, "y", size.height, 0.08 + notes.length * 0.06),
-        width: 0.035,
-        height: 0.045,
-      },
       color: { r: 245, g: 158, b: 11, a: 255 },
       kind: { type: "note", contents },
     });
   }
-  return notes;
+  return placePptxComments(positions).map((rect, i) => ({ ...notes[i], rect }));
 }
 
-function coordinate(header: string, axis: string, extent: number, fallback: number): number {
-  const raw = getXmlAttr(header, axis);
-  const pt = raw === null ? Number.NaN : Number(raw) / 8;
-  const normalized = Number.isFinite(pt) && extent > 0 ? pt / extent : fallback;
-  return Math.max(0, Math.min(0.95, normalized));
+function coordinate(header: string, axis: string, extent: number): number | undefined {
+  const raw = getXmlAttr(header, axis)?.trim();
+  const pt = raw ? Number(raw) / 8 : Number.NaN;
+  return Number.isFinite(pt) && extent > 0 ? Math.max(0, Math.min(0.95, pt / extent)) : undefined;
 }

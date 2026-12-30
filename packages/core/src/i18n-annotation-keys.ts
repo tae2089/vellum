@@ -5,6 +5,7 @@ export interface AnnotationKeyUiMessages {
   annotationKeysStart?: string;
   annotationKeysFinish?: string;
   annotationCursorAt?: string;
+  annotationCursorEdge?: string;
   annotationCursorStarted?: string;
   annotationCursorTooSmall?: string;
   annotationCursorCancelled?: string;
@@ -18,6 +19,7 @@ export const annotationKeysEnUi: AnnotationKeyUiMessages = {
   annotationKeysStart: "Enter: start · Esc: cancel",
   annotationKeysFinish: "Arrows: size · Enter: finish · Esc: cancel",
   annotationCursorAt: "{x}% across, {y}% down",
+  annotationCursorEdge: "Page edge",
   annotationCursorStarted: "Started. Move with the arrow keys, then press Enter to finish.",
   annotationCursorTooSmall: "Too small. Move further with the arrow keys.",
   annotationCursorCancelled: "Cancelled",
@@ -31,6 +33,7 @@ export const annotationKeysKoUi: AnnotationKeyUiMessages = {
   annotationKeysStart: "Enter: 시작 · Esc: 취소",
   annotationKeysFinish: "화살표: 크기 · Enter: 완료 · Esc: 취소",
   annotationCursorAt: "가로 {x}%, 세로 {y}%",
+  annotationCursorEdge: "페이지 경계",
   annotationCursorStarted: "시작했습니다. 화살표 키로 옮긴 뒤 Enter를 눌러 완료하세요.",
   annotationCursorTooSmall: "너무 작습니다. 화살표 키로 더 옮기세요.",
   annotationCursorCancelled: "취소했습니다",

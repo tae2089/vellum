@@ -3,6 +3,11 @@ const pageHeight = 360;
 const pageIndex = 1;
 const scale = 2;
 
+export interface StampBox {
+  width: number;
+  height: number;
+}
+
 // A cover and a label sheet. The original streams contain no text, and the
 // second page keeps light registration marks well outside the code's quiet zone.
 function labelSheets(): Uint8Array {
@@ -46,12 +51,12 @@ export async function renderBarcodePage(
   apiUrl: string,
   kind: "qr" | "code128",
   payload: string,
+  box: StampBox = kind === "qr" ? { width: 200, height: 200 } : { width: 360, height: 100 },
 ): Promise<{ width: number; height: number; pixels: Uint8ClampedArray }> {
   const { PdfWorkerClient, stampBarcodeOnPdf }: typeof import("../../packages/core/src/index.js") =
     await import(/* @vite-ignore */ apiUrl);
   // Version 1 has 21 modules plus two blank modules per edge in the stamp.
   // With a 200 pt square at 2x, each module occupies exactly 16 pixels.
-  const box = kind === "qr" ? { width: 200, height: 200 } : { width: 360, height: 100 };
   const client = new PdfWorkerClient();
   try {
     const stamped = stampBarcodeOnPdf(labelSheets(), {

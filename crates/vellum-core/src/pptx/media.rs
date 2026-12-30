@@ -16,6 +16,7 @@ use crate::xlsx::links::SheetRel;
 use crate::xlsx::zip::{ZipEntryMeta, ZipReadBudget};
 use crate::xml_stream::{attr_value, decode_entities_bounded, find_attr};
 
+mod comment_positions;
 mod picture;
 
 pub(crate) use picture::parse_pic;
@@ -214,12 +215,10 @@ pub(crate) fn parse_comment_authors(
     map
 }
 
-fn comment_coord(attrs: &str, axis: &str, extent: f64, fallback: f64) -> f64 {
-    let raw = find_attr(attrs, axis).and_then(|v| v.parse::<f64>().ok());
-    let norm = raw
-        .filter(|v| v.is_finite() && extent > 0.0)
-        .map_or(fallback, |v| (v / 8.0) / extent);
-    norm.clamp(0.0, 0.95)
+fn comment_coord(attrs: &str, axis: &str, extent: f64) -> Option<f64> {
+    let raw = find_attr(attrs, axis).and_then(|v| v.trim().parse::<f64>().ok());
+    raw.filter(|v| v.is_finite() && extent > 0.0)
+        .map(|v| ((v / 8.0) / extent).clamp(0.0, 0.95))
 }
 
 #[allow(clippy::implicit_hasher, clippy::too_many_arguments)]
@@ -247,7 +246,8 @@ pub(crate) fn parse_slide_comments(
     let Some(xml) = read_text_opt(bytes, entries, path, budget) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
+    let mut notes = Vec::new();
+    let mut positions = Vec::new();
     let mut decode_budget = 0usize;
     for cm in find_tag_blocks(&xml, "cm") {
         let (attrs, body) = split_block(cm);
@@ -268,31 +268,34 @@ pub(crate) fn parse_slide_comments(
             .into_iter()
             .next()
             .map_or("", |p| split_block(p).0);
-        let idx = out.len();
-        #[allow(clippy::cast_precision_loss)]
-        let fallback_y = 0.08 + (idx as f64) * 0.06;
-        out.push(PptxComment {
-            id: format!("pptx-comment-{page_index}-{idx}"),
-            page_index,
-            author,
-            created_at,
-            rect: PptxCommentRect {
-                x: comment_coord(pos_attrs, "x", slide_w, 0.9),
-                y: comment_coord(pos_attrs, "y", slide_h, fallback_y),
-                width: 0.035,
-                height: 0.045,
-            },
-            color: PptxCommentColor {
-                r: 245,
-                g: 158,
-                b: 11,
-                a: 255,
-            },
-            kind: PptxCommentKind {
-                kind_type: "note",
-                contents,
-            },
-        });
+        positions.push((
+            comment_coord(pos_attrs, "x", slide_w),
+            comment_coord(pos_attrs, "y", slide_h),
+        ));
+        notes.push((author, created_at, contents));
     }
-    out
+    notes
+        .into_iter()
+        .zip(comment_positions::place_comments(&positions))
+        .enumerate()
+        .map(
+            |(idx, ((author, created_at, contents), rect))| PptxComment {
+                id: format!("pptx-comment-{page_index}-{idx}"),
+                page_index,
+                author,
+                created_at,
+                rect,
+                color: PptxCommentColor {
+                    r: 245,
+                    g: 158,
+                    b: 11,
+                    a: 255,
+                },
+                kind: PptxCommentKind {
+                    kind_type: "note",
+                    contents,
+                },
+            },
+        )
+        .collect()
 }

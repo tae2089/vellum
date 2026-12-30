@@ -1,4 +1,4 @@
-import { renderBarcodePage } from "./barcode-page-fixture";
+import { renderBarcodePage, type StampBox } from "./barcode-page-fixture";
 
 type Kind = "qr" | "code128";
 type Verdict = "match" | "unreadable" | "mismatch";
@@ -38,10 +38,10 @@ function check(
 
 // The test supplies the local UMD build only to this page. Keep identifiers,
 // pixels, and raw exceptions out of Playwright arguments and return values.
-export async function inspectSheet(apiUrl: string, kind: Kind) {
+export async function inspectSheet(apiUrl: string, kind: Kind, box?: StampBox) {
   const decoder: Decoder = Reflect.get(window, "ZXing");
   const expected = kind === "qr" ? "LQ-187254" : "LC-156937";
-  const { width, height, pixels } = await renderBarcodePage(apiUrl, kind, expected);
+  const { width, height, pixels } = await renderBarcodePage(apiUrl, kind, expected, box);
   const gray = new Uint8ClampedArray(width * height);
   for (let i = 0; i < gray.length; i++) {
     const offset = 4 * i;

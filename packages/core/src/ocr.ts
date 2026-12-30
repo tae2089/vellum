@@ -1,4 +1,4 @@
-import { buildOfficeSearchRegex, findPageTextMatches } from "./adapters/office-adapter.js";
+import { compileOfficePageSearch } from "./adapters/office-search.js";
 import { VellumError } from "./errors.js";
 import {
   clonePageText,
@@ -75,7 +75,7 @@ export interface OcrProvider {
 export interface MergeOcrOptions {
   /** Minimum word confidence in [0, 1] to include (default: 0.2). */
   minConfidence?: number;
-  /** Overlap ratio threshold against existing text spans above which OCR word is skipped (default: 0.5). */
+  /** Minimum fraction of the OCR box covered by native text (default: 0.5). Matching text uses the smaller box. */
   overlapThreshold?: number;
 }
 
@@ -87,6 +87,7 @@ export interface DocumentOcrPageTask {
 /**
  * Merges OCR bounding-box words into an existing `PageTextContent` without duplicating
  * regions that already have selectable native PDF text or duplicate detections in the same batch.
+ * Words must have a non-empty intersection with the page to be included.
  */
 export function mergeOcrWithPageText(
   existing: PageTextContent,
@@ -118,7 +119,8 @@ export function mergeOcrWithPageText(
     }
     const rect = normalizeOcrRect(word.rect);
     if (
-      overlapsExistingSpans(rect, existing.spans, overlapThreshold) ||
+      !rect ||
+      overlapsExistingSpans(rect, trimmed, existing.spans, overlapThreshold) ||
       isDuplicateAcceptedSpan(rect, trimmed, acceptedSpans, overlapThreshold)
     ) {
       continue;
@@ -363,13 +365,13 @@ export function searchMergedPages(
   query: string,
   options: SearchOptions = {},
 ): SearchResult {
-  const regex = buildOfficeSearchRegex(query, options);
-  if (!regex) {
-    return { query, matches: [] };
-  }
+  const search = compileOfficePageSearch(query, options);
   const matches: SearchMatch[] = [];
+  if (!search) return { query, matches };
   for (const page of pages) {
-    matches.push(...findPageTextMatches(page.pageIndex, page.fullText, page.spans, regex));
+    for (const match of search.matchPage(page.pageIndex, page)) {
+      matches.push(match);
+    }
   }
   return { query, matches };
 }

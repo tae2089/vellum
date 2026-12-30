@@ -161,6 +161,37 @@ describe("#1627 author alias tracking, filtering, and wrapper wiring", () => {
     expect(tracker.toMap("Reviewer").has("SYNTH_ALPHA")).toBe(false);
   });
 
+  it("matches canonically equivalent authors and only displayed aliases #4253", () => {
+    const nfc = "가";
+    const nfd = nfc.normalize("NFD");
+    const normalized = makeAnnot("nfc", "note", nfc, "NFC author");
+    const decomposed = makeAnnot("nfd", "note", nfd, "NFD author");
+
+    expect(filterAnnotationsList([normalized], "all", "all", ` ${nfd} `)).toEqual([normalized]);
+    expect(filterAnnotationsList([decomposed], "all", "all", nfc)).toEqual([decomposed]);
+
+    const alias = "검토자 É";
+    const options = {
+      maskAuthors: true,
+      aliases: new Map([
+        [nfc, alias],
+        [nfd, "검토자 2"],
+      ]),
+    };
+    expect(
+      filterAnnotationsList(
+        [normalized, decomposed],
+        "all",
+        "all",
+        alias.toLowerCase().normalize("NFD"),
+        options,
+      ),
+    ).toEqual([normalized]);
+    expect(filterAnnotationsList([normalized, decomposed], "all", "all", nfc, options)).toEqual([]);
+    expect(normalized.author).toBe(nfc);
+    expect(decomposed.author).toBe(nfd);
+  });
+
   it("filters strictly against displayed aliases when masked and never leaks raw names", () => {
     const items = [
       makeAnnot("a1", "note", "SYNTH_ALPHA", "alpha note"),

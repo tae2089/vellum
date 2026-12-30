@@ -32,11 +32,16 @@ export interface CrdtSnapshotOptions {
   omitDeletedPayload?: boolean;
 }
 
+/** IDs are compared by UTF-16 code units, without locale collation or normalization. */
+function compareIds(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
 /** Strict total order over LWW clocks (timestamp, then lexicographic `replicaId`). */
 export function compareLwwClocks(a: LwwClock, b: LwwClock): number {
   if (a.timestamp !== b.timestamp) return a.timestamp < b.timestamp ? -1 : 1;
-  if (a.replicaId === b.replicaId) return 0;
-  return a.replicaId < b.replicaId ? -1 : 1;
+  return compareIds(a.replicaId, b.replicaId);
 }
 
 function cloneClock(clock: LwwClock): LwwClock {
@@ -81,7 +86,7 @@ export function toTombstoneSnapshot<T>(records: readonly CrdtSyncRecord<T>[]): C
         ? ({ id: rec.id, clock: cloneClock(rec.clock), deleted: true } as CrdtTombstoneRecord)
         : cloneRecord(rec),
     )
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => compareIds(a.id, b.id));
 }
 
 export const MAX_CRDT_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000;
@@ -227,16 +232,16 @@ export class LwwAnnotationMap<T = Record<string, unknown>> {
     return rec && !rec.deleted ? (cloneRecord(rec) as CrdtAnnotationRecord<T>) : undefined;
   }
 
-  /** Returns all live (non-deleted) annotation records sorted by ID. */
+  /** Returns all live (non-deleted) records in lexicographic ID order. */
   values(): CrdtAnnotationRecord<T>[] {
     return [...this.records.values()]
       .filter((r): r is CrdtAnnotationRecord<T> => !r.deleted)
       .map((r) => cloneRecord(r) as CrdtAnnotationRecord<T>)
-      .sort((a, b) => a.id.localeCompare(b.id));
+      .sort((a, b) => compareIds(a.id, b.id));
   }
 
   /**
-   * Exports all records including tombstones for replica synchronization.
+   * Exports all records in lexicographic ID order for replica synchronization.
    * Pass `{ omitDeletedPayload: true }` to emit tombstone-only deleted entries
    * without `payload` body text (#1256).
    */
@@ -252,6 +257,6 @@ export class LwwAnnotationMap<T = Record<string, unknown>> {
           ? ({ id: rec.id, clock: cloneClock(rec.clock), deleted: true } as CrdtTombstoneRecord)
           : cloneRecord(rec),
       )
-      .sort((a, b) => a.id.localeCompare(b.id));
+      .sort((a, b) => compareIds(a.id, b.id));
   }
 }

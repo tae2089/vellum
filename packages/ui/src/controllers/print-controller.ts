@@ -221,7 +221,7 @@ async function prepareRenderPlan(
   rotation: Rotation,
   budget: ReturnType<typeof resolvePrintPixelBudget>,
   options?: PrintDocumentOptions,
-  keepRequestedPages = false,
+  restrictRangeToSelection = false,
 ): Promise<{ status: "ok"; plan: RenderPlan } | { status: "cancelled" | "budget-exceeded" }> {
   const estimate = estimatePrintPixelUsage(
     pages,
@@ -237,11 +237,14 @@ async function prepareRenderPlan(
     partialReason: requestedIndices.length < pageCount ? "page-range" : null,
   };
   if (estimate.exceedsBudget) {
-    let decision = options?.onBudgetExceeded ? await options.onBudgetExceeded(estimate) : undefined;
+    const allowedPageIndices = restrictRangeToSelection ? requestedIndices : undefined;
+    let decision = options?.onBudgetExceeded
+      ? await options.onBudgetExceeded(estimate, allowedPageIndices?.slice())
+      : undefined;
     if (options?.signal?.aborted) return { status: "cancelled" };
-    if (keepRequestedPages && decision?.strategy === "range" && decision.pageIndices) {
-      const allowed = new Set(requestedIndices);
-      const pageIndices = [...new Set(decision.pageIndices.filter((i) => allowed.has(i)))];
+    if (allowedPageIndices && decision?.strategy === "range" && decision.pageIndices) {
+      const allowed = new Set(allowedPageIndices);
+      const pageIndices = decision.pageIndices.filter((i) => allowed.has(i));
       if (pageIndices.length === 0) return { status: "cancelled" };
       decision = { ...decision, pageIndices };
     }
@@ -279,7 +282,7 @@ export async function printDocumentHighDpi(
   const pages = doc?.printPages ?? doc?.pages;
   const pageCount = doc?.printPages?.length ?? doc?.pageCount ?? 0;
   const requestedScale = options?.scale ?? DEFAULT_PRINT_SCALE;
-  const budget = resolvePrintPixelBudget(options?.pixelBudget);
+  const budget = resolvePrintPixelBudget(options?.pixelBudget, requestedScale);
   const stop = (status: PrintResultStatus, req = 0, applied = requestedScale) =>
     emitResult(
       emptyResult(status, req, pageCount, requestedScale, applied, budget.maxTotalPixels),
@@ -303,7 +306,7 @@ export async function printDocumentHighDpi(
     rotation,
     budget,
     options,
-    Boolean(doc.printPages && options?.pageIndices),
+    options?.pageIndices !== undefined,
   );
   if (prepared.status !== "ok") return stop(prepared.status, requestedIndices.length);
 

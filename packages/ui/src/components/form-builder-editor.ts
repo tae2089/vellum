@@ -2,9 +2,11 @@ import type { FormBuilderController, FormFieldDraft, VellumUiMessages } from "@v
 import { html, nothing, type TemplateResult } from "lit";
 
 export interface SelectedEditorCallbacks {
+  optionsSyntax: string;
   getOptionsValue: (selected: FormFieldDraft) => string;
   onOptionsInput: (selected: FormFieldDraft, raw: string) => void;
   onOptionsCommit: (input: HTMLInputElement) => void;
+  onOptionsCancel: (input: HTMLInputElement) => boolean;
   onDelete: (selected: FormFieldDraft, trigger: HTMLElement) => void;
 }
 
@@ -100,15 +102,26 @@ export function renderSelectedFieldEditor(
                 <input
                   type="text"
                   data-field-prop="options"
+                  title=${callbacks.optionsSyntax}
+                  aria-description=${callbacks.optionsSyntax}
                   .value=${callbacks.getOptionsValue(selected)}
-                  @input=${(e: Event) =>
-                    callbacks.onOptionsInput(selected, (e.target as HTMLInputElement).value)}
+                  @input=${(e: Event) => {
+                    const input = e.target as HTMLInputElement;
+                    input.setCustomValidity("");
+                    callbacks.onOptionsInput(selected, input.value);
+                  }}
                   @change=${(e: Event) => callbacks.onOptionsCommit(e.target as HTMLInputElement)}
                   @blur=${(e: Event) => callbacks.onOptionsCommit(e.target as HTMLInputElement)}
                   @keydown=${(e: KeyboardEvent) => {
-                    if (e.key === "Enter" && !e.isComposing) {
+                    if (e.isComposing) return;
+                    const input = e.target as HTMLInputElement;
+                    if (e.key === "Enter") {
                       e.preventDefault();
-                      callbacks.onOptionsCommit(e.target as HTMLInputElement);
+                      callbacks.onOptionsCommit(input);
+                      input.reportValidity();
+                    } else if (e.key === "Escape" && callbacks.onOptionsCancel(input)) {
+                      e.preventDefault();
+                      e.stopPropagation();
                     }
                   }}
                 />

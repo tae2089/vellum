@@ -152,3 +152,13 @@ describe("PDF portfolio cover layout (#1137)", () => {
     expect(lines.at(-1)).toMatch(/\(3 B\)$/);
   });
 });
+
+it.each(["text/plain", "text/plain; charset=utf-8", "application/x-test#20demo"])(
+  "#4149 roundtrips attachment MIME data through a single PDF name (%s)",
+  async (mimeType) => {
+    const fileName = "a.txt";
+    const pdf = createPdfPortfolio([{ fileName, mimeType, bytes }]);
+    expect(listPdfAttachments(pdf)).toMatchObject([{ fileName, mimeType }]);
+    expect(await extractPdfAttachments(pdf)).toMatchObject([{ fileName, mimeType, data: bytes }]);
+  },
+);

@@ -225,3 +225,144 @@ fn imports_measurement_xfdf_without_rect_and_normalizes_pdf_coords() {
     assert!((norm[0].rect.width - (100.0 / 612.0)).abs() < 1e-4);
     assert!((norm[0].rect.height - (20.0 / 792.0)).abs() < 1e-4);
 }
+
+#[test]
+fn issue_4213_converts_css_pixel_font_sizes_to_pdf_points() {
+    let cases = [
+        ("font-size:16px", "", 12.0),
+        ("font-size:20pt; font-size:16pX", "", 12.0),
+        ("font-size:16pt", "", 16.0),
+        ("font-size:16Pt", "", 16.0),
+        ("font-size:16", "", 16.0),
+        ("font:italic 24Px Helvetica", "", 18.0),
+        ("font:700 Helvetica", "", 12.0),
+        ("font-size:9pt; font-size:16em", "", 9.0),
+        ("font-size:9pt; font-size:16 px", "", 9.0),
+        ("font-size:9pt; font-size:16.px", "", 9.0),
+        ("font-size:9pt; font-size:0px", "", 9.0),
+        ("font-size:16px", r#"defaultappearance="/F1 18 Tf""#, 18.0),
+        ("font-size:16px", r#"fontsize="19""#, 19.0),
+    ];
+    for (style, attrs, expected_size) in cases {
+        let xml = format!(
+            r#"<xfdf><annots><freetext page="0" name="size" rect="0.1,0.1,0.4,0.2" defaultstyle="{style}" {attrs}><contents>Text</contents></freetext></annots></xfdf>"#
+        );
+        let annotations = import_xfdf(&xml).expect("import FreeText");
+        assert_eq!(annotations.len(), 1);
+        assert!(
+            matches!(
+                &annotations[0].kind,
+                AnnotationKind::FreeText { font_size, .. } if (*font_size - expected_size).abs() < 1e-4
+            ),
+            "{style} {attrs}: {:?}",
+            annotations[0].kind
+        );
+    }
+}
+
+#[test]
+fn issue_4214_keeps_css_font_size_separate_from_line_height_and_family() {
+    let cases = [
+        ("font:italic 18pt/1.2 Helvetica", "", 18.0),
+        ("font:italic 18pt/24pt Helvetica", "", 18.0),
+        ("font:italic 18pt / 24pt Helvetica", "", 18.0),
+        ("font:italic 18pt/* gap */ / 24pt Helvetica", "", 18.0),
+        ("font:italic 24pX/32px 'Studio / Family'", "", 18.0),
+        (
+            "font:italic 18pt / calc(24pt / 2) 'Studio 36pt Family'",
+            "",
+            18.0,
+        ),
+        (
+            "font:italic 18pt 'Family; font-size:42pt; Studio'",
+            "",
+            18.0,
+        ),
+        (r"font:'Studio \' / Family' 17pt", "", 17.0),
+        ("font: Helvetica,sans-serif 17pt; color:#008000", "", 17.0),
+        (
+            "font-size:9pt; font:italic medium / 24pt Helvetica",
+            "",
+            9.0,
+        ),
+        (
+            "font:italic 18pt/24pt Helvetica",
+            r#"defaultappearance="/F1 20 Tf""#,
+            20.0,
+        ),
+        (
+            "font:italic 18pt/24pt Helvetica",
+            r#"defaultappearance="/F1 20 Tf" fontsize="22""#,
+            22.0,
+        ),
+    ];
+    for (style, attrs, expected_size) in cases {
+        let xml = format!(
+            r#"<xfdf><annots><freetext page="0" name="size" rect="0.1,0.1,0.4,0.2" defaultstyle="{style}" {attrs}><contents>Text</contents></freetext></annots></xfdf>"#
+        );
+        let annotations = import_xfdf(&xml).expect("import FreeText");
+        assert_eq!(annotations.len(), 1);
+        assert!(
+            matches!(
+                &annotations[0].kind,
+                AnnotationKind::FreeText { font_size, .. } if (*font_size - expected_size).abs() < 1e-4
+            ),
+            "{style} {attrs}: {:?}",
+            annotations[0].kind
+        );
+    }
+}
+
+#[test]
+fn issue_4216_reads_css_rgb_percentages_with_existing_color_precedence() {
+    let cases = [
+        ("rgb(100%,0%,0%)", "", (255, 0, 0)),
+        ("RGB(0%, 50%, 100%)", "", (0, 128, 255)),
+        ("rgb(-25%,49.9%,125%)", "", (0, 127, 255)),
+        ("rgb(255,0,0)", "", (255, 0, 0)),
+        ("rgb(-1,127.5,260)", "", (0, 128, 255)),
+        ("#1a3", "", (17, 170, 51)),
+        ("#12ab34", "", (18, 171, 52)),
+        ("rgb(100%,0%,0%)", r##"color="#123456""##, (255, 0, 0)),
+        (
+            "rgb(100%,0%,0%)",
+            r##"defaultappearance="0 1 0 rg" color="#123456""##,
+            (0, 255, 0),
+        ),
+    ];
+    for (css_color, attrs, expected) in cases {
+        let xml = format!(
+            r#"<xfdf><annots><freetext page="0" name="color" rect="0.1,0.1,0.4,0.2" defaultstyle="color:{css_color}" {attrs}><contents>Text</contents></freetext></annots></xfdf>"#
+        );
+        let annotations = import_xfdf(&xml).expect("import FreeText");
+        assert_eq!(annotations.len(), 1);
+        let c = annotations[0].color;
+        assert_eq!((c.r, c.g, c.b), expected, "{css_color} {attrs}");
+        assert_eq!(c.a, 255);
+    }
+}
+
+#[test]
+fn issue_4216_invalid_or_unsupported_rgb_syntax_keeps_fallback_color() {
+    let cases = [
+        "rgb(100em,0%,0%)",
+        "rgb(100%,0,0%)",
+        "rgb(100,0%,0)",
+        "rgb(NaN%,0%,0%)",
+        "rgb(100%,0%,1e999%)",
+        "rgb(100%,0%,Infinity%)",
+        "rgb(100.%,0%,0%)",
+        "rgb(100 %,0%,0%)",
+        "rgb(100% 0% 0%)",
+        "rgb(100%,0%,0%,1)",
+        "rgba(100%,0%,0%,1)",
+    ];
+    for css_color in cases {
+        let xml = format!(
+            r##"<xfdf><annots><freetext page="0" name="color" rect="0.1,0.1,0.4,0.2" color="#123456" defaultstyle="color:{css_color}"><contents>Text</contents></freetext></annots></xfdf>"##
+        );
+        let annotations = import_xfdf(&xml).expect("import FreeText");
+        let c = annotations[0].color;
+        assert_eq!((c.r, c.g, c.b, c.a), (18, 52, 86, 255), "{css_color}");
+    }
+}

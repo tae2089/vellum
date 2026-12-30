@@ -47,3 +47,40 @@ describe("XLSX date serial edges (#2713)", () => {
     expect(fmt(-1, 'yyyy-mm-dd;"없음"')).toBe("없음");
   });
 });
+
+describe("XLSX elapsed time token boundaries (#4231)", () => {
+  it.each([
+    [45100, 'yyyy-mm-dd "[h]"', "2023-06-23 [h]"],
+    [2, '0 "[h]"', "2 [h]"],
+    [2, String.raw`0 \[\h\]`, "2 [h]"],
+    [1.5, "[h]:mm:ss", "36:00:00"],
+    [1.5, "[M]", "2160"],
+    [1.5, "[ss]", "129600"],
+    [1.5, '[h] "[m]"', "36 [m]"],
+  ])("shows %s with %s", (value, code, shown) => {
+    expect(fmt(value, code)).toBe(shown);
+  });
+});
+
+describe("XLSX calendar upper bound (#4234)", () => {
+  it.each([
+    { date1904: false, nextDay: 2_958_466 },
+    { date1904: true, nextDay: 2_957_004 },
+  ])("bounds the displayed date with date1904=$date1904", ({ date1904, nextDay }) => {
+    expect(fmt(nextDay - 1, "yyyy-mm-dd", date1904)).toBe("9999-12-31");
+    expect(fmt(nextDay - 0.75 / 86_400, "yyyy-mm-dd hh:mm:ss", date1904)).toBe(
+      "9999-12-31 23:59:59",
+    );
+    expect(fmt(nextDay - 0.001 / 86_400, "yyyy-mm-dd hh:mm:ss.000", date1904)).toBe(
+      "9999-12-31 23:59:59.999",
+    );
+    expect(fmt(nextDay - 0.000_125 / 86_400, "yyyy-mm-dd hh:mm:ss.000", date1904)).toBe("####");
+    expect(fmt(nextDay - 0.000_001, "yyyy-mm-dd hh:mm:ss", date1904)).toBe("####");
+    expect(fmt(nextDay, "yyyy-mm-dd", date1904)).toBe("####");
+  });
+
+  it("keeps the range marker unsigned and elapsed times independent of the calendar", () => {
+    expect(fmt(-2_957_004, "yyyy-mm-dd", true)).toBe("####");
+    expect(fmt(2_957_004, "[h]", true)).toBe("70968096");
+  });
+});

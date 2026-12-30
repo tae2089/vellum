@@ -87,6 +87,54 @@ fn find_kind<'a>(value: &'a serde_json::Value, kind: &str) -> Option<&'a serde_j
 }
 
 #[test]
+fn unpainted_table_box_uses_the_height_of_its_own_section() {
+    let box_paragraph = |height_pt, paint: &str| {
+        let emu = height_pt * 12_700;
+        format!(
+            r#"<w:p><w:r><w:drawing><wp:anchor><wp:extent cx="1270000" cy="{emu}"/><wps:wsp><wps:spPr><a:prstGeom prst="rect"/>{paint}</wps:spPr><wps:txbx><w:txbxContent><w:tbl><w:tr><w:tc><w:p><w:r><w:t>table cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/></w:txbxContent></wps:txbx></wps:wsp></wp:anchor></w:drawing></w:r></w:p>"#
+        )
+    };
+    let section = |height, orientation: &str| {
+        format!(
+            r#"<w:sectPr><w:pgSz w:w="12240" w:h="{height}" w:orient="{orientation}"/><w:pgMar w:top="1440" w:bottom="1440"/></w:sectPr>"#
+        )
+    };
+    let tall = section(20_160, "portrait");
+    let short = section(11_520, "portrait");
+    let landscape = section(20_160, "landscape");
+    let paint = r#"<a:solidFill><a:srgbClr val="ff0000"/></a:solidFill>"#;
+    let body = format!(
+        "{}<w:p><w:pPr>{tall}</w:pPr></w:p>{}{}{short}",
+        box_paragraph(792, ""),
+        box_paragraph(648, ""),
+        box_paragraph(648, paint),
+    );
+    let ending_paragraph =
+        box_paragraph(648, "").replacen("<w:p>", &format!("<w:p><w:pPr>{short}</w:pPr>"), 1);
+    for (xml, expected) in [
+        (body, vec!["shape", "sectionBreak", "table", "shape"]),
+        (
+            format!("{}{landscape}", box_paragraph(648, "")),
+            vec!["table"],
+        ),
+        (
+            format!("{ending_paragraph}{tall}"),
+            vec!["table", "sectionBreak"],
+        ),
+    ] {
+        let doc = model(&xml, &[]);
+        let kinds: Vec<_> = doc["blocks"]
+            .as_array()
+            .expect("body blocks")
+            .iter()
+            .filter_map(|block| block["kind"].as_str())
+            .filter(|kind| matches!(*kind, "table" | "shape" | "sectionBreak"))
+            .collect();
+        assert_eq!(kinds, expected);
+    }
+}
+
+#[test]
 fn linked_picture_keeps_its_box_and_embedded_picture_style() {
     let rels = br#"<Relationships><Relationship Id="link" TargetMode="External" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.test/"/></Relationships>"#;
     let body = r#"<w:p><w:r><w:drawing><wp:inline><wp:docPr name="not alt"><a:hlinkClick r:id="link"/></wp:docPr><pic:pic><pic:blipFill><a:blip r:link="remote"><a:grayscl/><a:alphaModFix amt="50000"/></a:blip><a:srcRect l="25000"/></pic:blipFill><pic:spPr><a:xfrm flipH="1" rot="5400000"/><a:ln w="12700"><a:solidFill><a:srgbClr val="ff0000"/></a:solidFill></a:ln></pic:spPr></pic:pic></wp:inline></w:drawing></w:r></w:p>"#;
@@ -241,4 +289,30 @@ fn a_paragraph_does_not_take_the_properties_of_its_text_box() {
     );
     assert_eq!(outer.align, "left");
     assert!(outer.line_spacing.is_none());
+}
+
+#[test]
+fn text_box_theme_color_only_applies_to_automatic_text() {
+    let styles = br#"<w:styles xmlns:w="w"><w:style w:type="paragraph" w:styleId="DarkInk">
+      <w:rPr><w:color w:val="111827"/></w:rPr>
+    </w:style></w:styles>"#;
+    let body = r#"<w:p><w:r><w:drawing><wp:anchor><wp:extent cx="1270000" cy="635000"/>
+      <wps:wsp><wps:spPr><a:prstGeom prst="rect"/><a:solidFill><a:srgbClr val="000000"/></a:solidFill></wps:spPr>
+        <wps:style><a:fontRef idx="minor"><a:srgbClr val="FFFFFF"/></a:fontRef></wps:style>
+        <wps:txbx><w:txbxContent><w:p><w:pPr><w:pStyle w:val="DarkInk"/></w:pPr>
+          <w:r><w:t>Inherited</w:t></w:r>
+          <w:r><w:rPr><w:color w:val="auto"/></w:rPr><w:t>Automatic</w:t></w:r>
+          <w:r><w:rPr><w:color w:val="111827"/></w:rPr><w:t>Explicit</w:t></w:r>
+        </w:p></w:txbxContent></wps:txbx>
+      </wps:wsp>
+    </wp:anchor></w:drawing></w:r></w:p>"#;
+    let doc = model(body, &[("word/styles.xml", styles)]);
+    let shape = find_kind(&doc["blocks"], "shape").expect("textbox shape");
+    let runs = shape["textbox"]["paragraphs"][0]["runs"]
+        .as_array()
+        .expect("textbox runs");
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[0]["style"]["color"], "#111827");
+    assert_eq!(runs[1]["style"]["color"], "#ffffff");
+    assert_eq!(runs[2]["style"]["color"], "#111827");
 }

@@ -1,0 +1,58 @@
+export function makeCircularHatchDxf(
+  radius: number,
+  endDeg = 360,
+  ccw = true,
+  includeReferenceCircle = false,
+): string {
+  const pairs = [
+    0,
+    "SECTION",
+    2,
+    "ENTITIES",
+    0,
+    "HATCH",
+    8,
+    "FILL",
+    62,
+    4,
+    2,
+    "SOLID",
+    70,
+    1,
+    71,
+    0,
+    91,
+    1,
+    92,
+    1,
+    93,
+    1,
+    72,
+    2,
+    10,
+    0,
+    20,
+    0,
+    40,
+    radius,
+    50,
+    0,
+    51,
+    endDeg,
+    73,
+    ccw ? 1 : 0,
+    97,
+    0,
+    75,
+    0,
+    76,
+    1,
+    98,
+    0,
+  ];
+  if (includeReferenceCircle) {
+    pairs.push(0, "CIRCLE", 8, "REFERENCE", 62, 1, 10, 0, 20, 0, 40, radius);
+  }
+  pairs.push(0, "ENDSEC", 0, "EOF");
+  return pairs.join("\n");
+}

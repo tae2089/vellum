@@ -1,4 +1,5 @@
 import { graphemes } from "../../graphemes.js";
+import { helveticaWidth1000 } from "../../pdf-helvetica-width.js";
 import type { LayoutLine } from "./docx-layout.js";
 import { canvasBidiOverride } from "./docx-para/bidi-override.js";
 import { hexToRgb01, selectAsciiPdfFont } from "./docx-pdf-draw.js";
@@ -22,31 +23,12 @@ export interface PdfExportCtx {
   onBeforeSubstitute?: (ch: string) => void;
 }
 
-/** Adobe Core 14 Helvetica advance widths (1/1000 em) for printable ASCII 0x20..0x7E (#1548). */
-const HELVETICA_WIDTHS: readonly number[] = [
-  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
-  556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
-  611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
-  667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
-  222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
-];
-
-/** Adobe Core 14 Helvetica-Bold advance widths (1/1000 em) for printable ASCII 0x20..0x7E (#1548). */
-const HELVETICA_BOLD_WIDTHS: readonly number[] = [
-  278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
-  556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667,
-  611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
-  667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556,
-  278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
-];
-
 /** Exact PDF advance width for Type 1 `/Helvetica` or `/Helvetica-Bold` ASCII output (#1548). */
 export function measurePdfAsciiWidth(text: string, bold: boolean, fontSize: number): number {
-  const table = bold ? HELVETICA_BOLD_WIDTHS : HELVETICA_WIDTHS;
   let units = 0;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
-    units += code >= 0x20 && code <= 0x7e ? (table[code - 0x20] ?? 556) : 556;
+    units += code >= 0x20 && code <= 0x7e ? helveticaWidth1000(code, bold) : 556;
   }
   return (units / 1000) * fontSize;
 }

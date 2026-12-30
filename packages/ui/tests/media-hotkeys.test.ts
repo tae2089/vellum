@@ -15,6 +15,48 @@ describe("phase 37.4 customizable hotkey registry", () => {
     expect(eventToKeyCombo({ key: " " })).toBe("space");
   });
 
+  it("gives the latest registration and reassignment sole ownership of a combo", () => {
+    const registry = new HotkeyRegistry();
+    const first = vi.fn();
+    const second = vi.fn();
+    const reassigned = vi.fn();
+    registry.register("first", "s", first, "firstShortcut");
+    registry.register("second", "S", second);
+    expect(registry.getActionForCombo("s")).toBe("second");
+    registry.register("reassigned", "x", reassigned, "replacementShortcut");
+
+    expect(registry.rebind("reassigned", "s").conflictAction).toBe("second");
+    expect(registry.getBindings()).toEqual([
+      { action: "first", combo: "", descriptionKey: "firstShortcut" },
+      { action: "second", combo: "" },
+      { action: "reassigned", combo: "s", descriptionKey: "replacementShortcut" },
+    ]);
+    expect(registry.getActionForCombo("s")).toBe("reassigned");
+    expect(registry.getActionForCombo("")).toBeNull();
+    expect(registry.getActionForCombo("  ")).toBeNull();
+    expect(registry.getActionForCombo("Control")).toBeNull();
+
+    const event = { key: "s", preventDefault: vi.fn() } as unknown as KeyboardEvent;
+    expect(registry.handleKeyDown(event)).toBe(true);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+    expect(reassigned).toHaveBeenCalledExactlyOnceWith(event);
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies the same ownership rule to defaults and preserves the literal Space key", () => {
+    const registry = new HotkeyRegistry([
+      { action: "first", combo: " " },
+      { action: "second", combo: "space" },
+    ]);
+    expect(registry.getActionForCombo(" ")).toBe("second");
+    expect(registry.getActionForCombo("Shift+Control")).toBeNull();
+    expect(registry.getBindings()).toEqual([
+      { action: "first", combo: "" },
+      { action: "second", combo: "space" },
+    ]);
+  });
+
   it("registers, rebinds with conflict detection, unbinds, and dispatches handlers", () => {
     const registry = new HotkeyRegistry(DEFAULT_VIEWER_HOTKEYS);
     const onCapture = vi.fn();

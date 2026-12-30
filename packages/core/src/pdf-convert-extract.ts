@@ -4,6 +4,7 @@ import {
   parseTrueTypeMetrics,
 } from "./adapters/docx/docx-pdf-font.js";
 import { VellumError } from "./errors.js";
+import { buildBasicPdf } from "./pdf-basic-writer.js";
 import {
   assertConvertInputLimit,
   convertHtmlToFormattedLines,
@@ -13,13 +14,14 @@ import {
 } from "./pdf-convert-html.js";
 import { convertMarkdownToFormattedLines, MAX_CONVERT_INPUT_CHARS } from "./pdf-convert-inline.js";
 import {
+  createPdfGlyphAdvance,
   type FormattedTextLine,
+  type PdfGlyphAdvance,
   parseCsvRows,
   type TextRun,
-  widthOfString,
   wrapRunsToWidth,
 } from "./pdf-convert-text.js";
-import { concatBytes } from "./pdf-crypto.js";
+import { escapePdfNameToken } from "./pdf-name-token.js";
 import {
   COVER_BASELINE,
   COVER_FONT_SIZE,
@@ -30,17 +32,22 @@ import {
 } from "./pdf-portfolio-cover.js";
 import { encodePdfTextString, encodeRawLatin1, hasNonAsciiText } from "./pdf-raw-latin1.js";
 
+export type { PdfTextExportOptions } from "./pdf-convert-export.js";
 export { extractPdfToMarkdown, extractPdfToReflowHtml, extractPdfToSvg, MAX_CONVERT_INPUT_CHARS };
 
 const UTF8_ENC = new TextEncoder();
 
 export interface PdfGenerateOptions {
   title?: string;
+  /** Positive finite font size in PDF points. Defaults to 11 for Markdown/HTML and 10 for CSV. */
   fontSize?: number;
   marginPt?: number;
+  /** Single embedded TrueType face. Bold text is synthesized with a stroke, preserving glyph advances. */
   ttfFontBytes?: Uint8Array;
   /** Allow lossy ASCII fallback when `ttfFontBytes` is omitted on non-ASCII text. */
   allowAsciiFallback?: boolean;
+  /** Permit substitution when a supplied TrueType font does not cover the source text. */
+  allowMissingGlyphFallback?: boolean;
 }
 
 export type { PortfolioFileEntry };
@@ -51,56 +58,6 @@ function escapePdfLit(s: string): string {
 
 function escapeAsciiFallback(s: string): string {
   return hasNonAsciiText(s) ? s.replace(/[^\x20-\x7e]/g, "_") : s;
-}
-
-function buildBasicPdf(
-  buildObjects: (
-    addText: (body: string) => number,
-    addStream: (dict: string, data: Uint8Array) => number,
-    replaceText: (id: number, body: string) => void,
-  ) => number,
-): Uint8Array {
-  const objs: { id: number; bytes: Uint8Array }[] = [];
-  let nextId = 1;
-  const addText = (body: string): number => {
-    const id = nextId++;
-    objs.push({ id, bytes: encodeRawLatin1(`${id} 0 obj\n${body}\nendobj\n`) });
-    return id;
-  };
-  const replaceText = (id: number, body: string): void => {
-    const idx = objs.findIndex((o) => o.id === id);
-    if (idx >= 0) objs[idx] = { id, bytes: encodeRawLatin1(`${id} 0 obj\n${body}\nendobj\n`) };
-  };
-  const addStream = (dict: string, data: Uint8Array): number => {
-    const id = nextId++;
-    objs.push({
-      id,
-      bytes: concatBytes([
-        encodeRawLatin1(`${id} 0 obj\n${dict}\nstream\n`),
-        data,
-        encodeRawLatin1("\nendstream\nendobj\n"),
-      ]),
-    });
-    return id;
-  };
-  const rootId = buildObjects(addText, addStream, replaceText);
-  const header = encodeRawLatin1("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
-  const chunks: Uint8Array[] = [header];
-  const offsets: number[] = [0];
-  let cur = header.byteLength;
-  for (const o of objs) {
-    offsets[o.id] = cur;
-    chunks.push(o.bytes);
-    cur += o.bytes.byteLength;
-  }
-  const xrefOff = cur;
-  let xref = `xref\n0 ${nextId}\n0000000000 65535 f \n`;
-  for (let i = 1; i < nextId; i++) {
-    xref += `${String(offsets[i] ?? 0).padStart(10, "0")} 00000 n \n`;
-  }
-  xref += `trailer\n<< /Size ${nextId} /Root ${rootId} 0 R >>\nstartxref\n${xrefOff}\n%%EOF\n`;
-  chunks.push(encodeRawLatin1(xref));
-  return concatBytes(chunks);
 }
 
 function encodeLineRunsOps(
@@ -114,15 +71,19 @@ function encodeLineRunsOps(
   const runs: readonly TextRun[] =
     line.runs && line.runs.length > 0 ? line.runs : [{ text: line.text, bold: line.bold }];
   const ops: string[] = [];
-  let x = margin;
+  // Use FreeType's 1/24 em synthetic emboldening strength as a PDF stroke width.
+  const strokeWidth = ttf ? (line.size / 24).toFixed(4) : "0";
   for (const run of runs) {
     if (!run.text) continue;
     const fontName = !ttf && run.bold ? "/F2" : "/F1";
     const enc = ttf
       ? encodeTextWithTtf(run.text, ttf, gidToUni, missing)
       : `(${escapePdfLit(run.text)})`;
-    ops.push(`${fontName} ${line.size} Tf 1 0 0 1 ${x.toFixed(1)} ${cy.toFixed(1)} Tm ${enc} Tj`);
-    x += widthOfString(run.text, line.size);
+    // Tj advances the text matrix with the active font's widths, even across Tf changes.
+    const position = ops.length ? "" : `1 0 0 1 ${margin.toFixed(1)} ${cy.toFixed(1)} Tm `;
+    const embolden = run.bold && Number(strokeWidth) > 0;
+    const paint = embolden ? `${strokeWidth} w 2 Tr ` : "";
+    ops.push(`${fontName} ${line.size} Tf ${position}${paint}${enc} Tj${embolden ? " 0 Tr" : ""}`);
   }
   return ops;
 }
@@ -131,6 +92,7 @@ function wrapFormattedLines(
   rawLines: readonly FormattedTextLine[],
   maxWidthPt: number,
   sanitizeFallback: boolean,
+  glyphAdvance: PdfGlyphAdvance,
 ): FormattedTextLine[] {
   const wrappedLines: FormattedTextLine[] = [];
   for (const line of rawLines) {
@@ -139,7 +101,7 @@ function wrapFormattedLines(
     const runs = sanitizeFallback
       ? baseRuns.map((r) => ({ ...r, text: escapeAsciiFallback(r.text) }))
       : baseRuns;
-    for (const partRuns of wrapRunsToWidth(runs, line.size, maxWidthPt)) {
+    for (const partRuns of wrapRunsToWidth(runs, line.size, maxWidthPt, glyphAdvance)) {
       const partText = partRuns.map((r) => r.text).join("");
       wrappedLines.push({
         text: partText,
@@ -170,6 +132,12 @@ function createPdfFromLines(
       `Invalid marginPt (${String(margin)}): must be finite, >= 0, and leave at least 20pt printable width and height.`,
     );
   }
+  const fontSize = options.fontSize;
+  if (fontSize != null && (!Number.isFinite(fontSize) || fontSize <= 0)) {
+    throw new VellumError("RENDER_FAILED", "PDF fontSize must be a finite positive number.", {
+      details: { fontSize },
+    });
+  }
   const maxWidthPt = pageW - margin * 2;
   const ttf = options.ttfFontBytes ? parseTrueTypeMetrics(options.ttfFontBytes) : null;
   if (!ttf && !options.allowAsciiFallback && rawLines.some((l) => hasNonAsciiText(l.text))) {
@@ -181,7 +149,12 @@ function createPdfFromLines(
   const gidToUni = new Map<number, number>();
   const missing = new Set<string>();
   const sanitizeFallback = !ttf && Boolean(options.allowAsciiFallback);
-  const wrappedLines = wrapFormattedLines(rawLines, maxWidthPt, sanitizeFallback);
+  const wrappedLines = wrapFormattedLines(
+    rawLines,
+    maxWidthPt,
+    sanitizeFallback,
+    createPdfGlyphAdvance(ttf),
+  );
 
   const pagesLines: FormattedTextLine[][] = [[]];
   let y = pageH - margin;
@@ -209,17 +182,22 @@ function createPdfFromLines(
       const data = encodeRawLatin1(ops.join("\n"));
       return addStream(`<< /Length ${data.byteLength} >>`, data);
     });
+    if (missing.size > 0 && !options.allowMissingGlyphFallback) {
+      throw new VellumError(
+        "RENDER_FAILED",
+        "The supplied TrueType font is missing glyphs required by the source text.",
+        { details: { missingGlyphCount: missing.size } },
+      );
+    }
     const fontId = ttf
       ? embedTrueTypeFontPdf(ttf, gidToUni, addText, addStream, UTF8_ENC)
       : addText(
           "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
         );
-    const boldFontId = ttf
-      ? fontId
-      : addText(
-          "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
-        );
-    const resDict = `/Resources << /Font << /F1 ${fontId} 0 R /F2 ${boldFontId} 0 R >> >>`;
+    const boldFont = ttf
+      ? ""
+      : ` /F2 ${addText("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")} 0 R`;
+    const resDict = `/Resources << /Font << /F1 ${fontId} 0 R${boldFont} >> >>`;
     // Update the single /Pages object in place so every page /Parent matches its real /Pages node (#985).
     const pagesId = addText("<< /Type /Pages /Kids [] /Count 0 >>");
     const pageIds = contentIds.map((cid) =>
@@ -267,23 +245,49 @@ export function createPdfFromCsv(csv: string, options: PdfGenerateOptions = {}):
   return createPdfFromLines(lines, options);
 }
 
-/** Wraps a raw RGBA bitmap into a single-page PDF preserving alpha via `/SMask` (#760, #813). */
+/**
+ * Wraps a raw RGBA bitmap into a single-page PDF preserving alpha via `/SMask` (#760, #813).
+ * Reads the first `width * height * 4` bytes of a tightly packed pixel buffer and ignores trailing bytes.
+ * @throws {VellumError} RENDER_FAILED if dimensions are invalid or the pixel buffer is truncated.
+ */
 export function createPdfFromImageRgba(
   rgba: Uint8Array | Uint8ClampedArray,
   width: number,
   height: number,
 ): Uint8Array {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) {
+    throw new VellumError(
+      "RENDER_FAILED",
+      "RGBA image dimensions must be positive safe integers.",
+      {
+        details: { width, height },
+      },
+    );
+  }
+
   const pxCount = width * height;
+  const expectedBytes = pxCount * 4;
+  if (!Number.isSafeInteger(expectedBytes)) {
+    throw new VellumError("RENDER_FAILED", "RGBA image dimensions exceed the safe byte count.", {
+      details: { width, height },
+    });
+  }
+  if (rgba.byteLength < expectedBytes) {
+    throw new VellumError("RENDER_FAILED", "RGBA image pixel data is truncated.", {
+      details: { expectedBytes, actualBytes: rgba.byteLength },
+    });
+  }
+
   const rgb = new Uint8Array(pxCount * 3);
   const alpha = new Uint8Array(pxCount);
   let hasAlpha = false;
   for (let i = 0; i < pxCount; i++) {
-    const a = rgba[i * 4 + 3] ?? 255;
+    const a = rgba[i * 4 + 3];
     alpha[i] = a;
     if (a < 255) hasAlpha = true;
-    rgb[i * 3] = rgba[i * 4] ?? 0;
-    rgb[i * 3 + 1] = rgba[i * 4 + 1] ?? 0;
-    rgb[i * 3 + 2] = rgba[i * 4 + 2] ?? 0;
+    rgb[i * 3] = rgba[i * 4];
+    rgb[i * 3 + 1] = rgba[i * 4 + 1];
+    rgb[i * 3 + 2] = rgba[i * 4 + 2];
   }
   return buildBasicPdf((addText, addStream) => {
     const smaskId = hasAlpha
@@ -329,7 +333,8 @@ export function createPdfPortfolio(
 
     const namePairs: string[] = [];
     for (const f of files) {
-      const mime = f.mimeType.replaceAll("/", "#2F");
+      // Keep media-type parameters as part of the attachment metadata.
+      const mime = escapePdfNameToken(f.mimeType.trim() || "application/octet-stream");
       const efId = addStream(
         `<< /Type /EmbeddedFile /Subtype /${mime} /Length ${f.bytes.byteLength} >>`,
         f.bytes,

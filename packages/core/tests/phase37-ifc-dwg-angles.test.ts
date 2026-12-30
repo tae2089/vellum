@@ -86,3 +86,57 @@ describe("phase 37.2 IFC BIM, DWG compatibility & CAD angle/arc measurement", ()
     expect(measureArcRadius({ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 2 })).toBeNull();
   });
 });
+
+it.each([1e-150, 1e4, 1e150])(
+  "#4265 distinguishes small angles and angles close to 180 degrees at length %s",
+  (length) => {
+    const center = { x: 0, y: 0 };
+    const a = { x: length, y: 0 };
+    const skew = length * 1e-8;
+    const acute = measureAngleDeg(center, a, { x: length, y: skew });
+    const obtuse = measureAngleDeg(center, a, { x: -length, y: skew });
+    expect(acute.radians).toBeCloseTo(1e-8, 15);
+    expect(acute.reflexDegrees).toBeLessThan(360);
+    expect(Math.PI - obtuse.radians).toBeCloseTo(1e-8, 15);
+    expect(obtuse.degrees).toBeLessThan(180);
+    expect(measureAngleDeg(center, a, a).degrees).toBe(0);
+    expect(measureAngleDeg(center, a, { x: -length, y: 0 }).degrees).toBe(180);
+    expect(measureAngleDeg(center, a, { x: 0, y: length }).degrees).toBe(90);
+    expect(measureAngleDeg(center, a, center)).toEqual({
+      degrees: 0,
+      radians: 0,
+      reflexDegrees: 360,
+    });
+  },
+);
+
+it("#4266 resolves the same circle for all point orders while preserving the requested arc", () => {
+  const orders = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+  ] as const;
+  const almostCollinear = [
+    { x: 0, y: 0 },
+    { x: 1, y: 1e-9 },
+    { x: 2, y: 0 },
+  ] as const;
+  const circle = [
+    { x: 1, y: 0 },
+    { x: 0, y: 1 },
+    { x: -1, y: 0 },
+  ] as const;
+  for (const [start, middle, end] of orders) {
+    expect(
+      measureArcRadius(almostCollinear[start], almostCollinear[middle], almostCollinear[end]),
+    ).toBeNull();
+    const arc = measureArcRadius(circle[start], circle[middle], circle[end]);
+    expect(arc?.center.x).toBeCloseTo(0);
+    expect(arc?.center.y).toBeCloseTo(0);
+    expect(arc?.radius).toBeCloseTo(1);
+    expect(arc?.sweepDegrees).toBeCloseTo(middle === 1 ? 180 : 270);
+  }
+});

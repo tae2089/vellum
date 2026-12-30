@@ -186,49 +186,100 @@ export interface BarcodeStampOptions {
   height: number;
 }
 
-function appendCode128Ops(ops: string[], opts: BarcodeStampOptions): void {
+// PDF content operands are decimal numbers, with no exponent notation.
+function pdfDecimal(value: number): string {
+  const [coefficient, exponent] = String(Math.abs(value)).split("e");
+  if (exponent === undefined) return String(value);
+  const [integer, fraction = ""] = coefficient.split(".");
+  const digits = integer + fraction;
+  const point = integer.length + Number(exponent);
+  const sign = value < 0 ? "-" : "";
+  if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`;
+  if (point >= digits.length) return `${sign}${digits.padEnd(point, "0")}`;
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+}
+
+function code128GeometryError(): VellumError {
+  return new VellumError(
+    "PAGE_OPERATION_FAILED",
+    "Code 128 geometry cannot represent distinct bars and spaces in the PDF.",
+  );
+}
+
+function buildCode128Ops(opts: BarcodeStampOptions): string {
+  const { x, y, width, height } = opts;
+  // PDFium stores path coordinates as single-precision floats. The sum of
+  // the rounded operands must still advance to a distinct rectangle edge.
+  const left = Math.fround(x);
+  const bottom = Math.fround(y);
+  const right = Math.fround(left + Math.fround(width));
+  const top = Math.fround(bottom + Math.fround(height));
+  if (!Number.isFinite(right) || !Number.isFinite(top) || !(left < right && bottom < top)) {
+    throw code128GeometryError();
+  }
+
   const code = encodeCode128B(opts.payload);
-  const mw = opts.width / code.widthModules;
+  const moduleWidth = width / code.widthModules;
+  const pdfY = pdfDecimal(y);
+  const pdfHeight = pdfDecimal(height);
+  const ops = [
+    "q",
+    "1 g",
+    `${pdfDecimal(x)} ${pdfY} ${pdfDecimal(width)} ${pdfHeight} re f`,
+    "0 g",
+  ];
+  let previousRight = left;
   let i = 0;
   while (i < code.modules.length) {
     if (code.modules[i] === 1) {
-      const s = i;
+      const start = i;
       while (i < code.modules.length && code.modules[i] === 1) i += 1;
-      ops.push(
-        `${(opts.x + s * mw).toFixed(2)} ${opts.y.toFixed(2)} ${((i - s) * mw).toFixed(2)} ${opts.height.toFixed(2)} re f`,
-      );
+      const barX = x + start * moduleWidth;
+      const barWidth = (i - start) * moduleWidth;
+      const barLeft = Math.fround(barX);
+      const barRight = Math.fround(barLeft + Math.fround(barWidth));
+      if (!(previousRight < barLeft && barLeft < barRight && barRight < right)) {
+        throw code128GeometryError();
+      }
+      previousRight = barRight;
+      ops.push(`${pdfDecimal(barX)} ${pdfY} ${pdfDecimal(barWidth)} ${pdfHeight} re f`);
     } else {
       i += 1;
     }
   }
+  ops.push("Q");
+  return ops.join("\n");
 }
 
 function appendQrOps(ops: string[], opts: BarcodeStampOptions): void {
   const qr = encodeQrCode(opts.payload);
   const quiet = 2;
   const total = qr.size + quiet * 2;
-  const cellW = opts.width / total;
-  const cellH = opts.height / total;
+  const side = Math.min(opts.width, opts.height);
+  const cell = side / total;
+  const x = opts.x + (opts.width - side) / 2;
+  const y = opts.y + (opts.height - side) / 2;
+  const cellSize = cell.toFixed(2);
   for (let r = 0; r < qr.size; r++) {
     for (let c = 0; c < qr.size; c++) {
       if (qr.matrix[r]?.[c]) {
-        const rx = opts.x + (c + quiet) * cellW;
-        const ry = opts.y + (total - 1 - (r + quiet)) * cellH;
-        ops.push(`${rx.toFixed(2)} ${ry.toFixed(2)} ${cellW.toFixed(2)} ${cellH.toFixed(2)} re f`);
+        const rx = x + (c + quiet) * cell;
+        const ry = y + (total - 1 - (r + quiet)) * cell;
+        ops.push(`${rx.toFixed(2)} ${ry.toFixed(2)} ${cellSize} ${cellSize} re f`);
       }
     }
   }
 }
 
 function buildVectorOps(opts: BarcodeStampOptions): string {
+  if (opts.kind === "code128") return buildCode128Ops(opts);
   const ops: string[] = [
     "q",
     "1 g",
     `${opts.x} ${opts.y} ${opts.width} ${opts.height} re f`,
     "0 g",
   ];
-  if (opts.kind === "code128") appendCode128Ops(ops, opts);
-  else appendQrOps(ops, opts);
+  appendQrOps(ops, opts);
   ops.push("Q");
   return ops.join("\n");
 }
@@ -237,6 +288,10 @@ function buildVectorOps(opts: BarcodeStampOptions): string {
  * Stamps a crisp vector Code 128B barcode or QR Code onto `options.pageIndex`
  * in page-tree order, isolating prior graphics transforms and preserving indirect
  * `/Contents` arrays via an incremental PDF update (#788, #789, #790, #797).
+ * QR codes, including their quiet zone, occupy the largest square centered
+ * within the supplied rectangle. The white stamp backing fills the rectangle.
+ * @throws {VellumError} PAGE_OPERATION_FAILED if the stamp bounds are not
+ * finite or its width or height is not positive.
  */
 export function stampBarcodeOnPdf(pdfBytes: Uint8Array, options: BarcodeStampOptions): Uint8Array {
   const ctx = loadEditablePdfContext(pdfBytes, "stamp barcode");
@@ -251,6 +306,21 @@ export function stampBarcodeOnPdf(pdfBytes: Uint8Array, options: BarcodeStampOpt
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       `Page object ${targetPage.objNum} is not directly accessible.`,
+    );
+  }
+
+  const { x, y, width, height } = options;
+  if (
+    ![x, y, width, height].every(Number.isFinite) ||
+    width <= 0 ||
+    height <= 0 ||
+    !Number.isFinite(x + width) ||
+    !Number.isFinite(y + height)
+  ) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Barcode placement requires finite bounds and positive width and height.",
+      { details: { x, y, width, height } },
     );
   }
 

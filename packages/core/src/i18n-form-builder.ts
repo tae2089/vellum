@@ -6,6 +6,7 @@ export interface FormBuilderUiMessages {
   formFieldTypeRadio: string;
   formFieldTypeSelect: string;
   formFieldTypeSignature: string;
+  formBuilderOptionSyntax?: string;
   deleteFieldConfirmTitle: string;
   /** {page} is the 1-based page number and {type} is the localized field type (no field values). */
   deleteFieldConfirmMessage: string;
@@ -28,6 +29,8 @@ export const formBuilderKoUi: FormBuilderUiMessages = {
   formFieldTypeRadio: "라디오 버튼",
   formFieldTypeSelect: "선택 목록",
   formFieldTypeSignature: "서명",
+  formBuilderOptionSyntax:
+    '쉼표가 들어간 옵션은 큰따옴표로 감싸고, 옵션 안의 큰따옴표는 \\"로 입력하세요.',
   deleteFieldConfirmTitle: "필드 삭제 확인",
   deleteFieldConfirmMessage:
     "{page}쪽의 {type} 필드를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
@@ -51,6 +54,8 @@ export const formBuilderEnUi: FormBuilderUiMessages = {
   formFieldTypeRadio: "radio",
   formFieldTypeSelect: "select",
   formFieldTypeSignature: "signature",
+  formBuilderOptionSyntax:
+    'Put options containing commas in double quotes. Escape a quote inside an option as \\".',
   deleteFieldConfirmTitle: "Confirm Field Deletion",
   deleteFieldConfirmMessage:
     "Delete the {type} field on page {page}? This action cannot be undone.",

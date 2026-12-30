@@ -6,6 +6,9 @@ export { convertXfaToAcroFormPdf, type XfaToAcroFormResult } from "./xfa-convert
 const MAX_NESTING_DEPTH = 64;
 const ALLOWED_AGGREGATES = new Set(["sum", "avg", "count", "min", "max"]);
 const COMPARISON_OPS = new Set(["==", "!=", ">", ">=", "<", "<="]);
+// Runtime values use decimal dots and optional comma-separated groups of three digits.
+const NUMERIC_FIELD_RE =
+  /^[+-]?(?:(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
 
 export interface XfaRule {
   targetField: string;
@@ -39,17 +42,30 @@ function assertFiniteCalc(val: number, label: string): number {
   return val;
 }
 
-function toNumeric(val: string | number | boolean | undefined): number {
+type ScalarValue = string | number | boolean;
+type NumericOperand = ScalarValue | undefined;
+type ExpressionValue = ScalarValue | { field: string };
+
+function toNumeric(val: NumericOperand): number {
+  if (val === undefined) return 0;
   if (typeof val === "boolean") return val ? 1 : 0;
-  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+  if (typeof val === "number" && Number.isFinite(val)) return val;
   if (typeof val === "string") {
-    const parsed = Number.parseFloat(val.replaceAll(",", ""));
-    return Number.isFinite(parsed) ? parsed : 0;
+    const text = val.trim();
+    if (!text) return 0;
+    if (NUMERIC_FIELD_RE.test(text)) {
+      const number = Number(text.replaceAll(",", ""));
+      if (Number.isFinite(number)) return number;
+    }
   }
-  return 0;
+  throw new VellumError("PAGE_OPERATION_FAILED", "Invalid numeric value in XFA calculation.");
 }
 
-function resolveRefValues(ref: string, state: XfaRuntimeState): number[] {
+function columnValues(table: XfaRepeatingTable, column: string): NumericOperand[] {
+  return table.rows.map((row) => (Object.hasOwn(row, column) ? row[column] : undefined));
+}
+
+function resolveRefValues(ref: string, state: XfaRuntimeState): NumericOperand[] {
   const parts = ref.split(".");
   if (parts.length === 2 && parts[0] && parts[1]) {
     const [tableName, colName] = parts;
@@ -63,30 +79,36 @@ function resolveRefValues(ref: string, state: XfaRuntimeState): number[] {
     if (!hasCol) {
       throw new VellumError("PAGE_OPERATION_FAILED", `Unknown XFA table column "${ref}".`);
     }
-    return table.rows.map((row) => toNumeric(row[colName]));
+    return columnValues(table, colName);
   }
   // Reject ambiguous unqualified column refs shared by multiple tables regardless of insertion order (#1013).
-  const matchingTables: Array<{ name: string; table: XfaRepeatingTable }> = [];
-  for (const [name, table] of Object.entries(state.tables ?? {})) {
-    if (table.columns.includes(ref)) matchingTables.push({ name, table });
-  }
+  const matchingTables = Object.entries(state.tables ?? {}).filter(([, table]) =>
+    table.columns.includes(ref),
+  );
   if (matchingTables.length > 1) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
-      `Ambiguous XFA column reference "${ref}" found in multiple tables (${matchingTables.map((t) => t.name).join(", ")}). Use table.${ref}.`,
+      `Ambiguous XFA column reference "${ref}" found in multiple tables (${matchingTables.map(([name]) => name).join(", ")}). Use table.${ref}.`,
     );
   }
-  if (matchingTables.length === 1 && matchingTables[0]) {
-    return matchingTables[0].table.rows.map((row) => toNumeric(row[ref]));
+  const match = matchingTables[0];
+  const hasScalar = Object.hasOwn(state.values, ref);
+  if (match && hasScalar) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      `Ambiguous XFA reference "${ref}" names both a field and a table column. Use ${match[0]}.${ref} for the column or a scalar expression for the field.`,
+    );
   }
-  if (Object.hasOwn(state.values, ref)) return [toNumeric(state.values[ref])];
+  if (match) return columnValues(match[1], ref);
+  if (hasScalar) return [state.values[ref]];
   throw new VellumError("PAGE_OPERATION_FAILED", `Unknown XFA field reference "${ref}".`);
 }
 
-function applyAggregate(fn: string, nums: readonly number[]): number {
+function applyAggregate(fn: string, inputs: readonly NumericOperand[]): number {
   const key = fn.toLowerCase();
-  if (key === "count") return nums.length;
-  if (nums.length === 0) return 0;
+  if (key === "count") return inputs.length;
+  if (inputs.length === 0) return 0;
+  const nums = inputs.map(toNumeric);
   if (key === "sum")
     return assertFiniteCalc(
       nums.reduce((a, b) => a + b, 0),
@@ -98,11 +120,7 @@ function applyAggregate(fn: string, nums: readonly number[]): number {
   throw new VellumError("PAGE_OPERATION_FAILED", `Unsupported XFA function "${fn}".`);
 }
 
-function compareValues(
-  op: string,
-  left: number | string | boolean,
-  right: number | string | boolean,
-): boolean {
+function compareValues(op: string, left: ScalarValue, right: ScalarValue): boolean {
   if (op === "==") {
     return typeof left === "string" || typeof right === "string"
       ? String(left) === String(right)
@@ -158,7 +176,15 @@ class SafeExprParser {
     }
   }
 
-  parse(): number | string | boolean {
+  private scalar(value: ExpressionValue): ScalarValue {
+    if (typeof value !== "object") return value;
+    if (!Object.hasOwn(this.state.values, value.field)) {
+      throw new VellumError("PAGE_OPERATION_FAILED", `Unknown XFA field "${value.field}".`);
+    }
+    return this.state.values[value.field] ?? 0;
+  }
+
+  parse(): ScalarValue {
     const result = this.parseComparison();
     if (this.peek().kind !== "eof") {
       throw new VellumError(
@@ -166,43 +192,43 @@ class SafeExprParser {
         `Unexpected trailing token "${this.peek().value}" in XFA expression.`,
       );
     }
-    return result;
+    return this.scalar(result);
   }
 
-  private parseComparison(): number | string | boolean {
+  private parseComparison(): ExpressionValue {
     const left = this.parseAdd();
     const tok = this.peek();
     if (tok.kind === "op" && COMPARISON_OPS.has(tok.value)) {
       this.next();
       const right = this.parseAdd();
-      return compareValues(tok.value, left, right);
+      return compareValues(tok.value, this.scalar(left), this.scalar(right));
     }
     return left;
   }
 
-  private parseAdd(): number | string | boolean {
+  private parseAdd(): ExpressionValue {
     let left = this.parseMul();
     while (this.peek().kind === "op" && (this.peek().value === "+" || this.peek().value === "-")) {
       const op = this.next().value;
       const right = this.parseMul();
-      left = assertFiniteCalc(
-        op === "+" ? toNumeric(left) + toNumeric(right) : toNumeric(left) - toNumeric(right),
-        op,
-      );
+      const ln = toNumeric(this.scalar(left));
+      const rn = toNumeric(this.scalar(right));
+      left = assertFiniteCalc(op === "+" ? ln + rn : ln - rn, op);
     }
     return left;
   }
 
-  private parseMul(): number | string | boolean {
+  private parseMul(): ExpressionValue {
     let left = this.parsePrimary();
     while (this.peek().kind === "op" && (this.peek().value === "*" || this.peek().value === "/")) {
       const op = this.next().value;
       const right = this.parsePrimary();
-      const rNum = toNumeric(right);
+      const rNum = toNumeric(this.scalar(right));
       if (op === "/" && rNum === 0) {
         throw new VellumError("PAGE_OPERATION_FAILED", "Division by zero in XFA expression.");
       }
-      left = assertFiniteCalc(op === "*" ? toNumeric(left) * rNum : toNumeric(left) / rNum, op);
+      const lNum = toNumeric(this.scalar(left));
+      left = assertFiniteCalc(op === "*" ? lNum * rNum : lNum / rNum, op);
     }
     return left;
   }
@@ -214,41 +240,40 @@ class SafeExprParser {
     this.next(); // consume '('
     this.enterDepth();
     try {
-      const nums: number[] = [];
-      while (this.peek().kind !== "rparen" && this.peek().kind !== "eof") {
-        const arg = this.peek();
-        if (
-          arg.kind === "ident" &&
-          (this.tokens[this.pos + 1]?.kind === "comma" ||
-            this.tokens[this.pos + 1]?.kind === "rparen")
-        ) {
-          nums.push(...resolveRefValues(this.next().value, this.state));
-        } else {
-          nums.push(toNumeric(this.parseAdd()));
-        }
-        if (this.peek().kind === "comma") this.next();
-        else if (this.peek().kind !== "rparen") {
+      if (this.peek().kind === "rparen") {
+        this.next();
+        return applyAggregate(fnName, []);
+      }
+      const inputs: NumericOperand[] = [];
+      while (this.peek().kind !== "eof") {
+        const arg = this.parseAdd();
+        if (typeof arg === "object") inputs.push(...resolveRefValues(arg.field, this.state));
+        else inputs.push(arg);
+        const separator = this.peek().kind;
+        if (separator === "rparen") break;
+        if (separator !== "comma") {
           throw new VellumError("PAGE_OPERATION_FAILED", "Missing comma or ')' in XFA call.");
         }
+        this.next();
       }
       if (this.peek().kind !== "rparen") {
         throw new VellumError("PAGE_OPERATION_FAILED", `Unclosed call to "${fnName}".`);
       }
       this.next();
-      return applyAggregate(fnName, nums);
+      return applyAggregate(fnName, inputs);
     } finally {
       this.depth -= 1;
     }
   }
 
-  private parsePrimary(): number | string | boolean {
+  private parsePrimary(): ExpressionValue {
     const tok = this.next();
     if (tok.kind === "num") return parseNumberLiteral(tok.value);
     if (tok.kind === "str") return tok.value;
     if (tok.kind === "op" && tok.value === "-") {
       this.enterDepth();
       try {
-        return -toNumeric(this.parsePrimary());
+        return -toNumeric(this.scalar(this.parsePrimary()));
       } finally {
         this.depth -= 1;
       }
@@ -268,10 +293,7 @@ class SafeExprParser {
     }
     if (tok.kind === "ident") {
       if (this.peek().kind === "lparen") return this.parseCall(tok.value);
-      if (!Object.hasOwn(this.state.values, tok.value)) {
-        throw new VellumError("PAGE_OPERATION_FAILED", `Unknown XFA field "${tok.value}".`);
-      }
-      return this.state.values[tok.value] ?? 0;
+      return { field: tok.value };
     }
     throw new VellumError("PAGE_OPERATION_FAILED", "Missing operand in XFA expression.");
   }

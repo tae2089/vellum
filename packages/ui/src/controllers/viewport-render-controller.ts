@@ -11,9 +11,8 @@ import { DEFAULT_MAX_CACHED_PAGES, PageCacheController } from "./page-cache-cont
 import {
   abortAllTracked,
   abortTracked,
-  attachThumbScrollEndGuard,
   attachTiledScrollListener,
-  computeAverageThumbHeight,
+  computeThumbCenterPage,
   computeTileBoundsKey,
   createThumbObserver,
   fetchAndStorePageMetadata,
@@ -21,14 +20,17 @@ import {
   isTiledRenderActive,
   renderSlotWithEngine,
   scrollThumbListToPage,
-  shiftedThumbCenter,
   syncSiblingFormFieldsInMap,
 } from "./viewport-cache-helpers.js";
 import { type RenderHost, ViewportInterruption } from "./viewport-interruption.js";
+import {
+  attachThumbScrollEndGuard,
+  readThumbListMetrics,
+  thumbnailOffsets,
+} from "./viewport-thumb-heights.js";
 import { renderSingleThumbnailItem } from "./viewport-thumb-loader.js";
 
 const EAGER_THUMBNAIL_FALLBACK_COUNT = 12;
-const THUMB_ESTIMATED_HEIGHT_PX = 160;
 export class ViewportRenderController {
   private observer: IntersectionObserver | null = null;
   private thumbObserver: IntersectionObserver | null = null;
@@ -47,7 +49,6 @@ export class ViewportRenderController {
   private textEpoch = 0;
   private ignoreThumbScroll = false;
   private clearThumbScrollGuard: (() => void) | null = null;
-  private avgThumbHeightPx = THUMB_ESTIMATED_HEIGHT_PX;
   thumbCenterPage: number | null = null;
   locale?: VellumLocale;
   readonly pageTexts = new Map<number, PageTextContent>();
@@ -107,16 +108,16 @@ export class ViewportRenderController {
     this.inflightTexts.clear();
   }
 
-  setThumbScroll(scrollTop: number, clientHeight: number, totalPages: number): boolean {
-    if (totalPages <= 0 || this.ignoreThumbScroll) return false;
-    const center = shiftedThumbCenter(
-      scrollTop,
-      clientHeight,
-      totalPages,
-      this.avgThumbHeightPx,
-      this.thumbCenterPage,
+  setThumbScroll(sidebar: HTMLElement, doc: DocumentInfo | null, rotation: Rotation): boolean {
+    if (!doc?.pages.length || this.ignoreThumbScroll) return false;
+    const metrics = readThumbListMetrics(sidebar);
+    const center = computeThumbCenterPage(
+      sidebar.scrollTop,
+      sidebar.clientHeight,
+      thumbnailOffsets(doc.pages, rotation),
+      metrics,
     );
-    if (center === null) return false;
+    if (this.thumbCenterPage !== null && Math.abs(center - this.thumbCenterPage) < 5) return false;
     this.thumbCenterPage = center;
     return true;
   }
@@ -130,20 +131,16 @@ export class ViewportRenderController {
     pageNumber: number,
   ): void {
     this.thumbCenterPage = null;
-    this.avgThumbHeightPx = doc
-      ? computeAverageThumbHeight(doc.pages, rotation)
-      : THUMB_ESTIMATED_HEIGHT_PX;
     this.clearThumbGuard();
     this.ignoreThumbScroll = true;
     const sidebar = root.querySelector<HTMLElement>(".sidebar-content");
     this.clearThumbScrollGuard = attachThumbScrollEndGuard(sidebar, () => this.clearThumbGuard());
-    scrollThumbListToPage(root, pageNumber, this.avgThumbHeightPx);
+    scrollThumbListToPage(root, pageNumber, thumbnailOffsets(doc?.pages ?? [], rotation));
     if (doc) void this.renderThumbnails(root, doc, engine, rotation);
   }
 
   reset(): void {
     this.clearThumbGuard();
-    this.avgThumbHeightPx = THUMB_ESTIMATED_HEIGHT_PX;
     this.interruption.reset();
     this.thumbCenterPage = null;
     this.clearPageCache();
@@ -375,6 +372,7 @@ export class ViewportRenderController {
     if (!doc) return;
     const canvases = Array.from(root.querySelectorAll<HTMLCanvasElement>(".thumb-canvas"));
     const sidebarContent = root.querySelector<HTMLElement>(".sidebar-content");
+    if (sidebarContent) readThumbListMetrics(sidebarContent);
     if (!sidebarContent || typeof IntersectionObserver === "undefined") {
       for (const c of canvases.slice(0, EAGER_THUMBNAIL_FALLBACK_COUNT)) {
         await this.renderSingleThumbnail(c, doc, engine, rotation);

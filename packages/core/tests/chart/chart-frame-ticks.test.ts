@@ -29,3 +29,39 @@ test("#2666 chart frame and axis tick styles survive parsing and tick geometry",
   expect(ctx.lineTo).toHaveBeenCalledWith(70, 113);
   expect(ctx.lineTo).toHaveBeenCalledWith(17, 110);
 });
+
+test("#4301 major ticks come from the real chart-axis child", () => {
+  const axis = `
+    <!-- <c:majorTickMark val="out"/> -->
+    <![CDATA[<c:majorTickMark val="none"/>]]>
+    <c:extLst><c:ext><c:majorTickMark val="cross"/></c:ext></c:extLst>
+    <foreign:majorTickMark val="out"/>
+    <c:majorTickMark xmlns:c="urn:foreign" val="out"/>
+    <c:majorTickMark custom-val="cross" note="a > b" val="in"></c:majorTickMark>
+  `;
+  const chart = parseOoxmlChartXml(
+    `<c:chartSpace><c:chart><c:plotArea><c:barChart/><c:catAx>${axis}</c:catAx></c:plotArea></c:chart></c:chartSpace>`,
+  );
+  expect(chart.catAxis?.majorTickMark).toBe("in");
+});
+
+test("#4301 accepts the chart namespace declaration inherited from the parent axis", () => {
+  const chartNs = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+  const chart = parseOoxmlChartXml(
+    `<c:chartSpace><c:chart><c:plotArea><c:barChart/>
+      <c:catAx xmlns:q="${chartNs}"><q:majorTickMark val="cross"/></c:catAx>
+      <c:valAx xmlns:c="urn:foreign"><c:majorTickMark val="out"/></c:valAx>
+    </c:plotArea></c:chart></c:chartSpace>`,
+  );
+  expect(chart.catAxis?.majorTickMark).toBe("cross");
+  expect(chart.valAxis?.majorTickMark).toBeUndefined();
+});
+
+test("#4301 leaves missing, invalid, and qualified or lookalike val attributes unset", () => {
+  for (const attrs of ["", ' val="other"', ' custom-val="out"', ' q:val="in"']) {
+    const chart = parseOoxmlChartXml(
+      `<c:chartSpace><c:chart><c:plotArea><c:barChart/><c:catAx><c:majorTickMark${attrs}/></c:catAx></c:plotArea></c:chart></c:chartSpace>`,
+    );
+    expect(chart.catAxis?.majorTickMark).toBeUndefined();
+  }
+});

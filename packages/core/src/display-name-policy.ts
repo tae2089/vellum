@@ -1,4 +1,6 @@
-const DEFAULT_MAX_LENGTH = 120;
+import { truncateToGraphemeBoundary } from "./graphemes.js";
+
+export const DEFAULT_DISPLAY_NAME_MAX_LENGTH = 120;
 
 function isBidiOrControlCode(code: number): boolean {
   if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
@@ -17,18 +19,17 @@ function cleanName(raw: string): string {
 
 function shorten(cleaned: string, limit: number): string {
   if (cleaned.length <= limit) return cleaned;
-  let end = limit - 1;
-  // Keep the UTF-16 length budget without splitting a surrogate pair.
-  const last = cleaned.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end--;
-  return `${cleaned.slice(0, end).trimEnd()}…`;
+  return `${truncateToGraphemeBoundary(cleaned, limit - 1).trimEnd()}…`;
 }
 
 /**
  * Strips Unicode bidirectional override/isolate controls and ASCII/C1 control characters
  * from untrusted document-supplied names (titles, attachments, bookmarks, downloads) (#1003).
  */
-export function sanitizeDisplayName(raw: string, maxLength = DEFAULT_MAX_LENGTH): string {
+export function sanitizeDisplayName(
+  raw: string,
+  maxLength = DEFAULT_DISPLAY_NAME_MAX_LENGTH,
+): string {
   return shorten(cleanName(raw), Math.max(8, Math.floor(maxLength)));
 }
 
@@ -42,9 +43,9 @@ export function splitFileNameExtension(raw: string): {
   const dot = cleaned.lastIndexOf(".");
   const suffix = dot > 0 ? cleaned.slice(dot) : "";
   if (!/^\.[\p{L}\p{N}][\p{L}\p{M}\p{N}_+-]{0,15}$/u.test(suffix)) {
-    const fullName = shorten(cleaned, DEFAULT_MAX_LENGTH);
+    const fullName = shorten(cleaned, DEFAULT_DISPLAY_NAME_MAX_LENGTH);
     return { baseName: fullName, extension: "", fullName };
   }
-  const baseName = shorten(cleaned.slice(0, dot), DEFAULT_MAX_LENGTH - suffix.length);
+  const baseName = shorten(cleaned.slice(0, dot), DEFAULT_DISPLAY_NAME_MAX_LENGTH - suffix.length);
   return { baseName, extension: suffix.toLowerCase(), fullName: baseName + suffix };
 }

@@ -1,66 +1,20 @@
-import { formatXlsxNumber } from "./xlsx/xlsx-numfmt.js";
+import { graphemes } from "../graphemes.js";
+import { getXmlAttr, matchTagBlocks } from "./docx/docx-xml.js";
+import { resolvePresetColor } from "./pptx/pptx-color-utils.js";
+import { generalNumber } from "./xlsx/xlsx-exponent.js";
+import { formatXlsxNumber, isXlsxDateFormatCode } from "./xlsx/xlsx-numfmt.js";
 
 const CHART_FORMAT_ID = 164;
+const MAX_TICK_DECIMALS = 6;
 const NO_BUILTIN_FORMATS = new Map<number, string>();
-
-const SHORT_MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
-
-const FULL_MONTHS = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
-] as const;
-
-const PRESET_COLOR_MAP: Record<string, string> = {
-  black: "#000000",
-  white: "#ffffff",
-  red: "#ff0000",
-  green: "#008000",
-  lime: "#00ff00",
-  blue: "#0000ff",
-  yellow: "#ffff00",
-  orange: "#ffa500",
-  purple: "#800080",
-  gray: "#808080",
-  grey: "#808080",
-  cyan: "#00ffff",
-  magenta: "#ff00ff",
-};
-
-const EXCEL_1900_EPOCH_MS = Date.UTC(1899, 11, 30);
-const EXCEL_1900_PRE_MAR_EPOCH_MS = Date.UTC(1899, 11, 31);
-const EXCEL_1904_EPOCH_MS = Date.UTC(1904, 0, 1);
-const MS_PER_DAY = 86_400_000;
 
 /** Extracts a CSS `#rrggbb` color from an `<a:solidFill>` XML fragment. */
 export function extractSolidFillHex(xml: string | undefined): string | undefined {
   if (!xml) return undefined;
   const srgb = /<a:srgbClr\b[^>]*\bval\s*=\s*["']([0-9A-Fa-f]{6,8})["']/i.exec(xml)?.[1];
   if (srgb) return `#${srgb.slice(-6).toLowerCase()}`;
-  const prst = /<a:prstClr\b[^>]*\bval\s*=\s*["']([A-Za-z]+)["']/i.exec(xml)?.[1]?.toLowerCase();
-  return prst ? PRESET_COLOR_MAP[prst] : undefined;
+  const preset = matchTagBlocks(xml, "a:prstClr")[0];
+  return preset ? (resolvePresetColor(getXmlAttr(preset.header, "val")) ?? undefined) : undefined;
 }
 
 function stripFormatLiterals(formatCode: string): string {
@@ -71,13 +25,6 @@ function stripFormatLiterals(formatCode: string): string {
     .replace(/\[[^\]]*\]/g, "");
 }
 
-/** Returns true when an Excel `numFmt` format code represents a date or time value. */
-export function isDateFormatCode(formatCode: string | undefined): boolean {
-  if (!formatCode || formatCode.toLowerCase() === "general") return false;
-  const cleaned = stripFormatLiterals(formatCode.split(";")[0] ?? formatCode);
-  return /[ydmhs]/i.test(cleaned);
-}
-
 /** Returns true when an Excel `numFmt` format code represents a percentage. */
 export function isPercentFormatCode(formatCode: string | undefined): boolean {
   if (!formatCode || formatCode.toLowerCase() === "general") return false;
@@ -85,77 +32,36 @@ export function isPercentFormatCode(formatCode: string | undefined): boolean {
   return cleaned.includes("%");
 }
 
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
+function formatChartCode(value: number, code: string, date1904: boolean | undefined): string {
+  return formatXlsxNumber(
+    String(value),
+    CHART_FORMAT_ID,
+    new Map([[CHART_FORMAT_ID, code]]),
+    NO_BUILTIN_FORMATS,
+    date1904,
+  );
 }
 
-function formatDateToken(token: string, dt: Date, prevWasHourOrNextSec: boolean): string {
-  const lower = token.toLowerCase();
-  const year = dt.getUTCFullYear();
-  const month = dt.getUTCMonth();
-  const day = dt.getUTCDate();
-  if (lower === "yyyy") return String(year);
-  if (lower === "yy") return pad2(year % 100);
-  if (lower === "mmmm") return FULL_MONTHS[month] ?? "";
-  if (lower === "mmm") return SHORT_MONTHS[month] ?? "";
-  if (lower === "mm") return prevWasHourOrNextSec ? pad2(dt.getUTCMinutes()) : pad2(month + 1);
-  if (lower === "m") return prevWasHourOrNextSec ? String(dt.getUTCMinutes()) : String(month + 1);
-  if (lower === "dd") return pad2(day);
-  if (lower === "d") return String(day);
-  if (lower === "hh") return pad2(dt.getUTCHours());
-  if (lower === "h") return String(dt.getUTCHours());
-  if (lower === "ss") return pad2(dt.getUTCSeconds());
-  if (lower === "s") return String(dt.getUTCSeconds());
-  return token;
-}
-
-/** Formats an Excel date serial number according to an OOXML `numFmt` code. */
+/** Formats an Excel date serial number via the same formatter as a worksheet cell. */
 export function formatExcelSerialDate(
   serial: number,
   formatCode: string,
   date1904 = false,
 ): string {
-  if (!Number.isFinite(serial)) return "";
-  const epoch = date1904
-    ? EXCEL_1904_EPOCH_MS
-    : serial >= 61
-      ? EXCEL_1900_EPOCH_MS
-      : EXCEL_1900_PRE_MAR_EPOCH_MS;
-  const dt = new Date(epoch + Math.round(serial * MS_PER_DAY));
-  const section = (formatCode.split(";")[0] ?? formatCode).replace(/\[[^\]]*\]/g, "");
-  const tokenRe = /"([^"]*)"|\\(.)|(yyyy|yy|mmmm|mmm|mm|m|dd|d|hh|h|ss|s)/gi;
-  const matches = [...section.matchAll(tokenRe)];
-  let out = "";
-  let cursor = 0;
-  for (let i = 0; i < matches.length; i++) {
-    const m = matches[i];
-    if (!m || m.index === undefined) continue;
-    out += section.slice(cursor, m.index);
-    if (m[1] !== undefined) out += m[1];
-    else if (m[2] !== undefined) out += m[2];
-    else if (m[3] !== undefined) {
-      const prev = matches[i - 1]?.[3]?.toLowerCase() ?? "";
-      const next = matches[i + 1]?.[3]?.toLowerCase() ?? "";
-      const isMinute = prev === "h" || prev === "hh" || next === "s" || next === "ss";
-      out += formatDateToken(m[3], dt, isMinute);
-    }
-    cursor = m.index + m[0].length;
-  }
-  return out + section.slice(cursor);
+  return Number.isFinite(serial) ? formatChartCode(serial, formatCode, date1904) : "";
 }
 
-/** Formats a chart category label, converting Excel date serials when `formatCode` is a date pattern. */
+/** Converts numeric date categories while keeping text and non-date category labels original. */
 export function formatChartCategory(
   raw: string,
   formatCode: string | undefined,
   date1904 = false,
 ): string {
-  if (!formatCode || !isDateFormatCode(formatCode)) return raw;
+  if (!formatCode) return raw;
   const trimmed = raw.trim();
-  if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return raw;
-  const serial = Number.parseFloat(trimmed);
-  if (!Number.isFinite(serial) || serial < 0 || serial > 2958465) return raw;
-  return formatExcelSerialDate(serial, formatCode, date1904);
+  if (!/^-?\d+(\.\d+)?$/.test(trimmed) || !isXlsxDateFormatCode(formatCode)) return raw;
+  const serial = Number(trimmed);
+  return Number.isFinite(serial) ? formatExcelSerialDate(serial, formatCode, date1904) : raw;
 }
 
 function formatTrimmedDecimal(value: number, maxDecimals: number): string {
@@ -172,7 +78,17 @@ function requiredDecimalsForStep(step: number): number {
   const needed = Math.ceil(-Math.log10(abs));
   const scaled = abs * 10 ** needed;
   const extra = Math.abs(scaled - Math.round(scaled)) > 0.05 ? 1 : 0;
-  return Math.min(6, needed + extra);
+  return Math.min(MAX_TICK_DECIMALS, needed + extra);
+}
+
+/** Preserve the displayed interval's precision while allowing compact exponent notation. */
+function formatFineTick(value: number, step: number): string {
+  // Use Excel's significant digits to avoid exposing floating-point noise from display-unit division.
+  const [mantissa, exponent = "0"] = generalNumber(step).split("E");
+  const fractionalDigits = mantissa?.split(".")[1]?.length ?? 0;
+  const decimals = Math.max(-Math.floor(Math.log10(step)), fractionalDigits - Number(exponent));
+  // Beyond toFixed's supported precision, the shortest round-trip string still distinguishes numbers.
+  return decimals <= 100 ? String(Number(value.toFixed(decimals))) : String(value);
 }
 
 /** Ticks can be closer than the precision of their simple number format. */
@@ -201,9 +117,11 @@ export function formatChartNumber(
     return `${formatTrimmedDecimal(value, Math.max(1, decimals))}%`;
   }
   if (!formatCode || formatCode.toLowerCase() === "general") {
+    const step = options?.step;
+    if (step !== undefined && step > 0 && step < 10 ** -MAX_TICK_DECIMALS)
+      return formatFineTick(value, step);
     const auto = Math.abs(value) > 0 && Math.abs(value) < 1 ? 2 : 1;
-    const decimals =
-      options?.step !== undefined ? Math.max(1, requiredDecimalsForStep(options.step)) : auto;
+    const decimals = step !== undefined ? Math.max(1, requiredDecimalsForStep(step)) : auto;
     return formatTrimmedDecimal(value, decimals);
   }
   // The cell formatter drops accounting padding; on a chart it aligns isolated tick labels.
@@ -211,13 +129,7 @@ export function formatChartNumber(
     token.startsWith("_") ? '" "' : token,
   );
   const code = formatWithTickPrecision(padded, options?.step);
-  return formatXlsxNumber(
-    String(value),
-    CHART_FORMAT_ID,
-    new Map([[CHART_FORMAT_ID, code]]),
-    NO_BUILTIN_FORMATS,
-    options?.date1904,
-  );
+  return formatChartCode(value, code, options?.date1904);
 }
 
 function isWideGlyph(codePoint: number): boolean {
@@ -265,36 +177,63 @@ export function truncateWithEllipsis(
   return out.length > 0 ? `${out.trimEnd()}…` : "…";
 }
 
-/** Splits a label into at most two lines, preferring word boundaries and balanced lengths. */
+type LineBreak = readonly [firstEnd: number, secondStart: number];
+
+function balancedLabelBreak(
+  text: string,
+  breaks: readonly LineBreak[],
+  maxWidth: number,
+  measure: (line: string) => number,
+): [string, string] | null {
+  let low = 0;
+  let high = breaks.length - 1;
+  let best: [string, string] | null = null;
+  let smallestGap = Infinity;
+  // Later breaks move text from the second line to the first. Search near the
+  // width crossover to bound measured substrings even for very long labels.
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const boundary = breaks[middle];
+    if (!boundary) break;
+    const first = text.slice(0, boundary[0]);
+    const second = text.slice(boundary[1]);
+    const firstWidth = measure(first);
+    const secondWidth = measure(second);
+    const gap = Math.abs(firstWidth - secondWidth);
+    if (firstWidth <= maxWidth && secondWidth <= maxWidth && gap < smallestGap) {
+      best = [first, second];
+      smallestGap = gap;
+    }
+    if (firstWidth === secondWidth) break;
+    if (firstWidth < secondWidth) low = middle + 1;
+    else high = middle - 1;
+  }
+  return best;
+}
+
+/** Splits a label into at most two lines, preferring word boundaries and balanced widths. */
 export function wrapLabelTwoLines(
   text: string,
   maxWidth: number,
   fontSize: number,
   ctx?: CanvasRenderingContext2D,
 ): [string, string] | null {
-  if (estimateTextWidth(text, fontSize, ctx) <= maxWidth) return null;
+  const measure = (line: string) => estimateTextWidth(line, fontSize, ctx);
+  if (measure(text) <= maxWidth) return null;
   const trimmed = text.trim();
-  const spaceIdx = trimmed.indexOf(" ");
-  if (spaceIdx > 0) {
-    const l1 = trimmed.slice(0, spaceIdx).trim();
-    const l2 = trimmed.slice(spaceIdx + 1).trim();
-    if (
-      estimateTextWidth(l1, fontSize, ctx) <= maxWidth &&
-      estimateTextWidth(l2, fontSize, ctx) <= maxWidth
-    ) {
-      return [l1, l2];
-    }
+  // Use space separators and tabs while skipping Unicode's nonbreaking space characters.
+  const wordBreaks = Array.from(
+    trimmed.matchAll(/(?:(?![\u00a0\u2007\u202f])[\t\p{Zs}])+/gu),
+    (m) => [m.index, m.index + m[0].length] as const,
+  );
+  const split = balancedLabelBreak(trimmed, wordBreaks, maxWidth, measure);
+  if (split) return split;
+
+  const clusterBreaks: LineBreak[] = [];
+  let offset = 0;
+  for (const cluster of graphemes(trimmed)) {
+    offset += cluster.length;
+    if (offset < trimmed.length) clusterBreaks.push([offset, offset]);
   }
-  const chars = [...trimmed];
-  if (chars.length < 4) return null;
-  const mid = Math.ceil(chars.length / 2);
-  const l1 = chars.slice(0, mid).join("");
-  const l2 = chars.slice(mid).join("");
-  if (
-    estimateTextWidth(l1, fontSize, ctx) <= maxWidth &&
-    estimateTextWidth(l2, fontSize, ctx) <= maxWidth
-  ) {
-    return [l1, l2];
-  }
-  return null;
+  return balancedLabelBreak(trimmed, clusterBreaks, maxWidth, measure);
 }

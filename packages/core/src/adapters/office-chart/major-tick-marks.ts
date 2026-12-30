@@ -1,12 +1,15 @@
 import type { PlotRect, ValueRange } from "../office-chart-axes.js";
 import { categoryPointX, valueAxisCoordinate } from "./axis-crossing.js";
 import type { OoxmlChartAxis } from "./chart-types.js";
+import { type ChartXmlChild, chartChildValue } from "./chart-xml-children.js";
 import { dateCategoryFraction } from "./date-categories.js";
 
 export type ChartMajorTickMark = "cross" | "out" | "in" | "none";
 
-export function parseMajorTickMark(xml: string): Pick<OoxmlChartAxis, "majorTickMark"> {
-  const val = /<c:majorTickMark\b[^>]*\bval\s*=\s*["'](cross|out|in|none)["']/.exec(xml)?.[1];
+export function parseMajorTickMark(
+  children: readonly ChartXmlChild[],
+): Pick<OoxmlChartAxis, "majorTickMark"> {
+  const val = chartChildValue(children, "majorTickMark");
   return val === "cross" || val === "out" || val === "in" || val === "none"
     ? { majorTickMark: val }
     : {};

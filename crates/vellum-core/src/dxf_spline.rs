@@ -208,11 +208,7 @@ fn eval_de_boor(
             let kl = knots.get(j + span - degree).copied().unwrap_or(0.0);
             let kr = knots.get(j + 1 + span - r).copied().unwrap_or(1.0);
             let denom = kr - kl;
-            let alpha = if denom.abs() > 1e-9 {
-                (t - kl) / denom
-            } else {
-                0.0
-            };
+            let alpha = if denom > 0.0 { (t - kl) / denom } else { 0.0 };
             d[j] = HomogeneousPoint {
                 x: (1.0 - alpha) * d[j - 1].x + alpha * d[j].x,
                 y: (1.0 - alpha) * d[j - 1].y + alpha * d[j].y,
@@ -268,6 +264,55 @@ fn sample_catmull_rom(pts: &[DxfPoint], segs: usize) -> Vec<DxfPoint> {
     out
 }
 
+fn spline_boundaries(knots: &[f64]) -> Vec<f64> {
+    let mut boundaries = Vec::new();
+    let mut previous = f64::NEG_INFINITY;
+    for &knot in knots {
+        if !knot.is_finite() || knot < previous {
+            return Vec::new();
+        }
+        if knot > previous {
+            boundaries.push(knot);
+        }
+        previous = knot;
+    }
+    boundaries
+}
+
+fn sample_spline_spans(
+    boundaries: &[f64],
+    steps: usize,
+    evaluate: impl Fn(f64) -> DxfPoint,
+) -> Vec<DxfPoint> {
+    let mut points = Vec::with_capacity(steps + 1);
+    let Some(&first) = boundaries.first() else {
+        return points;
+    };
+    points.push(evaluate(first));
+    let span_count = boundaries.len() - 1;
+    let mut used = 0;
+    for (index, pair) in boundaries.windows(2).enumerate() {
+        let start = pair[0];
+        let end = pair[1];
+        // Allocate by span so a short knot interval gets the same attention as a long one.
+        let prefix_steps = (index + 1) * steps / span_count;
+        let divisions = prefix_steps - used;
+        let mut previous = start;
+        for j in 1..divisions {
+            #[allow(clippy::cast_precision_loss)]
+            let fraction = j as f64 / divisions as f64;
+            let param = (1.0 - fraction) * start + fraction * end;
+            if param > previous && param < end {
+                points.push(evaluate(param));
+                previous = param;
+            }
+        }
+        points.push(evaluate(end));
+        used = prefix_steps;
+    }
+    points
+}
+
 fn tessellate_spline(
     degree: usize,
     knots: &[f64],
@@ -277,27 +322,22 @@ fn tessellate_spline(
     warnings: &mut Vec<String>,
 ) -> Vec<DxfPoint> {
     if control.len() > degree && knots.len() > control.len() + degree {
-        let t_min = knots[degree];
-        let t_max = knots[control.len()];
-        let raw_steps = (control.len() * 8).max(16);
-        let steps = raw_steps.min(MAX_DXF_SPLINE_SAMPLES);
-        if raw_steps > MAX_DXF_SPLINE_SAMPLES {
-            warnings.push(format!(
-                "DXF SPLINE curve samples capped at {MAX_DXF_SPLINE_SAMPLES}."
-            ));
+        let boundaries = spline_boundaries(&knots[degree..=control.len()]);
+        if boundaries.len() >= 2 {
+            let raw_steps = (control.len() * 8).max(16);
+            let steps = raw_steps.min(MAX_DXF_SPLINE_SAMPLES);
+            if raw_steps > MAX_DXF_SPLINE_SAMPLES {
+                warnings.push(format!(
+                    "DXF SPLINE curve samples capped at {MAX_DXF_SPLINE_SAMPLES}."
+                ));
+            }
+            return sample_spline_spans(&boundaries, steps, |param| {
+                eval_de_boor(degree, param, control, weights, knots)
+            });
         }
-        let mut pts = Vec::with_capacity(steps + 1);
-        for i in 0..=steps {
-            #[allow(clippy::cast_precision_loss)]
-            let param = if i == steps {
-                t_max
-            } else {
-                t_min + (t_max - t_min) * (i as f64) / (steps as f64)
-            };
-            pts.push(eval_de_boor(degree, param, control, weights, knots));
-        }
-        pts
-    } else if fit.len() >= 2 {
+        warnings.push("DXF SPLINE knot domain is invalid; using fallback points.".to_string());
+    }
+    if fit.len() >= 2 {
         let segs = (MAX_DXF_SPLINE_SAMPLES / (fit.len() - 1)).clamp(1, 8);
         sample_catmull_rom(fit, segs)
     } else {

@@ -1,4 +1,5 @@
-import { matchBalancedTags } from "../office-xml-balance.js";
+import type { matchBalancedTags } from "../office-xml-balance.js";
+import type { ChartAxisMarkup } from "./chart-xml-children.js";
 import { isOverlayPlot } from "./plot-support.js";
 
 export function extractAxIds(block: string): string[] {
@@ -16,16 +17,16 @@ export function plotAxisBinding(plot: string, scatter: boolean, secondary: Reado
 }
 
 export function resolveSecondaryValAxIds(
-  plotArea: string,
+  axes: readonly ChartAxisMarkup[],
   scatterXIds: ReadonlySet<string>,
 ): Set<string> {
-  const valAxes = matchBalancedTags(plotArea, ["c:valAx"]);
+  const valAxes = axes.filter(({ element }) => element.localName === "valAx");
   const secondary = new Set<string>();
   if (valAxes.length < 2) return secondary;
   const parsed = valAxes
     .map((ax) => ({
-      id: extractAxIds(ax.body)[0],
-      pos: /<c:axPos\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(ax.body)?.[1]?.toLowerCase(),
+      id: ax.id,
+      pos: ax.position?.toLowerCase(),
     }))
     .filter(
       (ax): ax is { id: string; pos: string | undefined } =>
@@ -56,7 +57,7 @@ export function readBarAxisIds(plots: ReturnType<typeof matchBalancedTags>): Set
 }
 
 export function resolveOrthogonalValAxIds(
-  plotArea: string,
+  axes: readonly ChartAxisMarkup[],
   plots: ReturnType<typeof matchBalancedTags>,
 ): Set<string> {
   const bars = readBarAxisIds(plots);
@@ -67,12 +68,13 @@ export function resolveOrthogonalValAxIds(
   );
   const scatterX = readScatterXAxisIds(plots);
   return new Set(
-    matchBalancedTags(plotArea, ["c:valAx"]).flatMap(({ body }) => {
-      const id = extractAxIds(body)[0];
-      const vertical = /<c:axPos\b[^>]*\bval\s*=\s*["'][lr]["']/.test(body);
-      return id && !bars.has(id) && !scatterX.has(id) && (overlayIds.has(id) || vertical)
-        ? [id]
-        : [];
-    }),
+    axes
+      .filter(({ element }) => element.localName === "valAx")
+      .flatMap(({ id, position }) => {
+        const vertical = position === "l" || position === "r";
+        return id && !bars.has(id) && !scatterX.has(id) && (overlayIds.has(id) || vertical)
+          ? [id]
+          : [];
+      }),
   );
 }

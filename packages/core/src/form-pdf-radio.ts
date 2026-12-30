@@ -3,29 +3,13 @@ import type { FormFieldDraft } from "./form-builder.js";
 import { normalizedRectToPdfRect, resolvePageGeometry } from "./form-pdf-geometry.js";
 import { xrefReference } from "./pdf-classic-xref.js";
 import { encodePdfUnicodeString } from "./pdf-dict-strip.js";
+import { escapePdfNameToken } from "./pdf-name-token.js";
 
-const UTF8_ENC = new TextEncoder();
 const UTF8_DEC = new TextDecoder("utf-8", { fatal: false });
 
-/** Encodes a raw value into a lossless PDF 1.7 §7.3.5 Name token using `#XX` UTF-8 hex escapes (#1519). */
+/** Applies radio option defaults before encoding the PDF name (#1519). */
 export function encodePdfNameToken(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return "Choice";
-  const bytes = UTF8_ENC.encode(trimmed);
-  let out = "";
-  for (const b of bytes) {
-    const isSafeAscii =
-      (b >= 0x41 && b <= 0x5a) ||
-      (b >= 0x61 && b <= 0x7a) ||
-      (b >= 0x30 && b <= 0x39) ||
-      b === 0x5f ||
-      b === 0x2e ||
-      b === 0x2d;
-    out += isSafeAscii
-      ? String.fromCharCode(b)
-      : `#${b.toString(16).toUpperCase().padStart(2, "0")}`;
-  }
-  return out || "Choice";
+  return escapePdfNameToken(raw.trim() || "Choice");
 }
 
 const PDF_DOC_HIGH_TO_BYTE = new Map<number, number>([

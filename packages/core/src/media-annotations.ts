@@ -1,4 +1,5 @@
 import { extractMentions } from "./collaboration-presence.js";
+import { VellumError } from "./errors.js";
 
 export interface MediaTimecodeAnnotation {
   id: string;
@@ -20,7 +21,10 @@ export function formatTimecode(seconds: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${tenths}`;
 }
 
-/** Creates a normalized media annotation with auto-extracted `@mentions`. */
+/**
+ * Creates a normalized media annotation with auto-extracted `@mentions`.
+ * @throws {VellumError} When a supplied timestamp is not finite.
+ */
 export function createMediaAnnotation(input: {
   id: string;
   startSec: number;
@@ -29,6 +33,12 @@ export function createMediaAnnotation(input: {
   content: string;
   createdAt?: string;
 }): MediaTimecodeAnnotation {
+  if (
+    !Number.isFinite(input.startSec) ||
+    (input.endSec !== undefined && !Number.isFinite(input.endSec))
+  ) {
+    throw new VellumError("ANNOTATION_FAILED", "Media annotation timestamps must be finite.");
+  }
   const startSec = Math.max(0, input.startSec);
   const endSec = input.endSec !== undefined ? Math.max(startSec, input.endSec) : undefined;
   return {
@@ -61,6 +71,7 @@ export function exportMediaAnnotationsJson(items: readonly MediaTimecodeAnnotati
   return JSON.stringify({ version: 1, annotations: items }, null, 2);
 }
 
+/** Imports complete annotation records, including valid unversioned payloads. */
 export function importMediaAnnotationsJson(json: string): MediaTimecodeAnnotation[] {
   const parsed = JSON.parse(json) as { annotations?: unknown };
   if (!parsed || !Array.isArray(parsed.annotations)) return [];
@@ -79,7 +90,9 @@ export function importMediaAnnotationsJson(json: string): MediaTimecodeAnnotatio
       typeof item.id === "string" &&
       typeof item.author === "string" &&
       typeof item.content === "string" &&
-      Array.isArray(item.mentions)
+      typeof item.createdAt === "string" &&
+      Array.isArray(item.mentions) &&
+      item.mentions.every((mention) => typeof mention === "string")
     );
   });
 }

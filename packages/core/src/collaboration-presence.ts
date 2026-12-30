@@ -1,3 +1,5 @@
+import { truncateToGraphemeBoundary } from "./graphemes.js";
+
 export interface PresenceCursor {
   x: number;
   y: number;
@@ -23,10 +25,10 @@ export function sanitizePresenceColor(raw: unknown): string {
   return HEX_COLOR_RE.test(trimmed) ? trimmed : DEFAULT_PRESENCE_COLOR;
 }
 
-const MENTION_RE = /(^|[^A-Za-z0-9._%+-])@([\p{L}\p{N}_.-]+)/gu;
+const MENTION_RE = /(^|[^\p{L}\p{N}\p{M}._%+-])@([\p{L}\p{N}_.-][\p{L}\p{N}\p{M}_.-]*)/gu;
 
 /**
- * Extracts unique `@mention` handles supporting Korean and ASCII identifiers while skipping
+ * Extracts unique `@mention` Unicode handles while skipping internationalized
  * email addresses and stripping trailing sentence periods (#743, #1224).
  */
 export function extractMentions(text: string): string[] {
@@ -46,6 +48,13 @@ export const MAX_PRESENCE_USERS = 200;
 export const MAX_PRESENCE_NAME_LENGTH = 80;
 export const MAX_PRESENCE_PAGE_INDEX = 100_000;
 
+function snapshotUser(user: PresenceUser): PresenceUser {
+  return {
+    ...user,
+    ...(user.cursor ? { cursor: { ...user.cursor } } : {}),
+  };
+}
+
 /** Tracks active document collaborators, live page/cursor state, and stale pruning (#743, #865, #885, #948). */
 export class PresenceTracker {
   private readonly users = new Map<string, PresenceUser>();
@@ -59,7 +68,7 @@ export class PresenceTracker {
     if (!user || typeof user.userId !== "string" || user.userId.length === 0) return;
     if (!this.users.has(user.userId) && this.users.size >= this.maxUsers) return;
     const rawName = typeof user.name === "string" ? user.name.trim() : "";
-    const name = rawName.slice(0, MAX_PRESENCE_NAME_LENGTH);
+    const name = truncateToGraphemeBoundary(rawName, MAX_PRESENCE_NAME_LENGTH);
     const pageIndex =
       typeof user.pageIndex === "number" && Number.isFinite(user.pageIndex)
         ? Math.max(0, Math.min(MAX_PRESENCE_PAGE_INDEX, Math.trunc(user.pageIndex)))
@@ -71,14 +80,16 @@ export class PresenceTracker {
     const existing = this.users.get(user.userId);
     // Ignore out-of-order stale updates so position and activity timestamp never regress (#1340).
     if (existing && lastSeenMs < existing.lastSeenMs) return;
-    this.users.set(user.userId, {
-      ...user,
-      name,
-      pageIndex,
-      lastSeenMs,
-      color: sanitizePresenceColor(user.color),
-      ...(user.cursor ? { cursor: { ...user.cursor } } : {}),
-    });
+    this.users.set(
+      user.userId,
+      snapshotUser({
+        ...user,
+        name,
+        pageIndex,
+        lastSeenMs,
+        color: sanitizePresenceColor(user.color),
+      }),
+    );
   }
 
   leave(userId: string): boolean {
@@ -96,10 +107,14 @@ export class PresenceTracker {
     return removed;
   }
 
+  /** Returns detached snapshots of active users, sorted by name. */
   getUsers(): PresenceUser[] {
-    return [...this.users.values()].sort((a, b) => a.name.localeCompare(b.name));
+    return Array.from(this.users.values(), snapshotUser).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
   }
 
+  /** Returns detached snapshots of active users on the given page, sorted by name. */
   getUsersOnPage(pageIndex: number): PresenceUser[] {
     return this.getUsers().filter((u) => u.pageIndex === pageIndex);
   }

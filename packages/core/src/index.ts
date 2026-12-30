@@ -63,6 +63,7 @@ export {
   type ContentEditHistoryState,
 } from "./content-edit-history.js";
 export {
+  DEFAULT_DISPLAY_NAME_MAX_LENGTH,
   sanitizeDisplayName,
   splitFileNameExtension,
 } from "./display-name-policy.js";
@@ -72,6 +73,8 @@ export {
   type PageTextDiffResult,
   type TextDiffKind,
   type TextDiffOp,
+  type TextDiffOptions,
+  type TextDiffUnit,
   type VisualDiffOptions,
   type VisualDiffResult,
 } from "./document-diff.js";
@@ -115,6 +118,7 @@ export {
   type FormFieldDraft,
   validateFormFieldDrafts,
 } from "./form-builder.js";
+export { fallbackGraphemes, graphemes } from "./graphemes.js";
 export {
   enMessages,
   formatErrorMessage,
@@ -143,6 +147,7 @@ export {
   measurePolygonArea,
 } from "./measurement.js";
 export * from "./measurement-cad.js";
+export { normalizeMeasurementIds } from "./measurement-identity.js";
 export * from "./measurement-snap.js";
 export * from "./media-annotations.js";
 export {

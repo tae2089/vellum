@@ -1,8 +1,12 @@
-import type { AnnotationPoint, VellumUiMessages } from "@vellum/core";
+import type { AnnotationPoint, VellumLocale, VellumUiMessages } from "@vellum/core";
 import { html, nothing, type ReactiveElement, type TemplateResult } from "lit";
 import { keyed } from "lit/directives/keyed.js";
 import type { AnnotationTool } from "../controllers/annotation-controller.js";
-import { type AnnotationCursor, KEYBOARD_POINTER } from "../controllers/annotation-cursor.js";
+import {
+  type AnnotationCursor,
+  CURSOR_STEP_PX,
+  KEYBOARD_POINTER,
+} from "../controllers/annotation-cursor.js";
 import { elementStyle } from "../styles/element-style.js";
 import type { AnnotationLayerProps } from "./annotation-layer.js";
 
@@ -14,10 +18,7 @@ export interface PageCursorProps {
   onGoToPage?: (pageNumber: number) => void;
 }
 
-const STEP_PX = 5;
 const FAR_STEP_PX = 50;
-/** How often to look for a page that is being brought into view. */
-const PAGE_TRIES = 40;
 
 const arrows = new Map([
   ["ArrowLeft", [-1, 0]],
@@ -45,8 +46,11 @@ function usableCursor(props: AnnotationLayerProps): AnnotationCursor | null {
 }
 
 /** The middle of what can be seen of the page, or of the whole page when none of it is seen. */
-function startingPoint(layer: HTMLElement, last?: AnnotationPoint): AnnotationPoint {
-  const page = layer.getBoundingClientRect();
+function startingPoint(
+  layer: HTMLElement,
+  page: DOMRectReadOnly,
+  last?: AnnotationPoint,
+): AnnotationPoint {
   const view = layer.closest(".viewport")?.getBoundingClientRect() ?? page;
   if (!page.width || !page.height) return { x: 0.5, y: 0.5 };
   const left = clamp((view.left - page.left) / page.width);
@@ -88,8 +92,8 @@ export function showCursor(event: FocusEvent, props: AnnotationLayerProps): void
 
 function placeCursor(layer: HTMLElement, cursor: AnnotationCursor, pageIndex: number): void {
   const last = cursor.at?.pageIndex === pageIndex ? cursor.at.point : undefined;
-  cursor.at = { pageIndex, point: startingPoint(layer, last) };
-  cursor.tell("at");
+  const page = layer.getBoundingClientRect();
+  cursor.setPosition(pageIndex, startingPoint(layer, page, last), page);
   void redraw(layer);
 }
 
@@ -109,23 +113,84 @@ async function returnToTool(layer: HTMLElement, tool: AnnotationTool): Promise<v
   root.querySelector<HTMLElement>(`button[data-tool="${tool}"]`)?.focus();
 }
 
-async function turnPage(layer: HTMLElement, props: AnnotationLayerProps, by: number) {
-  const root = rootOf(layer);
-  const next = props.pageIndex + by;
-  if (next < 0 || next >= (props.pageCount ?? 0)) return;
-  props.onGoToPage?.(next + 1);
-  for (let tries = 0; tries < PAGE_TRIES; tries += 1) {
-    await settled(root);
-    if (layer.isConnected && root.activeElement !== layer && root.activeElement) return;
+interface PageFocusRequest {
+  layer: HTMLElement;
+  pageIndex: number;
+  cancel: () => void;
+}
+
+const pendingPageFocus = new WeakMap<ShadowRoot, PageFocusRequest>();
+
+function watchPageFocus(
+  root: ShadowRoot,
+  layer: HTMLElement,
+  pageIndex: number,
+  props: AnnotationLayerProps,
+) {
+  const viewer = viewerOf(root);
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const controller = { hostDisconnected: cancel };
+  const observer = new MutationObserver(tryFocus);
+
+  function cancel() {
+    observer.disconnect();
+    lifetime.abort();
+    viewer.removeController(controller);
+    pendingPageFocus.delete(root);
+  }
+
+  function tryFocus() {
+    if (signal.aborted) return;
+    if (root.activeElement && root.activeElement !== layer) return cancel();
+    if (layer.isConnected && layer.dataset.tool !== props.tool) return cancel();
     const target = root.querySelector<HTMLElement>(
-      `.annotation-layer.drawing[data-page="${next}"][tabindex="0"]`,
+      `.annotation-layer.drawing[data-page="${pageIndex}"][tabindex="0"]`,
     );
-    if (target && target === root.activeElement && props.cursor) {
-      // One page at a time keeps its element, so taking the focus again tells nobody.
-      return placeCursor(target, props.cursor, next);
+    if (!target) return;
+    cancel();
+    if (target === root.activeElement && props.cursor) {
+      // One page at a time can reuse the already-focused element.
+      placeCursor(target, props.cursor, pageIndex);
+    } else {
+      focusByKey(target);
     }
-    if (target) return focusByKey(target);
-    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+
+  pendingPageFocus.set(root, { layer, pageIndex, cancel });
+  viewer.addController(controller);
+  viewer.addEventListener("document-load", cancel, { signal });
+  viewer.addEventListener("document-close", cancel, { signal });
+  const cancelOnFocus = (event: Event) => {
+    if (event.composedPath()[0] !== layer) cancel();
+  };
+  // Focus changes within a shadow root need not bubble out to the document.
+  root.addEventListener("focusin", cancelOnFocus, { signal });
+  root.ownerDocument.addEventListener("focusin", cancelOnFocus, { capture: true, signal });
+  observer.observe(root, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ["class", "data-page", "data-tool", "tabindex"],
+  });
+  return { tryFocus, cancel };
+}
+
+function turnPage(layer: HTMLElement, props: AnnotationLayerProps, by: number): void {
+  const root = rootOf(layer);
+  const pending = pendingPageFocus.get(root);
+  const current = pending?.layer === layer ? pending.pageIndex : props.pageIndex;
+  const next = current + by;
+  if (next < 0 || next >= (props.pageCount ?? 0) || !props.onGoToPage) return;
+
+  pending?.cancel();
+  const request = watchPageFocus(root, layer, next, props);
+  try {
+    props.onGoToPage(next + 1);
+    request.tryFocus();
+  } catch (error) {
+    request.cancel();
+    throw error;
   }
 }
 
@@ -137,16 +202,15 @@ function press(layer: HTMLElement, props: AnnotationLayerProps, cursor: Annotati
       cursor.tell("tooSmall");
       return void redraw(layer);
     }
-    cursor.placing();
-    props.onPointerEnd(false, KEYBOARD_POINTER);
+    props.onPointerEnd(false, KEYBOARD_POINTER, cursor.placing());
   } else {
-    cursor.placing();
     const drawing = props.onPointerStart(
       pageIndex,
       cursor.at.point,
       undefined,
       KEYBOARD_POINTER,
       "keyboard",
+      cursor.placing(),
     );
     if (drawing) cursor.tell("started");
   }
@@ -156,15 +220,16 @@ function press(layer: HTMLElement, props: AnnotationLayerProps, cursor: Annotati
 
 function move(layer: HTMLElement, props: AnnotationLayerProps, arrow: number[], far: boolean) {
   const { cursor, pageIndex } = props;
-  const { width, height } = layer.getBoundingClientRect();
-  if (!cursor?.at || !width || !height) return;
-  const step = far ? FAR_STEP_PX : STEP_PX;
+  const page = layer.getBoundingClientRect();
+  if (!cursor?.at || !page.width || !page.height) return;
+  const step = far ? FAR_STEP_PX : CURSOR_STEP_PX;
+  const { x, y } = cursor.at.point;
   const point = {
-    x: clamp(cursor.at.point.x + (arrow[0] * step) / width),
-    y: clamp(cursor.at.point.y + (arrow[1] * step) / height),
+    x: clamp(x + (arrow[0] * step) / page.width),
+    y: clamp(y + (arrow[1] * step) / page.height),
   };
-  cursor.at = { pageIndex, point };
-  cursor.tell("at");
+  if (point.x === x && point.y === y) cursor.tell("edge");
+  else cursor.setPosition(pageIndex, point, page);
   props.onPointerMove(point, undefined, KEYBOARD_POINTER);
   void redraw(layer);
 }
@@ -173,6 +238,7 @@ function cancel(event: KeyboardEvent, props: AnnotationLayerProps, cursor: Annot
   const layer = event.currentTarget as HTMLElement;
   // Without an open shape the viewer puts the tool away, as it always has.
   if (props.draft?.pointerId !== KEYBOARD_POINTER) {
+    cursor.cancelPlacement();
     void returnToTool(layer, props.tool);
     return;
   }
@@ -193,6 +259,7 @@ export function drawByKey(event: KeyboardEvent, props: AnnotationLayerProps): vo
   const layer = event.currentTarget as HTMLElement;
   if (!cursor || event.defaultPrevented || event.target !== layer || usesShortcut(event)) return;
   if (event.key === "Escape") {
+    pendingPageFocus.get(rootOf(layer))?.cancel();
     cancel(event, props, cursor);
     return;
   }
@@ -202,7 +269,7 @@ export function drawByKey(event: KeyboardEvent, props: AnnotationLayerProps): vo
   event.stopPropagation();
   event.preventDefault();
   if (pageStep) {
-    if (!props.draft && !event.repeat) void turnPage(layer, props, pageStep);
+    if (!props.draft && !event.repeat) turnPage(layer, props, pageStep);
   } else if (cursor.at?.pageIndex !== props.pageIndex) {
     // The mouse hid the cursor: the first key shows where it is and does nothing else.
     placeCursor(layer, cursor, props.pageIndex);
@@ -241,9 +308,10 @@ export function renderCursor(props: AnnotationLayerProps): TemplateResult | type
 export function renderCursorStatus(
   cursor: AnnotationCursor,
   messages: VellumUiMessages,
+  locale: VellumLocale = "en",
 ): TemplateResult {
   return html`<div class="sr-only" role="status" aria-live="polite" data-status="annotation-cursor"
-  >${keyed(cursor.newsCount, html`<span>${cursor.status(messages)}</span>`)}</div>`;
+  >${keyed(cursor.newsCount, html`<span>${cursor.status(messages, locale)}</span>`)}</div>`;
 }
 
 /** From a chosen tool to what it needs next: its own field first, or else the page. */

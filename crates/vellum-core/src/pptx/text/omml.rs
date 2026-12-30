@@ -1,6 +1,8 @@
 //! Office Math in slide text: the one line reading, and the stacked form of fractions (#3406).
 
 use crate::docx::math::DocxMathItem as MathItem;
+use crate::docx::sections::math_linear::{format_script, has_top_operator, nary_text};
+use crate::docx::sections::math_text::omml_toggle_enabled;
 use crate::pptx::text::xml::{attr, body, child, children, decode};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 
@@ -61,6 +63,13 @@ fn part(xml: &str, name: &str, depth: usize) -> Vec<Node> {
 
 fn node(name: &str, inner: &str, depth: usize) -> Option<Node> {
     let p = |part_name: &str| part(inner, part_name, depth);
+    let visible_part = |name, properties, hide| {
+        if omml_toggle_enabled(properties, hide) {
+            Vec::new()
+        } else {
+            p(name)
+        }
+    };
     Some(match name {
         "r" => Node::Run(Some(run_text(inner)).filter(|t| !t.is_empty())?),
         "f" => Node::Fraction {
@@ -72,7 +81,7 @@ fn node(name: &str, inner: &str, depth: usize) -> Option<Node> {
         "sSub" => Node::Sub(p("e"), p("sub")),
         "sSubSup" => Node::SubSup(p("e"), p("sub"), p("sup")),
         "rad" => Node::Radical {
-            degree: p("deg"),
+            degree: visible_part("deg", child(inner, "radPr").map_or("", body), "degHide"),
             body: p("e"),
         },
         "d" => Node::Delimiter {
@@ -85,12 +94,15 @@ fn node(name: &str, inner: &str, depth: usize) -> Option<Node> {
                 .map(|(_, e)| sequence(body(e), depth + 1))
                 .collect(),
         },
-        "nary" => Node::Nary {
-            operator: property(inner, "naryPr", "chr", "∫"),
-            sub: p("sub"),
-            sup: p("sup"),
-            body: p("e"),
-        },
+        "nary" => {
+            let properties = child(inner, "naryPr").map_or("", body);
+            Node::Nary {
+                operator: property(inner, "naryPr", "chr", "∫"),
+                sub: visible_part("sub", properties, "subHide"),
+                sup: visible_part("sup", properties, "supHide"),
+                body: p("e"),
+            }
+        }
         "func" => Node::Func(p("fName"), p("e")),
         "eqArr" | "m" | "box" | "borderBox" | "groupChr" | "phant" | "limLow" | "limUpp"
         | "acc" | "bar" | "sPre" => Node::Unsupported {
@@ -116,35 +128,14 @@ pub(crate) fn parse(omath: &str) -> Vec<Node> {
     sequence(body(omath), 1)
 }
 
-fn top_level_operator(text: &str) -> bool {
-    let mut depth = 0i32;
-    text.chars().any(|c| {
-        if "([{".contains(c) {
-            depth = depth.saturating_add(1);
-        } else if ")]}".contains(c) {
-            depth = depth.saturating_sub(1);
-        }
-        depth <= 0 && "+-−–±∓×÷·∗*/=≠≈<>≤≥→∪∩∧∨⊕⊗".contains(c)
-    })
-}
-
 /// A fraction operand is wrapped whenever `/` would otherwise bind to only part of it.
 fn operand(nodes: &[Node]) -> String {
     let text = plain(nodes);
     match nodes {
         [Node::Fraction { .. } | Node::Delimiter { .. }] => text,
         [Node::Nary { .. }, ..] => format!("({text})"),
-        _ if top_level_operator(&text) => format!("({text})"),
+        _ if has_top_operator(&text) => format!("({text})"),
         _ => text,
-    }
-}
-
-fn script(nodes: &[Node]) -> String {
-    let text = plain(nodes);
-    if text.chars().count() > 1 {
-        format!("({text})")
-    } else {
-        text
     }
 }
 
@@ -188,16 +179,6 @@ fn delimiter(begin: &str, end: &str, sep: &str, elements: &[Vec<Node>]) -> Strin
     format!("{begin}{}{end}", inner.join(sep))
 }
 
-fn nary(operator: &str, sub: &[Node], sup: &[Node], inner: &[Node]) -> String {
-    let (sub, sup, inner) = (plain(sub), plain(sup), plain(inner));
-    match (sub.is_empty(), sup.is_empty()) {
-        (false, false) => format!("{operator}({sub}…{sup}) {inner}"),
-        (false, true) => format!("{operator}_{sub} {inner}"),
-        (true, false) => format!("{operator}^{sup} {inner}"),
-        (true, true) => format!("{operator} {inner}"),
-    }
-}
-
 fn one(node: &Node) -> String {
     match node {
         Node::Run(text) => text.clone(),
@@ -205,10 +186,15 @@ fn one(node: &Node) -> String {
             let sign = if *bar { "/" } else { "¦" };
             format!("({}{sign}{})", operand(num), operand(den))
         }
-        Node::Sup(base, up) => format!("{}^{}", plain(base), script(up)),
-        Node::Sub(base, down) => format!("{}_{}", plain(base), script(down)),
+        Node::Sup(base, up) => format!("{}^{}", plain(base), format_script(plain(up))),
+        Node::Sub(base, down) => format!("{}_{}", plain(base), format_script(plain(down))),
         Node::SubSup(base, down, up) => {
-            format!("{}_{}^{}", plain(base), script(down), script(up))
+            format!(
+                "{}_{}^{}",
+                plain(base),
+                format_script(plain(down)),
+                format_script(plain(up))
+            )
         }
         Node::Radical { degree, body } => radical(degree, body),
         Node::Delimiter {
@@ -222,7 +208,7 @@ fn one(node: &Node) -> String {
             sub,
             sup,
             body,
-        } => nary(operator, sub, sup, body),
+        } => nary_text(operator, &plain(sub), &plain(sup), &plain(body), None),
         Node::Func(name, inner) => format!("{}({})", plain(name), plain(inner)),
         Node::Unsupported { tag, text } if text.is_empty() => {
             format!("[unsupported math: {tag}]")
@@ -261,7 +247,13 @@ fn around(node: &Node, inner: &[Node], depth: usize, out: &mut Vec<MathItem>) {
     let shell = match node {
         Node::Nary {
             operator, sub, sup, ..
-        } => nary(operator, sub, sup, &marker),
+        } => nary_text(
+            operator,
+            &plain(sub),
+            &plain(sup),
+            &plain(inner),
+            Some("\u{0}"),
+        ),
         Node::Radical { degree, .. } => radical(degree, &marker),
         Node::Func(name, _) => format!("{}(\u{0})", plain(name)),
         _ => one(node),

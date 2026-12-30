@@ -22,6 +22,7 @@ import {
 import { renderSelectedFieldEditor } from "./form-builder-editor.js";
 import {
   areStringArraysEqual,
+  formatOptionsText,
   getListItemTabIndex,
   handleFieldListKeydown,
   nextFieldSequence,
@@ -103,6 +104,9 @@ export class VellumFormBuilderElement extends LitElement {
   clearOptionsDraft(): void {
     this.optionsDraftFieldId = null;
     this.optionsDraftText = null;
+    this.shadowRoot
+      ?.querySelector<HTMLInputElement>('input[data-field-prop="options"]')
+      ?.setCustomValidity("");
   }
 
   asAnchor(): HTMLElement {
@@ -123,8 +127,7 @@ export class VellumFormBuilderElement extends LitElement {
       this.layoutWarning = null;
     }
     if (changed.has("selectedId") && this.optionsDraftFieldId !== this.selectedId) {
-      this.optionsDraftFieldId = null;
-      this.optionsDraftText = null;
+      this.clearOptionsDraft();
     }
     const pending = this.pendingDialog;
     if (
@@ -179,21 +182,33 @@ export class VellumFormBuilderElement extends LitElement {
   commitPendingOptions(input?: HTMLInputElement): void {
     const fieldId = this.optionsDraftFieldId;
     const raw = this.optionsDraftText;
-    this.optionsDraftFieldId = null;
-    this.optionsDraftText = null;
     if (fieldId !== null && raw !== null) {
       const parsed = parseOptionsText(raw);
+      if (parsed === null) {
+        input?.setCustomValidity(this.optionsSyntax);
+        return;
+      }
+      this.clearOptionsDraft();
       const current = this.controller.getField(fieldId);
       if (current && !areStringArraysEqual(parsed, current.options)) {
         this.controller.updateField(fieldId, { options: parsed });
       }
-      if (input) input.value = parsed.join(", ");
-      return;
     }
-    if (input && this.selectedId) {
-      const current = this.controller.getField(this.selectedId);
-      if (current) input.value = (current.options ?? []).join(", ");
-    }
+    if (input) this.restoreOptionsInput(input);
+  }
+
+  private get optionsSyntax(): string {
+    return (
+      this.messages.formBuilderOptionSyntax ??
+      getMessages(this.locale ?? "en").ui.formBuilderOptionSyntax ??
+      this.messages.fieldOptions
+    );
+  }
+
+  private restoreOptionsInput(input: HTMLInputElement): void {
+    const field = this.selectedId ? this.controller.getField(this.selectedId) : undefined;
+    input.setCustomValidity("");
+    input.value = formatOptionsText(field?.options);
   }
 
   /** Confirms field deletion showing only page number and localized type (#1240). */
@@ -320,19 +335,22 @@ export class VellumFormBuilderElement extends LitElement {
         ${
           selected
             ? renderSelectedFieldEditor(this.controller, this.messages, selected, {
+                optionsSyntax: this.optionsSyntax,
                 getOptionsValue: (f) =>
                   this.optionsDraftFieldId === f.id && this.optionsDraftText !== null
                     ? this.optionsDraftText
-                    : (f.options ?? []).join(", "),
+                    : formatOptionsText(f.options),
                 onOptionsInput: (f, raw) => {
                   this.optionsDraftFieldId = f.id;
                   this.optionsDraftText = raw;
-                  const parsed = parseOptionsText(raw);
-                  if (!areStringArraysEqual(parsed, f.options)) {
-                    this.controller.updateField(f.id, { options: parsed });
-                  }
                 },
                 onOptionsCommit: (input) => this.commitPendingOptions(input),
+                onOptionsCancel: (input) => {
+                  if (this.optionsDraftFieldId === null) return false;
+                  this.clearOptionsDraft();
+                  this.restoreOptionsInput(input);
+                  return true;
+                },
                 onDelete: (f, trigger) => {
                   void this.requestDeleteField(f, trigger);
                 },

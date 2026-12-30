@@ -69,6 +69,38 @@ for (const tool of ["rectangle", "highlight", "underline", "strikeOut", "redact"
   });
 }
 
+test("a pending key gesture announces only its own saved mark (#4226)", async ({ page }) => {
+  const viewer = await open(page);
+  await viewer.evaluate((el) => {
+    const host = el as VellumViewerElement;
+    const engine = host.getEngine();
+    const add = engine.addAnnotation;
+    engine.addAnnotation = async (annotation) => {
+      engine.addAnnotation = add;
+      const release = new Promise<void>((resolve) =>
+        host.addEventListener("release-keyboard-annotation", () => resolve(), { once: true }),
+      );
+      await add({ ...annotation, id: "unrelated-annotation" });
+      await host.syncAnnotations();
+      return release.then(() => add(annotation));
+    };
+  });
+
+  await choose(page, viewer, "rectangle");
+  await expect(layer(viewer)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await press(page, "Shift+ArrowRight", 2);
+  await press(page, "ArrowDown", 4);
+  await page.keyboard.press("Enter");
+
+  await expect.poll(() => marks(viewer)).toHaveLength(1);
+  await expect(layer(viewer).locator('[data-annot-id="unrelated-annotation"]')).toBeAttached();
+  await expect(status(viewer)).toHaveText("");
+  await viewer.dispatchEvent("release-keyboard-annotation");
+  await expect.poll(() => marks(viewer)).toHaveLength(2);
+  await expect(status(viewer)).toHaveText(/추가했습니다|added/i);
+});
+
 for (const tool of ["note", "freeText"]) {
   test(`${tool} takes its text first, then a place`, async ({ page }) => {
     const viewer = await open(page);
@@ -203,6 +235,54 @@ test("PageDown takes the cursor to the next page", async ({ page }) => {
   expect((await marks(viewer))[0].pageIndex).toBe(1);
 });
 
+for (const [locale, edge] of [
+  ["en", "Page edge"],
+  ["ko", "페이지 경계"],
+] as const) {
+  test(`an enlarged page reports each cursor step and its edge (${locale})`, async ({ page }) => {
+    const viewer = await open(page);
+    await viewer.evaluate((el, language) => {
+      const host = el as VellumViewerElement;
+      host.locale = language;
+      host.getEngine().setZoom(4);
+    }, locale);
+    await choose(page, viewer, "rectangle");
+    await expect(cursor(viewer)).toBeVisible();
+    const box = await layer(viewer).boundingBox();
+    if (!box) throw new Error("No page");
+    expect(box.width).toBeGreaterThan(2000);
+
+    const progress = status(viewer);
+    await expect(progress).toHaveAttribute("aria-live", "polite");
+    const texts = [await progress.innerText()];
+    const start = await cursorPoint(viewer);
+    for (let step = 0; step < 3; step += 1) {
+      await page.keyboard.press("ArrowRight");
+      texts.push(await progress.innerText());
+    }
+    expect((await cursorPoint(viewer)).x).toBeCloseTo(start.x + 15 / box.width, 3);
+    expect(new Set(texts).size).toBe(texts.length);
+    expect(
+      texts.every((text) =>
+        locale === "ko" ? text.startsWith("가로 ") : text.includes(" across"),
+      ),
+    ).toBe(true);
+
+    for (let step = 0; step <= Math.ceil(box.width / 50); step += 1) {
+      if ((await cursor(viewer).evaluate((el) => (el as HTMLElement).style.left)) === "0%") break;
+      await page.keyboard.press("Shift+ArrowLeft");
+    }
+    await expect(progress).not.toHaveText(edge);
+    const atEdge = await cursorPoint(viewer);
+    expect(atEdge.x).toBeCloseTo(0, 3);
+    await page.keyboard.press("ArrowLeft");
+    await expect(progress).toHaveText(edge);
+    expect(await cursorPoint(viewer)).toEqual(atEdge);
+    await page.keyboard.press("ArrowRight");
+    await expect(progress).not.toHaveText(edge);
+  });
+}
+
 test("the cursor stays on the page and in view", async ({ page }) => {
   const viewer = await open(page);
   await choose(page, viewer, "rectangle");
@@ -298,3 +378,33 @@ test("the cursor can be seen with the colours of the system", async ({ page, bro
   }));
   expect(colours.line).not.toBe(colours.hint);
 });
+
+for (const tool of ["ink", "highlight"] as const) {
+  test(`${tool} selection stays within the page at the keyboard cursor boundary (#4100)`, async ({
+    page,
+  }) => {
+    const viewer = await open(page);
+    await choose(page, viewer, tool);
+    const drawing = layer(viewer);
+    await expect(drawing).toBeFocused();
+    const box = await drawing.boundingBox();
+    if (!box) throw new Error("Missing annotation layer");
+    const isInk = tool === "ink";
+    await press(
+      page,
+      isInk ? "Shift+ArrowRight" : "Shift+ArrowDown",
+      Math.ceil((isInk ? box.width : box.height) / 50),
+    );
+    await page.keyboard.press("Enter");
+    await press(page, isInk ? "ArrowDown" : "ArrowRight", 4);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => marks(viewer)).toHaveLength(1);
+    const [mark] = await marks(viewer);
+    expect(mark.kind.type).toBe(tool);
+    const farEdge = isInk ? mark.rect.x + mark.rect.width : mark.rect.y + mark.rect.height;
+    expect(farEdge).toBeCloseTo(1, 7);
+    if (mark.kind.type === "ink") {
+      expect(mark.kind.strokes[0].every((point) => point.x === 1)).toBe(true);
+    }
+  });
+}

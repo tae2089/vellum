@@ -1,9 +1,17 @@
 import { graphemes } from "./graphemes.js";
-import { helveticaWidth1000 } from "./pdf-helvetica-width.js";
+import { helveticaUnicodeWidth1000, helveticaWidth1000 } from "./pdf-helvetica-width.js";
 
 function advance(cluster: string) {
   const code = cluster.charCodeAt(0);
-  return cluster.length === 1 && code < 127 ? helveticaWidth1000(code) : 1000;
+  if (cluster.length === 1 && code < 127) return helveticaWidth1000(code);
+  const measured = helveticaUnicodeWidth1000(cluster.normalize("NFC"));
+  if (measured !== undefined) return measured;
+  // A Latin base letter can approximate its width when only attached diacritics are unmeasured.
+  const decomposed = cluster.normalize("NFD");
+  if (/^[A-Za-z](?:(?=\p{Diacritic})\p{M})+$/u.test(decomposed)) {
+    return helveticaWidth1000(decomposed.charCodeAt(0));
+  }
+  return 1000;
 }
 
 function wrap(paragraph: string, limit: number, lines: string[]) {
@@ -43,14 +51,14 @@ function wrap(paragraph: string, limit: number, lines: string[]) {
 }
 
 /** Shared by the overlay and flattened PDF. Measurements are in display points,
- * independent of zoom. Reserve one em for each non-ASCII grapheme. */
+ * independent of zoom. When no Helvetica metric or Latin base is available, reserve one em. */
 export function layoutFreeText(text: string, width: number, fontSize: number) {
   const size = Math.max(6, Math.min(72, fontSize || 13));
   const insetX = 5;
   const insetY = 3;
   const lines: string[] = [];
   const limit = Math.max(0, Math.round(((width - 2 * insetX) * 1000) / size));
-  for (const paragraph of text.replaceAll("\t", "    ").split(/\r\n?|\n/)) {
+  for (const paragraph of text.replaceAll("\t", "    ").split(/\r\n?|[\n\u2028\u2029]/)) {
     wrap(paragraph, limit, lines);
   }
   const lineHeight = size * 1.25;

@@ -165,7 +165,9 @@ export function drawDataTable(
         typeof cell === "string"
           ? cell
           : Number.isFinite(cell)
-            ? formatChartNumber(cell, series?.valueFormatCode ?? format)
+            ? formatChartNumber(cell, series?.valueFormatCode ?? format, {
+                date1904: chart.date1904,
+              })
             : "";
       write(text, first + (c + 0.5) * width, y, width - 4, "center");
     });

@@ -19,6 +19,10 @@ const CODEPAGE_MAP: Record<number, string> = {
   1252: "windows-1252",
   1253: "windows-1253",
   1254: "windows-1254",
+  1255: "windows-1255",
+  1256: "windows-1256",
+  1257: "windows-1257",
+  1258: "windows-1258",
   28591: "iso-8859-1",
   28592: "iso-8859-2",
   20127: "utf-8",
@@ -36,17 +40,19 @@ export function readPropsRaw(doc: CfbfDocument): Uint8Array | null {
 export function readCodepage(raw: Uint8Array | null): string {
   if (!raw) return "utf-8";
   const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-  let fallbackCp: number | null = null;
+  let messageCharset: string | undefined;
   for (let off = 32; off + 16 <= raw.byteLength; off += 16) {
     const tag = view.getUint32(off, true);
     const id = tag >>> 16;
     const type = tag & 0xffff;
     if (type !== 0x0003) continue;
-    const val = view.getUint32(off + 8, true);
-    if (id === 0x3fde) return CODEPAGE_MAP[val] ?? "utf-8";
-    if (id === 0x3ffd) fallbackCp = val;
+    const charset = CODEPAGE_MAP[view.getUint32(off + 8, true)];
+    if (!charset) continue;
+    // Prefer a recognized Internet codepage; otherwise use the message codepage.
+    if (id === 0x3fde) return charset;
+    if (id === 0x3ffd) messageCharset = charset;
   }
-  return fallbackCp !== null ? (CODEPAGE_MAP[fallbackCp] ?? "utf-8") : "utf-8";
+  return messageCharset ?? "utf-8";
 }
 
 export function decodeMapiString(
@@ -71,10 +77,12 @@ function readFiletimeProperty(view: DataView, tag: number): string {
   // Top-level message __properties_version1.0 has a 32-byte header, then 16-byte property entries.
   for (let off = 32; off + 16 <= view.byteLength; off += 16) {
     if (view.getUint32(off, true) !== tag) continue;
-    const lo = view.getUint32(off + 8, true);
-    const hi = view.getUint32(off + 12, true);
-    const ms = (hi * 0x100000000 + lo) / 10_000 - EPOCH_DIFF_MS;
-    if (Number.isFinite(ms) && ms > 0) return new Date(ms).toUTCString();
+    const ticks = view.getBigUint64(off + 8, true);
+    if (ticks === 0n) continue;
+    // The displayed date has second precision. Divide before converting to Number
+    // so a fractional second just before the Unix epoch stays in the preceding second.
+    const seconds = Number(ticks / 10_000_000n);
+    return new Date(seconds * 1_000 - EPOCH_DIFF_MS).toUTCString();
   }
   return "";
 }

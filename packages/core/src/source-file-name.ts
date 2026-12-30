@@ -1,8 +1,8 @@
-function safeDecodeSegment(raw: string): string {
+function decodeSegment(raw: string): string | undefined {
   try {
     return decodeURIComponent(raw);
   } catch {
-    return raw;
+    return undefined;
   }
 }
 
@@ -24,6 +24,11 @@ function readParameter(header: string, start: number) {
   return { value: "", end: header.length };
 }
 
+function decodeExtendedFileName(value: string): string | undefined {
+  const encoded = /^utf-8'[^']*'(.+)$/i.exec(value)?.[1];
+  return encoded ? decodeSegment(encoded.replace(/^["']|["']$/g, "")) : undefined;
+}
+
 function dispositionFileName(header: string): string {
   let plain = "";
   let cursor = 0;
@@ -39,12 +44,11 @@ function dispositionFileName(header: string): string {
     const next = header.indexOf(";", end);
     cursor = next < 0 ? header.length : next + 1;
     if (key === "filename" && !plain) plain = value;
-    if (key === "filename*") {
-      const encoded = /^utf-8'[^']*'(.+)$/i.exec(value)?.[1];
-      if (encoded) return safeDecodeSegment(encoded.replace(/^["']|["']$/g, ""));
-    }
+    // Keep parsing to find a plain filename if the extended value is unusable (RFC 8187 §3.2.1).
+    const extended = key === "filename*" ? decodeExtendedFileName(value) : undefined;
+    if (extended) return extended;
   }
-  return safeDecodeSegment(plain);
+  return decodeSegment(plain) ?? plain;
 }
 
 export function extractFileName(urlStr: string, ...headers: (string | null | undefined)[]): string {
@@ -53,5 +57,5 @@ export function extractFileName(urlStr: string, ...headers: (string | null | und
     if (name) return name;
   }
   const raw = urlStr.split("#")[0]?.split("?")[0]?.split("/").pop() || "document";
-  return safeDecodeSegment(raw);
+  return decodeSegment(raw) ?? raw;
 }

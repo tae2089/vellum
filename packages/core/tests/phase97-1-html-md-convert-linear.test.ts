@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { buildKoreanTestFont } from "../../../tests/e2e/korean-font-fixture.js";
 import { VellumError } from "../src/errors.js";
 import {
   createPdfFromCsv,
@@ -169,6 +170,32 @@ describe("Phase 97-1 — #1220 HTML to PDF conversion fixes", () => {
         (l) => l.text,
       ),
     ).toEqual(["Title", "Body", "Quote", "End"]);
+  });
+
+  it.each([
+    [
+      '<ol data-start="9" START="3"><li>X</li><li value="8">Y</li><li>Z</li></ol>',
+      ["3. X", "8. Y", "9. Z"],
+    ],
+    ["<ol reversed start=3><li>X</li><li>Y</li></ol>", ["3. X", "2. Y"]],
+    ['<ol start="-1"><li>X</li><li>Y</li></ol>', ["-1. X", "0. Y"]],
+    [
+      "<ol reversed><li>Outer<ol start=7><li>Inner</li></ol></li><li>Next</li></ol>",
+      ["2. Outer", "7. Inner", "1. Next"],
+    ],
+    ["<ol reversed><li>X</li><li value=-2>Y</li><li>Z</li></ol>", ["3. X", "-2. Y", "-3. Z"]],
+    ["<ol data-reversed data-start=9><li data-value=12>X</li><li>Y</li></ol>", ["1. X", "2. Y"]],
+  ])("uses HTML ordered-list numbering for %s", (html, expected) => {
+    expect(convertHtmlToFormattedLines(html, 11).map((line) => line.text)).toEqual(expected);
+  });
+
+  it("decodes uppercase and lowercase hexadecimal character references identically", () => {
+    const html = "<p>&#X41; &#x41; &#X1F600; &#x1F600; &#X110000; &#x110000;</p>";
+    expect(convertHtmlToFormattedLines(html, 11).map((line) => line.text)).toEqual([
+      "A A 😀 😀 &#X110000; &#x110000;",
+    ]);
+    expect(decodeHtmlEntities("&#X110000; &#x110000;")).toBe("\uFFFD \uFFFD");
+    expect(decodeRawLatin1(createPdfFromHtml("<p>&#X41; &#x41;</p>"))).toContain("(A A)");
   });
 
   it("keeps invalid numeric character references literal in HTML PDF without throwing RangeError", () => {
@@ -363,4 +390,31 @@ describe("Phase 97-1 — #1490 linear O(n) scaling & input size cap", () => {
       }
     }
   });
+});
+
+describe("#4142 PDF generation with a supplied font", () => {
+  const ttfFontBytes = buildKoreanTestFont();
+  const formats = [
+    ["Markdown", createPdfFromMarkdown, "한𠀀글", "한글"],
+    ["HTML", createPdfFromHtml, "<p>한𠀀글</p>", "<p>한글</p>"],
+    ["CSV", createPdfFromCsv, "한𠀀글", "한글"],
+  ] as const;
+
+  it.each(formats)("%s rejects missing glyphs unless permitted", (_, convert, source) => {
+    expect(() => convert(source, { ttfFontBytes })).toThrow(
+      expect.objectContaining({ code: "RENDER_FAILED", details: { missingGlyphCount: 1 } }),
+    );
+    expect(() => convert(source, { ttfFontBytes, allowAsciiFallback: true })).toThrow(VellumError);
+    const fallback = convert(source, { ttfFontBytes, allowMissingGlyphFallback: true });
+    expect(decodeRawLatin1(fallback)).toMatch(/^%PDF-/);
+  });
+
+  it.skipIf(!hasPdfiumWasm).each(formats)(
+    "%s extracts supported characters unchanged",
+    async (_, convert, _missing, source) => {
+      const pdfium = await loadPdfium();
+      pdfium._FPDF_InitLibrary();
+      expect(extractPdfText(pdfium, convert(source, { ttfFontBytes })).trim()).toBe("한글");
+    },
+  );
 });

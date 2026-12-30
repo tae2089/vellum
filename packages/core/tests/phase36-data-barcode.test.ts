@@ -8,6 +8,7 @@ import {
   structuredDataToJson,
   type TextSpanBox,
   tableToCsv,
+  VellumError,
 } from "../src/index.js";
 import { decodeRawLatin1 } from "../src/pdf-raw-latin1.js";
 
@@ -76,5 +77,122 @@ describe("phase 36.3 structured data extraction & vector barcode/QR", () => {
     const raw = decodeRawLatin1(withBoth);
     expect(raw).toContain("re f");
     expect(raw).toContain("/Contents [");
+  });
+
+  it("#4184 writes small Code 128 geometry as positive PDF decimal operands", () => {
+    const width = 1e-9;
+    const raw = decodeRawLatin1(
+      stampBarcodeOnPdf(createPdfFromMarkdown("# Invoice"), {
+        kind: "code128",
+        payload: "A",
+        pageIndex: 0,
+        x: -2e-10,
+        y: 1e-10,
+        width,
+        height: 1e-10,
+      }),
+    );
+    const stamp = raw.slice(raw.lastIndexOf("\n1 g\n") + 5, raw.lastIndexOf("\nQ\nendstream"));
+    const [background, color, ...bars] = stamp.trim().split("\n");
+    expect(background).toBe("-0.0000000002 0.0000000001 0.000000001 0.0000000001 re f");
+    expect(color).toBe("0 g");
+    expect(bars.length).toBeGreaterThan(0);
+    for (const bar of bars) {
+      expect(bar).toMatch(/^-?[0-9]+\.[0-9]+ 0\.0000000001 0\.[0-9]+ 0\.0000000001 re f$/);
+      expect(Number(bar.split(" ")[2])).toBeGreaterThan(0);
+    }
+  });
+
+  it.each([
+    { width: Number.MIN_VALUE },
+    { width: 0 },
+    { width: -1 },
+    { height: Number.MIN_VALUE },
+    { x: 2 ** 30 },
+    { y: 2 ** 30 },
+    { width: Number.POSITIVE_INFINITY },
+    { x: Number.NaN },
+  ])("#4184 reports unrepresentable Code 128 geometry %o", (overrides) => {
+    const operation = () =>
+      stampBarcodeOnPdf(createPdfFromMarkdown("# Invoice"), {
+        kind: "code128",
+        payload: "A",
+        pageIndex: 0,
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 20,
+        ...overrides,
+      });
+    expect(operation).toThrow(VellumError);
+    expect(operation).toThrow(expect.objectContaining({ code: "PAGE_OPERATION_FAILED" }));
+  });
+});
+
+describe.each(["qr", "code128"] as const)("#4183 %s PDF stamp placement", (kind) => {
+  const base = createPdfFromMarkdown("# Barcode placement");
+  const placement = { kind, pageIndex: 0, payload: "A", x: 0, y: 0, width: 100, height: 100 };
+
+  it.each([
+    ["NaN x", { x: Number.NaN }],
+    ["negative infinity in x", { x: Number.NEGATIVE_INFINITY }],
+    ["infinite y", { y: Number.POSITIVE_INFINITY }],
+    ["infinite width", { width: Number.POSITIVE_INFINITY }],
+    ["NaN height", { height: Number.NaN }],
+    ["zero width", { width: 0 }],
+    ["zero height", { height: 0 }],
+    ["negative width", { width: -100 }],
+    ["negative height", { height: -100 }],
+    ["an overflowing right edge", { x: Number.MAX_VALUE, width: Number.MAX_VALUE }],
+    ["an overflowing top edge", { y: Number.MAX_VALUE, height: Number.MAX_VALUE }],
+  ] as const)("rejects %s before producing a PDF", (_scenario, invalid) => {
+    const stamp = () => stampBarcodeOnPdf(base, { ...placement, ...invalid });
+    expect(stamp).toThrow(VellumError);
+    expect(stamp).toThrow(expect.objectContaining({ code: "PAGE_OPERATION_FAILED" }));
+  });
+
+  it.each([0, -8])("accepts finite placement at x=%s and y=0", (x) => {
+    const stamped = stampBarcodeOnPdf(base, { ...placement, x });
+    const appended = decodeRawLatin1(stamped.subarray(base.length));
+    expect(appended).toContain(`${x} 0 100 100 re f`);
+    expect(appended).toMatch(/0 g\n-?[0-9.]+ -?[0-9.]+ [0-9.]+ [0-9.]+ re f/);
+  });
+});
+
+describe("rectangular QR placement (#4182)", () => {
+  it.each([
+    { width: 100, height: 50, firstCell: "29.00 44.00 2.00 2.00 re f" },
+    { width: 50, height: 100, firstCell: "4.00 69.00 2.00 2.00 re f" },
+    { width: 50, height: 50, firstCell: "4.00 44.00 2.00 2.00 re f" },
+  ])("centers square modules in a $width by $height region", ({ width, height, firstCell }) => {
+    const base = createPdfFromMarkdown("# Barcode placement");
+    const stamped = stampBarcodeOnPdf(base, {
+      kind: "qr",
+      pageIndex: 0,
+      payload: "A",
+      x: 0,
+      y: 0,
+      width,
+      height,
+    });
+    const appended = decodeRawLatin1(stamped.subarray(base.length));
+    expect(appended).toContain(`1 g\n0 0 ${width} ${height} re f`);
+    const darkOps = appended.split("\n0 g\n")[1]?.split("\nQ\n")[0] ?? "";
+    expect(darkOps.split("\n")[0]).toBe(firstCell);
+    const cells = [
+      ...darkOps.matchAll(
+        /^(\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?) re f$/gm,
+      ),
+    ];
+    expect(cells).toHaveLength(darkOps.split("\n").length);
+    expect(cells.length).toBeGreaterThan(100);
+    for (const [, x, y, cellWidth, cellHeight] of cells) {
+      expect(Number(cellWidth)).toBe(2);
+      expect(Number(cellHeight)).toBe(2);
+      expect(Number(x)).toBeGreaterThanOrEqual((width - 50) / 2 + 4);
+      expect(Number(y)).toBeGreaterThanOrEqual((height - 50) / 2 + 4);
+      expect(Number(x) + Number(cellWidth)).toBeLessThanOrEqual((width + 50) / 2 - 4);
+      expect(Number(y) + Number(cellHeight)).toBeLessThanOrEqual((height + 50) / 2 - 4);
+    }
   });
 });

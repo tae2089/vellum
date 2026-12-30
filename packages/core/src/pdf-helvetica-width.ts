@@ -19,7 +19,34 @@ const WIDTHS = [
   556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500, // 0xf0–0xff
 ] as const;
 
+/** Adobe Core 14 Helvetica-Bold advance widths (1/1000 em) for printable ASCII 0x20..0x7E (#1548). */
+const HELVETICA_BOLD_WIDTHS: readonly number[] = [
+  278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+  556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975, 722, 722, 722, 722, 667,
+  611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+  667, 611, 333, 278, 333, 584, 556, 333, 556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556,
+  278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584,
+];
+
 /** Advance in thousandths of an em. Unsupported bytes use the width of a digit. */
-export function helveticaWidth1000(byte: number): number {
-  return WIDTHS[byte - 0x20] ?? 556;
+export function helveticaWidth1000(byte: number, bold = false): number {
+  return (bold ? HELVETICA_BOLD_WIDTHS : WIDTHS)[byte - 0x20] ?? 556;
+}
+
+// PDF WinAnsi shares the printable Windows-1252 mappings between 0x80 and 0x9f.
+const WIN_ANSI_EXTENSION = new TextDecoder("windows-1252").decode(
+  Uint8Array.from({ length: 0x20 }, (_, index) => 0x80 + index),
+);
+
+/** Returns a measured Helvetica advance only if the character maps to a printable WinAnsi byte. */
+export function helveticaUnicodeWidth1000(character: string): number | undefined {
+  if (character.length !== 1) return undefined;
+  const code = character.charCodeAt(0);
+  if ((code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff)) {
+    return helveticaWidth1000(code);
+  }
+  // Skip Windows-1252 control characters and undefined mappings.
+  if (code <= 0xff || code === 0xfffd) return undefined;
+  const extension = WIN_ANSI_EXTENSION.indexOf(character);
+  return extension < 0 ? undefined : helveticaWidth1000(0x80 + extension);
 }

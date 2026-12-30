@@ -1,5 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { mountDownloadNames, probeDispositionNames } from "./download-names-fixture";
 import { buildVersionPdf } from "./range-version-fixture";
 
@@ -45,12 +46,45 @@ for (const ranged of [false, true]) {
       "My Report.pdf",
       'a;b "quote".pdf',
       "보고서 1.pdf",
+      "safe.pdf",
+      "safe.pdf",
     ]);
     for (const { requests } of results) {
       expect(requests).toEqual(ranged ? ["HEAD", "206", "206"] : ["GET"]);
     }
   });
 }
+
+test("#4192 saving a URL PDF uses the valid fallback filename", async ({ page }) => {
+  await page.goto("/");
+  const url = new URL("/unsafe-extended-name.pdf", page.url()).href;
+  await page.route(url, (route) =>
+    route.fulfill({
+      headers: {
+        "content-type": "application/pdf",
+        "content-disposition": "attachment; filename=safe.pdf; filename*=UTF-8''%FF.pdf",
+      },
+      body: buildVersionPdf("A"),
+    }),
+  );
+  const viewer = page.locator("vellum-viewer");
+  await viewer.evaluate(
+    (el, url) => (el as VellumViewerElement).loadDocument(url, { enableRangeStreaming: false }),
+    url,
+  );
+  await expect(viewer.locator(".text-layer").first()).toContainText("Project plan");
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    viewer.locator('button[data-action="save-pdf"]').click(),
+  ]);
+  try {
+    expect(download.suggestedFilename()).toBe("safe-edited.pdf");
+    expect(await download.failure()).toBeNull();
+  } finally {
+    await download.delete();
+  }
+});
 
 for (const ranged of [false, true]) {
   test(`progressive PDF loading honors the header and explicit host name (ranges: ${ranged}, #1446)`, async ({

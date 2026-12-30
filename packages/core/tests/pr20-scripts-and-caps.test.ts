@@ -6,6 +6,7 @@ import { cleanupE2eArtifacts } from "../../../scripts/cleanup-e2e-artifacts.mjs"
 import { formatShareableBenchReport } from "../../../scripts/format-bench-share.mjs";
 import { buildAssetManifest } from "../../../scripts/generate-asset-manifest.mjs";
 import { generateSbomData } from "../../../scripts/generate-sbom.mjs";
+import { summarizePageJumps } from "../../../scripts/perf-bench-samples.mjs";
 import { validateFixturesManifest } from "../../../scripts/verify-fixtures-manifest.mjs";
 import { validatePackedFileList } from "../../../scripts/verify-package-files.mjs";
 import { enMessages, koMessages } from "../src/index.js";
@@ -88,6 +89,33 @@ describe("PR 20 CI, supply-chain scripts & limits (#856–#858, #951, #978, #992
     expect(text).not.toContain("secret.pdf");
     expect(text).not.toContain("/Users/private");
     expect(share.entries.some((e: { metric: string }) => e.metric === "pdf500_ttfp")).toBe(true);
+    expect(share.entries).toContainEqual(
+      expect.objectContaining({ metric: "pdf500_jump_p95", value: 45 }),
+    );
+  });
+
+  it("retains the four PDF jumps and reports their observed maximum #4280", () => {
+    const samples = [
+      { page: 125, elapsedMs: 3, canvasReadyBeforeJump: false },
+      { page: 250, elapsedMs: 24, canvasReadyBeforeJump: true },
+      { page: 375, elapsedMs: 12, canvasReadyBeforeJump: false },
+      { page: 500, elapsedMs: 8, canvasReadyBeforeJump: false },
+    ];
+    const summary = summarizePageJumps(samples);
+    expect(summary).toEqual({
+      jumpSamples: samples,
+      jumpSampleCount: 4,
+      jumpAvgMs: 12,
+      jumpMaxMs: 24,
+      jumpPreparation: { freshBrowserContext: true, initialPageRendered: true, warmupJumps: 0 },
+    });
+    const shared = formatShareableBenchReport({
+      results: [{ browser: "chromium", pdf500: { ...summary, ttfpMs: 100, plainMs: 10 } }],
+    });
+    expect(shared.entries).toContainEqual(
+      expect.objectContaining({ metric: "pdf500_jump_max", value: 24 }),
+    );
+    expect(JSON.stringify(shared)).not.toContain("jumpSamples");
   });
 
   it("dry-runs by default and selectively removes E2E artifact folders on confirm (#993)", () => {

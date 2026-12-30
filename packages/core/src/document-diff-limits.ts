@@ -6,15 +6,23 @@ export const MAX_DIFF_PIXELS = 32_000_000;
 /** Maximum token/line count per side shared by WASM and TS text diff paths (matches Rust `MAX_DIFF_TOKENS`). */
 export const MAX_DIFF_TOKENS = 20_000;
 
-/**
- * Counts newline-delimited lines using Rust `str::lines()` semantics
- * (CRLF normalized, a single trailing newline does not add an empty line).
- */
+export function hasDiffLineBreak(text: string): boolean {
+  return /[\r\n]/.test(text);
+}
+
+export function normalizeDiffLineEndings(text: string): string {
+  return text.replace(/\r\n?/g, "\n");
+}
+
+/** Splits normalized lines with Rust `str::lines()` trailing-terminator semantics. */
+export function splitDiffLines(text: string): string[] {
+  const lines = normalizeDiffLineEndings(text).split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
 export function countDiffLines(text: string): number {
-  if (!text) return 0;
-  const norm = text.replace(/\r\n/g, "\n");
-  const lines = norm.split("\n");
-  return lines.length > 0 && lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
+  return splitDiffLines(text).length;
 }
 
 /** Validates pixel dimensions against `MAX_DIFF_PIXELS`, throwing `VellumError` without fallback. */
@@ -36,6 +44,23 @@ export function assertDiffPixelLimit(width: number, height: number): number {
   return totalPixels;
 }
 
+/** Requires exactly four bytes per compared pixel on both sides. */
+export function assertDiffRgbaLength(
+  width: number,
+  height: number,
+  before: number,
+  after: number,
+): void {
+  const expected = assertDiffPixelLimit(width, height) * 4;
+  if (before !== expected || after !== expected) {
+    throw new VellumError(
+      "RENDER_FAILED",
+      `Visual comparison requires ${expected} RGBA bytes per image (received ${before} and ${after}).`,
+      { details: { expected, before, after } },
+    );
+  }
+}
+
 /** Validates per-side line/token counts against `MAX_DIFF_TOKENS`, throwing `VellumError` without fallback. */
 export function assertDiffTokenLimit(beforeCount: number, afterCount: number): void {
   const maxCount = Math.max(beforeCount, afterCount);
@@ -46,4 +71,9 @@ export function assertDiffTokenLimit(beforeCount: number, afterCount: number): v
       { details: { kind: "tokens", limit: MAX_DIFF_TOKENS, actual: maxCount } },
     );
   }
+}
+
+export function normalizeVisualDiffThreshold(threshold: number | undefined): number {
+  if (threshold === undefined || !Number.isFinite(threshold)) return 16;
+  return Math.max(0, Math.min(255, Math.floor(threshold)));
 }

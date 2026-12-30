@@ -265,7 +265,8 @@ export function buildXlsxPrintPage(
   const titleRows = titleRowLayout(sheet, layout, paper?.rows[0] ?? layout.rowStart);
   const titleBand = titleRows ? rowBand(titleRows, top) : null;
   const rows = rowBand(layout, top + (titleBand?.size ?? 0), paper?.rows);
-  const drawPastLastRow = (paper?.rows[1] ?? layout.rowEnd) >= sheet.rows;
+  const drawPastLastRow =
+    !sheet.printSettings?.areas && (paper?.rows[1] ?? layout.rowEnd) >= sheet.rows;
   const { height, contentScale } = fitPrintRows(rows, drawPastLastRow, paper);
 
   const across = placeColumns(
