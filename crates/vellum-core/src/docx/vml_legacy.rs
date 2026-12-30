@@ -19,29 +19,17 @@ use crate::xlsx::drawing_anchor::find_tag_blocks;
 use crate::xlsx::links::SheetRel;
 use crate::xlsx::zip::{ZipEntryMeta, ZipReadBudget, read_zip_entry_text};
 
-/// Decodes a `<w:sym w:font="..." w:char="..."/>` element to a Unicode character (#1468).
+/// Decodes a `<w:sym w:font="..." w:char="..."/>` element to a Unicode character (#1468, #4054).
 #[must_use]
 pub(crate) fn decode_w_sym(attrs: &str) -> Option<char> {
     let hex = w_attr(attrs, "char")?.trim();
     let code = u32::from_str_radix(hex, 16).ok()?;
-    let font = w_attr(attrs, "font").unwrap_or("").to_ascii_lowercase();
-    if font.contains("wingding") || (0xF000..=0xF0FF).contains(&code) {
-        let low = code & 0xFF;
-        let mapped = match low {
-            0xFC | 0xFE => '✓',
-            0xFB | 0xFD => '✗',
-            0xA7 | 0x6E => '■',
-            0xA8 => '□',
-            0x6C => '●',
-            0x9F | 0xA1 => '•',
-            0xE0 => '→',
-            0xDF => '←',
-            0xE1 => '↑',
-            0xE2 => '↓',
-            0x2A => '✉',
-            _ => return char::from_u32(low).filter(|c| !c.is_control()),
-        };
-        return Some(mapped);
+    let font = w_attr(attrs, "font");
+    if let Some(mapped) = crate::ooxml_symbols::lookup_symbol_glyph(code, font) {
+        return mapped.chars().next();
+    }
+    if (0xF000..=0xF0FF).contains(&code) {
+        return char::from_u32(code & 0xFF).filter(|c| !c.is_control());
     }
     char::from_u32(code)
 }

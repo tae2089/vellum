@@ -11,8 +11,9 @@ use crate::xlsx::drawing_anchor::{find_tag_blocks, tags};
 
 use super::walk::element_end;
 
-/// A box taller than a page cannot show its table: its rows go on in the body instead.
-const MAX_BOX_ROWS: usize = 30;
+/// Approximate usable page body height (~10 in in EMUs = 9,144,000) above which a floating
+/// text box cannot fit its table on a single page (#2596, #3546, #4054).
+const MAX_BOX_BODY_EMU: i64 = 9_144_000;
 const MAX_DEPTH: usize = 8;
 
 const VISIBLE: [&str; 14] = [
@@ -46,13 +47,24 @@ fn paints(shape: &DocxShapeBlock) -> bool {
         })
 }
 
+fn extent_cy_emu(drawing: &str) -> Option<i64> {
+    find_tag_blocks(drawing, "extent")
+        .into_iter()
+        .next()
+        .and_then(|blk| {
+            crate::xml_stream::find_attr(crate::pptx::theme::split_block(blk).0, "cy")
+                .and_then(|s| s.parse::<i64>().ok())
+        })
+}
+
 /// A floating box has a place of its own for its table, and a painted one is seen as a box.
 fn stays(drawing: &str, styles: &ParsedStyles) -> bool {
-    if !drawing.contains("<wps:wsp") {
+    if !drawing.contains("wsp") {
         return false;
     }
-    let rows = || tags(drawing).filter(|(_, tag)| tag.name == "w:tr" && !tag.closing);
-    if drawing.contains("<wp:anchor") && rows().count() <= MAX_BOX_ROWS {
+    let has_anchor =
+        tags(drawing).any(|(_, t)| !t.closing && crate::xml_stream::local_name(t.name) == "anchor");
+    if has_anchor && extent_cy_emu(drawing).is_none_or(|cy| cy <= MAX_BOX_BODY_EMU) {
         return true;
     }
     let shapes = parse_drawing_shapes(

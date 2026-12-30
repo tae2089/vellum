@@ -7,15 +7,15 @@ use crate::dxf_stream::{DxfPoint, DxfStreamEntity};
 
 /// Maximum absolute coordinate magnitude supported for DXF hatch fill (#1512).
 pub const MAX_DXF_HATCH_COORD: f64 = 1e9;
-/// Maximum scanline iterations permitted when generating DXF hatch fill lines (#1512).
-pub const MAX_DXF_HATCH_FILL_ITERATIONS: usize = 128;
-/// Maximum number of fill line segments emitted for a single DXF hatch (#1512).
-pub const MAX_DXF_HATCH_FILL_LINES: usize = 64;
+/// Maximum scanline iterations permitted when generating DXF hatch fill lines (#1512, #4054).
+pub const MAX_DXF_HATCH_FILL_ITERATIONS: usize = 8192;
+/// Maximum number of fill line segments emitted for a single DXF hatch (#1512, #4054).
+pub const MAX_DXF_HATCH_FILL_LINES: usize = 4096;
 
 pub(crate) const HATCH_COORD_LIMIT_WARNING: &str =
     "DXF hatch coordinates exceed supported limit (1e9); fill skipped.";
 const HATCH_ITER_LIMIT_WARNING: &str =
-    "DXF hatch fill iteration limit (128) reached; fill truncated.";
+    "DXF hatch fill iteration limit (8192) reached; fill truncated.";
 
 pub(crate) fn push_warning_once(warnings: &mut Vec<String>, msg: &str) {
     if !warnings.iter().any(|w| w == msg) {
@@ -171,7 +171,9 @@ pub(crate) fn build_hatch_fill_lines(
     } else {
         4.0
     };
-    let step = safe_spacing.max(span_x.max(span_y).max(1.0) / 24.0);
+    #[allow(clippy::cast_precision_loss)]
+    let max_lines = MAX_DXF_HATCH_FILL_LINES as f64;
+    let step = safe_spacing.max(span_x.max(span_y).max(1.0) / max_lines);
     scan_hatch_fill_lines(
         &rot_loops,
         min_y,

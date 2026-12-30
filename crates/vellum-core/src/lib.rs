@@ -28,6 +28,7 @@ pub mod model3d;
 pub mod office;
 pub mod ooxml_stream;
 mod ooxml_stream_types;
+pub mod ooxml_symbols;
 pub mod pdf_crypto;
 pub mod pdf_gc;
 pub mod pdf_hash2b;
