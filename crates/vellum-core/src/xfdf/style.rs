@@ -159,10 +159,83 @@ fn parse_css_font_size(val: &str, allow_unitless: bool) -> Option<f32> {
     (points.is_finite() && points > 0.0).then_some(points)
 }
 
+struct CssSeparator {
+    start: usize,
+    end: usize,
+    byte: u8,
+}
+
+/// Yields separators outside quoted strings and functions, treating comments as whitespace.
+fn css_separators(css: &str) -> impl Iterator<Item = CssSeparator> + '_ {
+    let bytes = css.as_bytes();
+    let mut i = 0;
+    let mut quote = None;
+    let mut depth = 0_usize;
+    std::iter::from_fn(move || {
+        while let Some(&byte) = bytes.get(i) {
+            let start = i;
+            i += 1;
+            match byte {
+                b'\\' => i += 1,
+                _ if quote.is_some() => {
+                    if quote == Some(byte) {
+                        quote = None;
+                    }
+                }
+                b'\'' | b'"' => quote = Some(byte),
+                b'/' if bytes.get(i) == Some(&b'*') => {
+                    i = bytes[i + 1..]
+                        .windows(2)
+                        .position(|pair| pair == b"*/")
+                        .map_or(bytes.len(), |end| i + 1 + end + 2);
+                    if depth == 0 {
+                        return Some(CssSeparator {
+                            start,
+                            end: i,
+                            byte: b' ',
+                        });
+                    }
+                }
+                b'(' => depth += 1,
+                b')' => depth = depth.saturating_sub(1),
+                b' ' | b'\t' | b'\n' | b'\r' | 0x0c | b'/' | b';' if depth == 0 => {
+                    return Some(CssSeparator {
+                        start,
+                        end: i,
+                        byte,
+                    });
+                }
+                _ => {}
+            }
+        }
+        None
+    })
+}
+
+fn css_font_shorthand_size(value: &str) -> Option<f32> {
+    let mut start = 0;
+    for separator in css_separators(value) {
+        if let Some(size) = parse_css_font_size(&value[start..separator.start], false) {
+            return Some(size);
+        }
+        if separator.byte == b'/' {
+            return None;
+        }
+        start = separator.end;
+    }
+    parse_css_font_size(&value[start..], false)
+}
+
 /// Parses font size and text color from an XFDF `defaultstyle` CSS string.
 pub(crate) fn parse_default_style(ds: &str) -> (Option<f32>, Option<Color>) {
     let (mut font_size, mut color) = (None, None);
-    for decl in ds.split(';') {
+    let ends = css_separators(ds)
+        .filter_map(|separator| (separator.byte == b';').then_some(separator.start))
+        .chain(std::iter::once(ds.len()));
+    let mut start = 0;
+    for end in ends {
+        let decl = &ds[start..end];
+        start = end + 1;
         let Some((k, v)) = decl.split_once(':') else {
             continue;
         };
@@ -170,9 +243,7 @@ pub(crate) fn parse_default_style(ds: &str) -> (Option<f32>, Option<Color>) {
         if key == "font-size" {
             font_size = parse_css_font_size(val, true).or(font_size);
         } else if key == "font" {
-            for tok in val.split_whitespace() {
-                font_size = parse_css_font_size(tok, false).or(font_size);
-            }
+            font_size = css_font_shorthand_size(val).or(font_size);
         } else if key == "color" {
             color =
                 parse_css_hex_color(val).or_else(|| parse_css_rgb_color(&val.to_ascii_lowercase()));

@@ -259,3 +259,56 @@ fn issue_4213_converts_css_pixel_font_sizes_to_pdf_points() {
         );
     }
 }
+
+#[test]
+fn issue_4214_keeps_css_font_size_separate_from_line_height_and_family() {
+    let cases = [
+        ("font:italic 18pt/1.2 Helvetica", "", 18.0),
+        ("font:italic 18pt/24pt Helvetica", "", 18.0),
+        ("font:italic 18pt / 24pt Helvetica", "", 18.0),
+        ("font:italic 18pt/* gap */ / 24pt Helvetica", "", 18.0),
+        ("font:italic 24pX/32px 'Studio / Family'", "", 18.0),
+        (
+            "font:italic 18pt / calc(24pt / 2) 'Studio 36pt Family'",
+            "",
+            18.0,
+        ),
+        (
+            "font:italic 18pt 'Family; font-size:42pt; Studio'",
+            "",
+            18.0,
+        ),
+        (r"font:'Studio \' / Family' 17pt", "", 17.0),
+        ("font: Helvetica,sans-serif 17pt; color:#008000", "", 17.0),
+        (
+            "font-size:9pt; font:italic medium / 24pt Helvetica",
+            "",
+            9.0,
+        ),
+        (
+            "font:italic 18pt/24pt Helvetica",
+            r#"defaultappearance="/F1 20 Tf""#,
+            20.0,
+        ),
+        (
+            "font:italic 18pt/24pt Helvetica",
+            r#"defaultappearance="/F1 20 Tf" fontsize="22""#,
+            22.0,
+        ),
+    ];
+    for (style, attrs, expected_size) in cases {
+        let xml = format!(
+            r#"<xfdf><annots><freetext page="0" name="size" rect="0.1,0.1,0.4,0.2" defaultstyle="{style}" {attrs}><contents>Text</contents></freetext></annots></xfdf>"#
+        );
+        let annotations = import_xfdf(&xml).expect("import FreeText");
+        assert_eq!(annotations.len(), 1);
+        assert!(
+            matches!(
+                &annotations[0].kind,
+                AnnotationKind::FreeText { font_size, .. } if (*font_size - expected_size).abs() < 1e-4
+            ),
+            "{style} {attrs}: {:?}",
+            annotations[0].kind
+        );
+    }
+}
