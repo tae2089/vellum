@@ -129,6 +129,29 @@ describe("PR 12 core regressions (#806, #829, #830, #831, #832, #843, #844, #845
     ).toEqual([]);
   });
 
+  it("only imports media annotations with string mentions and a string timestamp (#4134)", () => {
+    const base = {
+      id: "valid",
+      author: "Kim",
+      content: "Review the clip",
+      mentions: ["Lee"],
+      createdAt: "2026-01-01T00:00:00Z",
+      startSec: 0,
+    };
+    const entries = [
+      { ...base, id: "invalid-mentions", mentions: [1, null] },
+      { ...base, id: "invalid-timestamp", createdAt: 0 },
+      { ...base, id: "missing-timestamp", createdAt: undefined },
+      { ...base, id: "missing-mentions", mentions: undefined },
+      base,
+    ];
+
+    expect(
+      importMediaAnnotationsJson(JSON.stringify({ version: 1, annotations: entries })),
+    ).toEqual([base]);
+    expect(importMediaAnnotationsJson(JSON.stringify({ annotations: [base] }))).toEqual([base]);
+  });
+
   it("#806 reverses 16-bit horizontal predictor correctly for both LE and BE byte orders", () => {
     const width = 4;
     const height = 1;

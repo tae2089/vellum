@@ -61,6 +61,7 @@ export function exportMediaAnnotationsJson(items: readonly MediaTimecodeAnnotati
   return JSON.stringify({ version: 1, annotations: items }, null, 2);
 }
 
+/** Imports complete annotation records, including valid unversioned payloads. */
 export function importMediaAnnotationsJson(json: string): MediaTimecodeAnnotation[] {
   const parsed = JSON.parse(json) as { annotations?: unknown };
   if (!parsed || !Array.isArray(parsed.annotations)) return [];
@@ -79,7 +80,9 @@ export function importMediaAnnotationsJson(json: string): MediaTimecodeAnnotatio
       typeof item.id === "string" &&
       typeof item.author === "string" &&
       typeof item.content === "string" &&
-      Array.isArray(item.mentions)
+      typeof item.createdAt === "string" &&
+      Array.isArray(item.mentions) &&
+      item.mentions.every((mention) => typeof mention === "string")
     );
   });
 }
