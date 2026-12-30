@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 const svg = `<!-- HWP page artwork -->
 <svg xmlns="http://www.w3.org/2000/svg" aria-label="A > B" viewBox="0 0 400 250">
@@ -6,7 +6,7 @@ const svg = `<!-- HWP page artwork -->
   <text x="200" y="130" font-family="sans-serif" font-size="34" fill="white" text-anchor="middle">HWP Page</text>
 </svg>`;
 
-test("HWP page rasterizes after injecting webfonts into the SVG root #4218", async ({ page }) => {
+async function supplyWorkerSvg(page: Page, fixture: string): Promise<void> {
   await page.addInitScript((fixtureSvg) => {
     // Supply the authored SVG at the worker boundary before the real adapter renders it.
     window.Worker = class extends window.Worker {
@@ -17,7 +17,11 @@ test("HWP page rasterizes after injecting webfonts into the SVG root #4218", asy
         });
       }
     };
-  }, svg);
+  }, fixture);
+}
+
+test("HWP page rasterizes after injecting webfonts into the SVG root #4218", async ({ page }) => {
+  await supplyWorkerSvg(page, svg);
   await page.route("**/issue-4218/fonts.json", (route) =>
     route.fulfill({
       json: {
@@ -50,4 +54,51 @@ test("HWP page rasterizes after injecting webfonts into the SVG root #4218", asy
       }),
     )
     .toEqual([21, 79, 131, 255]);
+});
+
+test("HWP webfont substitution preserves SVG text and metadata #4219", async ({ page }) => {
+  const fixture = `<!-- <text font-family="Ghost"/> -->
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 500">
+      <rect width="360" height="500" fill="#154f83" font-family="Actual" data-font-family="Meta"/>
+      <text x="180" y="238" font-family="sans-serif" font-size="21" fill="white" text-anchor="middle">Text says font-family: Body;</text>
+    </svg>`;
+  await supplyWorkerSvg(page, fixture);
+  await page.addInitScript(() => {
+    const createObjectURL = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (blob) => {
+      if (blob instanceof Blob && blob.type.startsWith("image/svg+xml")) {
+        void blob.text().then((source) => {
+          document.documentElement.dataset.renderedSvg = source;
+        });
+      }
+      return createObjectURL(blob);
+    };
+  });
+  const families = ["Actual", "Ghost", "Meta", "Body"];
+  await page.route("**/issue-4219/fonts.json", (route) =>
+    route.fulfill({
+      json: {
+        fontList: families.map((family) => ({ id: family, family, file: `${family}.woff2` })),
+      },
+    }),
+  );
+  const fetched: string[] = [];
+  await page.route("**/issue-4219/*.woff2", (route) => {
+    fetched.push(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
+    return route.fulfill({ body: "wOF2", contentType: "font/woff2" });
+  });
+  await page.goto("/");
+  await page.locator("vellum-viewer").evaluate((viewer) => {
+    viewer.setAttribute("custom-font-url", "/issue-4219");
+  });
+  await page.locator("#file-picker").setInputFiles("tests/fixtures/korean-sample.hwp");
+  await expect(page.locator(".page-slot canvas").first()).toBeVisible();
+  const rendered = page.locator("html");
+  await expect(rendered).toHaveAttribute("data-rendered-svg", /@font-face/);
+  const result = await rendered.getAttribute("data-rendered-svg");
+  expect(result).toContain('<!-- <text font-family="Ghost"/> -->');
+  expect(result).toContain('data-font-family="Meta"');
+  expect(result).toContain("Text says font-family: Body;");
+  expect(fetched).toContain("Actual.woff2");
+  expect(fetched.every((file) => file === "Actual.woff2")).toBe(true);
 });

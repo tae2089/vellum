@@ -1,6 +1,7 @@
 import { SaxesParser, type SaxesTagNS } from "saxes";
 import type { LoadedFontAsset } from "./font-loader.js";
 import { normalizeFontFamilyName } from "./font-manifest.js";
+import { SVG_NAMESPACE, scanSvgFontDeclarations } from "./svg-font-declarations.js";
 
 const GENERIC_FONT_FAMILIES = new Set([
   "serif",
@@ -38,17 +39,8 @@ function addFamilyCandidates(rawValue: string, target: Set<string>): void {
 
 export function extractSvgFontFamilies(svg: string): Set<string> {
   const families = new Set<string>();
-  const attrRegex = /\bfont-family\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
-  let match = attrRegex.exec(svg);
-  while (match !== null) {
-    addFamilyCandidates(match[1] ?? match[2] ?? "", families);
-    match = attrRegex.exec(svg);
-  }
-  const styleRegex = /\bfont-family\s*:\s*([^;"'}]+)/gi;
-  match = styleRegex.exec(svg);
-  while (match !== null) {
-    addFamilyCandidates(match[1] ?? "", families);
-    match = styleRegex.exec(svg);
+  for (const { value } of scanSvgFontDeclarations(svg)) {
+    addFamilyCandidates(value, families);
   }
   return families;
 }
@@ -121,7 +113,7 @@ function insertSvgFontStyle(svg: string, css: string): string {
   }
   if (root?.tag.local !== "svg") return svg;
   const { tag, openEnd } = root;
-  if (tag.uri && tag.uri !== "http://www.w3.org/2000/svg") return svg;
+  if (tag.uri && tag.uri !== SVG_NAMESPACE) return svg;
   const style = tag.prefix ? `${tag.prefix}:style` : "style";
   const styleTag = `<${style} type="text/css"><![CDATA[${css}]]></${style}>`;
   const before = tag.isSelfClosing ? `${svg.slice(0, openEnd - 2)}>` : svg.slice(0, openEnd);
@@ -141,22 +133,22 @@ export function rewriteSvgWithWebFonts(
     lookup.set(normalizeFontFamilyName(source).toLowerCase(), target);
   }
 
-  let result = svg.replace(
-    /\bfont-family\s*=\s*(?:"([^"]*)"|'([^']*)')/gi,
-    (full, dq?: string, sq?: string) => {
+  const parts: string[] = [];
+  let position = 0;
+  if (lookup.size) {
+    for (const declaration of scanSvgFontDeclarations(svg)) {
       const replacement = buildFontFamilyReplacement(
-        dq ?? sq ?? "",
+        declaration.value,
         lookup,
         disableBrowserFallback,
       );
-      return replacement ? `font-family="${replacement}"` : full;
-    },
-  );
-
-  result = result.replace(/\bfont-family\s*:\s*([^;"'}]+)/gi, (full, val: string) => {
-    const replacement = buildFontFamilyReplacement(val, lookup, disableBrowserFallback);
-    return replacement ? `font-family:${replacement}` : full;
-  });
+      if (!replacement) continue;
+      parts.push(svg.slice(position, declaration.start), declaration.escape(replacement));
+      position = declaration.end;
+    }
+  }
+  parts.push(svg.slice(position));
+  const result = parts.join("");
 
   const css = buildSvgFontFaceCss(loadedAssets);
   if (!css) return result;
