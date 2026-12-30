@@ -141,12 +141,21 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
   await viewer.locator('[data-hwp-align="center"]').click();
   await expect(viewer.locator('[data-hwp-align="center"]')).toHaveAttribute("aria-pressed", "true");
   await viewer.locator('[data-action="hwp-insert-para"]').click();
+  const paraSelect = viewer.locator('[data-filter="hwp-para"]').first();
+  await expect(paraSelect).toBeAttached();
+  await paraSelect.selectOption("1");
+  await paraSelect.selectOption("0");
 
-  // Switch to Table tool & insert a 2x2 table.
+  // Switch to Table tool, insert a 2x2 table, verify target selector + row/col add/delete.
   await viewer.locator('[data-hwp-tool="table"]').click();
   await viewer.locator("[data-hwp-table-rows]").fill("2");
   await viewer.locator("[data-hwp-table-cols]").fill("2");
   await viewer.locator('[data-action="hwp-insert-table"]').click();
+  await expect(viewer.locator('[data-filter="hwp-table"]')).toBeAttached();
+  await viewer.locator('[data-action="hwp-insert-row"]').click();
+  await viewer.locator('[data-action="hwp-insert-col"]').click();
+  await viewer.locator('[data-action="hwp-delete-row"]').click();
+  await viewer.locator('[data-action="hwp-delete-col"]').click();
 
   // Switch to Image tool, upload a real PNG, verify it visibly paints pine-green pixels on canvas.
   await viewer.locator('[data-hwp-tool="image"]').click();
@@ -207,6 +216,36 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
     return count;
   });
   expect(cornerGreenCount, "image should render inline, not at paper (0, 0)").toBe(0);
+
+  // Resize, delete, and undo-restore the inserted image via snapshot history.
+  const countGreen = () =>
+    viewer.evaluate((el: VellumViewerElement) => {
+      const canvas = el.shadowRoot?.querySelector<HTMLCanvasElement>(".page-slot canvas");
+      const ctx = canvas && canvas.width > 0 && canvas.height > 0 ? canvas.getContext("2d") : null;
+      if (!ctx || !canvas) return 0;
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const hit = (o: number) =>
+        (data[o + 3] ?? 0) > 200 &&
+        (data[o] ?? 0) < 30 &&
+        (data[o + 1] ?? 0) > 85 &&
+        (data[o + 1] ?? 0) < 130 &&
+        (data[o + 2] ?? 0) > 65 &&
+        (data[o + 2] ?? 0) < 105;
+      let total = 0;
+      for (let i = 0; i < data.length; i += 4) if (hit(i)) total += 1;
+      return total;
+    });
+  await expect(viewer.locator('[data-filter="hwp-picture"]')).toBeAttached();
+  await viewer.locator("[data-hwp-image-width]").fill("200");
+  await viewer.locator("[data-hwp-image-height]").fill("120");
+  await viewer.locator('[data-action="hwp-resize-image"]').click();
+  await expect(viewer.locator("[data-hwp-banners] .hwp-banner.success")).toBeVisible();
+  await viewer.locator('[data-action="hwp-delete-image"]').click();
+  await expect.poll(countGreen).toBe(0);
+  await expect(viewer.locator('[data-action="hwp-undo"]')).toBeEnabled();
+  await viewer.locator('[data-action="hwp-undo"]').click();
+  await expect.poll(countGreen).toBeGreaterThan(500);
+  await expect(viewer.locator('[data-action="hwp-redo"]')).toBeEnabled();
 
   // Switch to Memo tool, check disabled-when-empty guard, success banner, and localized overlap error.
   await viewer.locator('[data-hwp-tool="memo"]').click();
