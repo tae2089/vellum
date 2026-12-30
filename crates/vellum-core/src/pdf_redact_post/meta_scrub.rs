@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::pdf_type3_redact::pdf_parse::string_to_latin1;
+use crate::pdf_type3_redact::pdf_parse::{latin1_to_string, string_to_latin1};
 
 use super::dict_scan::{
     dict_value_slice, get_dict_entry_value, has_dict_key_recursive, parse_single_ref,
@@ -15,6 +15,9 @@ use super::meta_side_helpers::{
 };
 use super::text_scrub::{decode_pdf_metadata_string, scrub_redacted_tokens_from_text};
 use super::unpack::PdfObjEntry;
+
+/// Keys whose value is a font program or glyph map stream (ISO 32000-1, 9.7.4.2 and 9.9).
+const PROGRAM_KEYS: [&str; 4] = ["/FontFile", "/FontFile2", "/FontFile3", "/CIDToGIDMap"];
 
 const OUTLINE_KEYS: &[&str] = &["/First", "/Last", "/Next", "/Prev", "/Parent", "/Kids"];
 pub(crate) const CLEARED_INFO_WARNING: &str =
@@ -74,7 +77,7 @@ fn collect_metadata_refs_recursive(bytes: &[u8], out: &mut BTreeSet<u32>) {
     for span in scan_dict_spans_bytes(bytes) {
         let val = &bytes[span.val_start..span.val_end];
         if span.decoded_key == "/Metadata" {
-            let val_str = crate::pdf_type3_redact::pdf_parse::latin1_to_string(val);
+            let val_str = latin1_to_string(val);
             for id in scan_pdf_references(&val_str) {
                 if id > 0 {
                     out.insert(id);
@@ -109,6 +112,59 @@ fn collect_ref_counts(entries: &BTreeMap<u32, PdfObjEntry>) -> BTreeMap<u32, usi
         }
     }
     counts
+}
+
+/// Collects the profile of an `/ICCBased` colour space array, also when it is the base of an
+/// `/Indexed` or `/Pattern` space (ISO 32000-1, 8.6).
+fn collect_icc_profile_refs(array: &[u8], out: &mut Vec<u32>) {
+    let Some(items) = array.trim_ascii_start().strip_prefix(b"[") else {
+        return;
+    };
+    let items = items.trim_ascii_start();
+    if items.starts_with(b"/ICCBased") {
+        out.extend(scan_pdf_references(&latin1_to_string(items)));
+    } else if let Some(base) = items
+        .strip_prefix(b"/Indexed")
+        .or_else(|| items.strip_prefix(b"/Pattern"))
+    {
+        collect_icc_profile_refs(base, out);
+    }
+}
+
+fn collect_program_refs(bytes: &[u8], out: &mut Vec<u32>) {
+    collect_icc_profile_refs(bytes, out);
+    for span in scan_dict_spans_bytes(bytes) {
+        let val = &bytes[span.val_start..span.val_end];
+        if PROGRAM_KEYS.contains(&span.decoded_key.as_str()) {
+            out.extend(scan_pdf_references(&latin1_to_string(val)));
+        } else if val.starts_with(b"<<") {
+            collect_program_refs(val, out);
+        } else {
+            collect_icc_profile_refs(val, out);
+        }
+    }
+}
+
+/// Streams that hold font programs, glyph maps or colour profiles and nothing else. They have no
+/// marked content, so reviewing them as page content only raises false warnings (#4544). A stream
+/// that anything else refers to is still reviewed.
+fn collect_program_ids(
+    entries: &BTreeMap<u32, PdfObjEntry>,
+    ref_counts: &BTreeMap<u32, usize>,
+) -> BTreeSet<u32> {
+    let mut refs = Vec::new();
+    for entry in entries.values() {
+        collect_program_refs(&string_to_latin1(&entry.dict), &mut refs);
+    }
+    let mut counts = BTreeMap::<u32, usize>::new();
+    for id in refs {
+        *counts.entry(id).or_insert(0) += 1;
+    }
+    counts
+        .into_iter()
+        .filter(|(id, count)| ref_counts.get(id) == Some(count))
+        .map(|(id, _)| id)
+        .collect()
 }
 
 fn outline_matches_tokens(
@@ -167,6 +223,7 @@ struct SideScrubCtx<'a> {
     info_obj_num: u32,
     outline_ids: &'a BTreeSet<u32>,
     xmp_ids: &'a BTreeSet<u32>,
+    program_ids: &'a BTreeSet<u32>,
     raw_by_id: &'a BTreeMap<u32, String>,
     ref_counts: &'a BTreeMap<u32, usize>,
     tokens: &'a [String],
@@ -241,6 +298,7 @@ fn scrub_single_side_entry(
     }
     if !ctx.tokens.is_empty()
         && !ctx.xmp_ids.contains(&id)
+        && !ctx.program_ids.contains(&id)
         && get_dict_entry_value(&entry.dict, "/Subtype").as_deref() != Some("/Image")
         && let Some(ref stm) = entry.stream
         && let Some((next_stm, rem, replace_filter)) =
@@ -276,6 +334,7 @@ pub(crate) fn scrub_side_copies_in_place(
         collect_xmp_ids(entries, info_obj_num)
     };
     let ref_counts = collect_ref_counts(entries);
+    let program_ids = collect_program_ids(entries, &ref_counts);
     let raw_by_id: BTreeMap<u32, String> = entries
         .iter()
         .filter(|(_, e)| e.stream.is_none())
@@ -288,6 +347,7 @@ pub(crate) fn scrub_side_copies_in_place(
         info_obj_num,
         outline_ids: &outline_ids,
         xmp_ids: &xmp_ids,
+        program_ids: &program_ids,
         raw_by_id: &raw_by_id,
         ref_counts: &ref_counts,
         tokens,
