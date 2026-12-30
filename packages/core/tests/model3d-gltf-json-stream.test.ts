@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { makeTriangleGltf } from "../../../tests/fixtures/model3d-gltf-json-fixture.js";
+import { makeTriangleGltf } from "../../../tests/e2e/model3d-gltf-json-fixture.js";
 import { Model3dDocumentAdapter } from "../src/adapters/model3d-adapter.js";
 import { MAX_3D_BYTES } from "../src/adapters/model3d-transform.js";
 import {
