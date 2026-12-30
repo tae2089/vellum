@@ -6,44 +6,46 @@ fn is_word_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-fn contains_ascii_word_ci(haystack: &[u8], needle_lower: &[u8]) -> bool {
-    let nlen = needle_lower.len();
-    if nlen == 0 || haystack.len() < nlen {
-        return false;
-    }
-    let mut i = 0;
-    while i + nlen <= haystack.len() {
-        let before_ok = i == 0 || !is_word_byte(haystack[i - 1]);
-        let after_ok = i + nlen == haystack.len() || !is_word_byte(haystack[i + nlen]);
-        if before_ok
-            && after_ok
-            && haystack[i..i + nlen]
-                .iter()
-                .zip(needle_lower)
-                .all(|(a, b)| a.to_ascii_lowercase() == *b)
-        {
-            return true;
-        }
-        i += 1;
-    }
-    false
+fn is_stl_whitespace(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t'..=b'\r')
+}
+
+fn strip_stl_whitespace(bytes: &[u8]) -> &[u8] {
+    &bytes[bytes.iter().take_while(|&&b| is_stl_whitespace(b)).count()..]
+}
+
+fn starts_with_stl_keyword(bytes: &[u8], keyword: &[u8]) -> bool {
+    bytes
+        .get(..keyword.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(keyword))
+        && bytes
+            .get(keyword.len())
+            .copied()
+            .is_none_or(is_stl_whitespace)
 }
 
 fn looks_like_ascii_stl(bytes: &[u8]) -> bool {
-    let head = &bytes[..bytes.len().min(512)];
-    let trimmed = head
+    // Binary counts and headers can contain control bytes even when the title starts with solid.
+    if bytes
         .iter()
-        .position(|b| !b.is_ascii_whitespace())
-        .map_or(&[][..], |start| &head[start..]);
-    if trimmed.len() < 5
-        || !trimmed[..5]
-            .iter()
-            .zip(b"solid")
-            .all(|(a, b)| a.to_ascii_lowercase() == *b)
+        .take(84)
+        .any(|&byte| byte < 32 && !is_stl_whitespace(byte))
     {
         return false;
     }
-    contains_ascii_word_ci(head, b"facet") || contains_ascii_word_ci(head, b"endsolid")
+    let opening = strip_stl_whitespace(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes));
+    if !starts_with_stl_keyword(opening, b"solid") {
+        return false;
+    }
+    // The opening record can contain any name. Check the first body record instead.
+    let Some(line_break) = opening
+        .iter()
+        .position(|&byte| matches!(byte, b'\n' | b'\r'))
+    else {
+        return false;
+    };
+    let body = strip_stl_whitespace(&opening[line_break..]);
+    starts_with_stl_keyword(body, b"facet") || starts_with_stl_keyword(body, b"endsolid")
 }
 
 fn read_f32_le(bytes: &[u8], offset: usize) -> f32 {
@@ -225,10 +227,12 @@ fn parse_ascii_stl(bytes: &[u8], limits: Model3dLimits) -> Result<Mesh3dData, Mo
 pub fn parse_stl_mesh(bytes: &[u8], limits: Model3dLimits) -> Result<Mesh3dData, Model3dError> {
     assert_3d_limits(bytes.len(), 0, 0, limits)?;
     if bytes.len() >= 84 {
-        let is_ascii = looks_like_ascii_stl(bytes);
         let tri_count = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
         let expected = tri_count.saturating_mul(50).saturating_add(84);
-        if !is_ascii {
+        if expected == bytes.len() && tri_count > 0 {
+            return parse_binary_stl(bytes, limits);
+        }
+        if !looks_like_ascii_stl(bytes) {
             // Reject spoofed huge triangle counts via limit error before claiming truncation (#1301).
             assert_3d_limits(bytes.len(), tri_count.saturating_mul(3), tri_count, limits)?;
             if bytes.len() < expected {
@@ -237,9 +241,6 @@ pub fn parse_stl_mesh(bytes: &[u8], limits: Model3dLimits) -> Result<Mesh3dData,
                     bytes.len()
                 )));
             }
-            return parse_binary_stl(bytes, limits);
-        }
-        if expected == bytes.len() && tri_count > 0 {
             return parse_binary_stl(bytes, limits);
         }
     }

@@ -102,7 +102,7 @@ describe("3D Worker WASM load (`model3d-load`, #3938)", () => {
     adapter.dispose();
 
     const ascii = ENC.encode(
-      "solid tri\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid tri\n",
+      `solid tri\n${" ".repeat(510)}facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid tri\n`,
     );
     await adapter.load(
       { bytes: ascii, fileName: "ascii.stl", mimeType: "model/stl" },

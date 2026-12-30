@@ -179,3 +179,28 @@ fn enforces_byte_vertex_and_face_limits() {
     };
     assert_eq!(err2.message, "3D model vertex count (3) exceeds limit (2).");
 }
+
+#[test]
+fn parses_ascii_stl_with_facets_beyond_the_previous_probe() {
+    let head = "solid long\n";
+    let facet = "facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid long\n";
+    for offset in [511, 512, 513, head.len() + 510, 8_192] {
+        let text = format!("{head}{}{facet}", " ".repeat(offset - head.len()));
+        let mesh = parse_stl_mesh(text.as_bytes(), Model3dLimits::default())
+            .unwrap_or_else(|err| panic!("expected ASCII STL at byte {offset}: {}", err.message));
+        assert_eq!(mesh.indices, [0, 1, 2]);
+        assert_eq!(
+            mesh.positions,
+            [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+        );
+    }
+}
+
+#[test]
+fn rejects_truncated_binary_stl_with_ascii_syntax_in_its_header() {
+    let tri = [[[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]];
+    let bytes = make_binary_stl(&tri, b"solid misleading\nfacet normal 0 0 1\n");
+    let err = parse_stl_mesh(&bytes[..94], Model3dLimits::default())
+        .expect_err("binary records are truncated despite the header text");
+    assert!(err.message.contains("expected 134 bytes, got 94"));
+}
