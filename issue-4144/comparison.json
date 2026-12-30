@@ -1,0 +1,146 @@
+{
+  "chromium": {
+    "before": {
+      "Markdown": {
+        "text": "ABC",
+        "styleMode": [
+          false,
+          false,
+          false
+        ]
+      },
+      "HTML": {
+        "text": "ABC",
+        "styleMode": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    "after": {
+      "Markdown": {
+        "text": "ABC",
+        "styleMode": [
+          false,
+          true,
+          false
+        ]
+      },
+      "HTML": {
+        "text": "ABC",
+        "styleMode": [
+          false,
+          true,
+          false
+        ]
+      }
+    },
+    "markdown_same_pixels": {
+      "A": true,
+      "B": false,
+      "C": true
+    },
+    "html_same_pixels": {
+      "A": true,
+      "B": false,
+      "C": true
+    }
+  },
+  "firefox": {
+    "before": {
+      "Markdown": {
+        "text": "ABC",
+        "styleMode": [
+          false,
+          false,
+          false
+        ]
+      },
+      "HTML": {
+        "text": "ABC",
+        "styleMode": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    "after": {
+      "Markdown": {
+        "text": "ABC",
+        "styleMode": [
+          false,
+          true,
+          false
+        ]
+      },
+      "HTML": {
+        "text": "ABC",
+        "styleMode": [
+          false,
+          true,
+          false
+        ]
+      }
+    },
+    "markdown_same_pixels": {
+      "A": true,
+      "B": false,
+      "C": true
+    },
+    "html_same_pixels": {
+      "A": true,
+      "B": false,
+      "C": true
+    }
+  },
+  "webkit": {
+    "before": {
+      "Markdown": {
+        "text": "ABC",
+        "styleMode": [
+          false,
+          false,
+          false
+        ]
+      },
+      "HTML": {
+        "text": "ABC",
+        "styleMode": [
+          false,
+          false,
+          false
+        ]
+      }
+    },
+    "after": {
+      "Markdown": {
+        "text": "ABC",
+        "styleMode": [
+          false,
+          true,
+          false
+        ]
+      },
+      "HTML": {
+        "text": "ABC",
+        "styleMode": [
+          false,
+          true,
+          false
+        ]
+      }
+    },
+    "markdown_same_pixels": {
+      "A": true,
+      "B": false,
+      "C": true
+    },
+    "html_same_pixels": {
+      "A": true,
+      "B": false,
+      "C": true
+    }
+  }
+}
