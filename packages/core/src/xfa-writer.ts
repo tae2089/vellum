@@ -72,22 +72,17 @@ function updateDataInner(dataInner: string, values: Record<string, string>): str
     }
     if (spans.length === 1 && spans[0]) {
       const span = spans[0];
-      if (!span.selfClosing) {
-        const closeTagLen = `</${key}>`.length;
-        const innerSlice = out.slice(
-          span.openTagEnd,
-          Math.max(span.openTagEnd, span.end - closeTagLen),
+      if (!span.selfClosing && hasChildXmlElement(out.slice(span.openTagEnd, span.closeTagStart))) {
+        throw new VellumError(
+          "PAGE_OPERATION_FAILED",
+          `Cannot overwrite XFA group field "${key}" that contains child elements.`,
         );
-        if (hasChildXmlElement(innerSlice)) {
-          throw new VellumError(
-            "PAGE_OPERATION_FAILED",
-            `Cannot overwrite XFA group field "${key}" that contains child elements.`,
-          );
-        }
       }
       const replacement = span.selfClosing
         ? buildSelfClosingWithValue(out.slice(span.start, span.end), key, escapedVal)
-        : `${out.slice(span.start, span.openTagEnd)}${escapedVal}</${key}>`;
+        : out.slice(span.start, span.openTagEnd) +
+          escapedVal +
+          out.slice(span.closeTagStart, span.end);
       out = out.slice(0, span.start) + replacement + out.slice(span.end);
     } else {
       additions.push(`<${key}>${escapedVal}</${key}>`);

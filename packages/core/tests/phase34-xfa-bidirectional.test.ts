@@ -117,3 +117,36 @@ describe("XFA datasets namespaces (#4199)", () => {
     expect(updateXfaDatasetsXml(xml, { a: "New" })).toBe(xml.replace(">Old<", ">New<"));
   });
 });
+
+describe("XFA close tag whitespace during incremental save (#4202)", () => {
+  it.each(["   ", "\t", "\n", " \t\r\n "])(
+    "retains the dataset closing tag and adjacent field with whitespace %j",
+    (whitespace) => {
+      const xml = `<xfa:datasets><xfa:data><a>O</a><b>Neighbor</b></xfa:data${whitespace}></xfa:datasets>`;
+      const { bytes, updatedXml } = saveXfaValuesToPdf(buildXfaPdf(xml), { a: "N" });
+      const expected = xml.replace(">O<", ">N<");
+      expect(updatedXml).toBe(expected);
+      expect(extractXfaXmlFromPdf(bytes)).toBe(expected);
+      expect(parseXfaXml(updatedXml).fields).toMatchObject([
+        { name: "a", value: "N" },
+        { name: "b", value: "Neighbor" },
+      ]);
+    },
+  );
+
+  it.each(["   ", "\t", "\n", " \t\r\n "])(
+    "updates a paired leaf with whitespace %j without altering either end tag",
+    (whitespace) => {
+      const xml = `<xfa:datasets><xfa:data><a keep="yes">O</a${whitespace}><b><![CDATA[<&lt;]]></b></xfa:data${whitespace}></xfa:datasets>`;
+      const { bytes, updatedXml } = saveXfaValuesToPdf(buildXfaPdf(xml), { a: "N" });
+      const expected = xml.replace(">O<", ">N<");
+      expect(updatedXml).toBe(expected);
+      const extracted = extractXfaXmlFromPdf(bytes);
+      expect(extracted).toBe(expected);
+      expect(parseXfaXml(extracted ?? "").fields).toMatchObject([
+        { name: "a", value: "N" },
+        { name: "b", value: "<&lt;" },
+      ]);
+    },
+  );
+});

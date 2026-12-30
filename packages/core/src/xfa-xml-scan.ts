@@ -12,6 +12,7 @@ export interface TagSpan {
   start: number;
   end: number;
   openTagEnd: number;
+  closeTagStart: number;
   selfClosing: boolean;
 }
 
@@ -84,42 +85,47 @@ export function skipSpecialXmlNode(xml: string, lt: number): number | null {
   return null;
 }
 
-function findMatchingCloseEnd(xml: string, tag: string, searchFrom: number): number {
+function findMatchingCloseTag(
+  xml: string,
+  tag: string,
+  searchFrom: number,
+): { start: number; end: number } | null {
   let depth = 1;
   let i = searchFrom;
   while (i < xml.length) {
     const lt = xml.indexOf("<", i);
-    if (lt < 0) return -1;
+    if (lt < 0) return null;
     const skipped = skipSpecialXmlNode(xml, lt);
     if (skipped !== null) {
       i = skipped;
       continue;
     }
     const gt = findTagOpenEnd(xml, lt);
-    if (gt < 0) return -1;
+    if (gt < 0) return null;
     if (matchesTagAt(xml, lt, tag, true)) {
       depth -= 1;
-      if (depth === 0) return gt + 1;
+      if (depth === 0) return { start: lt, end: gt + 1 };
     } else if (matchesTagAt(xml, lt, tag, false) && !xml.slice(lt, gt).trimEnd().endsWith("/")) {
       depth += 1;
     }
     i = gt + 1;
   }
-  return -1;
+  return null;
 }
 
 function readTagSpanAt(xml: string, tag: string, lt: number): TagSpan | null {
   if (!matchesTagAt(xml, lt, tag, false)) return null;
   const gt = findTagOpenEnd(xml, lt);
   if (gt < 0) return null;
+  const openTagEnd = gt + 1;
   if (xml.slice(lt, gt).trimEnd().endsWith("/")) {
-    return { start: lt, end: gt + 1, openTagEnd: gt + 1, selfClosing: true };
+    return { start: lt, end: openTagEnd, openTagEnd, closeTagStart: openTagEnd, selfClosing: true };
   }
-  const closeEnd = findMatchingCloseEnd(xml, tag, gt + 1);
-  if (closeEnd < 0) {
+  const close = findMatchingCloseTag(xml, tag, openTagEnd);
+  if (!close) {
     throw new VellumError("PAGE_OPERATION_FAILED", `Unclosed XFA XML element <${tag}>.`);
   }
-  return { start: lt, end: closeEnd, openTagEnd: gt + 1, selfClosing: false };
+  return { start: lt, end: close.end, openTagEnd, closeTagStart: close.start, selfClosing: false };
 }
 
 /** Finds all exact-name XML element spans (distinguishing self-closing from paired tags). */
