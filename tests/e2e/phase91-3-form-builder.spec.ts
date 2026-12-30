@@ -320,6 +320,32 @@ test("#4147 custom placement dimensions survive in the field editor", async ({ p
   await expect(builder.getByRole("spinbutton", { name: "H" })).toHaveValue("0.0375");
 });
 
+test("#4148 adds a field in a free gap between grid slots", async ({ page }) => {
+  const { builder } = await mountBuilder(page, "en");
+  await builder.evaluate((el) => {
+    const host = el as VellumFormBuilderElement;
+    host.controller.addField({
+      id: "left",
+      pageIndex: 0,
+      type: "text",
+      name: "Left column",
+      rect: { left: 0, top: 0, width: 0.235, height: 1 },
+    });
+    host.controller.addField({
+      id: "right",
+      pageIndex: 0,
+      type: "text",
+      name: "Right column",
+      rect: { left: 0.545, top: 0, width: 0.455, height: 1 },
+    });
+  });
+  await builder.locator('button[data-add-field="text"]').click();
+  await expect(builder.locator(".list-item")).toHaveCount(3);
+  await expect(builder.getByRole("spinbutton", { name: "X" })).toHaveValue("0.235");
+  await expect(builder.getByRole("spinbutton", { name: "Y" })).toHaveValue("0");
+  await expect(builder.getByRole("spinbutton", { name: "W" })).toHaveValue("0.3");
+});
+
 test("#1526 deleting middle field and adding reuses open slot without overlapping", async ({
   page,
 }) => {
