@@ -128,3 +128,30 @@ describe("document-diff", () => {
     expect(lineRes.changeRatio).toBe(0.5);
   });
 });
+
+describe("visual threshold normalization (#4179)", () => {
+  const before = new Uint8Array([0, 0, 0, 255]);
+  const after = new Uint8Array([255, 255, 255, 255]);
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+    "uses the default threshold for nonfinite %s",
+    async (threshold) => {
+      const expected = diffRgbaBuffers(before, after, 1, 1);
+      expect(expected.changedPixels).toBe(1);
+      expect(diffRgbaBuffers(before, after, 1, 1, { threshold })).toEqual(expected);
+      expect(await diffRgbaBuffersAsync(before, after, 1, 1, { threshold })).toEqual(expected);
+      const atDefaultThreshold = new Uint8Array([16, 0, 0, 255]);
+      expect(diffRgbaBuffers(before, atDefaultThreshold, 1, 1, { threshold }).changedPixels).toBe(
+        0,
+      );
+    },
+  );
+
+  it("keeps thresholds 0, 16 and 255, including equality at the boundary", () => {
+    const near = new Uint8Array([16, 0, 0, 255]);
+    expect(diffRgbaBuffers(before, near, 1, 1, { threshold: 0 }).changedPixels).toBe(1);
+    expect(diffRgbaBuffers(before, near, 1, 1, { threshold: 16 }).changedPixels).toBe(0);
+    expect(diffRgbaBuffers(before, after, 1, 1, { threshold: 16 }).changedPixels).toBe(1);
+    expect(diffRgbaBuffers(before, after, 1, 1, { threshold: 255 }).changedPixels).toBe(0);
+  });
+});

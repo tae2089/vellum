@@ -79,39 +79,46 @@ describe("Dedicated Worker script approval (#1165)", () => {
   });
 });
 
-it("checks an independent async diff Worker without cloning the policy", async () => {
-  const { diffRgbaBuffersAsync } = await import("../src/document-diff.js");
-  const createScriptURL = vi.fn((input: string) => input);
-  const options = vi.fn();
-  vi.stubGlobal(
-    "Worker",
-    class {
-      onmessage?: (event: { data: unknown }) => void;
-      constructor() {
-        queueMicrotask(() => this.onmessage?.({ data: { kind: "ready" } }));
-      }
-      postMessage(message: { id?: number; options?: unknown }, transfer: MessagePort[]) {
-        if (!message.id) {
-          transfer[0].close();
-          return;
+it.each([
+  { threshold: 32, expectedThreshold: 32 },
+  { threshold: Number.NaN, expectedThreshold: 16 },
+  { threshold: Number.POSITIVE_INFINITY, expectedThreshold: 16 },
+])(
+  "sends a valid threshold to an independent diff Worker without cloning its policy ($threshold)",
+  async ({ threshold, expectedThreshold }) => {
+    const { diffRgbaBuffersAsync } = await import("../src/document-diff.js");
+    const createScriptURL = vi.fn((input: string) => input);
+    const options = vi.fn();
+    vi.stubGlobal(
+      "Worker",
+      class {
+        onmessage?: (event: { data: unknown }) => void;
+        constructor() {
+          queueMicrotask(() => this.onmessage?.({ data: { kind: "ready" } }));
         }
-        options(structuredClone(message.options));
-        this.onmessage?.({
-          data: { id: message.id, kind: "diff-rgba", ok: true, result: { changedPixels: 1 } },
-        });
-      }
-      terminate() {}
-    },
-  );
-  const left = new Uint8Array(512 * 512 * 4);
-  const right = left.slice();
-  right[0] = 255;
-  await expect(
-    diffRgbaBuffersAsync(left, right, 512, 512, {
-      threshold: 32,
-      trustedTypesPolicy: { createScriptURL },
-    }),
-  ).resolves.toMatchObject({ changedPixels: 1 });
-  expect(createScriptURL).toHaveBeenCalledWith(expect.stringMatching(/office-worker\.js$/));
-  expect(options).toHaveBeenCalledWith({ threshold: 32 });
-});
+        postMessage(message: { id?: number; options?: unknown }, transfer: MessagePort[]) {
+          if (!message.id) {
+            transfer[0].close();
+            return;
+          }
+          options(structuredClone(message.options));
+          this.onmessage?.({
+            data: { id: message.id, kind: "diff-rgba", ok: true, result: { changedPixels: 1 } },
+          });
+        }
+        terminate() {}
+      },
+    );
+    const left = new Uint8Array(512 * 512 * 4);
+    const right = left.slice();
+    right[0] = 255;
+    await expect(
+      diffRgbaBuffersAsync(left, right, 512, 512, {
+        threshold,
+        trustedTypesPolicy: { createScriptURL },
+      }),
+    ).resolves.toMatchObject({ changedPixels: 1 });
+    expect(createScriptURL).toHaveBeenCalledWith(expect.stringMatching(/office-worker\.js$/));
+    expect(options).toHaveBeenCalledWith({ threshold: expectedThreshold });
+  },
+);
