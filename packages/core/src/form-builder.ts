@@ -142,6 +142,15 @@ export function validateFormFieldDrafts(
   return issues;
 }
 
+function snapshotField(draft: FormFieldDraft): FormFieldDraft {
+  return {
+    ...draft,
+    rect: { ...draft.rect },
+    ...(draft.options ? { options: [...draft.options] } : {}),
+  };
+}
+
+/** Returned field drafts are detached snapshots. Use controller methods to edit drafts. */
 export class FormBuilderController {
   private drafts: FormFieldDraft[] = [];
   private revision = 0;
@@ -177,7 +186,7 @@ export class FormBuilderController {
     this.drafts = [...this.drafts.filter((d) => d.id !== normalized.id), normalized];
     this.bumpRevision();
     this.notify();
-    return normalized;
+    return snapshotField(normalized);
   }
 
   updateField(id: string, patch: Partial<Omit<FormFieldDraft, "id">>): FormFieldDraft | null {
@@ -199,7 +208,7 @@ export class FormBuilderController {
     this.drafts = [...this.drafts.slice(0, idx), next, ...this.drafts.slice(idx + 1)];
     this.bumpRevision();
     this.notify();
-    return next;
+    return snapshotField(next);
   }
 
   moveField(id: string, left: number, top: number): FormFieldDraft | null {
@@ -226,17 +235,14 @@ export class FormBuilderController {
   }
 
   getField(id: string): FormFieldDraft | undefined {
-    return this.drafts.find((d) => d.id === id);
+    const draft = this.drafts.find((d) => d.id === id);
+    return draft ? snapshotField(draft) : undefined;
   }
 
   listFields(pageIndex?: number): FormFieldDraft[] {
     const items =
       pageIndex === undefined ? this.drafts : this.drafts.filter((d) => d.pageIndex === pageIndex);
-    return items.map((d) => ({
-      ...d,
-      rect: { ...d.rect },
-      ...(d.options ? { options: [...d.options] } : {}),
-    }));
+    return items.map(snapshotField);
   }
 
   validate(pageCount?: number): FormBuilderValidationIssue[] {
@@ -262,11 +268,7 @@ export class FormBuilderController {
     );
     if (preview.ok && candidates) {
       this.pendingImports.set(token, {
-        drafts: candidates.map((d) => ({
-          ...d,
-          rect: { ...d.rect },
-          ...(d.options ? { options: [...d.options] } : {}),
-        })),
+        drafts: candidates.map(snapshotField),
         baseRevision: this.revision,
       });
     }

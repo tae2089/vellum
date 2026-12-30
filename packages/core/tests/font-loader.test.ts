@@ -113,6 +113,70 @@ describe("WebFontLoader", () => {
 });
 
 describe("SVG font utilities", () => {
+  it("uses only SVG font declarations, preserving comments and metadata #4219", () => {
+    const untouched = `<!-- <text font-family="Ghost"/> -->
+      <metadata><text font-family="Metadata"><![CDATA[font-family: MetaText]]></text></metadata>
+      <text data-font-family="Meta" data-style="font-family: DataStyle"
+        aria-label="font-family: Label">The text says font-family: Body;</text>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg">
+      ${untouched}
+      <text font-family="A" style="--font-family: Custom; font-family: Inline">Hi</text>
+      <style><![CDATA[/* font-family: GhostCss; */
+        text[data-note="font-family: Selector"] { font-family: Sheet; }
+      ]]></style>
+    </svg>`;
+    const families = new Map(
+      [
+        "Ghost",
+        "Metadata",
+        "MetaText",
+        "Meta",
+        "DataStyle",
+        "Label",
+        "Body",
+        "A",
+        "Custom",
+        "Inline",
+        "GhostCss",
+        "Selector",
+        "Sheet",
+      ].map((name) => [name, "Mapped"]),
+    );
+    expect([...extractSvgFontFamilies(svg)]).toEqual(["A", "Inline", "Sheet"]);
+    expect(rewriteSvgWithWebFonts(svg, families, [], false)).toBe(
+      svg
+        .replace('font-family="A"', "font-family=\"'Mapped', sans-serif\"")
+        .replace("font-family: Inline", "font-family: 'Mapped', sans-serif")
+        .replace("font-family: Sheet", "font-family: 'Mapped', sans-serif"),
+    );
+  });
+
+  it("locates CSS declarations in XML text and preserves encoded strings and unrelated nodes", () => {
+    const svg = `<v:svg xmlns:v="http://www.w3.org/2000/svg" xmlns:x="urn:other">
+      <v:text style='content:&quot;font-family: Ghost;&quot;; font-family&#58; A !important'
+        x:font-family="Foreign">font-family: Body</v:text>
+      <v:style>
+        <![CDATA[v|text { font-family: Sheet; }]]>
+        <!-- font-family: XmlComment -->
+        text { font-family: Escaped &amp; Co /* keep */; }
+      </v:style>
+    </v:svg>`;
+    const families = new Map([
+      ["Ghost", "Ignored"],
+      ["Foreign", "Ignored"],
+      ["A", "X"],
+      ["Sheet", "Y"],
+      ["Escaped & Co", "Z"],
+    ]);
+    expect([...extractSvgFontFamilies(svg)]).toEqual(["A", "Sheet", "Escaped & Co"]);
+    expect(rewriteSvgWithWebFonts(svg, families, [], true)).toBe(
+      svg
+        .replace("A !important", "&apos;X&apos; !important")
+        .replace("font-family: Sheet", "font-family: 'Y'")
+        .replace("Escaped &amp; Co /* keep */", "'Z' /* keep */"),
+    );
+  });
+
   it("extracts font families and injects base64 @font-face rules", () => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg"><text font-family="'함초롬돋움', sans-serif" style="font-family: Malgun Gothic, serif;">안녕</text></svg>`;
     const extracted = [...extractSvgFontFamilies(svg)];
@@ -135,11 +199,11 @@ describe("SVG font utilities", () => {
     expect(withFallback).toContain("@font-face");
     expect(withFallback).toContain("data:font/woff2;base64,d09GMg==");
     expect(withFallback).toContain(`font-family="'Noto Sans KR', sans-serif"`);
-    expect(withFallback).toContain(`font-family:'Noto Sans KR', sans-serif`);
+    expect(withFallback).toContain(`font-family: 'Noto Sans KR', sans-serif`);
 
     const strict = rewriteSvgWithWebFonts(svg, familyMap, loadedAssets, true);
     expect(strict).toContain(`font-family="'Noto Sans KR'"`);
-    expect(strict).toContain(`font-family:'Noto Sans KR';`);
+    expect(strict).toContain(`font-family: 'Noto Sans KR';`);
   });
 
   it.each([
