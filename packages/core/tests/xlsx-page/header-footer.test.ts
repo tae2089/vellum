@@ -36,6 +36,29 @@ describe("XLSX print header and footer #3399", () => {
     expect(texts("&KFF0000&G&Z끝").center).toBe("끝");
   });
 
+  it.each(["\r", "\n", "\r\n"])(
+    "keeps print line breaks and formatting for %j #4260",
+    (newline) => {
+      const sections = parseXlsxHeaderCodes(
+        `&L&BLeft${newline}Next&C&14Center${newline}${newline}Last&R&P${newline}End`,
+        numbering,
+      );
+      expect(sections.left).toMatchObject([
+        [{ text: "Left", bold: true }],
+        [{ text: "Next", bold: true }],
+      ]);
+      expect(sections.center).toMatchObject([
+        [{ text: "Center", size: 14 }],
+        [],
+        [{ text: "Last", size: 14 }],
+      ]);
+      expect(sections.right).toMatchObject([
+        [{ text: "2", bold: false }],
+        [{ text: "End", bold: false }],
+      ]);
+    },
+  );
+
   it("draws left, center and right between the margins and keeps odd and even apart", () => {
     const saved = readXlsxHeaderFooter(
       '<headerFooter differentOddEven="1"><oddHeader>&amp;L홀수</oddHeader><evenHeader>&amp;L짝수</evenHeader><evenFooter>&amp;R&amp;P</evenFooter></headerFooter>',

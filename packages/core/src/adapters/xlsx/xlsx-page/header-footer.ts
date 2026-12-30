@@ -158,7 +158,7 @@ export function parseXlsxHeaderCodes(
   let section: keyof XlsxHeaderSections = "center";
   let style = PLAIN;
   const write = (text: string) => {
-    text.split(/\r?\n/).forEach((part, i) => {
+    text.split(/\r\n|\r|\n/).forEach((part, i) => {
       if (i > 0) sections[section].push([]);
       if (part) sections[section].at(-1)?.push({ ...style, text: part });
     });
