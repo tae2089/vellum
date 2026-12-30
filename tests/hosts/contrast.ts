@@ -31,9 +31,13 @@ export const lowContrast = (p: Page, selector: string, dark = true) =>
       const visit = (el: Element) => {
         const style = getComputedStyle(el);
         const box = el.getBoundingClientRect();
-        const painted = [box.width > 0, box.height > 0, style.visibility !== "hidden"].every(
-          Boolean,
-        );
+        // A fully transparent control, such as a native select under its styled label, shows nothing.
+        const painted = [
+          box.width > 0,
+          box.height > 0,
+          style.visibility !== "hidden",
+          Number(style.opacity) > 0,
+        ].every(Boolean);
         const hasText =
           el.matches("input:not([type=checkbox]):not([type=radio]), select, textarea") ||
           [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
