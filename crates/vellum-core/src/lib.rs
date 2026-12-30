@@ -4,6 +4,7 @@ mod cms_parse;
 pub mod cms_verify;
 pub mod compliance;
 pub mod content_stream;
+pub mod dicom_lut;
 pub mod dicom_rle;
 pub mod document;
 pub mod docx;
@@ -100,7 +101,8 @@ pub use signature_verify::{
     PdfSignatureInfo, PdfSignatureReport, verify_pdf_signatures, verify_pdf_signatures_with_options,
 };
 pub use tiff_dicom::{
-    DecodedTiffPage, MediaDecoderError, apply_dicom_lut16_rgba, decode_tiff_page,
+    DecodedTiffPage, MediaDecoderError, apply_dicom_lut16_rgba, apply_dicom_lut16_rgba_ex,
+    decode_tiff_page,
 };
 pub use x509::{
     CertificateChainReport, LtvStatus, X509CertificateInfo, evaluate_certificate_chain,
