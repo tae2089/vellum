@@ -72,6 +72,8 @@ export {
   type PageTextDiffResult,
   type TextDiffKind,
   type TextDiffOp,
+  type TextDiffOptions,
+  type TextDiffUnit,
   type VisualDiffOptions,
   type VisualDiffResult,
 } from "./document-diff.js";
