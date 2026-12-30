@@ -182,6 +182,26 @@ describe("PR 9 — PDF Markdown/HTML/CSV conversion & structured table extractio
     expect(decodeRawLatin1(createPdfFromCsv('A,B\n"  10  ",2'))).toContain("  10  ");
   });
 
+  it.each([
+    ["quoted", '"ID","City"'],
+    ["unquoted", "ID,City"],
+    ["quoted with BOM", '\uFEFF"ID","City"'],
+    ["unquoted with BOM", "\uFEFFID,City"],
+  ])("#4160 exports a %s CSV header with the default font", (_, csv) => {
+    const pdf = decodeRawLatin1(createPdfFromCsv(csv));
+    expect(pdf).toContain("(ID  |  City)");
+    expect(pdf).toContain("/BaseFont /Helvetica");
+    expect(parseCsvRows(csv)).toEqual([["ID", "City"]]);
+  });
+
+  it("#4160 preserves literal U+FEFF inside quoted CSV fields", () => {
+    expect(parseCsvRows('"\uFEFFID","Ci\uFEFFty"')).toEqual([["\uFEFFID", "Ci\uFEFFty"]]);
+    expect(parseCsvRows('\uFEFF"\uFEFFID","City"\r\n"\uFEFF1",Seoul')).toEqual([
+      ["\uFEFFID", "City"],
+      ["\uFEFF1", "Seoul"],
+    ]);
+  });
+
   it("#1000 applies /F2 bold font only to inline **bold** runs, not the entire line", () => {
     const partial = decodeRawLatin1(createPdfFromMarkdown("plain **bold** plain"));
     const full = decodeRawLatin1(createPdfFromMarkdown("**plain bold plain**"));
