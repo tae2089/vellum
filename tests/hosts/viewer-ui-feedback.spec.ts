@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import type { VellumEngine } from "../../packages/core/src/engine";
 import { chooseTheme, openTool } from "../more-menu";
 import { lowContrast } from "./contrast";
 import { button, comments, form } from "./edit-fixture";
@@ -14,13 +15,17 @@ interface PageSpec {
   labels: Label[];
 }
 
+type TestFont = "Helvetica" | "Symbol";
+
 /** ASCII only, so each character is one byte in the xref offsets. */
-function buildPdf(pages: PageSpec[]): Buffer {
+function buildPdf(pages: PageSpec[], toUnicode?: string, font: TestFont = "Helvetica"): Buffer {
   const kids = pages.map((_, i) => `${4 + i * 2} 0 R`).join(" ");
+  const encoding = toUnicode && font === "Helvetica" ? " /Encoding /WinAnsiEncoding" : "";
+  const mapping = toUnicode ? ` /ToUnicode ${4 + pages.length * 2} 0 R` : "";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`,
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Type /Font /Subtype /Type1 /BaseFont /${font}${encoding}${mapping} >>`,
   ];
   for (const {
     size: [width, height],
@@ -35,6 +40,7 @@ function buildPdf(pages: PageSpec[]): Buffer {
       `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
     );
   }
+  if (toUnicode) objects.push(`<< /Length ${toUnicode.length} >>\nstream\n${toUnicode}\nendstream`);
   let pdf = "%PDF-1.4\n";
   const offsets = ["0000000000 65535 f "];
   for (const [i, object] of objects.entries()) {
@@ -47,12 +53,33 @@ function buildPdf(pages: PageSpec[]): Buffer {
   return Buffer.from(pdf, "ascii");
 }
 
-async function openPdf(p: Page, pages: PageSpec[]) {
+function testToUnicode(mappings: string[]): string {
+  return [
+    "/CIDInit /ProcSet findresource begin",
+    "12 dict begin",
+    "begincmap",
+    "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def",
+    "/CMapName /Vellum-Test-UCS def",
+    "/CMapType 2 def",
+    "1 begincodespacerange",
+    "<00> <FF>",
+    "endcodespacerange",
+    `${mappings.length} beginbfchar`,
+    ...mappings,
+    "endbfchar",
+    "endcmap",
+    "CMapName currentdict /CMap defineresource pop",
+    "end",
+    "end",
+  ].join("\n");
+}
+
+async function openPdf(p: Page, pages: PageSpec[], toUnicode?: string, font?: TestFont) {
   await p.goto("/");
   await p.locator("#file-picker").setInputFiles({
     name: "feedback.pdf",
     mimeType: "application/pdf",
-    buffer: buildPdf(pages),
+    buffer: buildPdf(pages, toUnicode, font),
   });
   await expect(button(p, "Page 1")).toBeVisible();
 }
@@ -159,6 +186,155 @@ test("search navigation reveals the current match on both axes #2618", async ({ 
   await expect(p.locator('.page-slot[data-page="1"] .search-hit.active')).toHaveCount(1);
   await expect.poll(() => insideViewport(p, active)).toBe(true);
   await expect(p.locator(".page-input")).toHaveValue("2");
+});
+
+test("whole-word search finds a phrase after a rejected overlapping candidate #4247", async ({
+  page: p,
+}) => {
+  await p.setViewportSize({ width: 1000, height: 720 });
+  await openPdf(p, [{ size: [520, 240], labels: [["xfoo foo foo", 64, 175]] }]);
+  await button(p, "Search").first().click();
+  await button(p, "Whole Word").click();
+  await expect(button(p, "Whole Word")).toHaveAttribute("aria-pressed", "true");
+  const input = p.locator(".search-input");
+  await input.fill("foo foo");
+  await input.press("Enter");
+
+  const status = p.locator("#search-status");
+  const highlight = p.locator(".search-hit.active");
+  if (shots) {
+    await expect(status).toHaveText(/^(No results|1 \/ 1)$/);
+    if ((await status.textContent()) === "1 / 1") await expect(highlight).toBeVisible();
+    await shot(p, "4247-phrase");
+  }
+  await expect(status).toHaveText("1 / 1");
+  await expect(highlight).toHaveCount(1);
+  await expect(highlight).toBeVisible();
+});
+
+test("whole-word PDF search excludes parts of a soft-hyphenated word #4250", async ({
+  page: p,
+}) => {
+  const toUnicode = testToUnicode(["<AD> <00AD>"]);
+  await p.setViewportSize({ width: 1000, height: 720 });
+  await openPdf(p, [{ size: [520, 240], labels: [["co\\255oper\\255ate", 64, 175]] }], toUnicode);
+
+  await button(p, "Search").first().click();
+  await button(p, "Whole Word").click();
+  const input = p.locator(".search-input");
+  const submit = p.getByRole("search").getByRole("button", { name: "Search", exact: true });
+  const status = p.locator("#search-status");
+  const highlight = p.locator(".search-hit.active");
+  await input.fill("operate");
+  await submit.click();
+  if (shots) {
+    await expect(status).toHaveText(/^(No results|1 \/ 1)$/);
+    if ((await status.textContent()) === "1 / 1") await expect(highlight.first()).toBeVisible();
+    await shot(p, "4250-joined-word-fragment");
+  }
+  await expect(status).toHaveText("No results");
+  await expect(highlight).toHaveCount(0);
+
+  await input.fill("cooperate");
+  await submit.click();
+  await expect(status).toHaveText("1 / 1");
+  await expect(highlight.first()).toBeVisible();
+
+  await input.fill("co");
+  await submit.click();
+  await expect(status).toHaveText("No results");
+  await expect(highlight).toHaveCount(0);
+});
+
+test("whole-word PDF search spans a line separator and respects a paragraph separator #4251", async ({
+  page: p,
+}) => {
+  await p.setViewportSize({ width: 1000, height: 720 });
+  await openPdf(
+    p,
+    [
+      {
+        size: [520, 180],
+        labels: [
+          ["U+2028 LINE SEPARATOR", 64, 135],
+          ["foo\\255bar", 64, 100],
+        ],
+      },
+      {
+        size: [520, 180],
+        labels: [
+          ["U+2029 PARAGRAPH SEPARATOR", 64, 135],
+          ["foo\\256bar", 64, 100],
+        ],
+      },
+    ],
+    testToUnicode(["<AD> <2028>", "<AE> <2029>"]),
+  );
+
+  const texts = await p.locator("vellum-viewer").evaluate(async (viewer) => {
+    const engine = (viewer as HTMLElement & { getEngine(): VellumEngine }).getEngine();
+    const pages = await Promise.all([engine.getPageText(0), engine.getPageText(1)]);
+    return pages.map((page) => page.fullText);
+  });
+  expect(texts[0]).toContain("foo\u2028bar");
+  expect(texts[1]).toContain("foo\u2029bar");
+
+  await button(p, "Search").first().click();
+  await button(p, "Whole Word").click();
+  const input = p.locator(".search-input");
+  await input.fill("foo bar");
+  await input.press("Enter");
+
+  const status = p.locator("#search-status");
+  const highlight = p.locator('.page-slot[data-page="0"] .search-hit.active');
+  if (shots) {
+    await expect(status).toHaveText(/^(No results|1 \/ 1)$/);
+    if ((await status.textContent()) === "1 / 1") await expect(highlight.first()).toBeVisible();
+    await shot(p, "4251-line-separator");
+  }
+  await expect(status).toHaveText("1 / 1");
+  await expect(highlight.first()).toBeVisible();
+});
+
+test("case-insensitive whole-word PDF search equates Greek sigma forms #4252", async ({
+  page: p,
+}) => {
+  await p.setViewportSize({ width: 1000, height: 720 });
+  // Adobe Symbol encodes capital sigma as S, lowercase sigma as s, and final sigma as V.
+  await openPdf(
+    p,
+    [{ size: [520, 240], labels: [["OS os oV", 64, 175]] }],
+    testToUnicode([
+      "<20> <0020>",
+      "<4F> <039F>",
+      "<53> <03A3>",
+      "<56> <03C2>",
+      "<6F> <03BF>",
+      "<73> <03C3>",
+    ]),
+    "Symbol",
+  );
+
+  const text = await p.locator("vellum-viewer").evaluate(async (viewer) => {
+    const engine = (viewer as HTMLElement & { getEngine(): VellumEngine }).getEngine();
+    return (await engine.getPageText(0)).fullText;
+  });
+  expect(text).toContain("ΟΣ οσ ος");
+
+  await button(p, "Search").first().click();
+  await button(p, "Whole Word").click();
+  const input = p.locator(".search-input");
+  await input.fill("ος");
+  await input.press("Enter");
+
+  const status = p.locator("#search-status");
+  if (shots) {
+    await expect(status).toHaveText(/^1 \/ [13]$/);
+    await expect(p.locator(".search-hit.active").first()).toBeVisible();
+    await shot(p, "4252-sigma");
+  }
+  await expect(status).toHaveText("1 / 3");
+  await expect(p.locator(".search-hit")).toHaveCount(3);
 });
 
 test("a failed merge is explained and keeps the document #2606", async ({ page: p }) => {

@@ -109,6 +109,76 @@ describe("Phase 96-4: hyphenated & cross-line phrase search (#1427)", () => {
     expect(result.matches.every((m) => m.rects.length === 2)).toBe(true);
   });
 
+  it.each([
+    ["co\u00adoper\u00adate", "operate"],
+    ["c\u00ado\u00adoperate", "co"],
+  ])(
+    "does not supplement whole-word search with a hyphen-joined fragment of %j (#4250)",
+    async (text, query) => {
+      const regex = new RegExp(query, "g");
+      expect(findCrossLineRanges(text, regex, true, false)).toHaveLength(1);
+      const result = await searchWithRustIndex(
+        mockPdfiumForText(text),
+        1,
+        mockCoreReturning([]),
+        1,
+        [page0],
+        new Set([0]),
+        () => undefined,
+        query,
+        { wholeWord: true },
+      );
+      expect(result.matches).toEqual([]);
+      expect(findCrossLineRanges(text, /cooperate/g, true, true)).toEqual([
+        { start: 0, length: text.length },
+      ]);
+      expect(findCrossLineRanges("co oper\u00adate", /operate/g, true, true)).toEqual([
+        { start: 3, length: 8 },
+      ]);
+    },
+  );
+
+  it.each(["\n", "\r\n", "\u2028"])(
+    "matches a cross-line phrase across %j with original UTF-16 offsets (#4251)",
+    (separator) => {
+      expect(findCrossLineRanges(`😀 foo${separator}bar`, /foo bar/g, true, true)).toEqual([
+        { start: 3, length: 6 + separator.length },
+      ]);
+    },
+  );
+
+  it("preserves paragraph boundaries and other whitespace in cross-line search (#4251)", () => {
+    for (const separator of ["\u2029", "\u0085", "\t"]) {
+      const raw = `foo${separator}bar`;
+      expect(findCrossLineRanges(raw, /foo bar|foobar/g, true, true)).toEqual([]);
+      expect(buildLineBreakCollapsed(raw).text).toBe(raw);
+      expect(buildLineBreakSpaced(raw).text).toBe(raw);
+    }
+    expect(findCrossLineRanges("foo-\u2029bar", /foobar/g, true, true)).toEqual([]);
+  });
+
+  it.each([
+    ["foo\u2028bar", "foo bar"],
+    ["foo\u2028bar", "foobar"],
+    ["foo-\u2028bar", "foobar"],
+  ])("supplements an older Rust index for %j (#4251)", async (text, query) => {
+    const result = await searchWithRustIndex(
+      mockPdfiumForText(text),
+      1,
+      mockCoreReturning([]),
+      1,
+      [page0],
+      new Set([0]),
+      () => undefined,
+      query,
+      { wholeWord: true },
+    );
+    expect(result.matches).toHaveLength(1);
+    if (text.includes("-")) {
+      expect(findCrossLineRanges(text, /foo|bar/g, false, true)).toEqual([]);
+    }
+  });
+
   it("preserves inline hyphens and hyphens followed by whitespace", () => {
     expect(findCrossLineRanges("well-known foo-\n bar", /wellknown|foobar/gi)).toEqual([]);
     expect(buildLineBreakCollapsed("well-known").text).toBe("well-known");

@@ -14,6 +14,8 @@ serde_json.workspace = true
 sha2 = { version = "0.10", default-features = false }
 signature = { version = "2", default-features = false }
 thiserror.workspace = true
+unicode-case-mapping = "1.0.0"
+unicode-properties = { version = "0.1.5", default-features = false, features = ["general-category"] }
 unicode-segmentation = "1.13"
 uuid.workspace = true
 
