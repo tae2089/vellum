@@ -98,10 +98,44 @@ function findFallbackSlot(
   return null;
 }
 
+function findBoundarySlot(
+  rects: readonly NormalizedRect[],
+  width: number,
+  height: number,
+): NormalizedRect | null {
+  const obstacles = rects
+    .filter(
+      (rect) =>
+        rect.width > 0 &&
+        rect.height > 0 &&
+        Number.isFinite(rect.left + rect.width) &&
+        Number.isFinite(rect.top + rect.height),
+    )
+    .sort((a, b) => a.left - b.left);
+  // Any fitting rectangle can slide up until it reaches the page top or an obstacle's bottom.
+  const tops = new Set([0]);
+  for (const rect of obstacles) {
+    const bottom = rect.top + rect.height;
+    if (bottom > 0 && bottom + height <= 1) tops.add(bottom);
+  }
+  for (const top of [...tops].sort((a, b) => a - b)) {
+    const bottom = top + height;
+    let left = 0;
+    // Moving left to right, skip past each obstacle that cuts into the current candidate.
+    for (const rect of obstacles) {
+      if (rect.left >= left + width) break;
+      if (rect.top >= bottom || rect.top + rect.height <= top) continue;
+      left = Math.max(left, rect.left + rect.width);
+    }
+    if (left + width <= 1) return { left, top, width, height };
+  }
+  return null;
+}
+
 /**
  * Finds the next non-overlapping normalized rectangle on a single page (#1526).
  * Checks standard column/row slots first so deleting a middle field reuses its open gap,
- * then falls back to a finer scan. Returns null when no non-overlapping space remains.
+ * then checks the finer grid and the free space along field boundaries (#4148).
  */
 export function findNextAvailableFieldRect(
   fieldsOnPage: readonly FormFieldDraft[],
@@ -111,5 +145,9 @@ export function findNextAvailableFieldRect(
   const height = size?.height ?? DEFAULT_FIELD_HEIGHT;
   if (!(width > 0 && width <= 1 && height > 0 && height <= 1)) return null;
   const rects = fieldsOnPage.map((f) => f.rect);
-  return findPrimarySlot(rects, width, height) ?? findFallbackSlot(rects, width, height);
+  return (
+    findPrimarySlot(rects, width, height) ??
+    findFallbackSlot(rects, width, height) ??
+    findBoundarySlot(rects, width, height)
+  );
 }
