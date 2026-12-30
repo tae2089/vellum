@@ -55,7 +55,7 @@ function decodeNumericEntity(full: string, entity: string, preserveInvalid: bool
  */
 export function decodeHtmlEntities(input: string, options?: DecodeHtmlEntitiesOptions): string {
   const preserveInvalid = Boolean(options?.preserveInvalidNumeric);
-  return input.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, entity: string) => {
+  return input.replace(/&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, entity: string) => {
     if (entity.startsWith("#")) return decodeNumericEntity(full, entity, preserveInvalid);
     return NAMED_ENTITIES[entity.toLowerCase()] ?? full;
   });
