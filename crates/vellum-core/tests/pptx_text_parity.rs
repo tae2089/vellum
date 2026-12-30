@@ -178,3 +178,23 @@ fn a_picture_keeps_its_crop_effects_and_link() {
         json!([{"kind": "duo", "low": [0, 0, 0], "high": [255, 255, 255]}])
     );
 }
+
+#[test]
+fn omml_preserves_only_visible_arguments_in_text_and_stacked_fraction() {
+    let r = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let body = format!(
+        r#"<a:p><a14:m><m:oMath><m:f><m:num><m:rad><m:radPr><m:degHide m:val='false'/></m:radPr><m:deg>{}</m:deg><m:e>{}</m:e></m:rad><m:nary><m:naryPr><m:chr m:val="∫"/><m:subHide m:val="0"/><m:supHide m:val="on"/></m:naryPr><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e>{}</m:e></m:nary></m:num><m:den>{}</m:den></m:f></m:oMath></a14:m></a:p>"#,
+        r("3"),
+        r("x"),
+        r("a"),
+        r("b"),
+        r("y"),
+        r("z")
+    );
+    let run = &text_box(&body)["paragraphs"][0]["runs"][0];
+    assert_eq!(run["text"], "(³√(x)∫_a y/z)");
+    assert_eq!(
+        run["math"],
+        json!([{"num": ["³√(x)∫_a y"], "den": ["z"], "bar": true}])
+    );
+}

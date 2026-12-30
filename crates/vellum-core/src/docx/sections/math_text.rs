@@ -1,7 +1,8 @@
 //! OMML elements read into nodes.
 
 use crate::pptx::theme::split_block;
-use crate::xml_stream::{decode_entities_bounded, find_attr};
+use crate::xml_entities::{InvalidXmlCharPolicy, decode_xml_entities};
+use crate::xml_stream::{attributes, decode_entities_bounded, find_attr};
 
 /// Nesting beyond this is not read.
 const MAX_DEPTH: usize = 64;
@@ -62,6 +63,26 @@ fn val<'a>(properties: &'a str, tag: &str) -> Option<&'a str> {
         .1;
     let attrs = split_block(block).0;
     find_attr(attrs, "m:val").or_else(|| find_attr(attrs, "val"))
+}
+
+/// OMML's hide flags default to off if the element is absent and on if only its value is absent.
+pub(crate) fn argument_hidden(properties: &str, tag: &str) -> bool {
+    let Some((_, block)) = direct_math_children(properties)
+        .into_iter()
+        .find(|(name, _)| *name == tag)
+    else {
+        return false;
+    };
+    let header = split_block(block).0;
+    let raw = find_attr(header, "m:val").or_else(|| {
+        attributes(header)
+            .find(|(name, _)| *name == "val")
+            .map(|(_, value)| value)
+    });
+    raw.is_none_or(|value| {
+        let value = decode_xml_entities(value, InvalidXmlCharPolicy::Strip);
+        matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "on")
+    })
 }
 
 /// Whether the formula holds an element matching this qualified or local name.
@@ -183,7 +204,10 @@ impl Parser<'_> {
                 Node::Script(base, sub, sup)
             }
             "rad" => {
-                let degree = self.some_part(body, "deg", depth);
+                let properties = child(body, "radPr").unwrap_or("");
+                let degree = (!argument_hidden(properties, "degHide"))
+                    .then(|| self.some_part(body, "deg", depth))
+                    .flatten();
                 Node::Radical(degree, self.part(body, "e", depth))
             }
             "d" => {
@@ -198,9 +222,14 @@ impl Parser<'_> {
                 Node::Delimiter(marks, elements)
             }
             "nary" => {
-                let operator = val(child(body, "naryPr").unwrap_or(""), "chr").unwrap_or("∫");
-                let sub = self.some_part(body, "sub", depth);
-                let sup = self.some_part(body, "sup", depth);
+                let properties = child(body, "naryPr").unwrap_or("");
+                let operator = val(properties, "chr").unwrap_or("∫");
+                let sub = (!argument_hidden(properties, "subHide"))
+                    .then(|| self.some_part(body, "sub", depth))
+                    .flatten();
+                let sup = (!argument_hidden(properties, "supHide"))
+                    .then(|| self.some_part(body, "sup", depth))
+                    .flatten();
                 let inner = self.part(body, "e", depth);
                 Node::Nary(operator.to_string(), sub, sup, inner)
             }

@@ -1,6 +1,7 @@
 //! Office Math in slide text: the one line reading, and the stacked form of fractions (#3406).
 
 use crate::docx::math::DocxMathItem as MathItem;
+use crate::docx::sections::math_text::argument_hidden;
 use crate::pptx::text::xml::{attr, body, child, children, decode};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
 
@@ -61,6 +62,13 @@ fn part(xml: &str, name: &str, depth: usize) -> Vec<Node> {
 
 fn node(name: &str, inner: &str, depth: usize) -> Option<Node> {
     let p = |part_name: &str| part(inner, part_name, depth);
+    let visible_part = |name, properties, hide| {
+        if argument_hidden(properties, hide) {
+            Vec::new()
+        } else {
+            p(name)
+        }
+    };
     Some(match name {
         "r" => Node::Run(Some(run_text(inner)).filter(|t| !t.is_empty())?),
         "f" => Node::Fraction {
@@ -72,7 +80,7 @@ fn node(name: &str, inner: &str, depth: usize) -> Option<Node> {
         "sSub" => Node::Sub(p("e"), p("sub")),
         "sSubSup" => Node::SubSup(p("e"), p("sub"), p("sup")),
         "rad" => Node::Radical {
-            degree: p("deg"),
+            degree: visible_part("deg", child(inner, "radPr").map_or("", body), "degHide"),
             body: p("e"),
         },
         "d" => Node::Delimiter {
@@ -85,12 +93,15 @@ fn node(name: &str, inner: &str, depth: usize) -> Option<Node> {
                 .map(|(_, e)| sequence(body(e), depth + 1))
                 .collect(),
         },
-        "nary" => Node::Nary {
-            operator: property(inner, "naryPr", "chr", "∫"),
-            sub: p("sub"),
-            sup: p("sup"),
-            body: p("e"),
-        },
+        "nary" => {
+            let properties = child(inner, "naryPr").map_or("", body);
+            Node::Nary {
+                operator: property(inner, "naryPr", "chr", "∫"),
+                sub: visible_part("sub", properties, "subHide"),
+                sup: visible_part("sup", properties, "supHide"),
+                body: p("e"),
+            }
+        }
         "func" => Node::Func(p("fName"), p("e")),
         "eqArr" | "m" | "box" | "borderBox" | "groupChr" | "phant" | "limLow" | "limUpp"
         | "acc" | "bar" | "sPre" => Node::Unsupported {

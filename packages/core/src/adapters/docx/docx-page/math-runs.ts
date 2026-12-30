@@ -61,10 +61,13 @@ function stacked(math: string): string {
   const body = math.replace(/^<m:oMath[^>]*>|<\/m:oMath>$/g, "");
   return matchBalancedTags(body, SEQUENCE_TAGS)
     .map((part) => {
-      const nodes = parseOmmlMath(part.full);
+      let firstRun: string | undefined;
+      const nodes = parseOmmlMath(part.full, (body, text) => {
+        firstRun ??= body;
+        return text;
+      });
       const text = formatOmmlToPlainText(nodes);
-      const own = /<m:r>[\s\S]*?<\/m:r>/.exec(part.full)?.[0] ?? "";
-      const rPr = runProperties(own);
+      const rPr = runProperties(firstRun ?? "");
       if (!text) return "";
       if (!hasFraction(nodes)) return textRun(rPr, text);
       return textRun(`${rPr}<w:vellumMath w:val="${encodeItems(items(nodes))}"/>`, text);
@@ -74,15 +77,13 @@ function stacked(math: string): string {
 
 function formula(math: string): string {
   const runs: { text: string; rPr: string }[] = [];
-  const prepared = math.replace(/<m:r>[\s\S]*?<\/m:r>/g, (run) => {
-    const struck = /<m:scr\b[^>]*m:val="double-struck"/.test(run);
-    return run.replace(/(<m:t\b[^>]*>)([^<]*)(<\/m:t>)/, (_, open, value: string, close) => {
-      const text = struck ? Array.from(value, doubleStruck).join("") : value;
-      runs.push({ text, rPr: runProperties(run) });
-      return `${open}${text}${close}`;
-    });
+  const nodes = parseOmmlMath(math, (body, value) => {
+    const struck = /<m:scr\b[^>]*m:val="double-struck"/.test(body);
+    const text = struck ? Array.from(value, doubleStruck).join("") : value;
+    runs.push({ text, rPr: runProperties(body) });
+    return text;
   });
-  const linear = formatOmmlToPlainText(parseOmmlMath(prepared)).trim();
+  const linear = formatOmmlToPlainText(nodes).trim();
   return segments(linear, runs)
     .map(({ rPr, text }) => textRun(rPr, text))
     .join("");
