@@ -23,6 +23,20 @@
       "piiReview": "approved-synthetic"
     },
     {
+      "file": "field-review-checklist.pdf",
+      "purpose": "Real-document PDF regression (LibreOffice Writer/Web 26.8.0.0.alpha0, #4316)",
+      "source": "Original checklist authored for Vellum and exported via LibreOfficeDev Writer/Web 26.8.0.0.alpha0",
+      "redistribution": "MIT (original test document)",
+      "piiReview": "approved-reviewed-no-pii"
+    },
+    {
+      "file": "irs-f8822.pdf",
+      "purpose": "Real-document PDF regression (Adobe LiveCycle Designer ES 9.0, IRS Form 8822 Rev. Feb 2021, #4316)",
+      "source": "Official blank IRS Form 8822 (https://www.irs.gov/forms-pubs/about-form-8822), author SE:W:CAR:MP",
+      "redistribution": "Public domain (17 U.S.C. § 105 / IRS.gov reuse policy)",
+      "piiReview": "approved-reviewed-blank-official-form"
+    },
+    {
       "file": "korean-sample.hwp",
       "purpose": "HWP 5.0 Korean rendering E2E",
       "source": "Synthetic minimal HWP sample",
@@ -79,15 +93,15 @@
       "piiReview": "approved-synthetic"
     },
     {
-      "file": "structure-classic.pdf",
-      "purpose": "PDF/UA checks with a marked content reference before Alt (#1442)",
+      "file": "structure-attribute.pdf",
+      "purpose": "PDF/UA checks with a layout attribute before Alt (#1442)",
       "source": "Original synthetic bar chart from tests/e2e/compliance-fixture.ts",
       "redistribution": "MIT (synthetic)",
       "piiReview": "approved-synthetic"
     },
     {
-      "file": "structure-attribute.pdf",
-      "purpose": "PDF/UA checks with a layout attribute before Alt (#1442)",
+      "file": "structure-classic.pdf",
+      "purpose": "PDF/UA checks with a marked content reference before Alt (#1442)",
       "source": "Original synthetic bar chart from tests/e2e/compliance-fixture.ts",
       "redistribution": "MIT (synthetic)",
       "piiReview": "approved-synthetic"
