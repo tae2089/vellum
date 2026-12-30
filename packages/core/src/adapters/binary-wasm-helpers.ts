@@ -1,6 +1,6 @@
 import type { PageTextDiffResult, VisualDiffResult } from "../document-diff.js";
 import {
-  assertDiffPixelLimit,
+  assertDiffRgbaLength,
   assertDiffTokenLimit,
   countDiffLines,
 } from "../document-diff-limits.js";
@@ -37,8 +37,8 @@ export function diffRgbaBuffersWithFallback(
   threshold: number,
   tsFallback: () => VisualDiffResult,
 ): VisualDiffResult {
-  assertDiffPixelLimit(width, height);
-  if (!getBinaryWasmModule() || before.byteLength !== after.byteLength) {
+  assertDiffRgbaLength(width, height, before.byteLength, after.byteLength);
+  if (!getBinaryWasmModule()) {
     return tsFallback();
   }
   return runBinaryWithWasmFallback(

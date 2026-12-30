@@ -71,6 +71,21 @@ function compare() {
   return client.diffRgbaBuffersOffThread(pixel, pixel, 1, 1);
 }
 
+it("rejects incomplete RGBA data before launching a comparison Worker", async () => {
+  const diff = await import("../src/document-diff.js");
+  const width = 512;
+  const height = 512;
+  const before = new Uint8Array(width * height * 4 - 1);
+  const after = new Uint8ClampedArray(width * height * 4);
+
+  await expect(diff.diffRgbaBuffersAsync(before, after, width, height)).rejects.toMatchObject({
+    name: "VellumError",
+    code: "RENDER_FAILED",
+    details: { expected: after.byteLength, before: before.byteLength, after: after.byteLength },
+  });
+  expect(workers).toHaveLength(0);
+});
+
 async function startDocument(worker: MockWorker, fileName: string) {
   worker.ready();
   await vi.advanceTimersByTimeAsync(0);

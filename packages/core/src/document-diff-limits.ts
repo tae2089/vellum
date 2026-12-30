@@ -36,6 +36,23 @@ export function assertDiffPixelLimit(width: number, height: number): number {
   return totalPixels;
 }
 
+/** Requires exactly four bytes per compared pixel on both sides. */
+export function assertDiffRgbaLength(
+  width: number,
+  height: number,
+  before: number,
+  after: number,
+): void {
+  const expected = assertDiffPixelLimit(width, height) * 4;
+  if (before !== expected || after !== expected) {
+    throw new VellumError(
+      "RENDER_FAILED",
+      `Visual comparison requires ${expected} RGBA bytes per image (received ${before} and ${after}).`,
+      { details: { expected, before, after } },
+    );
+  }
+}
+
 /** Validates per-side line/token counts against `MAX_DIFF_TOKENS`, throwing `VellumError` without fallback. */
 export function assertDiffTokenLimit(beforeCount: number, afterCount: number): void {
   const maxCount = Math.max(beforeCount, afterCount);

@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { diffPageTexts, diffRgbaBuffers } from "../src/document-diff.js";
+import { describe, expect, it, vi } from "vitest";
+import { diffPageTexts, diffRgbaBuffers, diffRgbaBuffersAsync } from "../src/document-diff.js";
+import { VellumError } from "../src/errors.js";
+import type { OfficeWorkerRequest } from "../src/worker/office-worker.js";
 
 describe("document-diff", () => {
   it("computes semantic line-level LCS diff with Korean text", () => {
@@ -37,6 +39,79 @@ describe("document-diff", () => {
     expect(res.changeRatio).toBe(0.5);
     // Changed pixel is red
     expect(Array.from(res.heatmap.slice(4, 8))).toEqual([220, 38, 38, 220]);
+  });
+
+  it.each([
+    [0, 0],
+    [0, 4],
+    [4, 3],
+    [3, 3],
+    [8, 8],
+  ])("rejects incomplete or oversized RGBA data (%i vs %i bytes)", async (left, right) => {
+    const before = new Uint8Array(left);
+    const after = new Uint8ClampedArray(right);
+    const error = expect.objectContaining({
+      code: "RENDER_FAILED",
+      details: { expected: 4, before: left, after: right },
+    });
+
+    expect(() => diffRgbaBuffers(before, after, 1, 1, { threshold: 0 })).toThrow(VellumError);
+    expect(() => diffRgbaBuffers(before, after, 1, 1, { threshold: 0 })).toThrow(error);
+    await expect(diffRgbaBuffersAsync(before, after, 1, 1, { threshold: 0 })).rejects.toMatchObject(
+      error,
+    );
+  });
+
+  it("accepts exact byte views for identical transparent pixels and zero-area images", () => {
+    const before = new Uint8Array(12).subarray(4, 8);
+    const after = new Uint8ClampedArray(4);
+    expect(diffRgbaBuffers(before, after, 1, 1, { threshold: 0 })).toMatchObject({
+      changedPixels: 0,
+      changeRatio: 0,
+      totalPixels: 1,
+    });
+    const empty = new Uint8Array();
+    expect(diffRgbaBuffers(empty, empty, 0, 1).heatmap).toHaveLength(0);
+  });
+
+  it("validates raw diff requests on the Worker before reporting a result", async () => {
+    const postMessage = vi.fn();
+    const scope = {
+      postMessage,
+      onmessage: undefined as undefined | ((event: { data: OfficeWorkerRequest }) => Promise<void>),
+    };
+    vi.stubGlobal("self", scope);
+    try {
+      await import("../src/worker/office-worker.js");
+      const send = scope.onmessage;
+      if (!send) throw new Error("Office worker could not initialize");
+      const request = {
+        kind: "diff-rgba" as const,
+        width: 1,
+        height: 1,
+        options: { threshold: 0 },
+      };
+      await send({
+        data: { ...request, id: 1, before: new ArrayBuffer(3), after: new ArrayBuffer(3) },
+      });
+      expect(postMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: 1, ok: false, code: "RENDER_FAILED" }),
+      );
+      await send({
+        data: { ...request, id: 2, before: new ArrayBuffer(4), after: new ArrayBuffer(4) },
+      });
+      expect(postMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          id: 2,
+          ok: true,
+          kind: "diff-rgba",
+          result: expect.objectContaining({ changedPixels: 0, changeRatio: 0, totalPixels: 1 }),
+        }),
+        expect.any(Array),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("handles long single-line prepends with bounded memory and compares single vs multi-line consistently (#219)", () => {
