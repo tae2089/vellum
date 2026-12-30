@@ -28,10 +28,14 @@ export function trackStreamSource(bytes: Uint8Array, maxSliceBytes: number) {
 }
 
 /** Compares decoded output by field path and preserves entity ordering. */
-export function assertStreamParity(buffered: unknown, streamed: unknown): void {
+export function assertStreamParity(
+  buffered: unknown,
+  streamed: unknown,
+  context = "Buffered and streaming outputs differ",
+): void {
   const differences = diffJsonValues(buffered, streamed);
   if (differences.length > 0) {
-    throw new Error(`Buffered and streaming outputs differ:\n${formatParityDiffs(differences)}`);
+    throw new Error(`${context}:\n${formatParityDiffs(differences)}`);
   }
 }
 
