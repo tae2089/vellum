@@ -5,14 +5,17 @@ import { openTool } from "../more-menu";
 import { loadDemoComponents } from "./load-demo-components";
 import { replaceDocument } from "./replace-document";
 
-function withAttachments(text: string) {
+function withAttachments(text: string, unicodeFileName?: string) {
+  const unicodeName = unicodeFileName
+    ? ` /UF <feff${Buffer.from(unicodeFileName, "utf16le").swap16().toString("hex")}>`
+    : "";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(notes.txt) 4 0 R (summary.txt) 6 0 R] >> >> >>",
     "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 640] /Resources << >> >>",
     "<< /Type /Filespec /F (notes.txt) /EF << /F 5 0 R >> >>",
     "<< /Type /EmbeddedFile /Subtype /text#2Fplain /Length 5 >>\nstream\nFirst\nendstream",
-    "<< /Type /Filespec /F (summary.txt) /EF << /F 7 0 R >> >>",
+    `<< /Type /Filespec /F (summary.txt)${unicodeName} /EF << /F 7 0 R >> >>`,
     `<< /Type /EmbeddedFile /Subtype /text#2Fplain /Length ${text.length} >>\nstream\n${text}\nendstream`,
   ];
   let pdf = "%PDF-1.7\n";
@@ -82,6 +85,28 @@ async function openAttachments(page: Page, locale: "ko" | "en") {
 }
 
 const request = "request:summary.txt";
+
+test("#4191 attachment labels and downloads preserve Unicode grapheme boundaries", async ({
+  page,
+}) => {
+  const prefix = `Review ${"i".repeat(107)}`;
+  const rawName = `${prefix}e\u0301xa.PDF`;
+  const savedName = `${prefix}….PDF`;
+  await page.goto("/");
+  const viewer = page.locator("vellum-viewer");
+  await replaceDocument(viewer, withAttachments("Selected text", rawName));
+  await openTool(viewer, "attachments");
+  const row = viewer.locator('[data-attachment-id="att-7"]');
+  await expect(row.locator(".att-name")).toHaveAttribute("title", savedName);
+  await expect(row.locator(".att-base")).toHaveText(`${prefix}…`);
+  await expect(row.locator(".att-ext")).toHaveText(".pdf");
+
+  const downloads = await observeDownloads(page);
+  await row.locator('button[data-action="download"]').click();
+  await viewer.locator('dialog[data-action="confirm-dialog"] [data-action="confirm"]').click();
+  await expect.poll(downloads.events).toEqual([`request:${rawName}`, `save:${savedName}`]);
+});
+
 for (const locale of ["ko", "en"] as const) {
   test(`Tools Hub only saves the selected attachment after approval in ${locale} (#921)`, async ({
     page,

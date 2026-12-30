@@ -47,6 +47,25 @@ describe("attachment name limits (#1372)", () => {
     expect(sanitizeDisplayName("123456📄long", 8)).toBe("123456…");
   });
 
+  it.each(["e\u0301", "🇰🇷", "👨‍👩‍👧‍👦"])(
+    "#4191 keeps complete %s graphemes within the ellipsis and extension budget",
+    (cluster) => {
+      const raw = `123456${cluster}xa`;
+      const limit = "123456".length + cluster.length;
+      expect(sanitizeDisplayName(raw, limit)).toBe("123456…");
+      expect(sanitizeDisplayName(raw, limit + 1)).toBe(`123456${cluster}…`);
+
+      const extension = ".DOCX";
+      const prefix = "a".repeat(120 - extension.length - cluster.length);
+      const display = `${prefix}…`;
+      expect(splitFileNameExtension(`\u202e${prefix}${cluster}xa.\u0000DOCX`)).toEqual({
+        baseName: display,
+        extension: ".docx",
+        fullName: display + extension,
+      });
+    },
+  );
+
   it.each([".hidden", "name.", "no extension", "file.two words", `file.${"x".repeat(130)}`])(
     "keeps a generic shortened label for %s",
     (name) => {
@@ -55,4 +74,8 @@ describe("attachment name limits (#1372)", () => {
       expect(fullName.length).toBeLessThanOrEqual(120);
     },
   );
+
+  it("preserves the ellipsis fallback for a NaN display limit", () => {
+    expect(sanitizeDisplayName("report", Number.NaN)).toBe("…");
+  });
 });
