@@ -198,3 +198,22 @@ fn omml_preserves_only_visible_arguments_in_text_and_stacked_fraction() {
         json!([{"num": ["³√(x)∫_a y"], "den": ["z"], "bar": true}])
     );
 }
+
+#[test]
+fn nary_precedence_is_preserved_in_stacked_fraction_text() {
+    let r = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let body = format!(
+        "<a:p><a14:m><m:oMath><m:nary><m:e><m:f><m:num>{}</m:num><m:den>{}</m:den></m:f>{}</m:e><m:sup>{}</m:sup></m:nary></m:oMath></a14:m></a:p>",
+        r("a"),
+        r("b"),
+        r("+y"),
+        r("n+1"),
+    );
+    let out = text_box(&body);
+    let run = &out["paragraphs"][0]["runs"][0];
+    assert_eq!(run["text"], "∫^(n+1) ((a/b)+y)");
+    assert_eq!(
+        run["math"],
+        json!(["∫^(n+1) (", {"num": ["a"], "den": ["b"], "bar": true}, "+y)"])
+    );
+}

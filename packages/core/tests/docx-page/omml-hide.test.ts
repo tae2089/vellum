@@ -39,7 +39,7 @@ describe("OMML visibility properties #4239", () => {
 
   it.each([
     ['<m:subHide m:val="1"/><m:supHide m:val="0"/>', "∑^n x"],
-    ['<m:subHide m:val="off"/><m:supHide/>', "∑_i=1 x"],
+    ['<m:subHide m:val="off"/><m:supHide/>', "∑_(i=1) x"],
     ['<m:subHide/><m:supHide m:val="true"/>', "∑ x"],
     ['<m:subHide m:val="0"/><m:supHide m:val="false"/>', "∑(i=1…n) x"],
     ["", "∑(i=1…n) x"],

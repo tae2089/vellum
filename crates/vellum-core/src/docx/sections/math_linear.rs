@@ -22,7 +22,7 @@ fn script(nodes: &[Node]) -> String {
 }
 
 /// Whether `/` would bind to only part of the text (#2647).
-fn has_top_operator(text: &str) -> bool {
+pub(crate) fn has_top_operator(text: &str) -> bool {
     let mut depth = 0i32;
     text.chars().any(|c| {
         match c {
@@ -32,6 +32,84 @@ fn has_top_operator(text: &str) -> bool {
         }
         false
     })
+}
+
+/// An explicit fence must enclose the whole expression, rather than just its first term.
+fn has_outer_fence(text: &str) -> bool {
+    let mut chars = text.trim().chars();
+    let Some(open) = chars.next() else {
+        return false;
+    };
+    let close = match open {
+        '(' => ')',
+        '[' => ']',
+        '{' => '}',
+        '⟨' => '⟩',
+        '⌈' => '⌉',
+        '⌊' => '⌋',
+        '|' | '‖' => open,
+        _ => return false,
+    };
+    if chars.next_back() != Some(close) {
+        return false;
+    }
+    if open == close {
+        return !chars.any(|c| c == open);
+    }
+    let mut depth = 1;
+    for c in chars {
+        if c == open {
+            depth += 1;
+        } else if c == close {
+            depth -= 1;
+            if depth == 0 {
+                return false;
+            }
+        }
+    }
+    depth == 1
+}
+
+fn nary_bound(bound: &str) -> String {
+    if bound.chars().nth(1).is_some() && !has_outer_fence(bound) {
+        format!("({bound})")
+    } else {
+        bound.to_string()
+    }
+}
+
+/// Render the substitute body in the original body's scope when stacking fractions.
+pub(crate) fn nary_text(
+    operator: &str,
+    sub: &str,
+    sup: &str,
+    body: &str,
+    replacement: Option<&str>,
+) -> String {
+    let shown = replacement.unwrap_or(body);
+    let head = match (sub.is_empty(), sup.is_empty()) {
+        (false, false) => format!("{operator}({sub}…{sup})"),
+        (false, true) => format!("{operator}_{}", nary_bound(sub)),
+        (true, false) => format!("{operator}^{}", nary_bound(sup)),
+        (true, true) => operator.to_string(),
+    };
+    if !has_outer_fence(body) && has_top_operator(body) {
+        format!("{head} ({shown})")
+    } else {
+        format!("{head} {shown}")
+    }
+}
+
+fn nary(
+    operator: &str,
+    sub: Option<&[Node]>,
+    sup: Option<&[Node]>,
+    body: &[Node],
+    replacement: Option<&str>,
+) -> String {
+    let sub = sub.map_or_else(String::new, linear);
+    let sup = sup.map_or_else(String::new, linear);
+    nary_text(operator, &sub, &sup, &linear(body), replacement)
 }
 
 fn operand(nodes: &[Node]) -> String {
@@ -88,15 +166,7 @@ pub(crate) fn linear_one(node: &Node) -> String {
             format!("{beg}{}{end}", inner.join(sep))
         }
         Node::Nary(operator, sub, sup, body) => {
-            let body = linear(body);
-            let sub = sub.as_deref().map_or_else(String::new, linear);
-            let sup = sup.as_deref().map_or_else(String::new, linear);
-            match (sub.is_empty(), sup.is_empty()) {
-                (false, false) => format!("{operator}({sub}…{sup}) {body}"),
-                (false, true) => format!("{operator}_{sub} {body}"),
-                (true, false) => format!("{operator}^{sup} {body}"),
-                (true, true) => format!("{operator} {body}"),
-            }
+            nary(operator, sub.as_deref(), sup.as_deref(), body, None)
         }
         Node::Func(name, body) => format!("{}({})", linear(name), linear(body)),
     }
@@ -157,13 +227,21 @@ pub(crate) fn stack(nodes: &[Node], depth: usize, out: &mut Vec<DocxMathItem>) {
             }
             // The linear text around the body, so that both read alike.
             Node::Nary(_, _, _, body) | Node::Func(_, body) | Node::Radical(_, body) => {
-                let mut shell = node.clone();
-                if let Node::Nary(_, _, _, inner) | Node::Func(_, inner) | Node::Radical(_, inner) =
-                    &mut shell
-                {
-                    *inner = vec![Node::Text("\u{0}".to_string())];
-                }
-                let shell = linear_one(&shell);
+                let shell = if let Node::Nary(operator, sub, sup, body) = node {
+                    nary(
+                        operator,
+                        sub.as_deref(),
+                        sup.as_deref(),
+                        body,
+                        Some("\u{0}"),
+                    )
+                } else {
+                    let mut copy = node.clone();
+                    if let Node::Func(_, inner) | Node::Radical(_, inner) = &mut copy {
+                        *inner = vec![Node::Text("\u{0}".to_string())];
+                    }
+                    linear_one(&copy)
+                };
                 let (before, after) = shell.split_once('\u{0}').unwrap_or((&shell, ""));
                 push_item(out, DocxMathItem::Text(before.to_string()));
                 stack(body, depth + 1, out);

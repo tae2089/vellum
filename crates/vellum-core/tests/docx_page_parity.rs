@@ -214,3 +214,20 @@ fn omml_hide_properties_do_not_contribute_runs_or_fraction_layout() {
     assert_eq!(runs[0].0, "(√(x)∑^n y/z)");
     assert!(runs[0].2);
 }
+
+#[test]
+fn nary_text_distinguishes_compound_body_from_following_term() {
+    let r = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let sum = |body: &str, sub: &str| {
+        format!(
+            r#"<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub>{sub}</m:sub><m:e>{body}</m:e></m:nary>"#
+        )
+    };
+    assert_eq!(math_runs(&sum(&r("x+y"), &r("i=1")))[0].0, "∑_(i=1) (x+y)");
+    assert_eq!(math_runs(&(sum(&r("x"), "") + &r("+y")))[0].0, "∑ x+y");
+    assert_eq!(
+        math_runs(&sum(&r("(x+y)"), &r("(i=1)")))[0].0,
+        "∑_(i=1) (x+y)"
+    );
+    assert_eq!(math_runs(&sum(&r("−x"), &r("i")))[0].0, "∑_i (−x)");
+}

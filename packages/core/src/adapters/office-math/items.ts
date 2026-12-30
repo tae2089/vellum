@@ -1,4 +1,4 @@
-import { formatOmmlToPlainText, type OmmlNode } from "../office-omml.js";
+import { formatNaryNode, formatOmmlToPlainText, type OmmlNode } from "../office-omml.js";
 
 /** What stands on one baseline: text, or a numerator over a denominator. */
 export type MathItem = string | { num: MathItem[]; den: MathItem[]; bar: boolean };
@@ -27,9 +27,10 @@ function delimited(node: Extract<OmmlNode, { kind: "delimiter" }>, depth: number
 /** The linear text around the body of `node`, so that both read alike. */
 function around(node: OmmlNode, body: OmmlNode[], depth: number): MathItem[] {
   const marker = "\u0000";
-  const shell = formatOmmlToPlainText([
-    { ...node, body: [{ kind: "run", text: marker }] } as OmmlNode,
-  ]);
+  const shell =
+    node.kind === "nary"
+      ? formatNaryNode(node, marker)
+      : formatOmmlToPlainText([{ ...node, body: [{ kind: "run", text: marker }] } as OmmlNode]);
   const [before = "", after = ""] = shell.split(marker);
   return [before, ...items(body, depth + 1), after];
 }

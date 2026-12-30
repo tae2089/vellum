@@ -201,14 +201,53 @@ export function parseOmmlMath(xml: string, mapRun?: MapOmmlRun): OmmlNode[] {
   return parseOmmlSequence(inner, 1, mapRun);
 }
 
-function formatNaryNode(node: Extract<OmmlNode, { kind: "nary" }>): string {
+const NARY_FENCES = new Map([
+  ["(", ")"],
+  ["[", "]"],
+  ["{", "}"],
+  ["⟨", "⟩"],
+  ["⌈", "⌉"],
+  ["⌊", "⌋"],
+  ["|", "|"],
+  ["‖", "‖"],
+]);
+
+function hasOuterFence(text: string): boolean {
+  const trimmed = text.trim();
+  const open = trimmed[0] ?? "";
+  const close = NARY_FENCES.get(open);
+  if (!close || trimmed.length < 2 || trimmed.at(-1) !== close) return false;
+  const inside = trimmed.slice(1, -1);
+  if (open === close) return !inside.includes(open);
+  let depth = 1;
+  for (const char of inside) {
+    if (char === open) depth++;
+    if (char === close) {
+      depth--;
+      if (depth === 0) return false;
+    }
+  }
+  return depth === 1;
+}
+
+function formatNaryBound(bound: string): string {
+  return [...bound].length > 1 && !hasOuterFence(bound) ? `(${bound})` : bound;
+}
+
+/** A replacement is rendered in the original body's scope, for stacked fractions. */
+export function formatNaryNode(
+  node: Extract<OmmlNode, { kind: "nary" }>,
+  replacement?: string,
+): string {
   const body = formatOmmlToPlainText(node.body);
+  const shown = replacement ?? body;
+  const operand = !hasOuterFence(body) && hasTopLevelOperator(body) ? `(${shown})` : shown;
   const sub = node.subscript ? formatOmmlToPlainText(node.subscript) : "";
   const sup = node.superscript ? formatOmmlToPlainText(node.superscript) : "";
-  if (sub && sup) return `${node.operator}(${sub}…${sup}) ${body}`;
-  if (sub) return `${node.operator}_${sub} ${body}`;
-  if (sup) return `${node.operator}^${sup} ${body}`;
-  return `${node.operator} ${body}`;
+  if (sub && sup) return `${node.operator}(${sub}…${sup}) ${operand}`;
+  if (sub) return `${node.operator}_${formatNaryBound(sub)} ${operand}`;
+  if (sup) return `${node.operator}^${formatNaryBound(sup)} ${operand}`;
+  return `${node.operator} ${operand}`;
 }
 
 /** A bar-less fraction is a stack, not a division; `¦` is the UnicodeMath "atop" sign (#2648). */
