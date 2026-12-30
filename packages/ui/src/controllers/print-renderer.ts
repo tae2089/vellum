@@ -150,35 +150,7 @@ export function releasePrintImages(
   return count;
 }
 
-export async function waitForFrameImages(frameDoc: Document, signal?: AbortSignal): Promise<void> {
-  if (typeof frameDoc.querySelectorAll !== "function") return;
-  const imgs = Array.from(frameDoc.querySelectorAll("img"));
-  if (imgs.length === 0) return;
-  await new Promise<void>((resolve) => {
-    let pending = 0;
-    let settled = false;
-    const done = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", done);
-      resolve();
-    };
-    const timer = setTimeout(done, 1500);
-    signal?.addEventListener("abort", done, { once: true });
-    for (const img of imgs) {
-      if (img.complete) continue;
-      pending++;
-      const onFinish = () => {
-        pending--;
-        if (pending <= 0) done();
-      };
-      img.addEventListener("load", onFinish, { once: true });
-      img.addEventListener("error", onFinish, { once: true });
-    }
-    if (pending === 0) done();
-  });
-}
+export { waitForFrameImages } from "./print-frame-wait.js";
 
 function checkStop(
   isActive: () => boolean,

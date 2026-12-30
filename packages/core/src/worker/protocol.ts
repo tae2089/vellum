@@ -40,6 +40,7 @@ export type WorkerRequest =
       assetIntegrity?: AssetIntegrityMap;
       customFontUrl?: string;
       fontIntegrity?: FontIntegrity;
+      fontFetchTimeoutMs?: number;
     }
   | { id: number; type: "open"; bytes: ArrayBuffer; fileName: string; password?: string }
   | {

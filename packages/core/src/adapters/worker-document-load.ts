@@ -8,6 +8,7 @@ interface RuntimeClient {
     integrity?: EngineOptions["assetIntegrity"],
     customFontUrl?: string,
     fontIntegrity?: EngineOptions["fontIntegrity"],
+    fontFetchTimeoutMs?: number,
   ): Promise<string>;
 }
 
@@ -22,8 +23,9 @@ export function initDocumentWorker(worker: RuntimeClient, base: string, options:
 /** A relative font directory belongs to the app URL, not the Worker chunk. */
 export function initPdfWorker(worker: RuntimeClient, base: string, options: EngineOptions) {
   const url = options.customFontUrl?.trim();
-  const { fontIntegrity } = options;
-  if (!url && !fontIntegrity) return initDocumentWorker(worker, base, options);
+  const { fontIntegrity, fontFetchTimeoutMs } = options;
+  if (!url && !fontIntegrity && fontFetchTimeoutMs === undefined)
+    return initDocumentWorker(worker, base, options);
   let directory: string | undefined;
   try {
     if (url) {
@@ -42,7 +44,8 @@ export function initPdfWorker(worker: RuntimeClient, base: string, options: Engi
     options.trustedTypesPolicy,
     options.assetIntegrity && { ...options.assetIntegrity },
     directory,
-    ...(fontIntegrity ? [{ ...fontIntegrity }] : []),
+    fontIntegrity ? { ...fontIntegrity } : undefined,
+    fontFetchTimeoutMs,
   );
 }
 

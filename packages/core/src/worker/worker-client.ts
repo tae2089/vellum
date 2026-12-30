@@ -123,6 +123,7 @@ export class PdfWorkerClient {
     assetIntegrity?: AssetIntegrityMap,
     customFontUrl?: string,
     fontIntegrity?: FontIntegrity,
+    fontFetchTimeoutMs?: number,
   ): Promise<string> {
     this.transport.setScriptPolicy(policy);
     const res = await this.send({
@@ -131,6 +132,7 @@ export class PdfWorkerClient {
       ...(assetIntegrity && { assetIntegrity }),
       ...(customFontUrl !== undefined && { customFontUrl }),
       ...(fontIntegrity && { fontIntegrity }),
+      ...(fontFetchTimeoutMs !== undefined && { fontFetchTimeoutMs }),
     });
     return res.type === "init" ? res.engineVersion : "unknown";
   }

@@ -20,12 +20,23 @@ export interface ChoiceAppearanceTarget {
   exportValues?: readonly string[];
 }
 
+import {
+  BOPOMOFO_OR_TRAD_COMPAT,
+  CJK_FONT_SPECS,
+  detectCharScript,
+  type PdfFontScript,
+  readAcroFormDrFonts,
+  type ScriptFontSpec,
+  TRADITIONAL_HINT_CHARS,
+} from "./pdfium-form-fonts.js";
+
+export type { PdfFontScript, ScriptFontSpec };
+export { CJK_FONT_SPECS, detectCharScript, readAcroFormDrFonts };
+
 interface TextRun {
   text: string;
-  ascii: boolean;
+  script: PdfFontScript;
 }
-
-const ASCII_PRINTABLE = /^[\x20-\x7e]+$/;
 
 function escapePdfLiteralString(text: string): string {
   return text.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
@@ -40,14 +51,21 @@ function encodeUtf16BeHex(text: string): string {
 }
 
 function splitTextRuns(text: string): TextRun[] {
+  const hasJapKana = /[\u3040-\u30ff]/.test(text);
+  const hasHangul = /[\uac00-\ud7af\u3130-\u318f]/.test(text);
+  const hasTrad = BOPOMOFO_OR_TRAD_COMPAT.test(text) || TRADITIONAL_HINT_CHARS.test(text);
   const runs: TextRun[] = [];
   for (const ch of text) {
-    const ascii = ASCII_PRINTABLE.test(ch);
+    let script = detectCharScript(ch, hasTrad);
+    if (script === "zh-cn" || script === "zh-tw") {
+      if (hasJapKana && !BOPOMOFO_OR_TRAD_COMPAT.test(text)) script = "japanese";
+      else if (hasHangul && !BOPOMOFO_OR_TRAD_COMPAT.test(text) && !hasTrad) script = "korean";
+    }
     const prev = runs[runs.length - 1];
-    if (prev && prev.ascii === ascii) {
+    if (prev && prev.script === script) {
       prev.text += ch;
     } else {
-      runs.push({ text: ch, ascii });
+      runs.push({ text: ch, script });
     }
   }
   return runs;
@@ -58,11 +76,12 @@ function formatTextDrawOps(label: string, fontSize: number): string[] {
   const runs = splitTextRuns(label);
   const ops: string[] = [];
   for (const run of runs) {
-    if (run.ascii) {
+    if (run.script === "latin") {
       ops.push(`/Helv ${fontSize} Tf`);
       ops.push(`(${escapePdfLiteralString(run.text)}) Tj`);
     } else {
-      ops.push(`/KFont ${fontSize} Tf`);
+      const spec = CJK_FONT_SPECS[run.script];
+      ops.push(`${spec.resourceName} ${fontSize} Tf`);
       ops.push(`<${encodeUtf16BeHex(run.text)}> Tj`);
     }
   }
@@ -71,8 +90,8 @@ function formatTextDrawOps(label: string, fontSize: number): string[] {
 
 /**
  * Builds a pure-ASCII PDF normal appearance stream drawing `label` in local widget coords
- * `[0 0 w h]` (#552, #1521). Non-ASCII characters (e.g. Korean) emit UTF-16BE hex strings
- * for `/KFont` (`/UniKS-UTF16-H`) so PDFium never encodes the whole stream as UTF-16BE.
+ * `[0 0 w h]` (#552, #1521). Non-ASCII characters emit UTF-16BE hex strings for the
+ * script-appropriate CID/CMap resource (`/KFont`, `/JFont`, `/CFont`, `/TFont`).
  */
 export function buildChoiceAppearanceStream(label: string, width: number, height: number): string {
   const w = Math.max(1, width);
@@ -153,9 +172,16 @@ function locateChoiceWidgetObjNum(
 
 function findOrCreateHelvFont(
   objMap: ReadonlyMap<number, string>,
+  drFonts: ReadonlyMap<string, number>,
   allocObjNum: () => number,
   pushObj: (objNum: number, body: string) => void,
 ): number {
+  const drHelv = drFonts.get("/Helv");
+  if (drHelv !== undefined) return drHelv;
+  for (const objNum of drFonts.values()) {
+    const body = objMap.get(objNum);
+    if (body && /\/BaseFont\s*\/Helvetica\b/.test(body)) return objNum;
+  }
   for (const [objNum, body] of objMap) {
     if (/\/Type\s*\/Font\b/.test(body) && /\/BaseFont\s*\/Helvetica\b/.test(body)) {
       return objNum;
@@ -166,42 +192,56 @@ function findOrCreateHelvFont(
   return objNum;
 }
 
-function findOrCreateKoreanFont(
+function matchesCjkFont(body: string, spec: ScriptFontSpec): boolean {
+  return (
+    /\/Subtype\s*\/Type0\b/.test(body) &&
+    body.includes(spec.encoding) &&
+    /\/DescendantFonts\b/.test(body)
+  );
+}
+
+function findOrCreateCjkFont(
+  spec: ScriptFontSpec,
   objMap: ReadonlyMap<number, string>,
+  drFonts: ReadonlyMap<string, number>,
   allocObjNum: () => number,
   pushObj: (objNum: number, body: string) => void,
 ): number {
-  for (const [objNum, body] of objMap) {
-    if (
-      /\/Subtype\s*\/Type0\b/.test(body) &&
-      /\/Encoding\s*\/UniKS-UTF16-H\b/.test(body) &&
-      /\/DescendantFonts\b/.test(body)
-    ) {
-      return objNum;
-    }
+  const drNamed = drFonts.get(spec.resourceName);
+  if (drNamed !== undefined) {
+    const body = objMap.get(drNamed);
+    if (body && matchesCjkFont(body, spec)) return drNamed;
   }
+  for (const objNum of drFonts.values()) {
+    const body = objMap.get(objNum);
+    if (body && matchesCjkFont(body, spec)) return objNum;
+  }
+  for (const [objNum, body] of objMap) {
+    if (matchesCjkFont(body, spec)) return objNum;
+  }
+  const baseName = spec.baseFont.slice(1);
   const descObj = allocObjNum();
   pushObj(
     descObj,
-    "<< /Type /FontDescriptor /FontName /HYGoThic-Medium /Flags 4 /FontBBox [-60 -200 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 750 /StemV 80 >>",
+    `<< /Type /FontDescriptor /FontName /${baseName} /Flags 4 /FontBBox [-60 -200 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 750 /StemV 80 >>`,
   );
   const cidObj = allocObjNum();
   pushObj(
     cidObj,
-    `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HYGoThic-Medium /CIDSystemInfo << /Registry (Adobe) /Ordering (Korea1) /Supplement 2 >> /FontDescriptor ${descObj} 0 R /DW 1000 >>`,
+    `<< /Type /Font /Subtype /CIDFontType0 /BaseFont /${baseName} /CIDSystemInfo << /Registry (Adobe) /Ordering (${spec.ordering}) /Supplement ${spec.supplement} >> /FontDescriptor ${descObj} 0 R /DW 1000 >>`,
   );
   const fontObj = allocObjNum();
   pushObj(
     fontObj,
-    `<< /Type /Font /Subtype /Type0 /BaseFont /HYGoThic-Medium /Encoding /UniKS-UTF16-H /DescendantFonts [${cidObj} 0 R] >>`,
+    `<< /Type /Font /Subtype /Type0 /BaseFont /${baseName} /Encoding ${spec.encoding} /DescendantFonts [${cidObj} 0 R] >>`,
   );
   return fontObj;
 }
 
 /**
  * Incrementally replaces a choice widget's `/AP /N` stream with a spec-compliant Form XObject
- * having local `/BBox [0 0 w h]`, self-contained font `/Resources` (`/Helv` and `/KFont` for
- * Korean `/UniKS-UTF16-H`), and pure-ASCII content encoding (#1521).
+ * having local `/BBox [0 0 w h]`, self-contained font `/Resources` reusing `/AcroForm /DR /Font`
+ * (`/Helv` and script-appropriate CID/CMap fonts), and pure-ASCII content encoding (#1521).
  */
 export function repairChoiceAppearanceInPdf(
   pdfBytes: Uint8Array,
@@ -216,6 +256,7 @@ export function repairChoiceAppearanceInPdf(
   }
   const { objects, rootObjNum, generations, size, trailer } = source;
   const objMap = new Map(objects.map((obj) => [obj.objectNumber, decodeRawLatin1(obj.bodyBytes)]));
+  const drFonts = readAcroFormDrFonts(rootObjNum, objMap);
   const widgetObjNum = locateChoiceWidgetObjNum(rootObjNum, objMap, target);
   if (widgetObjNum === null) return pdfBytes;
   const widgetBody = objMap.get(widgetObjNum);
@@ -224,8 +265,10 @@ export function repairChoiceAppearanceInPdf(
   const { width, height } = parseRectDimensions(widgetBody);
   const stream = buildChoiceAppearanceStream(target.displayLabel, width, height);
   const streamBytes = encodeRawLatin1(stream);
-  const needsHelv = stream.includes("/Helv ");
-  const needsKFont = stream.includes("/KFont ");
+  const usedCjk = Object.values(CJK_FONT_SPECS).filter((spec) =>
+    stream.includes(`${spec.resourceName} `),
+  );
+  const needsHelv = stream.includes("/Helv ") || usedCjk.length === 0;
 
   let nextObjNum = size;
   const allocObjNum = () => nextObjNum++;
@@ -246,13 +289,13 @@ export function repairChoiceAppearanceInPdf(
   };
 
   const fontEntries: string[] = [];
-  if (needsHelv || !needsKFont) {
-    const helvObj = findOrCreateHelvFont(objMap, allocObjNum, pushObj);
+  if (needsHelv) {
+    const helvObj = findOrCreateHelvFont(objMap, drFonts, allocObjNum, pushObj);
     fontEntries.push(`/Helv ${xrefReference(helvObj, generations)}`);
   }
-  if (needsKFont) {
-    const kFontObj = findOrCreateKoreanFont(objMap, allocObjNum, pushObj);
-    fontEntries.push(`/KFont ${xrefReference(kFontObj, generations)}`);
+  for (const spec of usedCjk) {
+    const cjkObj = findOrCreateCjkFont(spec, objMap, drFonts, allocObjNum, pushObj);
+    fontEntries.push(`${spec.resourceName} ${xrefReference(cjkObj, generations)}`);
   }
 
   const apObj = allocObjNum();

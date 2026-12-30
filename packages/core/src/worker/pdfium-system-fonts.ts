@@ -166,18 +166,28 @@ function bindMapper(
   }
 }
 
+const DEFAULT_FONT_FETCH_TIMEOUT_MS = 10_000;
+
 export async function installPdfFonts(
   pdfium: PdfiumModule,
   url?: string,
   fontIntegrity?: FontIntegrity,
+  fetchTimeoutMs?: number,
 ) {
   if (!pdfium._FPDF_SetSystemFontInfo || !pdfium.addFunction || !pdfium.removeFunction) return;
   const faces: PdfFace[] = [];
   let catalog: PdfiumFontSet | undefined;
   if (url) {
     // A slow font server should not prevent the document from opening.
+    const timeoutMs =
+      fetchTimeoutMs !== undefined &&
+      Number.isInteger(fetchTimeoutMs) &&
+      fetchTimeoutMs > 0 &&
+      fetchTimeoutMs <= 2_147_483_647
+        ? fetchTimeoutMs
+        : DEFAULT_FONT_FETCH_TIMEOUT_MS;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       catalog = await loadPdfiumFonts(
         url,

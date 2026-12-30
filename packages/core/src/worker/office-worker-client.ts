@@ -28,7 +28,11 @@ export { setOfficeWorkerIdleTimeout } from "./office-worker-session.js";
 
 type OfficeAssets = Pick<
   EngineOptions,
-  "assetsPath" | "allowedAssetOrigins" | "assetIntegrity" | "trustedTypesPolicy"
+  | "assetsPath"
+  | "allowedAssetOrigins"
+  | "assetIntegrity"
+  | "trustedTypesPolicy"
+  | "officeWorkerTimeoutMs"
 >;
 
 const officeAssetNames = ["vellum_core.wasm", "vellum_core.mjs"] as const;
@@ -79,7 +83,12 @@ function runInWorker<T>(
   // The host may reuse its input before startup or an earlier parse completes.
   const buf = copyBytesBuffer(bytes);
   return dispatchOfficeTask(
-    { wasmBaseUrl, assetIntegrity, trustedTypesPolicy: options.trustedTypesPolicy },
+    {
+      wasmBaseUrl,
+      assetIntegrity,
+      trustedTypesPolicy: options.trustedTypesPolicy,
+      timeoutMs: options.officeWorkerTimeoutMs,
+    },
     (id) => ({
       req: {
         id,

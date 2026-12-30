@@ -309,6 +309,14 @@ export interface EngineOptions {
   preserveRedactionMetadata?: boolean;
   /** Throw when non-body items may still contain redacted info (#3966). */
   blockOnRemainingRedactionLocations?: boolean;
+  /** Optional timeout (ms) for shared Office Worker startup, warmup, and tasks (default: `15000`). */
+  officeWorkerTimeoutMs?: number;
+  /** Optional timeout (ms) for HWP Worker initialization (default: `45000`). */
+  hwpInitTimeoutMs?: number;
+  /** Optional timeout (ms) for HWP Worker document requests (default: `30000`). */
+  hwpRequestTimeoutMs?: number;
+  /** Optional timeout (ms) for fetching custom PDF font manifests and assets (default: `10000`). */
+  fontFetchTimeoutMs?: number;
 }
 
 export interface LoadProgress {
