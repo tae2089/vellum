@@ -97,10 +97,14 @@ fn is_soft_hyphen_marker(ch: char) -> bool {
     matches!(ch, '\u{0002}' | '\u{00ad}' | '\u{fffe}')
 }
 
+fn is_line_separator(ch: char) -> bool {
+    matches!(ch, '\n' | '\r' | '\u{2028}')
+}
+
 fn newline_len_at(orig: &[char], pos: usize) -> usize {
     match orig.get(pos) {
         Some('\r') if orig.get(pos + 1) == Some(&'\n') => 2,
-        Some('\n' | '\r') => 1,
+        Some(&ch) if is_line_separator(ch) => 1,
         _ => 0,
     }
 }
@@ -136,7 +140,7 @@ fn joined_hyphen_before(chars: &[char], end: usize) -> Option<usize> {
     if chars[start] == '\n' && start > 0 && chars[start - 1] == '\r' {
         start -= 1;
     }
-    if matches!(chars[start], '\r' | '\n') {
+    if is_line_separator(chars[start]) {
         start = start.checked_sub(1)?;
     }
     (skip_hyphen_at(chars, start) == end - start).then_some(start)
@@ -147,13 +151,13 @@ pub(crate) fn build_collapsed_view(orig: &[char]) -> (Vec<char>, Vec<usize>) {
     let mut map = Vec::with_capacity(orig.len());
     let mut i = 0;
     while i < orig.len() {
-        // Collapse hyphenated breaks (`\u{0002}`, `\u{00ad}`, `-\r?\n`, `-\r`) between non-ws (#505, #1427).
+        // Collapse soft and line-end hyphens between non-whitespace characters (#505, #1427).
         let hyphen_skip = skip_hyphen_at(orig, i);
         if hyphen_skip > 0 {
             i += hyphen_skip;
             continue;
         }
-        // Collapse bare line break (`\r?\n`, `\r`) between non-whitespace chars (#505).
+        // Collapse a bare line separator between non-whitespace characters (#505).
         let nl = newline_len_at(orig, i);
         if nl > 0
             && i > 0
@@ -174,8 +178,8 @@ fn is_inline_ws(ch: char) -> bool {
     matches!(ch, ' ' | '\t')
 }
 
-/// Builds a view that collapses soft/end-of-line hyphens and maps line-break runs
-/// (`[ \t]*[\r\n]+[ \t]*`) to a single ASCII space so cross-line phrase searches match (#1427).
+/// Collapses soft/line-end hyphens and maps line separators with neighboring spaces
+/// or tabs to one ASCII space so cross-line phrase searches match (#1427).
 pub(crate) fn build_spaced_view(orig: &[char]) -> (Vec<char>, Vec<usize>) {
     let mut out = Vec::with_capacity(orig.len());
     let mut map = Vec::with_capacity(orig.len());
@@ -218,7 +222,7 @@ pub(crate) fn build_spaced_view(orig: &[char]) -> (Vec<char>, Vec<usize>) {
 pub(crate) fn contains_line_break(orig: &[char], start: usize, end: usize) -> bool {
     orig[start..end]
         .iter()
-        .any(|&c| matches!(c, '\n' | '\r' | '\u{0002}' | '\u{00ad}' | '\u{fffe}'))
+        .any(|&ch| is_line_separator(ch) || is_soft_hyphen_marker(ch))
 }
 
 pub(crate) fn sort_and_dedup_page_hits(results: &mut Vec<TextMatchRange>, page_start: usize) {
