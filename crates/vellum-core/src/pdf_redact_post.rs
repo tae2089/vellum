@@ -17,6 +17,7 @@ mod struct_scrub;
 mod text_scrub;
 mod types;
 mod unpack;
+mod unpack_xref;
 mod verify_classify;
 mod verify_cmap;
 mod verify_integrity;
@@ -359,3 +360,5 @@ pub fn scrub_and_verify_redacted_pdf(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_round2;

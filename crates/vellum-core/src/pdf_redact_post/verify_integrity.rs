@@ -63,20 +63,63 @@ fn count_subslice(haystack: &[u8], needle: &[u8]) -> usize {
     count
 }
 
-fn collect_font_resources(dict: &str, dicts: &BTreeMap<u32, String>) -> BTreeMap<String, u32> {
-    let mut out = BTreeMap::new();
-    let res_dict = get_dict_entry_value(dict, "/Resources")
-        .and_then(|v| parse_ref_num(&v))
-        .and_then(|id| dicts.get(&id).map(String::as_str))
-        .unwrap_or(dict);
-    let font_dict = get_dict_entry_value(res_dict, "/Font")
-        .and_then(|v| parse_ref_num(&v))
-        .and_then(|id| dicts.get(&id).map(String::as_str))
-        .unwrap_or(res_dict);
+fn resolve_inline_or_ref<'a>(raw: &'a str, dicts: &'a BTreeMap<u32, String>) -> Option<&'a str> {
+    if let Some(id) = parse_ref_num(raw) {
+        dicts.get(&id).map(String::as_str)
+    } else if raw.trim_start().starts_with("<<") {
+        Some(raw)
+    } else {
+        None
+    }
+}
+
+fn collect_font_resources_from_res(
+    res_raw: &str,
+    dicts: &BTreeMap<u32, String>,
+    out: &mut BTreeMap<String, u32>,
+) {
+    let Some(res_dict) = resolve_inline_or_ref(res_raw, dicts) else {
+        return;
+    };
+    let Some(font_raw) = get_dict_entry_value(res_dict, "/Font") else {
+        return;
+    };
+    let Some(font_dict) = resolve_inline_or_ref(&font_raw, dicts) else {
+        return;
+    };
     for span in scan_dict_spans(font_dict) {
         if let Some(id) = parse_ref_num(&dict_value_slice(font_dict, &span)) {
-            out.insert(span.decoded_key, id);
+            out.entry(span.decoded_key).or_insert(id);
         }
+    }
+}
+
+fn collect_font_resources(dict: &str, dicts: &BTreeMap<u32, String>) -> BTreeMap<String, u32> {
+    let mut out = BTreeMap::new();
+    if let Some(res_raw) = get_dict_entry_value(dict, "/Resources") {
+        collect_font_resources_from_res(&res_raw, dicts, &mut out);
+    }
+    out
+}
+
+fn collect_inherited_page_fonts(
+    page_dict: &str,
+    dicts: &BTreeMap<u32, String>,
+) -> BTreeMap<String, u32> {
+    let mut out = collect_font_resources(page_dict, dicts);
+    let mut seen = BTreeSet::new();
+    let mut parent = get_dict_entry_value(page_dict, "/Parent").and_then(|v| parse_ref_num(&v));
+    while let Some(pid) = parent {
+        if !seen.insert(pid) {
+            break;
+        }
+        let Some(pdict) = dicts.get(&pid) else {
+            break;
+        };
+        if let Some(res_raw) = get_dict_entry_value(pdict, "/Resources") {
+            collect_font_resources_from_res(&res_raw, dicts, &mut out);
+        }
+        parent = get_dict_entry_value(pdict, "/Parent").and_then(|v| parse_ref_num(&v));
     }
     out
 }
@@ -134,7 +177,7 @@ fn collect_font_files_and_maps(
             }
         }
         if get_dict_entry_value(dict, "/Type").as_deref() == Some("/Page") {
-            let fonts = collect_font_resources(dict, dicts);
+            let fonts = collect_inherited_page_fonts(dict, dicts);
             if !fonts.is_empty()
                 && let Some(c_val) = get_dict_entry_value(dict, "/Contents")
             {
@@ -172,7 +215,7 @@ fn inspect_single_object(
             || get_dict_entry_value(dict, "/Type").as_deref() == Some("/XRef")
             || get_dict_entry_value(dict, "/Subtype").as_deref() == Some("/Image");
         if !skip && !ignored_streams.contains(&id) {
-            match decode_stream_payload(raw_stm, dict) {
+            match decode_stream_payload(raw_stm, dict, Some(dicts)) {
                 Ok(decoded) => {
                     acc.inspected_streams += 1;
                     let text = push_decoded_stream_corpus(&decoded, &mut obj_corpus);

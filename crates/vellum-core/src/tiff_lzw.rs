@@ -60,17 +60,22 @@ fn write_string(
     first_byte
 }
 
-const fn bump_bit_width(next_code: usize, bit_width: usize) -> usize {
-    match next_code {
-        511 => 10,
-        1023 => 11,
-        2047 => 12,
+const fn bump_bit_width(next_code: usize, bit_width: usize, early_change: bool) -> usize {
+    let offset = if early_change { 1 } else { 0 };
+    match next_code + offset {
+        512 => 10,
+        1024 => 11,
+        2048 => 12,
         _ => bit_width,
     }
 }
 
-/// Decodes a TIFF 6.0 MSB-first LZW byte stream into at most `max_len` bytes.
-pub fn decode_tiff_lzw(src: &[u8], max_len: usize) -> Result<Vec<u8>, &'static str> {
+/// Decodes a TIFF 6.0 / PDF MSB-first LZW byte stream into at most `max_len` bytes.
+pub fn decode_pdf_lzw(
+    src: &[u8],
+    max_len: usize,
+    early_change: bool,
+) -> Result<Vec<u8>, &'static str> {
     let mut out = Vec::with_capacity(max_len.min(src.len().saturating_mul(4)));
     let mut prefix = [-1i16; MAX_DICT_SIZE];
     let mut suffix = [0u8; MAX_DICT_SIZE];
@@ -125,11 +130,16 @@ pub fn decode_tiff_lzw(src: &[u8], max_len: usize) -> Result<Vec<u8>, &'static s
             prefix[next_code] = i16::try_from(prev).unwrap_or(-1);
             suffix[next_code] = first_byte;
             next_code += 1;
-            bit_width = bump_bit_width(next_code, bit_width);
+            bit_width = bump_bit_width(next_code, bit_width, early_change);
         }
         old_code = Some(code_usize);
     }
     Ok(out)
+}
+
+/// Decodes a TIFF 6.0 MSB-first LZW byte stream (`EarlyChange = 1`) into at most `max_len` bytes.
+pub fn decode_tiff_lzw(src: &[u8], max_len: usize) -> Result<Vec<u8>, &'static str> {
+    decode_pdf_lzw(src, max_len, true)
 }
 
 #[cfg(test)]

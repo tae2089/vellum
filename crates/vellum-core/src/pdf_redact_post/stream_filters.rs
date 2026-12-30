@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use crate::pdf_type3_redact::pdf_parse::{decode_name_raw, is_delim, is_ws, latin1_to_string};
-use crate::tiff_lzw::decode_tiff_lzw;
-use crate::zlib_inflate::{unfilter_png_predictor, zlib_inflate};
+use crate::tiff_lzw::decode_pdf_lzw;
+use crate::zlib_inflate::{unfilter_png_predictor_bpp, zlib_inflate};
 
 use super::dict_scan::{get_dict_entry_value, parse_single_ref};
 use super::unpack::PdfObjEntry;
@@ -124,6 +124,52 @@ fn parse_i32_key(dict: &str, key: &str) -> Option<i32> {
     get_dict_entry_value(dict, key)?.trim().parse::<i32>().ok()
 }
 
+fn decode_run_length(data: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < data.len() {
+        let len = data[i];
+        i += 1;
+        if len == 128 {
+            break;
+        }
+        if len < 128 {
+            let count = usize::from(len) + 1;
+            if i + count > data.len() || out.len() + count > max_bytes {
+                return None;
+            }
+            out.extend_from_slice(&data[i..i + count]);
+            i += count;
+        } else {
+            let count = 257 - usize::from(len);
+            let &val = data.get(i)?;
+            i += 1;
+            if out.len() + count > max_bytes {
+                return None;
+            }
+            out.resize(out.len() + count, val);
+        }
+    }
+    Some(out)
+}
+
+fn apply_tiff_predictor_2(data: &[u8], cols: usize, colors: usize, bpc: usize) -> Option<Vec<u8>> {
+    if bpc != 8 || cols == 0 || colors == 0 {
+        return None;
+    }
+    let row_bytes = cols.checked_mul(colors)?;
+    if row_bytes == 0 || !data.len().is_multiple_of(row_bytes) {
+        return None;
+    }
+    let mut out = data.to_vec();
+    for row in out.chunks_mut(row_bytes) {
+        for i in colors..row.len() {
+            row[i] = row[i].wrapping_add(row[i - colors]);
+        }
+    }
+    Some(out)
+}
+
 fn apply_predictor(data: Vec<u8>, parm: Option<&str>) -> Option<Vec<u8>> {
     let Some(p) = parm else {
         return Some(data);
@@ -134,10 +180,23 @@ fn apply_predictor(data: Vec<u8>, parm: Option<&str>) -> Option<Vec<u8>> {
     if predictor == 1 {
         return Some(data);
     }
+    let cols = usize::try_from(parse_i32_key(p, "/Columns").unwrap_or(1))
+        .ok()
+        .filter(|&c| c > 0)?;
+    let colors = usize::try_from(parse_i32_key(p, "/Colors").unwrap_or(1))
+        .ok()
+        .filter(|&c| c > 0)?;
+    let bpc = usize::try_from(parse_i32_key(p, "/BitsPerComponent").unwrap_or(8))
+        .ok()
+        .filter(|&c| c > 0)?;
+    if predictor == 2 {
+        return apply_tiff_predictor_2(&data, cols, colors, bpc);
+    }
     if (10..=15).contains(&predictor) {
-        let cols = parse_i32_key(p, "/Columns").unwrap_or(1);
-        let cols_usize = usize::try_from(cols).ok().filter(|&c| c > 0)?;
-        return unfilter_png_predictor(&data, cols_usize).ok();
+        let bits = cols.checked_mul(colors)?.checked_mul(bpc)?;
+        let row_bytes = bits.div_ceil(8);
+        let bpp = colors.checked_mul(bpc)?.div_ceil(8).max(1);
+        return unfilter_png_predictor_bpp(&data, row_bytes, bpp).ok();
     }
     None
 }
@@ -225,13 +284,12 @@ fn apply_single_filter(
     match filter {
         "/FlateDecode" | "/Fl" => apply_predictor(zlib_inflate(data, max).ok()?, parm),
         "/LZWDecode" | "/LZW" => {
-            if parm.and_then(|p| parse_i32_key(p, "/EarlyChange")) == Some(0) {
-                return None;
-            }
-            apply_predictor(decode_tiff_lzw(data, max).ok()?, parm)
+            let early_change = parm.and_then(|p| parse_i32_key(p, "/EarlyChange")) != Some(0);
+            apply_predictor(decode_pdf_lzw(data, max, early_change).ok()?, parm)
         }
         "/ASCIIHexDecode" | "/AHx" => decode_ascii_hex(data),
         "/ASCII85Decode" | "/A85" => decode_ascii85(data),
+        "/RunLengthDecode" | "/RL" => decode_run_length(data, max),
         _ => None,
     }
 }

@@ -3,93 +3,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::pdf_type3_redact::pdf_parse::parse_ref_num;
-use crate::zlib_inflate::zlib_inflate;
 
 use super::dict_scan::{
     dict_value_slice, get_dict_entry_value, scan_dict_spans, scan_pdf_references,
 };
+use super::stream_filters::decode_pdf_stream_with_dicts;
 use super::unpack::read_trailer_refs_from_bytes;
 
 const MAX_VERIFY_INFLATE_BYTES: usize = 16 * 1024 * 1024;
 
-fn decode_ascii_hex(data: &[u8]) -> Option<Vec<u8>> {
-    let mut hex = Vec::new();
-    for &b in data {
-        if b == b'>' {
-            break;
-        }
-        if b.is_ascii_whitespace() {
-            continue;
-        }
-        if !b.is_ascii_hexdigit() {
-            return None;
-        }
-        hex.push(b);
-    }
-    if !hex.len().is_multiple_of(2) {
-        hex.push(b'0');
-    }
-    let mut out = Vec::with_capacity(hex.len() / 2);
-    for &[hi, lo] in hex.as_chunks::<2>().0 {
-        let pair = [hi, lo];
-        let s = std::str::from_utf8(&pair).ok()?;
-        out.push(u8::from_str_radix(s, 16).ok()?);
-    }
-    Some(out)
-}
-
-fn parse_filter_list(dict: &str) -> Vec<String> {
-    let Some(val) = get_dict_entry_value(dict, "/Filter") else {
-        return Vec::new();
-    };
-    if val.starts_with('[') {
-        val[1..val.len().saturating_sub(1)]
-            .split('/')
-            .skip(1)
-            .map(|p| {
-                let name: String = p
-                    .chars()
-                    .take_while(|c| !c.is_whitespace() && !matches!(c, '[' | ']' | '<' | '>' | '%'))
-                    .collect();
-                format!("/{name}")
-            })
-            .collect()
-    } else if val.starts_with('/') {
-        vec![val]
-    } else {
-        Vec::new()
-    }
-}
-
-fn has_unsupported_predictor(dict: &str) -> bool {
-    get_dict_entry_value(dict, "/DecodeParms")
-        .and_then(|dp| get_dict_entry_value(&dp, "/Predictor"))
-        .and_then(|v| v.parse::<u32>().ok())
-        .is_some_and(|p| p > 1)
-}
-
-pub(crate) fn decode_stream_payload(raw: &[u8], dict: &str) -> Result<Vec<u8>, String> {
-    let mut current = raw.to_vec();
-    for filter in parse_filter_list(dict) {
-        match filter.as_str() {
-            "/ASCIIHexDecode" | "/AHx" => {
-                current = decode_ascii_hex(&current)
-                    .ok_or_else(|| "Failed to decode /ASCIIHexDecode stream.".to_string())?;
-            }
-            "/FlateDecode" | "/Fl" => {
-                if has_unsupported_predictor(dict) {
-                    return Err(
-                        "Stream uses /FlateDecode with non-trivial /Predictor; could not inspect."
-                            .to_string(),
-                    );
-                }
-                current = zlib_inflate(&current, MAX_VERIFY_INFLATE_BYTES)
-                    .map_err(|_| "Failed to decompress /FlateDecode stream.".to_string())?;
-            }
-            other => return Err(format!("Unsupported stream filter {other}.")),
-        }
-    }
-    Ok(current)
+pub(crate) fn decode_stream_payload(
+    raw: &[u8],
+    dict: &str,
+    dicts: Option<&BTreeMap<u32, String>>,
+) -> Result<Vec<u8>, String> {
+    decode_pdf_stream_with_dicts(dict, raw, dicts, MAX_VERIFY_INFLATE_BYTES).ok_or_else(|| {
+        let filter = get_dict_entry_value(dict, "/Filter").unwrap_or_default();
+        format!("Failed to decode stream (filter: {filter}).")
+    })
 }
 
 const ANNOT_SUBTYPES: &[&str] = &[

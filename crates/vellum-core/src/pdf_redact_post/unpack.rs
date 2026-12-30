@@ -4,15 +4,16 @@
 use std::collections::BTreeMap;
 
 use crate::pdf_type3_redact::pdf_parse::{
-    find_dict_end, find_subslice, is_delim, is_ws, latin1_to_string, parse_ref_num,
-    skip_pdf_literal, skip_ws_comments, split_object_stream,
+    find_subslice, is_delim, is_ws, latin1_to_string, parse_ref_num, skip_ws_comments,
+    split_object_stream,
 };
 
 use super::dict_scan::{get_dict_entry_value, scan_dict_spans};
 use super::stream_filters::decode_pdf_stream;
+use super::unpack_xref::find_endobj;
+pub(crate) use super::unpack_xref::read_trailer_refs_from_bytes;
 
 const MAX_OBJSTM_INFLATE: usize = 32 * 1024 * 1024;
-const TRAILER_SCAN_WINDOW: usize = 65_536;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EncryptionState {
@@ -54,44 +55,6 @@ fn trim_bytes(mut b: &[u8]) -> &[u8] {
         }
     }
     b
-}
-
-fn find_endobj(bytes: &[u8], body_start: usize) -> Option<usize> {
-    if let Some(dict_end) = find_dict_end(bytes, body_start, 0) {
-        let kw = skip_ws_comments(bytes, dict_end);
-        if bytes.get(kw..kw + 6) == Some(b"stream") {
-            let mut data_start = kw + 6;
-            if bytes.get(data_start) == Some(&b'\r') {
-                data_start += 1;
-            }
-            if bytes.get(data_start) == Some(&b'\n') {
-                data_start += 1;
-            }
-            let dict_str = latin1_to_string(&bytes[body_start..dict_end]);
-            let search_from = get_dict_entry_value(&dict_str, "/Length")
-                .and_then(|v| v.trim().parse::<usize>().ok())
-                .and_then(|len| data_start.checked_add(len))
-                .filter(|&end| end <= bytes.len())
-                .unwrap_or(data_start);
-            let s_end = find_subslice(bytes, b"endstream", search_from)
-                .or_else(|| find_subslice(bytes, b"endstream", data_start))?;
-            return find_subslice(bytes, b"endobj", s_end + 9);
-        }
-    }
-    let mut p = body_start;
-    while p < bytes.len() {
-        if bytes[p] == b'(' {
-            p = skip_pdf_literal(bytes, p)?;
-            continue;
-        }
-        if bytes.get(p..p + 6) == Some(b"endobj")
-            && (p == 0 || is_ws(bytes[p - 1]) || is_delim(bytes[p - 1]))
-        {
-            return Some(p);
-        }
-        p += 1;
-    }
-    None
 }
 
 pub(crate) fn parse_top_level_objects(bytes: &[u8]) -> Vec<PdfObjEntry> {
@@ -149,68 +112,6 @@ pub(crate) fn parse_top_level_objects(bytes: &[u8]) -> Vec<PdfObjEntry> {
         i = line_start + 1;
     }
     out
-}
-
-fn parse_trailer_dict_at(slice: &[u8], pos: usize) -> Option<(u32, u32, bool, usize)> {
-    let d_start = skip_ws_comments(slice, pos + 7);
-    let d_end = find_dict_end(slice, d_start, 0)?;
-    let dict = latin1_to_string(&slice[d_start..d_end]);
-    let r = get_dict_entry_value(&dict, "/Root")
-        .and_then(|v| parse_ref_num(&v))
-        .unwrap_or(0);
-    let inf = get_dict_entry_value(&dict, "/Info")
-        .and_then(|v| parse_ref_num(&v))
-        .unwrap_or(0);
-    Some((
-        r,
-        inf,
-        get_dict_entry_value(&dict, "/Encrypt").is_some(),
-        d_end,
-    ))
-}
-
-fn find_last_startxref(pdf_bytes: &[u8]) -> Option<usize> {
-    let tail = &pdf_bytes[pdf_bytes.len().saturating_sub(2048)..];
-    let (mut found, mut from) = (None, 0usize);
-    while let Some(pos) = find_subslice(tail, b"startxref", from) {
-        let s = skip_ws_comments(tail, pos + 9);
-        let p = s + tail[s..].iter().take_while(|b| b.is_ascii_digit()).count();
-        if let Some(off) = std::str::from_utf8(&tail[s..p])
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            && off < pdf_bytes.len()
-        {
-            found = Some(off);
-        }
-        from = pos + 9;
-    }
-    found
-}
-
-pub(crate) fn read_trailer_refs_from_bytes(pdf_bytes: &[u8]) -> (u32, u32, bool) {
-    if let Some(off) = find_last_startxref(pdf_bytes)
-        && let Some(pos) = find_subslice(&pdf_bytes[off..], b"trailer", 0)
-        && let Some((r, inf, enc, _)) = parse_trailer_dict_at(&pdf_bytes[off..], pos)
-        && r > 0
-    {
-        return (r, inf, enc);
-    }
-    let tail = &pdf_bytes[pdf_bytes.len().saturating_sub(TRAILER_SCAN_WINDOW)..];
-    let (mut root, mut info, mut encrypt, mut search) = (0u32, 0u32, false, 0usize);
-    while let Some(pos) = find_subslice(tail, b"trailer", search) {
-        let Some((r, inf, enc, d_end)) = parse_trailer_dict_at(tail, pos) else {
-            break;
-        };
-        encrypt |= enc;
-        if r > 0 {
-            root = r;
-        }
-        if inf > 0 {
-            info = inf;
-        }
-        search = d_end;
-    }
-    (root, info, encrypt)
 }
 
 pub(crate) fn detect_encryption_state(
