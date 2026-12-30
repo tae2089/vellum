@@ -3,10 +3,19 @@
 // Usage: node scripts/custom-lint.mjs [files...]   (no files: every tracked file)
 import { checkFixtureFileNames } from "./fixture-filename-rule.mjs";
 import { listGitPaths } from "./git-paths.mjs";
+import { diagnoseOfficeXml } from "./office-xml-rule.mjs";
 
-const args = process.argv.slice(2);
+const [option] = process.argv.slice(2);
+const diagnose = option === "--diagnose-office-xml";
+const args = process.argv.slice(diagnose ? 3 : 2);
 const files = args.length ? args : listGitPaths(["ls-files"]);
-const findings = checkFixtureFileNames(files, args.length === 0);
-if (findings.length) console.error(findings.join("\n"));
-console.log(`[custom-lint] 1 rule, ${findings.length} findings`);
-process.exitCode = findings.length ? 1 : 0;
+if (diagnose) {
+  const diagnostics = diagnoseOfficeXml(files);
+  if (diagnostics.length) console.log(diagnostics.join("\n"));
+  console.log(`[custom-lint] ${diagnostics.length} Office XML diagnostics`);
+} else {
+  const findings = checkFixtureFileNames(files, args.length === 0);
+  if (findings.length) console.error(findings.join("\n"));
+  console.log(`[custom-lint] 1 rule, ${findings.length} findings`);
+  process.exitCode = findings.length ? 1 : 0;
+}

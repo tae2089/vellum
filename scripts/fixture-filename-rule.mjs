@@ -1,6 +1,15 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import ts from "typescript";
+import {
+  constInitializer,
+  createLintProgram,
+  literal,
+  memberName,
+  repoPath,
+  selectLintFiles,
+  unwrap,
+} from "./lint-typescript.mjs";
 import { sdkPackages } from "./sdk-packages.mjs";
 
 const rule = "runtime-fixture-filename";
@@ -13,10 +22,6 @@ const equalities = new Set([
 const normalizers = new Set(["toLowerCase", "toUpperCase", "trim", "normalize"]);
 const testDirectories = new Set(["test", "tests", "__tests__", "fixtures", "__fixtures__"]);
 
-function repoPath(file) {
-  return relative(process.cwd(), resolve(file)).split(sep).join("/");
-}
-
 function isSdkSource(file) {
   const [directory, pkg, source, ...parts] = file.split("/");
   const name = parts.at(-1) ?? "";
@@ -28,47 +33,6 @@ function isSdkSource(file) {
     !/\.(?:test|spec|d)\.[cm]?[jt]sx?$/.test(name) &&
     !parts.some((part) => testDirectories.has(part))
   );
-}
-
-function unwrap(node) {
-  while (
-    ts.isParenthesizedExpression(node) ||
-    ts.isAsExpression(node) ||
-    ts.isTypeAssertionExpression(node) ||
-    ts.isNonNullExpression(node) ||
-    ts.isSatisfiesExpression(node)
-  ) {
-    node = node.expression;
-  }
-  return node;
-}
-
-function literal(node) {
-  if (!node) return undefined;
-  const value = unwrap(node);
-  return ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)
-    ? value.text
-    : undefined;
-}
-
-function memberName(node) {
-  if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  if (ts.isElementAccessExpression(node)) return literal(node.argumentExpression);
-}
-
-function constInitializer(identifier, checker, visited) {
-  const declaration = checker.getSymbolAtLocation(identifier)?.valueDeclaration;
-  if (
-    !declaration ||
-    !ts.isVariableDeclaration(declaration) ||
-    declaration.getSourceFile() !== identifier.getSourceFile() ||
-    !(declaration.parent.flags & ts.NodeFlags.Const) ||
-    visited.has(declaration)
-  )
-    return undefined;
-
-  visited.add(declaration);
-  return declaration.initializer;
 }
 
 function constantString(node, checker, visited = new Set()) {
@@ -159,25 +123,13 @@ function visitComparisons(node, compare) {
 }
 
 export function checkFixtureFileNames(paths, allFiles) {
-  const selected = new Set(
-    paths
-      .map((file) => repoPath(isAbsolute(file) && existsSync(file) ? realpathSync(file) : file))
-      .filter(isSdkSource),
-  );
+  const selected = selectLintFiles(paths, isSdkSource);
   const exceptions = readExceptions();
   const findings = [];
   if (selected.size) {
     const manifest = JSON.parse(readFileSync("tests/fixtures/MANIFEST.json", "utf8"));
     const fixtures = new Set(manifest.fixtures.map(({ file }) => basename(file)));
-    const program = ts.createProgram(
-      [...selected].filter((file) => existsSync(file)),
-      {
-        allowJs: true,
-        noLib: true,
-        noResolve: true,
-        types: [],
-      },
-    );
+    const program = createLintProgram(selected);
     const checker = program.getTypeChecker();
     for (const source of program.getSourceFiles()) {
       const file = repoPath(source.fileName);
