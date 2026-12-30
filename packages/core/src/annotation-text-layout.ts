@@ -50,7 +50,7 @@ export function layoutFreeText(text: string, width: number, fontSize: number) {
   const insetY = 3;
   const lines: string[] = [];
   const limit = Math.max(0, Math.round(((width - 2 * insetX) * 1000) / size));
-  for (const paragraph of text.replaceAll("\t", "    ").split(/\r\n?|\n/)) {
+  for (const paragraph of text.replaceAll("\t", "    ").split(/\r\n?|[\n\u2028\u2029]/)) {
     wrap(paragraph, limit, lines);
   }
   const lineHeight = size * 1.25;

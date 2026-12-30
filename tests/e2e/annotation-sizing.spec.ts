@@ -55,3 +55,16 @@ test("closing an unchanged editor keeps Lit updates live #2259-lit", async ({ pa
   if (process.env.VELLUM_EVIDENCE)
     await page.screenshot({ path: `${process.env.VELLUM_EVIDENCE}/2259-lit.png` });
 });
+
+test("Unicode separators expand the edited FreeText rectangle (#4195)", async ({ page }) => {
+  const viewer = await edit(page);
+  const mark = viewer.locator(".annot-freetext");
+  const beforeHeight = (await mark.boundingBox())?.height ?? 0;
+  await viewer.locator("dialog textarea").fill("A\u2028B\u2029C");
+  await viewer.locator("[data-action=apply-annotation-edit]").click();
+  await expect.poll(() => mark.textContent()).toBe("A\nB\nC");
+  await expect
+    .poll(async () => (await mark.boundingBox())?.height ?? 0)
+    .toBeGreaterThan(beforeHeight);
+  expect(await mark.evaluate((element) => element.scrollHeight <= element.clientHeight)).toBe(true);
+});
