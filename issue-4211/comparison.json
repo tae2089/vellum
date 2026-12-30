@@ -1,0 +1,50 @@
+{
+  "chromium": {
+    "before": {
+      "malformedFormula": "Sum(1,)",
+      "total": 1,
+      "error": null,
+      "validFormula": "Sum(1,2)",
+      "control": 3
+    },
+    "after": {
+      "malformedFormula": "Sum(1,)",
+      "total": 77,
+      "error": "Missing operand in XFA expression.",
+      "validFormula": "Sum(1,2)",
+      "control": 3
+    }
+  },
+  "firefox": {
+    "before": {
+      "malformedFormula": "Sum(1,)",
+      "total": 1,
+      "error": null,
+      "validFormula": "Sum(1,2)",
+      "control": 3
+    },
+    "after": {
+      "malformedFormula": "Sum(1,)",
+      "total": 77,
+      "error": "Missing operand in XFA expression.",
+      "validFormula": "Sum(1,2)",
+      "control": 3
+    }
+  },
+  "webkit": {
+    "before": {
+      "malformedFormula": "Sum(1,)",
+      "total": 1,
+      "error": null,
+      "validFormula": "Sum(1,2)",
+      "control": 3
+    },
+    "after": {
+      "malformedFormula": "Sum(1,)",
+      "total": 77,
+      "error": "Missing operand in XFA expression.",
+      "validFormula": "Sum(1,2)",
+      "control": 3
+    }
+  }
+}
