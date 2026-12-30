@@ -1,8 +1,11 @@
 import { expandPolylineBulges } from "./dxf-bulge.js";
 import { applyDxfCommonMeta, buildEntityMeta } from "./dxf-entity-build.js";
 import {
+  buildDefinedHatchFill,
   buildHatchFillLines,
+  fallbackHatchSpacing,
   HATCH_COORD_LIMIT_WARNING,
+  type HatchPatternLine,
   hasValidHatchCoords,
   isValidHatchArcParams,
   MAX_DXF_HATCH_COORD,
@@ -45,6 +48,9 @@ interface HatchScan {
   angleDeg: number;
   scale: number;
   patternName: string;
+  patternLineCount: number;
+  currentPatternLine: HatchPatternLine | null;
+  patternLines: HatchPatternLine[];
   solidFlag: number;
   hasSolidFlag: boolean;
   warnings: string[];
@@ -152,7 +158,55 @@ function applyHatchCoordCode(state: HatchScan, code: number, v: number): void {
   state.px = null;
 }
 
+function applyHatchPatternCode(state: HatchScan, code: number, value: number): boolean {
+  if (code === 78) {
+    flushHatchLoop(state);
+    state.inSeedSection = true;
+    const count = Math.max(0, Math.floor(value));
+    state.patternLineCount = Math.min(count, MAX_DXF_HATCH_FILL_LINES);
+    if (count > MAX_DXF_HATCH_FILL_LINES) {
+      pushHatchWarningOnce(state.warnings, "DXF hatch pattern definition limit reached.");
+    }
+    return true;
+  }
+  if (state.patternLineCount === 0) return false;
+  if (code === 53) {
+    state.currentPatternLine =
+      state.patternLines.length < state.patternLineCount
+        ? { angleDeg: value, baseX: 0, baseY: 0 }
+        : null;
+    if (state.currentPatternLine) state.patternLines.push(state.currentPatternLine);
+    return true;
+  }
+  const current = state.currentPatternLine;
+  if (!current) return false;
+  switch (code) {
+    case 43:
+      current.baseX = value;
+      return true;
+    case 44:
+      current.baseY = value;
+      return true;
+    case 45:
+      current.offsetX = value;
+      return true;
+    case 46:
+      current.offsetY = value;
+      return true;
+    case 79:
+      if (value > 0)
+        pushHatchWarningOnce(
+          state.warnings,
+          "DXF hatch dash patterns are shown as continuous lines.",
+        );
+      return true;
+    default:
+      return false;
+  }
+}
+
 function applyHatchCode(state: HatchScan, code: number, v: number): void {
+  if (applyHatchPatternCode(state, code, v)) return;
   if (code === 70) {
     state.solidFlag = Math.trunc(v);
     state.hasSolidFlag = true;
@@ -164,6 +218,7 @@ function applyHatchCode(state: HatchScan, code: number, v: number): void {
   } else if (code === 98 || code === 75 || code === 76) {
     flushHatchLoop(state);
     state.inSeedSection = true;
+    if (code === 98) state.patternLineCount = 0;
   } else if (code === 93) state.expectedVerts = Math.max(0, Math.floor(v));
   else if (code === 42 && !state.edgeMode && !state.inSeedSection && state.bulges.length > 0) {
     state.bulges[state.bulges.length - 1] = v;
@@ -196,6 +251,9 @@ export function readHatchEntity(
     angleDeg: 45,
     scale: 1,
     patternName: "",
+    patternLineCount: 0,
+    currentPatternLine: null,
+    patternLines: [],
     solidFlag: 0,
     hasSolidFlag: false,
     warnings: [],
@@ -225,19 +283,21 @@ export function readHatchEntity(
   } else if (isSolid && fillLoops.length > 0) {
     out.push({ kind: "hatch", loops: fillLoops, solid: true, ...meta });
   } else if (fillLoops.length > 0) {
+    const definedFill = buildDefinedHatchFill(fillLoops, state.patternLines, meta, state.warnings);
     out.push(
-      ...buildHatchFillLines(
-        fillLoops,
-        state.angleDeg,
-        Math.max(4, state.scale * 6),
-        meta,
-        state.warnings,
-      ),
+      ...(definedFill ??
+        buildHatchFillLines(
+          fillLoops,
+          state.angleDeg,
+          fallbackHatchSpacing(fillLoops, state.scale),
+          meta,
+          state.warnings,
+        )),
     );
   }
   for (const loop of state.loops) {
     out.push({ kind: "lwpolyline", points: loop.points, closed: true, ...meta });
   }
-  if (warningsOut && state.warnings.length > 0) warningsOut.push(...state.warnings);
+  warningsOut?.push(...state.warnings);
   return out;
 }
