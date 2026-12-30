@@ -59,7 +59,7 @@ describe("3D / IFC / DXF continuous streaming (#3993)", () => {
       return streamObjMesh(makeSparseSource(bytes.byteLength, [{ offset: 0, bytes }]).source);
     };
 
-    const exact = await load("f 1 2 4");
+    const exact = await load("f 1 2 4\nf 1 2 99 3");
     expect(exact.faces).toHaveLength(faceCap);
     expect(exact.faces.at(-1)).toEqual([0, 1, 3]);
     expect(exact.warnings).toBeUndefined();

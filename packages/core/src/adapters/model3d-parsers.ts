@@ -88,8 +88,9 @@ function parseObjFaceIndices(
   afterCommandPos: number,
   vertexCount: number,
   maxObjFaceVertices: number,
-): number[] {
+): number[] | undefined {
   const idx: number[] = [];
+  let valid = true;
   let tokenCount = 0;
   let pos = skipWhitespace(line, afterCommandPos);
   while (pos < line.length) {
@@ -106,9 +107,10 @@ function parseObjFaceIndices(
     const raw = Number.parseInt(line.slice(pos, numEnd), 10);
     const resolved = raw < 0 ? vertexCount + raw : raw - 1;
     if (resolved >= 0 && resolved < vertexCount) idx.push(resolved);
+    else valid = false;
     pos = skipWhitespace(line, end);
   }
-  return idx;
+  return valid ? idx : undefined;
 }
 
 function appendObjFaceFromLine(
@@ -124,7 +126,7 @@ function appendObjFaceFromLine(
     vertices.length,
     limits.maxObjFaceVertices,
   );
-  if (idx.length < 3) return;
+  if (!idx || idx.length < 3) return;
   assert3dLimits(0, vertices.length, faces.length + (idx.length - 2), limits);
   const polyPts = idx.map((i) => vertices[i] ?? ([0, 0, 0] as Vec3));
   // Use ear-clipping triangulation so concave OBJ polygons preserve holes (#867).
