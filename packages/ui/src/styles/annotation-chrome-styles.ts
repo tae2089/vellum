@@ -153,7 +153,7 @@ export const annotationChromeStyles = css`
   }
 
   .review-panel { display: flex; flex-direction: column; font-size: var(--vellum-text-md); }
-  .review-filters { display: grid; grid-template-columns: 1fr 1fr; gap: var(--vellum-space-2); padding: 0 0 var(--vellum-space-3); }
+  .review-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.25rem, 1fr)); gap: var(--vellum-space-2); padding: 0 0 var(--vellum-space-3); }
   .side-panel .review-filters { padding-inline: var(--vellum-space-4); border-bottom: 1px solid var(--vellum-border); }
   .review-filters > :is(.review-alias-toggle, .review-alias-hint, .review-filter-input) { grid-column: 1 / -1; }
   .review-filter-input, .reply-input {
@@ -320,12 +320,13 @@ export const annotationChromeStyles = css`
   .hwp-memo-list {
     display: flex;
     flex-direction: column;
-    gap: 0.375rem;
+    gap: var(--vellum-space-2);
     flex-shrink: 0;
     max-height: 9rem;
     overflow-y: auto;
-    padding: 0.5rem 0.75rem;
+    padding: var(--vellum-space-2) var(--vellum-space-3);
     border-bottom: 1px solid var(--vellum-border);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
     background: var(--vellum-surface);
   }
   .hwp-memo-row { display: flex; align-items: center; gap: 0.5rem; }
