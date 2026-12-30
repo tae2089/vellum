@@ -31,6 +31,7 @@ import {
   renderWithFormLayerOptions,
   resolveFormLayerOptions,
 } from "./form-layer-options.js";
+import { hwpEditChrome, resolveViewerModeSwitch } from "./hwp-edit-chrome.js";
 import type { LinkLayerOptions } from "./link-layer.js";
 import { renderSearchBar, searchBarState } from "./search-bar.js";
 import { renderSheetTabs } from "./sheet-tabs.js";
@@ -175,6 +176,8 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
   const disabledSet = new Set(props.disabledElements ?? []);
   const { readOnly, redactDisabled } = shellAccess(props);
   const chrome = annotationChrome(props);
+  const hwpChrome = hwpEditChrome(props);
+  const modeSwitch = resolveViewerModeSwitch(chrome, hwpChrome, messages);
   const isPdf = doc?.mimeType === "application/pdf";
 
   const dock = { ...props, show: (id: string) => !disabledSet.has(id) };
@@ -198,9 +201,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
         searchOpen,
         theme,
         hideTitle: props.hideTitle,
-        mode: chrome.available
-          ? { annotating: chrome.active, onChange: chrome.setActive }
-          : undefined,
+        mode: modeSwitch,
         annotationMenu: chrome.menu,
         tools: documentTools(props),
         readOnly,
@@ -281,6 +282,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       }}
     >
       ${bar(props, chrome.rail)}
+      ${bar(props, hwpChrome.rail)}
       ${
         sidebarOpen && !disabledSet.has("sidebar")
           ? renderViewerSidebar({
@@ -308,6 +310,9 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       }
       <div class="stage">
       ${bar(props, chrome.options)}
+      ${bar(props, hwpChrome.options)}
+      ${bar(props, hwpChrome.banners)}
+      ${bar(props, hwpChrome.inlineEditor)}
       <main class="viewport view-${props.viewMode}" part="viewport" tabindex="-1"
         @pointerdown=${deselectPress(props.annotations)}
         @click=${deselectClick(props.annotations, props.onSelectAnnotation)}

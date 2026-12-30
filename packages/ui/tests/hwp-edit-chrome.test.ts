@@ -1,0 +1,72 @@
+import { enMessages, koMessages } from "@vellum-sdk/core";
+import { describe, expect, it } from "vitest";
+import { hwpEditChrome } from "../src/components/hwp-edit-chrome.js";
+import type { ViewerShellProps } from "../src/components/viewer-shell.js";
+import {
+  getHwpEditState,
+  isHwpMimeType,
+  syncHwpDraftFromPageText,
+} from "../src/controllers/hwp-edit-controller.js";
+
+function makeProps(mimeType: string, readOnly = false, owner: object = {}): ViewerShellProps {
+  return {
+    viewerState: {
+      loaded: true,
+      loading: false,
+      currentPage: 1,
+      zoom: 1,
+      rotation: 0,
+      document: { title: "sample.hwp", mimeType, pageCount: 1, pages: [] },
+    },
+    messages: koMessages.ui,
+    readOnly,
+    annotations: { ...owner, tool: "select" },
+    pageTexts: new Map([[0, { pageIndex: 0, fullText: "원본 문장", spans: [] }]]),
+    onSelectTool: () => {},
+  } as unknown as ViewerShellProps;
+}
+
+describe("Option D hwpEditChrome", () => {
+  it("enables HWP edit mode only for writable HWP/HWPX/HML documents", () => {
+    for (const mime of [
+      "application/x-hwp",
+      "application/haansofthwpx",
+      "application/haansofthml",
+    ]) {
+      expect(isHwpMimeType(mime)).toBe(true);
+      expect(hwpEditChrome(makeProps(mime, false)).available).toBe(true);
+      expect(hwpEditChrome(makeProps(mime, true)).available).toBe(false);
+    }
+    expect(hwpEditChrome(makeProps("application/pdf", false)).available).toBe(false);
+  });
+
+  it("exposes rail, options, and inline editor only after switching to edit mode", () => {
+    const owner = {};
+    const props = makeProps("application/x-hwp", false, owner);
+    const viewMode = hwpEditChrome(props);
+    expect(viewMode.active).toBe(false);
+    expect(viewMode.rail).toBeTypeOf("symbol"); // Lit nothing
+    expect(viewMode.options).toBeTypeOf("symbol");
+
+    viewMode.setActive(true);
+    const editMode = hwpEditChrome(props);
+    expect(editMode.active).toBe(true);
+    expect(editMode.rail).not.toBeTypeOf("symbol");
+    expect(editMode.options).not.toBeTypeOf("symbol");
+    expect(editMode.inlineEditor).not.toBeTypeOf("symbol");
+    expect(getHwpEditState(props.annotations, props.viewerState.document).draftText).toBe(
+      "원본 문장",
+    );
+  });
+
+  it("keeps dirty draft text when page text refreshes and has ko/en labels", () => {
+    const state = getHwpEditState({}, makeProps("application/x-hwp").viewerState.document);
+    syncHwpDraftFromPageText(state, "초기");
+    state.draftText = "수정 초안";
+    state.dirty = true;
+    syncHwpDraftFromPageText(state, "다른 텍스트");
+    expect(state.draftText).toBe("수정 초안");
+    expect(koMessages.ui.modeEdit).toBe("편집");
+    expect(enMessages.ui.modeEdit).toBe("Edit");
+  });
+});

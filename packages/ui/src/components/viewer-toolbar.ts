@@ -60,7 +60,11 @@ export interface ViewerToolbarProps extends ViewerModuleOptions, ViewerToolsStat
   readOnly?: boolean;
   hideTitle?: boolean;
   /** Reading or annotating. Left out when the open document cannot be annotated. */
-  mode?: { annotating: boolean; onChange: (annotating: boolean, barWidth: number) => void };
+  mode?: {
+    annotating: boolean;
+    activeLabel?: string;
+    onChange: (annotating: boolean, barWidth: number) => void;
+  };
   annotationMenu?: AnnotationMenu;
   tools?: ToolItem[];
   fileAccept?: string;
@@ -137,7 +141,7 @@ function renderModes({ mode, messages }: ViewerToolbarProps) {
   `;
   return html`
     <div class="segmented mode-switch" role="group" aria-label=${messages.modeLabel ?? nothing}>
-      ${button(false, "view", messages.modeView)} ${button(true, "annotate", messages.modeAnnotate)}
+      ${button(false, "view", messages.modeView)} ${button(true, "annotate", mode.activeLabel ?? messages.modeAnnotate)}
     </div>
   `;
 }
