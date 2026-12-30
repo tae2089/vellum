@@ -74,6 +74,10 @@ function threadRoots(annotations: readonly Annotation[]) {
   }
   return roots;
 }
+function authorSearchKey(value: string): string {
+  return value.normalize("NFC").toLowerCase().normalize("NFC");
+}
+
 export function filterAnnotationsList(
   annotations: readonly Annotation[],
   filterType: string,
@@ -82,13 +86,15 @@ export function filterAnnotationsList(
   options?: FilterAnnotationsOptions,
 ): Annotation[] {
   const roots = threadRoots(annotations);
-  const authorNeedle = filterAuthor.trim().toLowerCase();
+  const authorNeedle = authorSearchKey(filterAuthor.trim());
   return annotations.filter((annot) => {
     if (roots.get(annot.id) !== annot.id) return false;
     if (filterType !== "all" && annot.kind.type !== filterType) return false;
     if (filterStatus !== "all" && (annot.status ?? "none") !== filterStatus) return false;
     if (!authorNeedle) return true;
-    return resolveFilterAuthorDisplay(annot.author, options).toLowerCase().includes(authorNeedle);
+    return authorSearchKey(resolveFilterAuthorDisplay(annot.author, options)).includes(
+      authorNeedle,
+    );
   });
 }
 
