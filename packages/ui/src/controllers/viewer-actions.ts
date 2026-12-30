@@ -234,10 +234,11 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
         void ctx.renderer.renderThumbnails(root, st.document, ctx.getEngine(), st.rotation);
       });
     },
-    onThumbScroll: (scrollTop, clientHeight) => {
+    onThumbScroll: () => {
       const st = ctx.getViewerState();
-      const total = st?.document?.pages.length ?? 0;
-      if (!ctx.renderer.setThumbScroll(scrollTop, clientHeight, total)) return;
+      const root = ctx.renderRoot();
+      const sidebar = root.querySelector<HTMLElement>(".sidebar-content");
+      if (!sidebar || !ctx.renderer.setThumbScroll(sidebar, st.document, st.rotation)) return;
       ctx.requestUpdate();
       void Promise.resolve(ctx.host.updateComplete).then(() => {
         void ctx.renderer.renderThumbnails(

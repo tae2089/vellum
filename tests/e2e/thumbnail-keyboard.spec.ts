@@ -102,3 +102,51 @@ test("virtual thumbnail focus survives moving to the end and back in a 120-page 
   await expect(viewer.locator('.page-slot[data-page="1"]')).toBeInViewport();
   await expect(thumbnail(viewer, 2)).toBeFocused();
 });
+
+for (const shortFirst of [true, false]) {
+  test(`mixed-size thumbnail scrolling keeps the target visible (#4189, short first ${shortFirst})`, async ({
+    page,
+  }) => {
+    const heights = [...Array<number>(64).fill(200), ...Array<number>(136).fill(2_000)];
+    if (!shortFirst) heights.reverse();
+
+    await page.goto("/");
+    const viewer = page.locator("vellum-viewer");
+    await replaceDocument(viewer, {
+      name: "mixed-thumbnails.pdf",
+      mimeType: "application/pdf",
+      buffer: buildTextPdf(
+        heights.length,
+        heights.map((height) => [1_000, height]),
+      ),
+    });
+    await expectCurrent(viewer, 1);
+    const target = 101;
+    await expect(thumbnail(viewer, target)).toHaveCount(0);
+
+    const panel = viewer.getByRole("tabpanel", { name: "Pages" });
+    await panel.evaluate(
+      (list, { heights, target }) => {
+        const row = list.querySelector(".thumb-item");
+        const canvas = row?.querySelector("canvas");
+        if (!row || !canvas) throw new Error("No reference thumbnail");
+        const rowRect = row.getBoundingClientRect();
+        const canvasHeight = canvas.getBoundingClientRect().height;
+        const chrome = rowRect.height - canvasHeight;
+        const gap = Number.parseFloat(getComputedStyle(list).rowGap);
+        const scale = canvasHeight / heights[0];
+        const heightAt = (height: number) => Math.round(height * scale) + chrome;
+        const start = rowRect.top - list.getBoundingClientRect().top + list.scrollTop;
+        const before = heights
+          .slice(0, target - 1)
+          .reduce((sum, height) => sum + heightAt(height) + gap, start);
+        list.scrollTop = before + heightAt(heights[target - 1]) / 2 - list.clientHeight / 2;
+      },
+      { heights, target },
+    );
+
+    await expect(thumbnail(viewer, target)).toBeInViewport();
+    const mounted = await panel.locator(".thumb-item").count();
+    expect(mounted).toBeLessThan(heights.length);
+  });
+}

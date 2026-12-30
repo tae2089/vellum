@@ -8,8 +8,8 @@ import { resolveEmptyHint } from "../src/components/viewer-notices.js";
 import { computePageScrollTop, readViewportMetrics } from "../src/components/viewer-viewport.js";
 import {
   attachThumbScrollEndGuard,
-  computeAverageThumbHeight,
-  estimateThumbItemHeight,
+  thumbnailCanvasSize,
+  thumbnailOffsets,
 } from "../src/controllers/viewport-thumb-heights.js";
 
 describe("issue #4077: wrappers, container CSS, viewport metrics, thumbs, and upload checks", () => {
@@ -36,10 +36,12 @@ describe("issue #4077: wrappers, container CSS, viewport metrics, thumbs, and up
   it("computes dynamic thumbnail heights per page aspect ratio and clears scrollend guard early", () => {
     const portrait = { pageIndex: 0, width: 600, height: 1000, rotation: 0 as const };
     const landscape = { pageIndex: 1, width: 1000, height: 500, rotation: 0 as const };
-    expect(estimateThumbItemHeight(portrait, 0)).toBeGreaterThan(
-      estimateThumbItemHeight(landscape, 0),
+    expect(thumbnailCanvasSize(portrait, 0).height).toBeGreaterThan(
+      thumbnailCanvasSize(landscape, 0).height,
     );
-    expect(computeAverageThumbHeight([portrait, landscape], 0)).toBeGreaterThan(64);
+    expect(thumbnailOffsets([portrait, landscape])[2]).toBe(
+      thumbnailCanvasSize(portrait).height + thumbnailCanvasSize(landscape).height,
+    );
 
     vi.useFakeTimers();
     const listeners = new Map<string, () => void>();

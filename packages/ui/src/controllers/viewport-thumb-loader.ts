@@ -4,10 +4,10 @@ import {
   isThumbCanvasCached,
   MAX_CACHED_THUMBS,
   pruneThumbMap,
-  thumbnailScale,
   touchMapKey,
 } from "./viewport-cache-helpers.js";
 import type { ViewportInterruption } from "./viewport-interruption.js";
+import { thumbnailScale } from "./viewport-thumb-heights.js";
 
 export interface ThumbRenderState {
   renderedThumbs: Map<number, HTMLCanvasElement>;
