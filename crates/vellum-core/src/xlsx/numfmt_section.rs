@@ -175,13 +175,16 @@ pub(crate) fn take_fill(text: String) -> (String, Option<XlsxFillText>) {
 pub(crate) fn split_sections(code: &str) -> Vec<&str> {
     let mut sections = Vec::new();
     let mut start = 0;
-    let mut in_quotes = false;
-    for (i, ch) in code.char_indices() {
-        if ch == '"' {
-            in_quotes = !in_quotes;
-        } else if ch == ';' && !in_quotes {
+    let mut i = 0;
+    while let Some(ch) = code[i..].chars().next() {
+        if ch == ';' {
             sections.push(&code[start..i]);
-            start = i + 1;
+            i += 1;
+            start = i;
+        } else if let Some((_, len)) = read_literal(&code[i..]) {
+            i += len;
+        } else {
+            i += ch.len_utf8();
         }
     }
     sections.push(&code[start..]);

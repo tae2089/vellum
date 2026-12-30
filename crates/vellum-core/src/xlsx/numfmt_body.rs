@@ -1,5 +1,9 @@
 //! Digits of a number format: decimals, scientific notation, fractions and digit masks (#706, #2402).
 
+use std::borrow::Cow;
+use std::ops::Range;
+
+use crate::xlsx::numfmt_locale::{NumberOutput, db_number};
 use crate::xlsx::numfmt_round::{round_decimal_half_up, to_exponential};
 use crate::xlsx::numfmt_section::{affix_text, read_affix, read_literal};
 
@@ -36,7 +40,7 @@ fn insert_commas(digits: &str) -> String {
 }
 
 /// Commas right after a placeholder that no placeholder follows; each divides by a thousand.
-fn scale_commas(stripped: &str) -> usize {
+fn scale_commas(stripped: &str) -> Range<usize> {
     let bytes = stripped.as_bytes();
     for i in 0..bytes.len() {
         if !is_placeholder(bytes[i]) {
@@ -45,10 +49,16 @@ fn scale_commas(stripped: &str) -> usize {
         let commas = bytes[i + 1..].iter().take_while(|&&b| b == b',').count();
         let next = bytes.get(i + 1 + commas);
         if commas > 0 && !next.is_some_and(|&b| is_placeholder(b)) {
-            return commas;
+            return i + 1..i + 1 + commas;
         }
     }
-    0
+    0..0
+}
+
+/// Scale by two decimal places for each percent sign and by minus three for each scale comma.
+fn scale_power(stripped: &str, commas: usize) -> i32 {
+    let percent = stripped.bytes().filter(|&b| b == b'%').count();
+    2 * i32::try_from(percent).unwrap_or(0) - 3 * i32::try_from(commas).unwrap_or(0)
 }
 
 /// How many decimals a format always shows, and how many it shows at most.
@@ -67,7 +77,7 @@ fn scientific_start(stripped: &str) -> Option<usize> {
         .position(|w| matches!(w, [b'E' | b'e', b'+' | b'-', b'0']))
 }
 
-fn scientific(value: f64, stripped: &str, at: usize, decimals: usize) -> String {
+fn scientific(value: f64, stripped: &str, at: usize, decimals: usize, power_shift: i32) -> String {
     let (mantissa, power) = stripped.split_at(at);
     let integer_end = mantissa.find('.').unwrap_or(mantissa.len());
     let step = mantissa.as_bytes()[..integer_end]
@@ -80,9 +90,11 @@ fn scientific(value: f64, stripped: &str, at: usize, decimals: usize) -> String 
     let zeros = power[2..].bytes().take_while(|&b| b == b'0').count();
     let group = |exponent: i32| exponent.div_euclid(step) * step;
     // The digits stay text: scaling by a power of ten would round at decade boundaries.
-    let exponent = to_exponential(value, 17).1;
+    let shift = if value == 0.0 { 0 } else { power_shift };
+    let exponent = to_exponential(value, 17).1 + shift;
     let lead = usize::try_from(exponent - group(exponent)).unwrap_or(0);
-    let (mut digits, exponent) = to_exponential(value, (decimals + lead).min(100));
+    let (mut digits, rounded_exponent) = to_exponential(value, (decimals + lead).min(100));
+    let exponent = rounded_exponent + shift;
     let shown = group(exponent);
     let places = usize::try_from(exponent - shown).unwrap_or(0) + 1;
     while digits.len() < places + decimals {
@@ -155,6 +167,52 @@ fn best_rational(value: f64, max: u32) -> (f64, u32) {
     best
 }
 
+// Continued fractions bound the work without enumerating denominators. Compare the final
+// convergent with the last intermediate convergent still inside the denominator limit.
+#[allow(clippy::float_cmp)]
+fn best_wide_rational(value: f64, digits: usize) -> (f64, f64) {
+    if value.fract() == 0.0 {
+        return (value, 1.0);
+    }
+    // Keep products and sums exact as integers in the same numeric model as the TS formatter.
+    let maximum_safe_integer = 9_007_199_254_740_991.0;
+    let decimal_digits = i32::try_from(digits)
+        .unwrap_or(i32::MAX)
+        .min(i32::try_from(f64::DIGITS).unwrap_or(i32::MAX));
+    let limit =
+        (10.0_f64.powi(decimal_digits) - 1.0).min((maximum_safe_integer / value.ceil()).floor());
+    let (mut previous_numerator, mut previous_denominator) = (0.0, 1.0);
+    let (mut numerator, mut denominator) = (1.0, 0.0);
+    let mut tail = value;
+    loop {
+        let factor = tail.floor();
+        if denominator > 0.0 {
+            let allowed = ((limit - previous_denominator) / denominator).floor();
+            if factor > allowed {
+                let partial_numerator = previous_numerator + allowed * numerator;
+                let partial_denominator = previous_denominator + allowed * denominator;
+                let convergent_error = (value - numerator / denominator).abs();
+                let partial_error = (value - partial_numerator / partial_denominator).abs();
+                return if partial_error < convergent_error
+                    || (partial_error == convergent_error && partial_denominator < denominator)
+                {
+                    (partial_numerator, partial_denominator)
+                } else {
+                    (numerator, denominator)
+                };
+            }
+        }
+        (previous_numerator, numerator) = (numerator, previous_numerator + factor * numerator);
+        (previous_denominator, denominator) =
+            (denominator, previous_denominator + factor * denominator);
+        let remainder = tail - factor;
+        if remainder == 0.0 || numerator / denominator == value {
+            return (numerator, denominator);
+        }
+        tail = 1.0 / remainder;
+    }
+}
+
 /// Formats mixed or improper fractions such as `# ?/?` or `0 ??/16`.
 #[allow(clippy::float_cmp)]
 fn fraction(value: f64, stripped: &str) -> Option<String> {
@@ -177,14 +235,17 @@ fn fraction(value: f64, stripped: &str) -> Option<String> {
     let whole = if mixed { value.floor() } else { 0.0 };
     let rest = value - whole;
     let (num, den) = if fixed > 0 {
-        ((rest * f64::from(fixed)).round(), fixed)
+        ((rest * f64::from(fixed)).round(), f64::from(fixed))
+    } else if denominator.len() <= 3 {
+        let digits = u32::try_from(denominator.len()).unwrap_or(3);
+        let (num, den) = best_rational(rest, 10_u32.pow(digits) - 1);
+        (num, f64::from(den))
     } else {
-        let digits = u32::try_from(denominator.len().min(3)).unwrap_or(3);
-        best_rational(rest, 10_u32.pow(digits) - 1)
+        best_wide_rational(rest, denominator.len())
     };
     Some(if mixed && num == 0.0 {
         format!("{whole}")
-    } else if mixed && num == f64::from(den) {
+    } else if mixed && num == den {
         format!("{}", whole + 1.0)
     } else if whole > 0.0 {
         format!("{whole} {num}/{den}")
@@ -228,7 +289,7 @@ fn digit_mask(section: &str) -> Option<Vec<Slot<'_>>> {
 }
 
 /// Fills masks such as `000-0000-0000` from the right; digits beyond the mask go in front.
-fn fill_mask(integer: &str, slots: &[Slot<'_>]) -> String {
+fn fill_mask(integer: &str, slots: &[Slot<'_>], ideographic: bool) -> String {
     let masks: Vec<u8> = slots
         .iter()
         .filter_map(|s| match s {
@@ -245,29 +306,28 @@ fn fill_mask(integer: &str, slots: &[Slot<'_>]) -> String {
     let mut extra = &digits[..digits.len().saturating_sub(masks.len())];
     let mut missing = masks.len().saturating_sub(digits.len());
     let mut rest = digits[extra.len()..].chars();
-    let mut out = String::new();
+    let mut out = NumberOutput::new(ideographic);
     for slot in slots {
         match slot {
-            Slot::Literal(text) => out.push_str(text),
+            Slot::Literal(text) => out.literal(text),
             Slot::Digit(mask) => {
-                out.push_str(std::mem::take(&mut extra));
+                let output = out.number();
+                output.push_str(std::mem::take(&mut extra));
                 if missing > 0 {
                     missing -= 1;
-                    out.push_str(if *mask == b'?' { " " } else { "" });
+                    output.push_str(if *mask == b'?' { " " } else { "" });
                 } else {
-                    out.extend(rest.next());
+                    output.extend(rest.next());
                 }
             }
         }
     }
-    out
+    out.finish()
 }
 
-fn decimal(value: f64, stripped: &str, scale: usize) -> String {
+fn decimal(value: f64, stripped: &str, power: i32) -> String {
     let (min_decimals, max_decimals) = decimal_bounds(stripped);
-    let percents = stripped.bytes().filter(|&b| b == b'%').count();
-    let power = |n: usize| i32::try_from(n).unwrap_or(0);
-    let scaled = value * 100_f64.powi(power(percents)) / 1000_f64.powi(power(scale));
+    let scaled = value * 10_f64.powi(power);
     let (int, mut frac) = round_decimal_half_up(scaled, max_decimals);
     let integer_mask = stripped.split('.').next().unwrap_or(stripped);
     let zeros = integer_mask.bytes().filter(|&b| b == b'0').count();
@@ -293,27 +353,44 @@ fn decimal(value: f64, stripped: &str, scale: usize) -> String {
 }
 
 /// Formats the size of a number with a section that has digit placeholders.
-pub(crate) fn format_body(value: f64, section: &str, stripped: &str, sign: &str) -> String {
+pub(crate) fn format_body(
+    value: f64,
+    section: &str,
+    stripped: &str,
+    sign: &str,
+    ideographic: bool,
+) -> String {
     let (prefix, suffix) = placeholder_bounds(section)
         .map_or_default(|(first, last)| (&section[..first], &section[last + 1..]));
-    let scale = scale_commas(stripped);
-    let suffix = affix_text(suffix);
-    let suffix = if scale > 0 {
-        suffix.trim_start_matches(',')
+    let commas = scale_commas(stripped);
+    let power = scale_power(stripped, commas.len());
+    let (suffix, mask) = if commas.is_empty() {
+        (affix_text(suffix), Cow::Borrowed(stripped))
     } else {
-        &suffix
+        (
+            affix_text(suffix.trim_start_matches(',')),
+            Cow::Owned(format!(
+                "{}{}",
+                &stripped[..commas.start],
+                &stripped[commas.end..]
+            )),
+        )
     };
-    let body = if let Some(at) = scientific_start(stripped) {
-        scientific(value, stripped, at, decimal_bounds(stripped).1)
+    let body = if let Some(at) = scientific_start(&mask) {
+        scientific(value, &mask, at, decimal_bounds(&mask).1, power)
     } else if let Some(slots) = digit_mask(section) {
         let integer = round_decimal_half_up(value, 0).0;
-        return format!("{sign}{}", fill_mask(&integer, &slots));
+        return format!("{sign}{}", fill_mask(&integer, &slots, ideographic));
     } else if let Some((before, after)) = fraction_affixes(section, prefix.len())
         && let Some(text) = fraction(value, stripped)
     {
-        return format!("{sign}{before}{text}{after}");
+        return format!("{sign}{before}{}{after}", db_number(text, ideographic));
     } else {
-        decimal(value, stripped, scale)
+        decimal(value, &mask, power)
     };
-    format!("{sign}{}{body}{suffix}", affix_text(prefix))
+    format!(
+        "{sign}{}{}{suffix}",
+        affix_text(prefix),
+        db_number(body, ideographic)
+    )
 }

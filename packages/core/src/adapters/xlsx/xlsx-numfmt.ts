@@ -1,14 +1,15 @@
 import { markFill, takeFill, type XlsxFill } from "./xlsx-cell/fill-char.js";
 import { extractNumFmtColor } from "./xlsx-colors.js";
 import { formatScientific, generalNumber } from "./xlsx-exponent.js";
-import { dbNumber, normalizeLocaleMask } from "./xlsx-locale.js";
+import { dbNumber, normalizeNumberLocale, numberTextFormatter } from "./xlsx-locale.js";
 import { formatExcelDate, isDateOrTimeFormat } from "./xlsx-numfmt-date.js";
 import { formatGeneralNumber } from "./xlsx-numfmt-general.js";
-import { resolveValidatedNumFmt } from "./xlsx-numfmt-limits.js";
+import { advanceFormatLiteral, resolveValidatedNumFmt } from "./xlsx-numfmt-limits.js";
 import { roundDecimalHalfUp } from "./xlsx-numfmt-round.js";
 import {
   extractSectionAffixText,
   pickFormatSection,
+  splitFormatSections,
   tryFormatDigitMask,
   tryFormatFraction,
 } from "./xlsx-numfmt-special.js";
@@ -21,11 +22,13 @@ export interface XlsxFormatted {
 }
 
 function stripFormatDirectives(code: string): string {
-  return code
-    .replace(/\[[^\]]*\]/g, "")
-    .replace(/"[^"]*"/g, "")
-    .replace(/\\./g, "")
-    .replace(/_[^\s]?|\*./g, "");
+  let stripped = "";
+  for (let i = 0; i < code.length; ) {
+    const next = advanceFormatLiteral(code, i);
+    if (next !== null) i = next;
+    else stripped += code[i++];
+  }
+  return stripped;
 }
 
 function countFractionDigitBounds(section: string): { minZeros: number; maxDigits: number } {
@@ -59,36 +62,26 @@ function countMinIntegerZeros(section: string): number {
   return count;
 }
 
-function countTrailingScaleCommas(section: string): number {
-  const match = /([0#?])(,+)(?=[^0#?,]|$)/.exec(section);
-  return match?.[2]?.length ?? 0;
+function numericScale(stripped: string) {
+  const match = /([0#?])(,+)(?=[^0#?,]|$)/.exec(stripped);
+  const commaCount = match?.[2]?.length ?? 0;
+  const start = (match?.index ?? 0) + 1;
+  const mask = match ? stripped.slice(0, start) + stripped.slice(start + commaCount) : stripped;
+  const percentage = stripped.split("%").length - 1;
+  return { mask, commaCount, power: 2 * percentage - 3 * commaCount };
 }
 
-function splitFormatSections(code: string): string[] {
-  const sections: string[] = [];
-  let cur = "";
-  let inQuotes = false;
-  for (let i = 0; i < code.length; i++) {
-    const ch = code[i] ?? "";
-    if (ch === '"') inQuotes = !inQuotes;
-    if (ch === ";" && !inQuotes) {
-      sections.push(cur);
-      cur = "";
-    } else {
-      cur += ch;
-    }
-  }
-  sections.push(cur);
-  return sections;
-}
-
-function extractAffixes(section: string): { prefix: string; suffix: string } {
+function extractAffixes(
+  section: string,
+  scaledByComma: boolean,
+): { prefix: string; suffix: string } {
   const firstToken = findFirstNumericTokenIndex(section);
   if (firstToken < 0) return { prefix: "", suffix: "" };
   const lastToken = findLastNumericTokenIndex(section);
+  const suffix = section.slice(lastToken + 1);
   return {
     prefix: extractSectionAffixText(section.slice(0, firstToken)),
-    suffix: extractSectionAffixText(section.slice(lastToken + 1)),
+    suffix: extractSectionAffixText(scaledByComma ? suffix.replace(/^,+/, "") : suffix),
   };
 }
 
@@ -198,11 +191,16 @@ function formatGeneralOrAtSection(
   return `${leadingSign}${parts.join("")}`;
 }
 
-function formatNumberAsGeneral(section: string, absVal: number, leadingSign: string): string {
+function formatNumberAsGeneral(
+  section: string,
+  absVal: number,
+  leadingSign: string,
+  dbNum1: boolean,
+): string {
   const full = generalNumber(absVal);
   // Ideographic digits cannot spell an exponent, so `[DBNum1]` keeps every digit.
-  const general = /\[DBNum1\]/i.test(section) ? full : formatGeneralNumber(absVal);
-  return formatGeneralOrAtSection(section, full, leadingSign, general);
+  if (dbNum1) return formatGeneralOrAtSection(section, dbNumber(full), leadingSign);
+  return formatGeneralOrAtSection(section, full, leadingSign, formatGeneralNumber(absVal));
 }
 
 function formatWithCommasAndZeros(
@@ -230,40 +228,34 @@ function formatNumericBody(
   section: string,
   stripped: string,
   leadingSign: string,
+  format: (text: string) => string,
 ): string {
-  const { prefix, suffix } = extractAffixes(section);
-  const scaleCommas = countTrailingScaleCommas(stripped);
-  const cleanSuffix = scaleCommas > 0 ? suffix.replace(/^,+/, "") : suffix;
-  if (/E[+-]0/i.test(stripped)) {
-    return `${leadingSign}${prefix}${formatScientific(absVal, stripped, countFractionDigits(stripped))}${cleanSuffix}`;
+  const { mask, commaCount, power } = numericScale(stripped);
+  const { prefix, suffix } = extractAffixes(section, commaCount > 0);
+  if (/E[+-]0/i.test(mask)) {
+    const body = formatScientific(absVal, mask, countFractionDigits(mask), power);
+    return `${leadingSign}${prefix}${format(body)}${suffix}`;
   }
-  const maskResult = tryFormatDigitMask(roundDecimalHalfUp(absVal, 0)[0], section, leadingSign);
-  if (maskResult !== null) return maskResult;
+  const maskResult = tryFormatDigitMask(roundDecimalHalfUp(absVal, 0)[0], section, format);
+  if (maskResult !== null) return leadingSign + maskResult;
 
   const fracAffixes = extractFractionAffixes(section);
   if (fracAffixes) {
-    const fracResult = tryFormatFraction(
-      absVal,
-      stripped,
-      fracAffixes.prefix,
-      fracAffixes.suffix,
-      leadingSign,
-    );
-    if (fracResult !== null) return fracResult;
+    const fracResult = tryFormatFraction(absVal, stripped);
+    if (fracResult !== null)
+      return `${leadingSign}${fracAffixes.prefix}${format(fracResult)}${fracAffixes.suffix}`;
   }
-  const useCommas = stripped.replace(/,+$/, "").includes(",");
-  const { minZeros, maxDigits } = countFractionDigitBounds(stripped);
-  // Each `%` scales by 100; the sign itself is a literal kept in place by the affixes.
-  const percentScale = 100 ** (stripped.split("%").length - 1);
-  const scaled = (absVal * percentScale) / 1000 ** scaleCommas;
+  const useCommas = mask.replace(/,+$/, "").includes(",");
+  const { minZeros, maxDigits } = countFractionDigitBounds(mask);
+  const scaled = absVal * 10 ** power;
   const body = formatWithCommasAndZeros(
     scaled,
     maxDigits,
     minZeros,
     useCommas,
-    countMinIntegerZeros(stripped),
+    countMinIntegerZeros(mask),
   );
-  return `${leadingSign}${prefix}${body}${cleanSuffix}`;
+  return `${leadingSign}${prefix}${format(body)}${suffix}`;
 }
 
 /**
@@ -287,22 +279,23 @@ export function formatXlsxNumberWithColor(
     splitFormatSections(code),
     num,
   );
-  const section = markFill(normalizeLocaleMask(mask));
+  const { section: normalized, dbNum1 } = normalizeNumberLocale(mask);
+  const section = markFill(normalized);
   if (section === "") return { text: "" };
   const color = extractNumFmtColor(section, indexedColors);
   const stripped = stripFormatDirectives(section);
   if (isDateOrTimeFormat(numFmtId, stripped, section)) {
     const serial = date1904 && negativeHandledBySection ? Math.abs(num) : num;
     const date = formatExcelDate(serial, section, date1904);
-    return { ...takeFill(dbNumber(section, date)), ...(color ? { color } : {}) };
+    return { ...takeFill(date), ...(color ? { color } : {}) };
   }
   const leadingSign = num < 0 && !negativeHandledBySection ? "-" : "";
   const text = !/[0#?]/.test(stripped)
     ? /\bgeneral\b/i.test(stripped) || stripped.includes("@")
-      ? formatNumberAsGeneral(section, Math.abs(num), leadingSign)
+      ? formatNumberAsGeneral(section, Math.abs(num), leadingSign, dbNum1)
       : extractSectionAffixText(section)
-    : formatNumericBody(Math.abs(num), section, stripped, leadingSign);
-  return { ...takeFill(dbNumber(section, text)), ...(color ? { color } : {}) };
+    : formatNumericBody(Math.abs(num), section, stripped, leadingSign, numberTextFormatter(dbNum1));
+  return { ...takeFill(text), ...(color ? { color } : {}) };
 }
 
 /**

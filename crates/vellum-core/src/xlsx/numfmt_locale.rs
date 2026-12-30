@@ -1,14 +1,30 @@
 //! `[DBNum1]` ideographic numbers and Japanese eras of a number format (#2403).
 
-use std::borrow::Cow;
 use std::fmt::Write as _;
+
+use crate::xlsx::numfmt_section::{Literal, read_literal};
 
 const DIGITS: [char; 10] = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
 const UNITS: [&str; 6] = ["", "万", "億", "兆", "京", "垓"];
 const PLACES: [&str; 4] = ["", "十", "百", "千"];
 
-fn has_db_num1(section: &str) -> bool {
-    section.to_ascii_lowercase().contains("[dbnum1]")
+pub(crate) fn has_db_num1(mut section: &str) -> bool {
+    if !section.contains('[') {
+        return false;
+    }
+    while let Some(ch) = section.chars().next() {
+        if let Some((literal, len)) = read_literal(section) {
+            if matches!(literal, Literal::Bracket(value) if value.eq_ignore_ascii_case("DBNum1"))
+                && section[..len].ends_with(']')
+            {
+                return true;
+            }
+            section = &section[len..];
+        } else {
+            section = &section[ch.len_utf8()..];
+        }
+    }
+    false
 }
 
 fn digit(b: u8) -> char {
@@ -78,9 +94,9 @@ fn number_end(bytes: &[u8], from: usize) -> usize {
     end
 }
 
-/// Spells the numbers of a displayed value with ideographs when the section says `[DBNum1]`.
-pub(crate) fn db_number(section: &str, text: String) -> String {
-    if !has_db_num1(section) {
+/// Spells numbers from rendered fields, before they are joined with format literals.
+pub(crate) fn db_number(text: String, enabled: bool) -> String {
+    if !enabled {
         return text;
     }
     let bytes = text.as_bytes();
@@ -100,6 +116,46 @@ pub(crate) fn db_number(section: &str, text: String) -> String {
     out
 }
 
+/// Collects contiguous numeric fields separately from literal text.
+pub(crate) struct NumberOutput {
+    text: String,
+    number: String,
+    ideographic: bool,
+}
+
+impl NumberOutput {
+    pub(crate) fn new(ideographic: bool) -> Self {
+        Self {
+            text: String::new(),
+            number: String::new(),
+            ideographic,
+        }
+    }
+
+    pub(crate) fn number(&mut self) -> &mut String {
+        if self.ideographic {
+            &mut self.number
+        } else {
+            &mut self.text
+        }
+    }
+
+    pub(crate) fn literal(&mut self, text: &str) {
+        if !self.number.is_empty() {
+            self.text.push_str(&db_number(
+                std::mem::take(&mut self.number),
+                self.ideographic,
+            ));
+        }
+        self.text.push_str(text);
+    }
+
+    pub(crate) fn finish(mut self) -> String {
+        self.literal("");
+        self.text
+    }
+}
+
 fn only_brackets(section: &str) -> bool {
     let mut rest = section;
     while let Some(inner) = rest.strip_prefix('[') {
@@ -112,17 +168,23 @@ fn only_brackets(section: &str) -> bool {
 }
 
 /// `[DBNum1]G/標準` and a bare `[DBNum1]` both mean General.
-pub(crate) fn normalize_locale_mask(section: &str) -> Cow<'_, str> {
-    if !has_db_num1(section) {
-        return Cow::Borrowed(section);
+pub(crate) fn normalize_dbnum1_mask(section: &str) -> String {
+    const UPPER: &str = "G/標準";
+    const LOWER: &str = "g/標準";
+    let mut out = section.to_string();
+    let mut i = 0;
+    while let Some(ch) = section[i..].chars().next() {
+        let rest = &section[i..];
+        if rest.starts_with(UPPER) || rest.starts_with(LOWER) {
+            out.replace_range(i..i + UPPER.len(), "General");
+            break;
+        }
+        i += read_literal(rest).map_or(ch.len_utf8(), |(_, len)| len);
     }
-    let mut out = section
-        .replacen("G/標準", "General", 1)
-        .replacen("g/標準", "General", 1);
     if only_brackets(&out) {
         out.push_str("General");
     }
-    Cow::Owned(out)
+    out
 }
 
 /// First day, long name and letter of each era, newest first.

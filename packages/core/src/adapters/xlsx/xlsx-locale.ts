@@ -1,3 +1,5 @@
+import { findFormatToken } from "./xlsx-numfmt-special.js";
+
 const digits = "〇一二三四五六七八九";
 const units = ["", "万", "億", "兆", "京", "垓"];
 
@@ -27,14 +29,35 @@ function ideographs(raw: string) {
   );
 }
 
-export function dbNumber(section: string, text: string) {
-  return /\[DBNum1\]/i.test(section) ? text.replace(/\d+(?:,\d{3})*(?:\.\d+)?/g, ideographs) : text;
+export function hasDbNum1(section: string): boolean {
+  return (
+    section.includes("[") &&
+    findFormatToken(
+      section,
+      (start, end) => section.slice(start, end).toLowerCase() === "[dbnum1]",
+    ) >= 0
+  );
 }
 
-export function normalizeLocaleMask(section: string) {
-  if (!/\[DBNum1\]/i.test(section)) return section;
-  const result = section.replace(/G\/標準/i, "General");
-  return /^(?:\[[^\]]+\])+$/i.test(result) ? `${result}General` : result;
+export function dbNumber(text: string): string {
+  return text.replace(/\d+(?:,\d{3})*(?:\.\d+)?/g, ideographs);
+}
+
+const unchanged = (text: string) => text;
+export const numberTextFormatter = (dbNum1: boolean) => (dbNum1 ? dbNumber : unchanged);
+
+export function normalizeNumberLocale(section: string) {
+  const dbNum1 = hasDbNum1(section);
+  if (!dbNum1) return { section, dbNum1 };
+  const general = findFormatToken(section, (start) =>
+    /^g\/標準/i.test(section.slice(start, start + 4)),
+  );
+  const result =
+    general < 0 ? section : `${section.slice(0, general)}General${section.slice(general + 4)}`;
+  return {
+    section: /^(?:\[[^\]]+\])+$/.test(result) ? `${result}General` : result,
+    dbNum1,
+  };
 }
 
 const calendars = new Map<string, Intl.DateTimeFormat>();

@@ -1,5 +1,6 @@
-import { eraToken } from "./xlsx-locale.js";
+import { eraToken, hasDbNum1, numberTextFormatter } from "./xlsx-locale.js";
 import { type DateNames, resolveDateNames } from "./xlsx-numfmt-date-names.js";
+import { joinNumberParts } from "./xlsx-numfmt-special.js";
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
@@ -41,6 +42,7 @@ const KO_DAY_SHORT = ["일", "월", "화", "수", "목", "금", "토"];
 const KO_DAY_LONG = ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"];
 
 type DateToken = { kind: "lit"; text: string } | { kind: "code"; raw: string; lower: string };
+type NumberText = ReturnType<typeof numberTextFormatter>;
 
 function readQuotedOrEscaped(section: string, i: number): { text: string; next: number } | null {
   const ch = section[i] ?? "";
@@ -60,7 +62,7 @@ function readQuotedOrEscaped(section: string, i: number): { text: string; next: 
 
 function readDateWordToken(section: string, i: number): { token: DateToken; next: number } {
   const slice = section.slice(i);
-  const ampm = /^(?:오전\/오후|AM\/PM|am\/pm|A\/P|a\/p)/.exec(slice);
+  const ampm = /^(?:오전\/오후|am\/pm|a\/p)/i.exec(slice);
   if (ampm?.[0]) {
     return {
       token: { kind: "code", raw: ampm[0], lower: ampm[0].toLowerCase() },
@@ -85,7 +87,9 @@ function readDateWordToken(section: string, i: number): { token: DateToken; next
   return { token: { kind: "lit", text: ch }, next: i + 1 };
 }
 
-function tokenizeDateFormat(section: string, keepElapsed = false): DateToken[] {
+const ELAPSED_TOKEN = /^\[(?:h+|m+|s+)\]$/;
+
+function tokenizeDateFormat(section: string): DateToken[] {
   const tokens: DateToken[] = [];
   let i = 0;
   while (i < section.length) {
@@ -95,7 +99,7 @@ function tokenizeDateFormat(section: string, keepElapsed = false): DateToken[] {
       if (end >= 0) {
         const raw = section.slice(i, end + 1);
         const lower = raw.toLowerCase();
-        if (keepElapsed && /^\[(?:h+|m+|s+)\]$/.test(lower)) {
+        if (ELAPSED_TOKEN.test(lower)) {
           tokens.push({ kind: "code", raw, lower });
         }
         i = end + 1;
@@ -113,6 +117,10 @@ function tokenizeDateFormat(section: string, keepElapsed = false): DateToken[] {
     i = next;
   }
   return tokens;
+}
+
+function hasElapsedToken(tokens: readonly DateToken[]): boolean {
+  return tokens.some((token) => token.kind === "code" && ELAPSED_TOKEN.test(token.lower));
 }
 
 function isMinuteContext(tokens: DateToken[], idx: number): boolean {
@@ -157,7 +165,7 @@ function formatAmPm(raw: string, lower: string, hour24: number): string | null {
 }
 
 const DAY_MS = 86_400_000;
-/** The first serial after December 31, 9999, where Excel's dates end. */
+/** The first 1900-system serial after December 31, 9999, used as an early bound. */
 const END_OF_DATES = 2_958_466;
 
 /** `day` and `weekday` are kept apart from `dt` because the 1900 system has days no calendar has. */
@@ -269,7 +277,6 @@ function formatElapsedToken(
   wholeSec: number,
   fracVal: number,
   fracDigits: number,
-  hasBracketH: boolean,
 ): string {
   if (lower.startsWith(".0")) {
     return `.${String(fracVal).padStart(fracDigits, "0")}`;
@@ -288,7 +295,7 @@ function formatElapsedToken(
     return lower.length >= 2 ? pad2(val) : String(val);
   }
   if (lower.startsWith("m")) {
-    const val = hasBracketH ? Math.floor((wholeSec % 3600) / 60) : Math.floor(wholeSec / 60) % 60;
+    const val = Math.floor(wholeSec / 60) % 60;
     return lower.length >= 2 ? pad2(val) : String(val);
   }
   if (lower.startsWith("s")) {
@@ -298,17 +305,16 @@ function formatElapsedToken(
   return lower;
 }
 
-function formatElapsedTime(serial: number, code: string): string {
-  const tokens = tokenizeDateFormat(code, true);
+function formatElapsedTime(serial: number, tokens: DateToken[], format: NumberText): string {
   const { wholeSec, fracVal, fracDigits } = computeElapsedParts(serial * 86_400, tokens);
-  const hasBracketH = tokens.some((t) => t.kind === "code" && /^\[h+\]$/.test(t.lower));
-  return tokens
-    .map((tok) =>
+  return joinNumberParts(
+    tokens.map((tok) =>
       tok.kind === "lit"
-        ? tok.text
-        : formatElapsedToken(tok.lower, wholeSec, fracVal, fracDigits, hasBracketH),
-    )
-    .join("");
+        ? { literal: tok.text }
+        : formatElapsedToken(tok.lower, wholeSec, fracVal, fracDigits),
+    ),
+    format,
+  );
 }
 
 /** Parses an OOXML ISO-8601 date cell (`t="d"`) into an Excel serial number (#1458). */
@@ -338,18 +344,15 @@ export function parseIsoDateToSerial(rawValue: string, date1904: boolean): numbe
  * literals, weekday/month names, AM/PM 12-hour clocks, seconds, and elapsed time (#706).
  */
 export function formatExcelDate(serial: number, code: string, date1904: boolean): string {
-  if (serial < 0) {
-    // Excel has no negative dates or times in the 1900 system; the 1904 system signs them.
-    return date1904 ? `-${formatExcelDate(-serial, code, date1904)}` : "####";
-  }
-  if (serial >= END_OF_DATES) return "####";
-  const lowerBracket = code.toLowerCase();
-  if (/\[h+\]|\[m+\]|\[s+\]/.test(lowerBracket)) {
-    return formatElapsedTime(serial, code);
-  }
+  const magnitude = Math.abs(serial);
+  if ((!date1904 && serial < 0) || magnitude >= END_OF_DATES) return "####";
+  const sign = serial < 0 ? "-" : "";
   const tokens = tokenizeDateFormat(code);
-  const shown = roundToShownSeconds(serial, tokens);
+  const format = numberTextFormatter(hasDbNum1(code));
+  if (hasElapsedToken(tokens)) return sign + formatElapsedTime(magnitude, tokens, format);
+  const shown = roundToShownSeconds(magnitude, tokens);
   const date = { ...resolveSerialDate(shown, date1904), names: resolveDateNames(code) };
+  if (date.dt.getUTCFullYear() > 9999) return "####";
   const korean = /\[\$-(?:0*412|ko-KR)\]/i.test(code);
   const japanese =
     /\[\$-(?:0*411|ja-JP)\]/i.test(code) ||
@@ -361,15 +364,17 @@ export function formatExcelDate(serial: number, code: string, date1904: boolean)
     (t) =>
       t.kind === "code" && (t.lower === "am/pm" || t.lower === "a/p" || t.lower === "오전/오후"),
   );
-  return tokens
-    .map((tok, idx) =>
+  const text = joinNumberParts(
+    tokens.map((tok, idx) =>
       tok.kind === "lit"
-        ? tok.text
+        ? { literal: tok.text }
         : /^[eg]/.test(tok.lower)
           ? eraToken(tok.lower, date.dt, japanese)
           : formatSingleDateToken(tok, isMinuteContext(tokens, idx), hasAmPm, date),
-    )
-    .join("");
+    ),
+    format,
+  );
+  return sign + text;
 }
 
 const DATE_FMT_IDS = new Set([
@@ -384,7 +389,7 @@ export function isDateOrTimeFormat(
 ): boolean {
   if (DATE_FMT_IDS.has(numFmtId) || /^[^#0?%a-z]*g{0,3}e{1,4}(?![a-z])/i.test(stripped))
     return true;
-  if (/\[h+\]|\[m+\]|\[s+\]/i.test(rawSection)) return true;
+  if (rawSection.includes("[") && hasElapsedToken(tokenizeDateFormat(rawSection))) return true;
   if (/aaa|오전\/오후/i.test(stripped)) return true;
   const codes = stripped.replace(/\.0+|general/gi, "");
   // `E+` and `E-` make a number scientific; any other `e` is the year of an era (#2898).

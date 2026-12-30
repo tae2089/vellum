@@ -9,6 +9,7 @@ export async function drawNumbers(
   p: Page,
   cells: readonly { value: number; format: string }[],
   width = 16,
+  date1904 = false,
 ) {
   const numFmts = cells
     .map((c, i) => `<numFmt numFmtId="${164 + i}" formatCode="${escapeXml(c.format)}"/>`)
@@ -21,6 +22,7 @@ export async function drawNumbers(
     p,
     `<numFmts>${numFmts}</numFmts><cellXfs><xf/>${xfs}</cellXfs>`,
     `<cols><col min="1" max="1" width="${width}" customWidth="1"/></cols><sheetData>${rows}</sheetData>`,
+    date1904,
   );
   return canvas.evaluate((c: HTMLCanvasElement) => c.toDataURL());
 }
