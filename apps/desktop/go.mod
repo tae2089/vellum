@@ -2,6 +2,8 @@ module github.com/tae2089/vellum/apps/desktop
 
 go 1.26.0
 
+toolchain go1.27.4
+
 require github.com/wailsapp/wails/v3 v3.1.0
 
 require (

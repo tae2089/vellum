@@ -1,0 +1,12 @@
+{
+  "fixed": { "file_version": "@VERSION@", "product_version": "@VERSION@" },
+  "info": {
+    "0409": {
+      "FileVersion": "@VERSION@",
+      "ProductVersion": "@VERSION@",
+      "CompanyName": "Vellum",
+      "FileDescription": "Vellum",
+      "ProductName": "Vellum"
+    }
+  }
+}

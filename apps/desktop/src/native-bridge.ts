@@ -3,8 +3,8 @@ const SAVE_PATH = "/native/save";
 const OPEN_LINK_PATH = "/native/open-link";
 
 /**
- * The system web view ignores `<a download>`, so a download would silently do
- * nothing. Hand the bytes to the app, which shows the macOS save panel.
+ * The macOS web view ignores `<a download>`, so a download would silently do
+ * nothing. Hand the bytes to the app, which shows the system save dialog.
  */
 export function saveDownloads(): void {
   document.addEventListener("click", (event) => {

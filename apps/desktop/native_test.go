@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -45,7 +46,8 @@ func TestSaveReplacesTheChosenFile(t *testing.T) {
 	if res.Code != http.StatusNoContent || string(got) != "%PDF-new" || d.asked != "보고서.pdf" {
 		t.Fatalf("code=%d content=%q asked=%q", res.Code, got, d.asked)
 	}
-	if info.Mode().Perm() != 0o640 {
+	// Windows has no such permissions to keep.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o640 {
 		t.Fatalf("permissions changed to %v", info.Mode().Perm())
 	}
 }
@@ -62,6 +64,20 @@ func TestCancelledSaveWritesNothing(t *testing.T) {
 	d := &fakeDesktop{path: ""}
 	if res := request(t, d, "POST", "/native/save?name=a.pdf", "x"); res.Code != http.StatusNoContent || d.failed != nil {
 		t.Fatalf("code=%d failed=%v", res.Code, d.failed)
+	}
+}
+
+// Windows reports a closed save dialog as an error; macOS returns no path.
+func TestDialogCancelIsNotAFailure(t *testing.T) {
+	if path, err := unlessCancelled("", errors.New("cancelled by user")); path != "" || err != nil {
+		t.Fatalf("path=%q err=%v", path, err)
+	}
+	broken := errors.New("no dialog")
+	if _, err := unlessCancelled("", broken); err != broken {
+		t.Fatalf("a real error was hidden: %v", err)
+	}
+	if path, err := unlessCancelled("a.pdf", nil); path != "a.pdf" || err != nil {
+		t.Fatalf("path=%q err=%v", path, err)
 	}
 }
 

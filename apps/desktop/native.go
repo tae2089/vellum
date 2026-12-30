@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-// desktop is what the page may ask macOS to do.
+// desktop is what the page may ask the system to do.
 type desktop interface {
 	// chooseSavePath returns "" when the user cancels.
 	chooseSavePath(suggestedName string) (string, error)
@@ -61,6 +61,16 @@ func save(d desktop, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// unlessCancelled turns the error Windows gives for a closed dialog into the empty
+// path macOS gives. Wails keeps that error in an internal package, so only its
+// text can be compared.
+func unlessCancelled(path string, err error) (string, error) {
+	if err != nil && err.Error() == "cancelled by user" {
+		return "", nil
+	}
+	return path, err
 }
 
 // replaceFile keeps the old file until the new one is completely written.
