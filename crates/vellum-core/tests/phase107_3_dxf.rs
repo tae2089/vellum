@@ -1,7 +1,85 @@
+use std::fmt::Write as _;
 use vellum_core::{DxfStreamEntity, parse_dxf_stream};
 
 fn wrap_entities(body: &str) -> String {
     format!("0\nSECTION\n2\nENTITIES\n{body}0\nENDSEC\n0\nEOF\n")
+}
+
+fn wrap_spline(
+    degree: usize,
+    knots: impl IntoIterator<Item = f64>,
+    control: &[(f64, f64)],
+) -> String {
+    let mut body = format!("0\nSPLINE\n71\n{degree}\n");
+    for knot in knots {
+        writeln!(body, "40\n{knot}").expect("write knot");
+    }
+    for (x, y) in control {
+        writeln!(body, "10\n{x}\n20\n{y}").expect("write control point");
+    }
+    wrap_entities(&body)
+}
+
+#[test]
+fn preserves_small_and_repeated_spline_knot_boundaries_4091() {
+    type SplineFixture<'a> = (usize, &'a [f64], &'a [(f64, f64)]);
+    let fixtures: [SplineFixture<'_>; 3] = [
+        (
+            1,
+            &[0., 0., 0.001, 1., 1.],
+            &[(0., 0.), (0., 100.), (1., 0.)],
+        ),
+        (
+            2,
+            &[0., 0., 0., 0.001, 0.001, 1., 1., 1.],
+            &[(0., 0.), (0., 20.), (0., 100.), (0.25, 20.), (1., 0.)],
+        ),
+        (1, &[0., 0., 1e-12, 1e-12], &[(0., 0.), (1., 100.)]),
+    ];
+    for (degree, knots, control) in fixtures {
+        let doc = parse_dxf_stream(&wrap_spline(degree, knots.iter().copied(), control))
+            .expect("parse spline with short or repeated knots");
+        let DxfStreamEntity::LwPolyline { points, .. } = &doc.entities[0] else {
+            panic!("expected tessellated SPLINE");
+        };
+        let (end_x, end_y) = control[control.len() - 1];
+        assert!(points[0].x.abs() < f64::EPSILON && points[0].y.abs() < f64::EPSILON);
+        let end = points.last().expect("tessellated endpoint");
+        assert!((end.x - end_x).abs() < f64::EPSILON && (end.y - end_y).abs() < f64::EPSILON);
+        let peak_x = if control.len() == 2 { 1.0 } else { 0.0 };
+        let peaks = points
+            .iter()
+            .filter(|p| (p.x - peak_x).abs() < f64::EPSILON && (p.y - 100.0).abs() < f64::EPSILON);
+        assert_eq!(peaks.count(), 1);
+    }
+}
+
+#[test]
+fn keeps_every_degree_one_corner_under_spline_sample_cap_4091() {
+    let controls = 530;
+    let knots = std::iter::once(0.0)
+        .chain((0..controls).map(|i| f64::from(i * i)))
+        .chain(std::iter::once(f64::from((controls - 1) * (controls - 1))));
+    let control: Vec<_> = (0..controls)
+        .map(|i| (f64::from(i), f64::from(i % 2)))
+        .collect();
+    let doc = parse_dxf_stream(&wrap_spline(1, knots, &control)).expect("parse capped spline");
+    let DxfStreamEntity::LwPolyline { points, .. } = &doc.entities[0] else {
+        panic!("expected tessellated SPLINE");
+    };
+    assert!(points.len() <= 4_097);
+    for (x, y) in control {
+        assert!(
+            points
+                .iter()
+                .any(|p| (p.x - x).abs() < f64::EPSILON && (p.y - y).abs() < f64::EPSILON)
+        );
+    }
+    assert!(
+        doc.warnings
+            .iter()
+            .any(|w| w == "DXF SPLINE curve samples capped at 4096.")
+    );
 }
 
 #[test]

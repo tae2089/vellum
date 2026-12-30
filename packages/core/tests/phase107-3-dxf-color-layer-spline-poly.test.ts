@@ -233,6 +233,74 @@ describe("Phase 107-3 DXF truecolor, case-insensitive layers, rational SPLINE, l
     expect(colorOf(parsed.entities, 0, parsed.layers)).toBe("#dc2626");
   });
 
+  it.each([
+    {
+      degree: 1,
+      knots: [0, 0, 0.001, 1, 1],
+      control: [
+        [0, 0],
+        [0, 100],
+        [1, 0],
+      ],
+    },
+    {
+      degree: 2,
+      knots: [0, 0, 0, 0.001, 0.001, 1, 1, 1],
+      control: [
+        [0, 0],
+        [0, 20],
+        [0, 100],
+        [0.25, 20],
+        [1, 0],
+      ],
+    },
+    {
+      degree: 1,
+      knots: [0, 0, 1e-12, 1e-12],
+      control: [
+        [0, 0],
+        [1, 100],
+      ],
+    },
+  ])("#4091 preserves endpoints and corners at degree $degree knot boundaries", (fixture) => {
+    const dxf = wrapEntities([
+      [0, "SPLINE"],
+      [71, fixture.degree],
+      ...fixture.knots.map((knot): [number, number] => [40, knot]),
+      ...fixture.control.flatMap(([x, y]): [number, number][] => [
+        [10, x ?? 0],
+        [20, y ?? 0],
+      ]),
+    ]);
+    const spline = parseDxfDocument(dxf).entities[0];
+    if (spline?.kind !== "lwpolyline") throw new Error("Expected tessellated SPLINE");
+    expect(spline.points[0]).toEqual({ x: 0, y: 0 });
+    expect(spline.points.at(-1)).toEqual({ x: 1, y: fixture.control.length === 2 ? 100 : 0 });
+    const peak = { x: fixture.control.length === 2 ? 1 : 0, y: 100 };
+    expect(spline.points.filter(({ x, y }) => x === peak.x && y === peak.y)).toHaveLength(1);
+  });
+
+  it("#4091 retains all degree-1 knot corners with the existing sample cap", () => {
+    const controls = 530;
+    const knots = [0, ...Array.from({ length: controls }, (_, i) => i ** 2), (controls - 1) ** 2];
+    const dxf = wrapEntities([
+      [0, "SPLINE"],
+      [71, 1],
+      ...knots.map((knot): [number, number] => [40, knot]),
+      ...Array.from({ length: controls }, (_, i): [number, number][] => [
+        [10, i],
+        [20, i % 2],
+      ]).flat(),
+    ]);
+    const { entities, warnings } = parseDxfDocument(dxf);
+    const spline = entities[0];
+    if (spline?.kind !== "lwpolyline") throw new Error("Expected tessellated SPLINE");
+    expect(spline.points.length).toBeLessThanOrEqual(4_097);
+    const points = new Set(spline.points.map(({ x, y }) => `${x},${y}`));
+    for (let i = 0; i < controls; i++) expect(points.has(`${i},${i % 2}`)).toBe(true);
+    expect(warnings).toContain("DXF SPLINE curve samples capped at 4096.");
+  });
+
   it("#1649 evaluates rational NURBS SPLINE weights (code 41) for quarter-circle arc", () => {
     for (const wMid of [Math.SQRT1_2, 7071 / 10_000]) {
       const dxf = wrapEntities([
