@@ -1,7 +1,9 @@
 import { getMessages, VellumError, type VellumLocale } from "@vellum-sdk/core";
 import { html, nothing } from "lit";
 import { dispatchViewerError } from "../controllers/load-failure.js";
+import type { WorkspaceTab } from "../controllers/workspace-state.js";
 import type { WorkspaceProblem } from "../controllers/workspace-tab-snapshot.js";
+import { renderStyledSelect } from "./styled-select.js";
 
 export interface WorkspaceNotice {
   tabId: string;
@@ -50,4 +52,21 @@ export function renderWorkspaceNotice(
       <button class="ws-btn" type="button" @click=${dismiss} aria-label=${ui.close}>×</button>
     </div>
   `;
+}
+
+export function renderSecondaryTabSelect(
+  tabs: ReadonlyArray<WorkspaceTab>,
+  secondaryTab: WorkspaceTab | undefined,
+  getTitle: (tab: WorkspaceTab) => string,
+  ariaLabel: string,
+  onSelect: (tabId: string) => void,
+) {
+  return renderStyledSelect({
+    displayLabel: secondaryTab ? getTitle(secondaryTab) : "",
+    value: secondaryTab?.id ?? "",
+    options: tabs.map((tab) => ({ value: tab.id, label: getTitle(tab) })),
+    ariaLabel,
+    wrapClass: "workspace-select-wrap",
+    onChange: (e: Event) => onSelect((e.target as HTMLSelectElement).value),
+  });
 }

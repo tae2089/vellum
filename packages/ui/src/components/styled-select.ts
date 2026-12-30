@@ -14,6 +14,7 @@ export interface StyledSelectProps {
   onChange: (e: Event) => void;
   wrapClass?: string;
   selectClass?: string;
+  name?: string;
   dataFilter?: string;
   dataAction?: string;
   disabled?: boolean;
@@ -41,6 +42,7 @@ export function renderStyledSelect(opts: StyledSelectProps): TemplateResult {
       </svg>
       <select
         class="hwp-select ${opts.selectClass ?? ""}"
+        name=${opts.name ?? nothing}
         data-filter=${opts.dataFilter ?? nothing}
         data-action=${opts.dataAction ?? nothing}
         ?disabled=${Boolean(opts.disabled)}

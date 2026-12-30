@@ -1,4 +1,5 @@
 import { css } from "lit";
+import { styledSelectStyles } from "./styled-select-styles.js";
 
 /** What surrounds the page in annotate mode. Sizes come from viewerSizeStyles. */
 export const annotationChromeStyles = css`
@@ -229,62 +230,12 @@ export const annotationChromeStyles = css`
     font-size: var(--vellum-text-xs);
     font-weight: 600;
   }
-  .hwp-select-wrap {
-    position: relative;
-    box-sizing: border-box;
-    display: inline-flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.375rem;
-    height: var(--vellum-control-md);
-    padding: 0 0.5rem 0 0.625rem;
-    border: 1px solid var(--vellum-border);
-    border-radius: var(--vellum-radius-sm);
-    background: var(--vellum-surface);
-    color: var(--vellum-text);
-    font: inherit;
-    font-size: var(--vellum-text-sm);
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .hwp-select-wrap:hover:not([data-disabled]) { border-color: var(--vellum-accent); }
-  .hwp-select-wrap[data-disabled] { opacity: 0.45; cursor: not-allowed; }
-  .hwp-select-wrap:has(.hwp-select:focus-visible) {
-    outline: 2px solid var(--vellum-accent);
-    outline-offset: -2px;
-  }
+  ${styledSelectStyles}
   .review-select-wrap {
     width: 100%;
     min-width: 0;
     height: calc(var(--vellum-control-sm) + var(--vellum-space-half));
     font-weight: 500;
-  }
-  .hwp-select-label {
-    display: inline-flex;
-    align-items: center;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    line-height: 1;
-    white-space: nowrap;
-  }
-  .hwp-select-chevron {
-    width: 0.75rem;
-    height: 0.75rem;
-    flex-shrink: 0;
-    color: var(--vellum-text-muted);
-  }
-  .hwp-select {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    opacity: 0;
-    cursor: pointer;
-    font: inherit;
   }
   .hwp-num-input {
     box-sizing: border-box;
