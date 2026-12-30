@@ -39,30 +39,6 @@ fn parse_obj_float(token: &[u8]) -> f32 {
     s.parse::<f64>().map_or(f32::NAN, |v| v as f32)
 }
 
-fn parse_js_int_prefix(token: &[u8]) -> Option<i64> {
-    if token.is_empty() {
-        return None;
-    }
-    let mut idx = 0;
-    let mut neg = false;
-    if token[0] == b'-' {
-        neg = true;
-        idx = 1;
-    } else if token[0] == b'+' {
-        idx = 1;
-    }
-    let start = idx;
-    while idx < token.len() && token[idx].is_ascii_digit() {
-        idx += 1;
-    }
-    if idx == start {
-        return None;
-    }
-    let s = std::str::from_utf8(&token[start..idx]).ok()?;
-    let mag = s.parse::<i64>().ok()?;
-    Some(if neg { -mag } else { mag })
-}
-
 fn parse_face_indices(
     line: &[u8],
     after_cmd: usize,
@@ -89,7 +65,10 @@ fn parse_face_indices(
             .position(|&b| b == b'/')
             .map(|off| pos + off);
         let num_end = slash.unwrap_or(end);
-        let Some(raw) = parse_js_int_prefix(&line[pos..num_end]) else {
+        let Some(raw) = std::str::from_utf8(&line[pos..num_end])
+            .ok()
+            .and_then(|position| position.parse::<i64>().ok())
+        else {
             valid = false;
             pos = skip_ws(line, end);
             continue;

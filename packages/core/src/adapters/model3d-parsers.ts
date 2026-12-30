@@ -1,5 +1,6 @@
 import { VellumError } from "../errors.js";
 import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
+import { parseObjPositionIndex } from "./model3d-obj-index.js";
 import {
   assert3dLimits,
   MAX_OBJ_FACE_VERTICES,
@@ -102,9 +103,7 @@ function parseObjFaceIndices(
         `OBJ face vertex count exceeds limit (${maxObjFaceVertices}).`,
       );
     }
-    const slash = line.indexOf("/", pos);
-    const numEnd = slash !== -1 && slash < end ? slash : end;
-    const raw = Number.parseInt(line.slice(pos, numEnd), 10);
+    const raw = parseObjPositionIndex(line.slice(pos, end));
     const resolved = raw < 0 ? vertexCount + raw : raw - 1;
     if (resolved >= 0 && resolved < vertexCount) idx.push(resolved);
     else valid = false;

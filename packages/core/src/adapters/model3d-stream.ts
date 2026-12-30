@@ -2,6 +2,7 @@ import { VellumError } from "../errors.js";
 import type { RandomAccessSource } from "../random-access-source.js";
 import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
 import { parseGlbMesh } from "./model3d-gltf.js";
+import { parseObjPositionIndex } from "./model3d-obj-index.js";
 import { buildMeshBounds } from "./model3d-transform.js";
 import { streamTextLines } from "./text-line-stream.js";
 
@@ -239,10 +240,11 @@ function appendObjFace(
   retainedVertexCount: number,
   faces: TriFace[],
 ): boolean {
-  const indices = line
-    .split(/\s+/)
+  const tokens = line.match(/[^ \t\v\f\r]+/g);
+  if (tokens?.[0] !== "f") return true;
+  const indices = tokens
     .slice(1)
-    .map((t) => Number.parseInt(t.split("/")[0] ?? "0", 10))
+    .map(parseObjPositionIndex)
     .map((n) => (n < 0 ? declaredVertexCount + n : n - 1));
   // A face is usable only when every index resolves to a retained vertex.
   if (!indices.every((index) => index >= 0 && index < retainedVertexCount)) return true;
@@ -277,7 +279,7 @@ export async function streamObjMesh(source: RandomAccessSource): Promise<Mesh3d>
     }
     if (
       trimmed.startsWith("f ") &&
-      !appendObjFace(trimmed, declaredVertexCount, vertices.length, faces)
+      !appendObjFace(line, declaredVertexCount, vertices.length, faces)
     ) {
       truncated = true;
       return false;
