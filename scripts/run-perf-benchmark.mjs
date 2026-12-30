@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { chromium, firefox, webkit } from "@playwright/test";
-import { buildHighResImagePdf, buildTextPdf, startRangeServer } from "./perf-bench-fixtures.mjs";
+import {
+  buildHighResImagePdf,
+  buildTextPdf,
+  reportRangeTiming,
+  startRangeServer,
+} from "./perf-bench-fixtures.mjs";
 import { summarizePageJumps } from "./perf-bench-samples.mjs";
 import { checkBenchmarkSearch } from "./perf-bench-search.mjs";
 import { startBenchmarkDemo } from "./perf-bench-server.mjs";
@@ -63,7 +68,7 @@ async function benchBrowser(
   pdf500Len,
   highResPath,
   highResLen,
-  highResUrl,
+  range,
   demoUrl,
 ) {
   let browser;
@@ -147,7 +152,9 @@ async function benchBrowser(
   await s2.context.close();
 
   const s3 = await openFreshPage(browser, name, demoUrl);
-  console.error(`[${name}] starting 20.6MB HTTP 206 range load...`);
+  console.error(`[${name}] starting high-resolution PDF URL load...`);
+  const { url: highResUrl, takeTraffic } = range;
+  takeTraffic();
   const rangeStart = performance.now();
   await s3.page.evaluate(async (url) => {
     await document.querySelector("vellum-viewer").loadDocument(url);
@@ -156,6 +163,7 @@ async function benchBrowser(
   const highResRangeMs = Math.round(performance.now() - rangeStart);
   const heapHighResRangeMb = await readHeapMb(s3.page);
   await s3.context.close();
+  const rangeTiming = reportRangeTiming(highResRangeMs, takeTraffic());
 
   await browser.close();
   return {
@@ -175,9 +183,10 @@ async function benchBrowser(
     highRes: {
       sizeMb: Number((highResLen / (1024 * 1024)).toFixed(2)),
       localTtfpMs: highResLocalMs,
-      rangeTtfpMs: highResRangeMs,
+      ...rangeTiming,
       heapLocalMb: heapHighResLocalMb,
-      heapRangeMb: heapHighResRangeMb,
+      heapRangeMb: rangeTiming.urlLoadMode === "range" ? heapHighResRangeMb : null,
+      heapUrlMb: heapHighResRangeMb,
       workerOps,
     },
   };
@@ -216,7 +225,7 @@ async function main() {
           pdf500.length,
           highResPath,
           highResPdf.length,
-          range.url,
+          range,
           demo.url,
         ),
       );
@@ -241,8 +250,10 @@ async function main() {
         continue;
       }
       const w = r.highRes.workerOps;
+      const rangeMetric =
+        r.highRes.rangeTtfpMs ?? `n/a (${r.highRes.urlLoadMode}, URL ${r.highRes.urlTtfpMs} ms)`;
       console.log(
-        `| ${r.browser} | ${r.pdf500.ttfpMs} | ${r.pdf500.jumpAvgMs} / ${r.pdf500.jumpMaxMs} | ${r.pdf500.activeCanvases} | ${r.pdf500.plainMs} / ${r.pdf500.regexMs} | ${r.pdf500.heapMb ?? "n/a"} / ${r.highRes.heapLocalMb ?? "n/a"} | ${r.highRes.localTtfpMs} / ${r.highRes.rangeTtfpMs} | ${w.saveMs} / ${w.verifySignaturesMs} / ${w.validateComplianceMs} / ${w.optimizeMs} / ${w.convertPdfAMs} |`,
+        `| ${r.browser} | ${r.pdf500.ttfpMs} | ${r.pdf500.jumpAvgMs} / ${r.pdf500.jumpMaxMs} | ${r.pdf500.activeCanvases} | ${r.pdf500.plainMs} / ${r.pdf500.regexMs} | ${r.pdf500.heapMb ?? "n/a"} / ${r.highRes.heapLocalMb ?? "n/a"} | ${r.highRes.localTtfpMs} / ${rangeMetric} | ${w.saveMs} / ${w.verifySignaturesMs} / ${w.validateComplianceMs} / ${w.optimizeMs} / ${w.convertPdfAMs} |`,
       );
     }
   } finally {
