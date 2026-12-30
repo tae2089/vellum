@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { parse as parseToml } from "smol-toml";
 
 const EDITION_MIN_RUST = {
   2015: "1.0.0",
@@ -10,11 +11,13 @@ const EDITION_MIN_RUST = {
   2021: "1.56.0",
   2024: "1.85.0",
 };
+const CARGO_RUST_VERSION = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){0,2}$/;
 
 export function parseSemver(version) {
   if (typeof version !== "string") return null;
-  const match = version.trim().match(/^(\d+)\.(\d+)(?:\.(\d+))?/);
-  if (!match) return null;
+  const trimmed = version.trim();
+  const match = trimmed.match(/^(\d+)\.(\d+)(?:\.(\d+))?/);
+  if (!match) return /^\d+$/.test(trimmed) ? [Number(trimmed), 0, 0] : null;
   return [Number(match[1]), Number(match[2]), Number(match[3] ?? "0")];
 }
 
@@ -37,16 +40,35 @@ function readPinnedRustVersion(toolchainPath) {
   return raw.rustVersion.trim();
 }
 
-function readWorkspaceRequirements(cargoTomlPath) {
+function readWorkspaceRequirements(cargoTomlPath, errors) {
   const text = readFileSync(cargoTomlPath, "utf8");
-  const pkgSection = text.match(/\[(?:workspace\.)?package\]([\s\S]*?)(?:\n\[|$)/);
-  const block = pkgSection ? pkgSection[1] : text;
-  const editionMatch = block.match(/^\s*edition\s*=\s*"(\d{4})"/m);
-  const rvMatch = block.match(/^\s*rust-version\s*=\s*"([^"]+)"/m);
-  return {
-    edition: editionMatch ? editionMatch[1] : null,
-    rustVersion: rvMatch ? rvMatch[1] : null,
-  };
+  let manifest;
+  try {
+    manifest = parseToml(text);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message.split("\n")[0] : String(err);
+    errors.push({
+      code: "CARGO_TOML_INVALID",
+      message: `Cannot parse ${cargoTomlPath}: ${detail}`,
+    });
+    return { edition: null, rustVersion: null };
+  }
+  const workspacePackage = manifest.workspace?.package;
+  const requirements = workspacePackage ?? manifest.package ?? {};
+  const edition = typeof requirements.edition === "string" ? requirements.edition : null;
+  const rawVersion = requirements["rust-version"];
+  // Cargo metadata resolves inherited versions when checking an individual package manifest.
+  if (rawVersion === undefined || (!workspacePackage && rawVersion?.workspace === true)) {
+    return { edition, rustVersion: null };
+  }
+  if (typeof rawVersion === "string" && CARGO_RUST_VERSION.test(rawVersion.trim())) {
+    return { edition, rustVersion: rawVersion.trim() };
+  }
+  errors.push({
+    code: "WORKSPACE_MSRV_INVALID",
+    message: `Invalid rust-version in ${cargoTomlPath}; expected a bare Rust version string such as "1.90".`,
+  });
+  return { edition, rustVersion: null };
 }
 
 function loadCargoMetadata(root, metadataPath, offline) {
@@ -90,7 +112,7 @@ function collectDependencyMsrvs(metadata, pinnedRust) {
 }
 
 function evaluateWorkspaceMsrv(cargoTomlPath, pinnedRust, errors) {
-  const ws = readWorkspaceRequirements(cargoTomlPath);
+  const ws = readWorkspaceRequirements(cargoTomlPath, errors);
   let maxRequiredRust = null;
   if (ws.edition && EDITION_MIN_RUST[ws.edition]) {
     const minForEdition = EDITION_MIN_RUST[ws.edition];
@@ -102,7 +124,7 @@ function evaluateWorkspaceMsrv(cargoTomlPath, pinnedRust, errors) {
       });
     }
   }
-  if (ws.rustVersion && parseSemver(ws.rustVersion)) {
+  if (ws.rustVersion) {
     if (!maxRequiredRust || compareSemver(ws.rustVersion, maxRequiredRust) > 0) {
       maxRequiredRust = ws.rustVersion;
     }
