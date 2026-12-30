@@ -45,3 +45,28 @@ it("resolves local names before workbook names and ignores unsupported targets",
   });
   expect(first.cells.get("4:0")?.hyperlinkSheetIndex).toBeUndefined();
 });
+
+it.each([
+  ["Target!$XFD$1048576", { row: 1_048_575, col: 16_383 }],
+  ["Target!$XFC$1048575:$XFD$1048576", { row: 1_048_574, col: 16_382 }],
+  ["Target!XFE1", undefined],
+  ["Target!XFD1048577", undefined],
+  ["Target!$A$1:$XFE$1", undefined],
+  ["Target!A1:XFD1048577", undefined],
+])("checks worksheet bounds for internal hyperlink %s #4166", (hyperlinkLocation, expected) => {
+  const cell: XlsxCell = {
+    row: 0,
+    col: 0,
+    ref: "A1",
+    rawType: "str",
+    value: "Go",
+    hyperlinkLocation,
+  };
+  const base = { rows: 1, cols: 1, merges: [], colWidths: new Map() };
+  resolveWorkbookHyperlinkTargets([
+    { ...base, name: "Source", cells: new Map([["0:0", cell]]) },
+    { ...base, name: "Target", cells: new Map() },
+  ]);
+  expect(cell.hyperlinkCell).toEqual(expected);
+  expect(cell.hyperlinkSheetIndex).toBe(expected ? 1 : undefined);
+});
