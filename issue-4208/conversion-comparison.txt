@@ -1,0 +1,10 @@
+before
+[
+  '/Opt [(Outside) (A) (B)]',
+  '/Opt [(Option 1)]',
+  '/Opt [(Option 1)]'
+]
+defaultedChoiceCount 2
+after
+[ '/Opt [() (A) () (B) (Outside)]', '/Opt []', '/Opt [(Option 1)]' ]
+defaultedChoiceCount 1
