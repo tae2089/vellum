@@ -42,7 +42,8 @@ function processDxfEntityPair(s: DxfStreamState, code: string, val: string): voi
 }
 
 function processDxfPair(s: DxfStreamState, code: string, val: string): void {
-  if (code === "0" && val === "SECTION") {
+  const control = code === "0" ? val.trim().toUpperCase() : "";
+  if (control === "SECTION") {
     s.expectSectionName = true;
     s.section = "";
     pushDxfPair(s, code, val);
@@ -50,11 +51,11 @@ function processDxfPair(s: DxfStreamState, code: string, val: string): void {
   }
   if (s.expectSectionName && code === "2") {
     s.expectSectionName = false;
-    s.section = val.toUpperCase();
+    s.section = val.trim().toUpperCase();
     if (!SKIP_SECTIONS.has(s.section)) pushDxfPair(s, code, val);
     return;
   }
-  if (code === "0" && val === "ENDSEC") {
+  if (control === "ENDSEC") {
     if (!SKIP_SECTIONS.has(s.section)) pushDxfPair(s, code, val);
     s.section = "";
     return;
@@ -86,9 +87,9 @@ export async function streamDxfDocument(source: RandomAccessSource): Promise<Par
       s.pendingCode = raw.trim();
       return undefined;
     }
-    const code = s.pendingCode;
+    const code = Number.parseInt(s.pendingCode, 10);
     s.pendingCode = null;
-    processDxfPair(s, code, raw.trim());
+    if (Number.isFinite(code)) processDxfPair(s, String(code), raw);
     return undefined;
   });
   if (s.section) s.out.push("0", "ENDSEC");
