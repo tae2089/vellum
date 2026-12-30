@@ -20,6 +20,7 @@ function isUnsupportedDxfPair(currentKind: string, code: number, value: string):
   if (code === 62 && value === "0") return true; // BYBLOCK inheritance
   if (DXF_EXTRUSION_CODES.has(code)) return true; // extrusion vector
   if (code === 42 && (currentKind === "LWPOLYLINE" || currentKind === "HATCH")) return true;
+  if (currentKind === "HATCH" && code === 78 && Number(value) > 0) return true; // explicit pattern lines
   return isUnsupportedTextOrMetaPair(currentKind, code, value);
 }
 
