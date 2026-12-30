@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import type { VellumEngine } from "../../packages/core/src/engine";
 import { LOCAL_CHUNK_STREAM_THRESHOLD_BYTES } from "../../packages/core/src/local-file-chunk-reader";
 import { RANDOM_ACCESS_HEADER_BYTES } from "../../packages/core/src/random-access-source";
-import { makeDxfCodepageFixture } from "../fixtures/dxf-codepage-fixture";
+import { makeDxfCodepageFixture } from "../e2e/dxf-codepage-fixture";
 
 for (const [codepage, rawLabel, expected] of [
   ["ANSI_1252", [0x43, 0x61, 0x66, 0xe9], "Café"],
