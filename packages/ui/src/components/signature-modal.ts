@@ -209,7 +209,7 @@ export class VellumSignatureModalElement extends LitElement {
     img.src = dataUrl;
   }
 
-  private handleApply(event: MouseEvent): void {
+  private handleApply(byKeyboard = false): void {
     let dataUrl = this.uploadedDataUrl;
     if (!dataUrl) {
       const canvas = this.getCanvas();
@@ -223,7 +223,7 @@ export class VellumSignatureModalElement extends LitElement {
     if (!dataUrl) return;
     this.dispatchEvent(
       new CustomEvent("signature-apply", {
-        detail: { dataUrl, byKeyboard: event.detail === 0 },
+        detail: { dataUrl, byKeyboard },
         bubbles: true,
         composed: true,
       }),
@@ -286,7 +286,7 @@ export class VellumSignatureModalElement extends LitElement {
               class="primary"
               data-sig-action="apply"
               ?disabled=${!this.hasInk}
-              @click=${this.handleApply}
+              @click=${(event: MouseEvent) => this.handleApply(event.detail === 0)}
             >
               ${m.applySignature}
             </button>
