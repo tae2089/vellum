@@ -51,24 +51,37 @@ function staticString(node, checker, visited = new Set()) {
   return literal(value);
 }
 
+function builtinRegExpArguments(node, checker) {
+  if (!node || (!ts.isNewExpression(node) && !ts.isCallExpression(node))) return undefined;
+  const callee = unwrap(node.expression);
+  if (!ts.isIdentifier(callee) || callee.text !== "RegExp" || checker.getSymbolAtLocation(callee))
+    return undefined;
+  return node.arguments;
+}
+
+function isUndefinedFlag(node, checker) {
+  return (
+    !node ||
+    ts.isVoidExpression(node) ||
+    (ts.isIdentifier(node) &&
+      node.text === "undefined" &&
+      !checker.getSymbolAtLocation(node)?.declarations?.length)
+  );
+}
+
 function regexpSource(node, checker) {
   if (ts.isRegularExpressionLiteral(node)) {
     const delimiter = node.text.lastIndexOf("/");
     return { pattern: node.text.slice(1, delimiter), flags: node.text.slice(delimiter + 1) };
   }
-  if (!ts.isNewExpression(node) && !ts.isCallExpression(node)) return undefined;
-  const callee = unwrap(node.expression);
-  const [argument, flags] = node.arguments ?? [];
-  if (
-    !argument ||
-    !ts.isIdentifier(callee) ||
-    callee.text !== "RegExp" ||
-    checker.getSymbolAtLocation(callee)
-  )
-    return undefined;
+  const [argument, flags] = builtinRegExpArguments(node, checker) ?? [];
+  if (!argument) return undefined;
+  const nested = regexpSource(unwrap(argument), checker);
+  const flag = flags && unwrap(flags);
+  const inheritedFlags = nested ? nested.flags : "";
   return {
-    pattern: staticString(argument, checker),
-    flags: flags ? staticString(flags, checker) : "",
+    pattern: nested?.pattern ?? staticString(argument, checker),
+    flags: isUndefinedFlag(flag, checker) ? inheritedFlags : staticString(flag, checker),
   };
 }
 
@@ -93,11 +106,23 @@ function extractionForm(pattern) {
   if (attribute) return "attribute";
 }
 
+function enclosingExpression(node) {
+  let expression = node;
+  while (expression.parent && unwrap(expression.parent) === node) expression = expression.parent;
+  return expression;
+}
+
+function isInlineRegExpSeed(node, checker) {
+  const expression = enclosingExpression(node);
+  return builtinRegExpArguments(expression.parent, checker)?.[0] === expression;
+}
+
 function isDirectPresenceTest(node) {
-  const access = node.parent;
+  const expression = enclosingExpression(node);
+  const access = expression.parent;
   return (
     memberName(access) === "test" &&
-    access.expression === node &&
+    access.expression === expression &&
     ts.isCallExpression(access.parent) &&
     access.parent.expression === access
   );
@@ -115,10 +140,11 @@ function referencedSymbol(identifier, checker) {
 }
 
 function isLocalPresenceBinding(node, source, checker) {
-  const declaration = node.parent;
+  const expression = enclosingExpression(node);
+  const declaration = expression.parent;
   if (
     !ts.isVariableDeclaration(declaration) ||
-    declaration.initializer !== node ||
+    declaration.initializer !== expression ||
     !ts.isIdentifier(declaration.name) ||
     !(declaration.parent.flags & ts.NodeFlags.Const)
   )
@@ -180,6 +206,7 @@ export function diagnoseOfficeXml(
       const form = pattern === undefined ? undefined : extractionForm(pattern);
       if (
         form &&
+        !isInlineRegExpSeed(node, checker) &&
         !isDirectPresenceTest(node) &&
         !(typeof flags === "string" && isLocalPresenceBinding(node, source, checker))
       ) {

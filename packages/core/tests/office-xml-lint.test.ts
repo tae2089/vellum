@@ -251,3 +251,64 @@ it("reviews one exact Office XML occurrence and reports copies or stale location
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("reviews the outer inline RegExp as one occurrence with its effective flags", () => {
+  const root = mkdtempSync(join(tmpdir(), "vellum-office-xml-inline-regexp-"));
+  const target = join(root, bad);
+  const registry = join(root, "synthetic-reviewed.json");
+  const check = (...args: string[]) =>
+    spawnSync(process.execPath, [cli, "--check-office-xml", ...args, bad], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  const sources = [
+    { expression: 'new RegExp((/<w:tag[^>]*>/g), "i")', flags: "i" },
+    { expression: "RegExp(/<w:tag[^>]*>/g, undefined)", flags: "g" },
+    { expression: 'RegExp(new RegExp(/<w:tag[^>]*>/g, "i"))', flags: "i" },
+    { expression: 'new RegExp(/<w:tag[^>]*>/g, "")', flags: "" },
+  ];
+  const findings = sources.map(({ expression, flags }, index) => ({
+    path: bad,
+    line: index + 4,
+    column: 11,
+    issue: 4314,
+    reason: "Synthetic inline constructor case",
+    rule: "office-xml-regexp",
+    form: "opening-tag",
+    pattern: "<w:tag[^>]*>",
+    flags,
+    expression,
+  }));
+  try {
+    mkdirSync(dirname(target), { recursive: true });
+    const source = [
+      "export {};",
+      '(new RegExp(/<w:tag[^>]*>/g, "i")).test(xml);',
+      "const present = (RegExp(/<w:tag[^>]*>/i)); (present).test(xml);",
+      ...sources.map(({ expression }) => `xml.match(${expression});`),
+    ].join("\n");
+    writeFileSync(target, source);
+    const unreviewed = check();
+    expect(unreviewed.status).toBe(1);
+    expect(unreviewed.stdout).toBe(
+      [
+        ...findings.map(
+          ({ line, column }) =>
+            `${bad}:${line}:${column}: office-xml-regexp opening-tag "<w:tag[^>]*>"`,
+        ),
+        "[custom-lint] 4 Office XML diagnostics\n",
+      ].join("\n"),
+    );
+    writeFileSync(registry, JSON.stringify(findings));
+    expect(check("--reviewed-exceptions", registry)).toMatchObject({
+      status: 0,
+      stdout: "[custom-lint] 0 Office XML diagnostics\n",
+    });
+    writeFileSync(registry, JSON.stringify([{ ...findings[0], flags: "g" }, ...findings.slice(1)]));
+    const wrongFlags = check("--reviewed-exceptions", registry);
+    expect(wrongFlags.status).toBe(1);
+    expect(wrongFlags.stdout).toContain(`${bad}:4:11: office-xml-regexp stale exception`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
