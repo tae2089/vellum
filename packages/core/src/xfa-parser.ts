@@ -102,7 +102,7 @@ function buildTemplateField(
     indexedPath,
     unindexedPath,
     ...geom,
-    ...(options ? { options } : {}),
+    ...(options !== undefined ? { options } : {}),
   };
 }
 
