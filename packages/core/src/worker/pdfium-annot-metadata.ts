@@ -1,7 +1,12 @@
 import { isSafeAnnotationImageDataUrl } from "../annotation-image.js";
 import type { Annotation, AnnotationStatus } from "../annotation-types.js";
 import { formatClassicXref, parseRewriteObjects } from "../pdf-classic-xref.js";
+import { scanPdfDictEntries } from "../pdf-dict-strip.js";
+import { findDictionaryEnd } from "../pdf-object-parser.js";
+import { parseAllPdfObjects } from "../pdf-objstm.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { decodePdfStringFull } from "../pdf-string-decode.js";
+import { resolveLatestPdfTrailer } from "../pdf-trailer-resolve.js";
 import type { ExtendedAnnotPdfiumModule } from "./pdfium-annot-objects.js";
 import { type PdfRectNumbers, STAMP_RECT_KEY, tiltedBounds } from "./pdfium-stamp-rect.js";
 import type { PdfiumModule } from "./pdfium-types.js";
@@ -99,45 +104,11 @@ export function writeAnnotationMetadata(
   }
 }
 
-function decodeHexPdfString(hexRaw: string): string {
-  const hex = hexRaw.replaceAll(/\s+/g, "");
-  const bytes: number[] = [];
-  for (let i = 0; i + 1 < hex.length; i += 2) {
-    bytes.push(Number.parseInt(hex.slice(i, i + 2), 16));
-  }
-  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
-    let out = "";
-    for (let i = 2; i + 1 < bytes.length; i += 2) {
-      out += String.fromCharCode((bytes[i] << 8) | bytes[i + 1]);
-    }
-    return out;
-  }
-  return decodeRawLatin1(new Uint8Array(bytes));
-}
-
-function decodeLiteralPdfString(raw: string): string {
-  let out = "";
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    if (ch === "\\" && i + 1 < raw.length) {
-      const next = raw[++i];
-      if (next === "n") out += "\n";
-      else if (next === "r") out += "\r";
-      else if (next === "t") out += "\t";
-      else out += next;
-    } else {
-      out += ch;
-    }
-  }
-  return out;
-}
-
 function extractNmFromObj(objBody: string): string | null {
-  const hexMatch = /\/NM\s*<([0-9A-Fa-f\s]*)>/.exec(objBody);
-  if (hexMatch) return decodeHexPdfString(hexMatch[1] ?? "");
-  const litMatch = /\/NM\s*\(([^()\\]*(?:\\.[^()\\]*)*)\)/.exec(objBody);
-  if (litMatch) return decodeLiteralPdfString(litMatch[1] ?? "");
-  return null;
+  const entry = scanPdfDictEntries(objBody).find((e) => e.decodedKey === "/NM");
+  if (!entry) return null;
+  const decoded = decodePdfStringFull(objBody.slice(entry.valueStart, entry.valueEnd));
+  return decoded.ok ? decoded.value : null;
 }
 
 interface ParsedPdfObj {
@@ -146,28 +117,30 @@ interface ParsedPdfObj {
   body: string;
 }
 
-function parseTrailerFields(pdfText: string): {
+function parseTrailerFields(
+  pdfBytes: Uint8Array,
+  pdfText: string,
+): {
   size: number;
   rootRef: string | null;
   infoRef: string | null;
   idArray: string | null;
   prevStartXref: number | null;
 } {
-  const sxMatches = [...pdfText.matchAll(/startxref\s+(\d+)\s+%%EOF/g)];
-  const lastSx = sxMatches.at(-1);
-  const prevStartXref = lastSx ? Number.parseInt(lastSx[1] ?? "0", 10) : null;
-  const trailerIdx = pdfText.lastIndexOf("trailer");
-  const trailerSlice = trailerIdx >= 0 ? pdfText.slice(trailerIdx) : "";
-  const sizeMatch = /\/Size\s+(\d+)/.exec(trailerSlice);
-  const rootMatch = /\/Root\s+(\d+\s+\d+\s+R)/.exec(trailerSlice);
-  const infoMatch = /\/Info\s+(\d+\s+\d+\s+R)/.exec(trailerSlice);
-  const idMatch = /\/ID\s*(\[[^\]]*\])/.exec(trailerSlice);
+  const resolved = resolveLatestPdfTrailer(pdfBytes);
+  const tail = resolved?.startXref !== undefined ? pdfText.slice(resolved.startXref) : pdfText;
+  const trIdx = tail.lastIndexOf("trailer");
+  const sizeSlice = trIdx >= 0 ? tail.slice(trIdx + 7) : tail;
+  const sizeEntry = scanPdfDictEntries(sizeSlice).find((e) => e.decodedKey === "/Size");
+  const size = sizeEntry
+    ? Number.parseInt(sizeSlice.slice(sizeEntry.valueStart, sizeEntry.valueEnd).trim(), 10)
+    : 0;
   return {
-    size: sizeMatch ? Number.parseInt(sizeMatch[1] ?? "0", 10) : 0,
-    rootRef: rootMatch ? rootMatch[1] : null,
-    infoRef: infoMatch ? infoMatch[1] : null,
-    idArray: idMatch ? idMatch[1] : null,
-    prevStartXref,
+    size: Number.isFinite(size) ? size : 0,
+    rootRef: resolved?.rootRef ?? null,
+    infoRef: resolved?.infoRef ?? null,
+    idArray: resolved?.idRaw ?? null,
+    prevStartXref: resolved?.startXref ?? null,
   };
 }
 
@@ -190,15 +163,14 @@ export interface ReplyLinkOptions {
   rewriteSingleObjects?: boolean;
 }
 
-function indexObjectsByNm(pdfText: string): Map<string, ParsedPdfObj> {
+function indexObjectsByNm(pdfBytes: Uint8Array): Map<string, ParsedPdfObj> {
   const nmToObj = new Map<string, ParsedPdfObj>();
-  const objRe = /(?:^|[\r\n])(\d+)\s+(\d+)\s+obj\b([\s\S]*?)endobj/g;
-  for (const m of pdfText.matchAll(objRe)) {
-    const objNum = Number.parseInt(m[1] ?? "0", 10);
-    const gen = Number.parseInt(m[2] ?? "0", 10);
-    const body = m[3] ?? "";
+  for (const obj of parseAllPdfObjects(pdfBytes)) {
+    const body = decodeRawLatin1(obj.bodyBytes);
     const nm = extractNmFromObj(body);
-    if (nm && objNum > 0) nmToObj.set(nm, { objNum, gen, body });
+    if (nm && obj.objectNumber > 0) {
+      nmToObj.set(nm, { objNum: obj.objectNumber, gen: obj.generationNumber, body });
+    }
   }
   return nmToObj;
 }
@@ -207,7 +179,8 @@ function buildReplyUpdate(
   childObj: ParsedPdfObj,
   parentObj: ParsedPdfObj,
 ): IncrementalObjUpdate | null {
-  const closeIdx = childObj.body.lastIndexOf(">>");
+  const dictEnd = findDictionaryEnd(encodeRawLatin1(childObj.body), 0);
+  const closeIdx = dictEnd >= 2 ? dictEnd - 2 : -1;
   if (closeIdx < 0) return null;
   const patchedBody =
     `${childObj.body.slice(0, closeIdx)}/IRT ${parentObj.objNum} ${parentObj.gen} R /RT /R ` +
@@ -216,12 +189,12 @@ function buildReplyUpdate(
     objNum: childObj.objNum,
     gen: childObj.gen,
     patchedBody,
-    content: `${childObj.objNum} ${childObj.gen} obj${patchedBody}endobj\n`,
+    content: `${childObj.objNum} ${childObj.gen} obj\n${patchedBody}\nendobj\n`,
   };
 }
 
 function collectReplyUpdates(
-  pdfText: string,
+  pdfBytes: Uint8Array,
   replies: Annotation[],
   exportableIds: ReadonlySet<string>,
 ): {
@@ -229,7 +202,7 @@ function collectReplyUpdates(
   alreadyLinkedCount: number;
   unlinkedReplyIds: string[];
 } {
-  const nmToObj = indexObjectsByNm(pdfText);
+  const nmToObj = indexObjectsByNm(pdfBytes);
   const updates: IncrementalObjUpdate[] = [];
   const unlinkedReplyIds: string[] = [];
   let alreadyLinkedCount = 0;
@@ -237,7 +210,14 @@ function collectReplyUpdates(
     const parentId = reply.inReplyTo;
     if (!parentId) continue;
     const childObj = nmToObj.get(reply.id);
-    if (childObj && /\/IRT\s+\d+\s+\d+\s+R\b/.test(childObj.body)) {
+    if (
+      childObj &&
+      scanPdfDictEntries(childObj.body).some(
+        (e) =>
+          e.decodedKey === "/IRT" &&
+          /^\d+\s+\d+\s+R\b/.test(childObj.body.slice(e.valueStart, e.valueEnd).trim()),
+      )
+    ) {
       alreadyLinkedCount += 1;
       continue;
     }
@@ -355,7 +335,7 @@ export function linkReplyAnnotationsDetailed(
     return { bytes: pdfBytes, linkedCount: 0, alreadyLinkedCount: 0, unlinkedReplyIds: [] };
   }
   const pdfText = decodeRawLatin1(pdfBytes);
-  const trailer = parseTrailerFields(pdfText);
+  const trailer = parseTrailerFields(pdfBytes, pdfText);
   if (!trailer.rootRef || trailer.prevStartXref === null || trailer.size <= 0) {
     return {
       bytes: pdfBytes,
@@ -367,7 +347,7 @@ export function linkReplyAnnotationsDetailed(
     };
   }
   const { updates, alreadyLinkedCount, unlinkedReplyIds } = collectReplyUpdates(
-    pdfText,
+    pdfBytes,
     replies,
     exportableIds,
   );

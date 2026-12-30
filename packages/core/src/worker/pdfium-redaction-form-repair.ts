@@ -1,61 +1,36 @@
 import { VellumError } from "../errors.js";
-import { parseIndirectObjects } from "../pdf-object-parser.js";
+import { formatClassicXref } from "../pdf-classic-xref.js";
+import { scanPdfDictEntries, stripBalancedPdfDictEntry } from "../pdf-dict-strip.js";
+import {
+  findDictionaryEnd,
+  parseIndirectObjects,
+  splitObjectStream,
+} from "../pdf-object-parser.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { resolveLatestPdfTrailer } from "../pdf-trailer-resolve.js";
 import { loadPdfBytesHandle, savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import { checkedMalloc } from "./wasm-memory.js";
 
-const STREAM_MARKER = encodeRawLatin1("stream");
-const ENDSTREAM_MARKER = encodeRawLatin1("endstream");
-
-function findBytes(haystack: Uint8Array, needle: Uint8Array, from = 0): number {
-  outer: for (let i = from; i <= haystack.length - needle.length; i++) {
-    for (let j = 0; j < needle.length; j++) {
-      if (haystack[i + j] !== needle[j]) continue outer;
-    }
-    return i;
-  }
-  return -1;
-}
-
 function splitDictAndStream(bodyBytes: Uint8Array): { dict: string; stream: Uint8Array } | null {
-  const sIdx = findBytes(bodyBytes, STREAM_MARKER);
-  if (sIdx < 0) return null;
-  let dataStart = sIdx + STREAM_MARKER.length;
-  if (bodyBytes[dataStart] === 0x0d && bodyBytes[dataStart + 1] === 0x0a) dataStart += 2;
-  else if (bodyBytes[dataStart] === 0x0a || bodyBytes[dataStart] === 0x0d) dataStart += 1;
-  else return null;
-  const eIdx = findBytes(bodyBytes, ENDSTREAM_MARKER, dataStart);
-  if (eIdx < 0) return null;
-  let dataEnd = eIdx;
-  if (dataEnd >= 2 && bodyBytes[dataEnd - 2] === 0x0d && bodyBytes[dataEnd - 1] === 0x0a) {
-    dataEnd -= 2;
-  } else if (dataEnd >= 1 && (bodyBytes[dataEnd - 1] === 0x0a || bodyBytes[dataEnd - 1] === 0x0d)) {
-    dataEnd -= 1;
-  }
+  const sp = splitObjectStream(bodyBytes);
+  if (!sp) return null;
   return {
-    dict: decodeRawLatin1(bodyBytes.subarray(0, sIdx)).trim(),
-    stream: bodyBytes.subarray(dataStart, dataEnd),
+    dict: decodeRawLatin1(bodyBytes.subarray(0, sp.dictEnd)).trim(),
+    stream: bodyBytes.subarray(sp.dataStart, sp.dataEnd),
   };
 }
 
 function extractFilterEntry(dict: string): string | null {
-  const match = /\/Filter\s*(?:\[[^\]]*\]|\/[^\s/<>[\]]+)/.exec(dict);
-  return match ? match[0] : null;
+  const entry = scanPdfDictEntries(dict).find((e) => e.decodedKey === "/Filter");
+  return entry ? `${entry.key} ${dict.slice(entry.valueStart, entry.valueEnd).trim()}` : null;
 }
 
-function updateDictEntry(dict: string, key: string, replacement: string | null): string {
-  const re = new RegExp(
-    `\\/${key}\\s*(?:\\[[^\\]]*\\]|\\d+\\s+\\d+\\s+R|\\/[^\\s/<>\\[\\]]+|\\d+)`,
-  );
-  if (re.test(dict)) {
-    return replacement ? dict.replace(re, replacement) : dict.replace(re, "");
-  }
-  if (!replacement) return dict;
-  const closeIdx = dict.lastIndexOf(">>");
-  if (closeIdx < 0) return dict;
-  return `${dict.slice(0, closeIdx)}${replacement} ${dict.slice(closeIdx)}`;
+function appendDictEntry(dict: string, entry: string): string {
+  const end = findDictionaryEnd(encodeRawLatin1(dict), 0);
+  if (end < 2) return dict;
+  const closeIdx = end - 2;
+  return `${dict.slice(0, closeIdx)} ${entry} ${dict.slice(closeIdx)}`;
 }
 
 function buildFormBody(
@@ -63,10 +38,12 @@ function buildFormBody(
   newStream: Uint8Array,
   newFilter: string | null,
 ): Uint8Array {
-  let updated = formDict.replace(/\/Contents\s+\d+\s+\d+\s+R\b/g, "");
-  updated = updateDictEntry(updated, "Filter", newFilter);
-  updated = updateDictEntry(updated, "Length", `/Length ${newStream.byteLength}`);
-  updated = updateDictEntry(updated, "DecodeParms", null);
+  let updated = stripBalancedPdfDictEntry(formDict, "/Contents").text;
+  updated = stripBalancedPdfDictEntry(updated, "/Filter").text;
+  updated = stripBalancedPdfDictEntry(updated, "/Length").text;
+  updated = stripBalancedPdfDictEntry(updated, "/DecodeParms").text;
+  if (newFilter) updated = appendDictEntry(updated, newFilter);
+  updated = appendDictEntry(updated, `/Length ${newStream.byteLength}`);
   const head = encodeRawLatin1(`${updated}\nstream\n`);
   const tail = encodeRawLatin1("\nendstream");
   const out = new Uint8Array(head.byteLength + newStream.byteLength + tail.byteLength);
@@ -86,26 +63,23 @@ function rebuildPdf(
   let offset = header.byteLength;
   const maxObj = objects.reduce((m, o) => Math.max(m, o.objectNumber), 0);
   const offsets = new Map<number, number>();
+  const generations = new Map<number, number>();
   for (const obj of objects) {
     offsets.set(obj.objectNumber, offset);
+    generations.set(obj.objectNumber, obj.generationNumber);
     const head = encodeRawLatin1(`${obj.objectNumber} ${obj.generationNumber} obj\n`);
     const tail = encodeRawLatin1("\nendobj\n");
     chunks.push(head, obj.bodyBytes, tail);
     offset += head.byteLength + obj.bodyBytes.byteLength + tail.byteLength;
   }
   const xrefOffset = offset;
-  const lines = [`xref\n0 ${maxObj + 1}\n0000000000 65535 f \n`];
-  for (let n = 1; n <= maxObj; n++) {
-    const off = offsets.get(n);
-    lines.push(
-      off !== undefined ? `${String(off).padStart(10, "0")} 00000 n \n` : "0000000000 65535 f \n",
-    );
-  }
-  const infoPart = infoNum !== null ? ` /Info ${infoNum} 0 R` : "";
-  lines.push(
-    `trailer\n<< /Size ${maxObj + 1} /Root ${rootNum} 0 R${infoPart} >>\nstartxref\n${xrefOffset}\n%%EOF\n`,
+  const infoPart = infoNum !== null ? ` /Info ${infoNum} ${generations.get(infoNum) ?? 0} R` : "";
+  const rootRef = `${rootNum} ${generations.get(rootNum) ?? 0} R`;
+  chunks.push(
+    encodeRawLatin1(
+      `${formatClassicXref(offsets, generations)}trailer\n<< /Size ${maxObj + 1} /Root ${rootRef}${infoPart} >>\nstartxref\n${xrefOffset}\n%%EOF\n`,
+    ),
   );
-  chunks.push(encodeRawLatin1(lines.join("")));
   const total = chunks.reduce((s, c) => s + c.byteLength, 0);
   const result = new Uint8Array(total);
   let pos = 0;
@@ -124,8 +98,20 @@ function collectFormContentReplacements(
   const replacements = new Map<number, Uint8Array>();
   for (const obj of parsed) {
     const parts = splitDictAndStream(obj.bodyBytes);
-    if (!parts || !/\/Subtype\s*\/Form\b/.test(parts.dict)) continue;
-    const match = /\/Contents\s+(\d+)\s+\d+\s+R\b/.exec(parts.dict);
+    if (!parts) continue;
+    const entries = scanPdfDictEntries(parts.dict);
+    const isForm = entries.some(
+      (e) =>
+        e.decodedKey === "/Subtype" &&
+        parts.dict.slice(e.valueStart, e.valueEnd).trim() === "/Form",
+    );
+    if (!isForm) continue;
+    const contentsEntry = entries.find((e) => e.decodedKey === "/Contents");
+    const match = contentsEntry
+      ? /^(\d+)\s+\d+\s+R\b/.exec(
+          parts.dict.slice(contentsEntry.valueStart, contentsEntry.valueEnd).trim(),
+        )
+      : null;
     if (!match) continue;
     const contentNum = Number.parseInt(match[1] ?? "0", 10);
     const contentObj = byNum.get(contentNum);

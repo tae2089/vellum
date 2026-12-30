@@ -89,7 +89,9 @@ function unpackObjectsForType3(
 export function hasType3FontInPdf(pdfBytes?: Uint8Array): boolean {
   if (!pdfBytes || pdfBytes.byteLength === 0) return false;
   const unpacked = unpackObjectsForType3(pdfBytes);
-  if (!unpacked) return /\/Subtype\s*\/Type3\b/.test(decodeRawLatin1(pdfBytes));
+  if (!unpacked || unpacked.objMap.size === 0) {
+    return isType3FontDict(decodeRawLatin1(pdfBytes));
+  }
   for (const body of unpacked.objMap.values()) {
     if (isType3FontDict(body)) return true;
   }

@@ -2,6 +2,7 @@ import { zlibInflateSync } from "../pdf-flate-inflate.js";
 import { findBytesIndex, hasPdfByteToken } from "../pdf-object-parser.js";
 import { parseAllPdfObjects } from "../pdf-objstm.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
+import { resolveLatestPdfTrailer } from "../pdf-trailer-resolve.js";
 import { resolveOrderedPages } from "../searchable-pdf-writer.js";
 import type { PageInfo } from "../types.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
@@ -67,12 +68,9 @@ export function readUserUnits(bytes: Uint8Array): number[] {
     objects.set(object.objectNumber, decodeRawLatin1(object.bodyBytes));
   }
   // The newest trailer or cross-reference stream is written last.
-  const roots = [...decodeRawLatin1(bytes.subarray(-4096)).matchAll(/\/Root\s+(\d+)\s+\d+\s+R/g)];
-  const root =
-    roots.at(-1)?.[1] ??
-    [...decodeRawLatin1(bytes).matchAll(/\/Root\s+(\d+)\s+\d+\s+R/g)].at(-1)?.[1];
-  if (!root) return [];
-  return resolveOrderedPages(Number(root), objects).map((page) => {
+  const rootObjNum = resolveLatestPdfTrailer(bytes)?.rootObjNum;
+  if (!rootObjNum) return [];
+  return resolveOrderedPages(rootObjNum, objects).map((page) => {
     const unit = Number(/\/UserUnit\s+([\d.]+)/.exec(page.dictBody)?.[1] ?? 1);
     return Number.isFinite(unit) && unit > 0 ? unit : 1;
   });

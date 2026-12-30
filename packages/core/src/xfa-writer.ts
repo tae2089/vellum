@@ -6,12 +6,13 @@ import {
   MAX_XFA_PACKETS,
   PdfDataBudget,
 } from "./pdf-data-limits.js";
+import { scanPdfDictEntries } from "./pdf-dict-strip.js";
 import {
   findDictionaryEnd,
   type ParsedIndirectObject,
-  parseIndirectObjects,
   splitObjectStream,
 } from "./pdf-object-parser.js";
+import { parseAllPdfObjects } from "./pdf-objstm.js";
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
 import {
   extractBalancedArrayInner,
@@ -128,9 +129,14 @@ export function updateXfaDatasetsXml(xfaXml: string, values: Record<string, stri
 }
 
 function parseFilterList(dict: string): string[] {
-  const arr = /\/Filter\s*\[([^\]]*)\]/.exec(dict)?.[1];
-  if (arr !== undefined) return [...arr.matchAll(/\/([A-Za-z0-9]+)/g)].map((m) => m[1] ?? "");
-  const single = /\/Filter\s*\/([A-Za-z0-9]+)/.exec(dict)?.[1];
+  const entry = scanPdfDictEntries(dict).find((e) => e.decodedKey === "/Filter");
+  if (!entry) return [];
+  const raw = dict.slice(entry.valueStart, entry.valueEnd).trim();
+  if (raw.startsWith("[")) {
+    const arr = extractBalancedArrayInner(raw, 0);
+    return arr ? [...arr.inner.matchAll(/\/([A-Za-z0-9]+)/g)].map((m) => m[1] ?? "") : [];
+  }
+  const single = /^\/([A-Za-z0-9]+)/.exec(raw)?.[1];
   return single ? [single] : [];
 }
 
@@ -148,18 +154,32 @@ function packetReferences(inner: string) {
   return { datasetsObj: datasetsObj ?? allObjs[0] ?? null, allObjs };
 }
 
+function findXfaEntryValue(dict: string, depth = 0): string | null {
+  if (depth > 8 || !dict.trimStart().startsWith("<<")) return null;
+  for (const entry of scanPdfDictEntries(dict)) {
+    const raw = dict.slice(entry.valueStart, entry.valueEnd).trim();
+    if (entry.decodedKey === "/XFA") return raw;
+    if (entry.decodedKey === "/AcroForm" && raw.startsWith("<<")) {
+      const nested = findXfaEntryValue(raw, depth + 1);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
 function findXfaReferences(objects: Iterable<ParsedIndirectObject>) {
   for (const obj of objects) {
     const end = findDictionaryEnd(obj.bodyBytes, 0);
     if (end < 0) continue;
     const dict = decodeLatin1Fast(obj.bodyBytes.subarray(0, end));
-    const arrMatch = /\/XFA\s*\[/.exec(dict);
-    if (arrMatch) {
-      const array = extractBalancedArrayInner(dict, arrMatch.index + arrMatch[0].length - 1);
+    const raw = findXfaEntryValue(dict);
+    if (!raw) continue;
+    if (raw.startsWith("[")) {
+      const array = extractBalancedArrayInner(raw, 0);
       if (array) return packetReferences(array.inner);
       continue;
     }
-    const singleRef = /\/XFA\s+(\d+)\s+\d+\s+R/.exec(dict)?.[1];
+    const singleRef = /^(\d+)\s+\d+\s+R\b/.exec(raw)?.[1];
     if (singleRef) {
       checkPdfDataLimit("xfa-packets", 1, MAX_XFA_PACKETS);
       const num = Number.parseInt(singleRef, 10);
@@ -169,7 +189,7 @@ function findXfaReferences(objects: Iterable<ParsedIndirectObject>) {
   return { datasetsObj: null, allObjs: [] };
 }
 
-function openXfaPackets(pdfBytes: Uint8Array, parsed = parseIndirectObjects(pdfBytes)) {
+function openXfaPackets(pdfBytes: Uint8Array, parsed = parseAllPdfObjects(pdfBytes)) {
   const objects = new Map<number, ParsedIndirectObject>();
   for (const obj of parsed) objects.set(obj.objectNumber, obj);
   const refs = findXfaReferences(objects.values());

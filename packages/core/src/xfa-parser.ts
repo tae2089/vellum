@@ -1,5 +1,8 @@
 import { checkPdfDataLimit } from "./pdf-data-limits.js";
+import { scanPdfDictEntries } from "./pdf-dict-strip.js";
+import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { pdfHasAcroFormXfa, resolveLatestPdfTrailer } from "./pdf-trailer-resolve.js";
 import {
   findExactIndexedLeaf,
   findMatchingLeavesBySuffix,
@@ -283,8 +286,38 @@ function resolveTemplateFieldValues(
 
 /** Checks whether raw PDF bytes declare an `/XFA` form stream inside `/AcroForm`. */
 export function detectXfaInPdf(pdfBytes: Uint8Array): boolean {
-  const latin1 = decodeRawLatin1(pdfBytes);
-  return /\/XFA\s*(?:\[|\d+\s+\d+\s+R)/.test(latin1);
+  if (pdfBytes.byteLength === 0) return false;
+  if (resolveLatestPdfTrailer(pdfBytes)?.rootObjNum) {
+    return pdfHasAcroFormXfa(pdfBytes);
+  }
+  const byNum = new Map<number, string>();
+  const objs = parseIndirectObjects(pdfBytes);
+  for (const obj of objs) {
+    const sp = splitObjectStream(obj.bodyBytes);
+    byNum.set(
+      obj.objectNumber,
+      decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes),
+    );
+  }
+  for (const dict of byNum.values()) {
+    const entries = scanPdfDictEntries(dict);
+    const isCatalog = entries.some(
+      (e) => e.decodedKey === "/Type" && dict.slice(e.valueStart, e.valueEnd).trim() === "/Catalog",
+    );
+    if (!isCatalog) continue;
+    const acroEntry = entries.find((e) => e.decodedKey === "/AcroForm");
+    if (!acroEntry) continue;
+    const acroRaw = dict.slice(acroEntry.valueStart, acroEntry.valueEnd).trim();
+    const acroRef = /^(\d+)\s+\d+\s+R\b/.exec(acroRaw)?.[1];
+    const acroDict = acroRef ? byNum.get(Number.parseInt(acroRef, 10)) : acroRaw;
+    if (
+      acroDict?.trimStart().startsWith("<<") &&
+      scanPdfDictEntries(acroDict).some((e) => e.decodedKey === "/XFA")
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

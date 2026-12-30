@@ -1,7 +1,10 @@
 import { VellumError } from "./errors.js";
-import { readPdfForRewrite } from "./pdf-classic-xref.js";
+import { scanPdfDictEntries } from "./pdf-dict-strip.js";
 import { splitObjectStream } from "./pdf-object-parser.js";
+import { parseAllPdfObjects } from "./pdf-objstm.js";
+import { extractBalancedArrayInner } from "./pdf-page-tree-parse.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
+import { resolveLatestPdfTrailer } from "./pdf-trailer-resolve.js";
 import { detectXfaInPdf } from "./xfa-parser.js";
 
 /**
@@ -99,39 +102,46 @@ function readObjectDictText(
   return objMap.get(objNum);
 }
 
+function readDictEntryValue(dict: string, key: string): string | undefined {
+  const entry = scanPdfDictEntries(dict).find((e) => e.decodedKey === key);
+  return entry ? dict.slice(entry.valueStart, entry.valueEnd).trim() : undefined;
+}
+
 function resolveFieldsArrayText(
   acroFormDict: string,
   objMap: ReadonlyMap<number, string>,
 ): string | null {
-  const inline = /\/Fields\s*\[([\s\S]*?)\]/.exec(acroFormDict);
-  if (inline?.[1] !== undefined) return inline[1];
-  const ref = /\/Fields\s+(\d+)\s+\d+\s+R/.exec(acroFormDict);
+  const rawFields = readDictEntryValue(acroFormDict, "/Fields");
+  if (!rawFields) return null;
+  if (rawFields.startsWith("[")) {
+    return extractBalancedArrayInner(rawFields, 0)?.inner ?? null;
+  }
+  const ref = /^(\d+)\s+\d+\s+R\b/.exec(rawFields);
   if (ref?.[1]) {
-    const body = readObjectDictText(Number.parseInt(ref[1], 10), objMap);
-    const indirect = body ? /\[([\s\S]*?)\]/.exec(body) : null;
-    if (indirect?.[1] !== undefined) return indirect[1];
+    const body = readObjectDictText(Number.parseInt(ref[1], 10), objMap)?.trimStart();
+    if (body?.startsWith("[")) return extractBalancedArrayInner(body, 0)?.inner ?? null;
   }
   return null;
 }
 
 function resolveAcroFormDict(rootDict: string, objMap: ReadonlyMap<number, string>): string | null {
-  const inlineAcro = /\/AcroForm\s*<<([\s\S]*?)>>/.exec(rootDict);
-  if (inlineAcro?.[1] !== undefined) return inlineAcro[1];
-  const acroRef = /\/AcroForm\s+(\d+)\s+\d+\s+R/.exec(rootDict);
+  const rawAcro = readDictEntryValue(rootDict, "/AcroForm");
+  if (!rawAcro) return null;
+  if (rawAcro.startsWith("<<")) return rawAcro;
+  const acroRef = /^(\d+)\s+\d+\s+R\b/.exec(rawAcro);
   if (!acroRef?.[1]) return null;
   return readObjectDictText(Number.parseInt(acroRef[1], 10), objMap) ?? null;
 }
 
 /**
  * Reopens a generated AcroForm PDF buffer and counts unique field references declared
- * in the catalog `/AcroForm /Fields` array. Returns `null` when it cannot be verified.
+ * in the catalog `/AcroForm /Fields` array (including `/ObjStm`). Returns `null` when it cannot be verified.
  */
 export function countConvertedFieldsInPdf(pdfBytes: Uint8Array): number | null {
   try {
-    const { objects, fields, compressed } = readPdfForRewrite(pdfBytes);
-    if (compressed) return null;
-    const rootObjNum = Number.parseInt(fields.get("Root") ?? "0", 10);
-    if (rootObjNum <= 0) return null;
+    const trailer = resolveLatestPdfTrailer(pdfBytes);
+    if (!trailer || trailer.encrypted || !trailer.rootObjNum) return null;
+    const objects = parseAllPdfObjects(pdfBytes);
     const objMap = new Map<number, string>();
     for (const obj of objects) {
       const sp = splitObjectStream(obj.bodyBytes);
@@ -140,7 +150,7 @@ export function countConvertedFieldsInPdf(pdfBytes: Uint8Array): number | null {
         decodeRawLatin1(sp ? obj.bodyBytes.subarray(0, sp.dictEnd) : obj.bodyBytes),
       );
     }
-    const rootDict = readObjectDictText(rootObjNum, objMap);
+    const rootDict = readObjectDictText(trailer.rootObjNum, objMap);
     const acroDict = rootDict ? resolveAcroFormDict(rootDict, objMap) : null;
     const fieldsArray = acroDict ? resolveFieldsArrayText(acroDict, objMap) : null;
     if (fieldsArray === null) return null;
