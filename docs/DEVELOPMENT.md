@@ -80,11 +80,17 @@
 | **C++ 포맷**             | `.clang-format`                                           | Google 기반 C++17 스타일(4-space, ColumnLimit 100) — 에디터/Docker 빌드 일관성                                                                                                                   |
 | **CI 게이트**            | `.github/workflows/ci.yml`                                | `main` 푸시 및 모든 PR에서 `pnpm verify` 자동 실행                                                                                                                                               |
 
-테스트 파일명 규칙의 예외는 `scripts/custom-lint-exceptions.json`에 기록합니다. `fixture`는 경로를 뺀 소문자 파일명입니다. 같은 위치의 비교 대상이 다른 등록 파일로 바뀌면 새 위반과 쓰이지 않는 기존 예외를 함께 보고합니다.
-
 ### Office XML 정규식 진단
 
+테스트 파일명 규칙의 예외는 `scripts/custom-lint-exceptions.json`에 기록합니다. `fixture`는 경로를 뺀 소문자 파일명입니다. 같은 위치의 비교 대상이 다른 등록 파일로 바뀌면 새 위반과 쓰이지 않는 기존 예외를 함께 보고합니다.
+
 `node scripts/custom-lint.mjs --diagnose-office-xml`로 Office 어댑터의 XML 추출 정규식 후보를 검토합니다. `--check-office-xml`로 같은 검사를 실행하면 후보 또는 사용되지 않는 예외가 남을 때 종료 코드 1을 반환합니다. 승인된 예외 목록은 두 명령 모두 `--reviewed-exceptions <파일>`로 지정합니다. 승인 기준과 기본 CI 적용 범위는 [#4314](https://github.com/tae2089/vellum/issues/4314)에서 확정합니다.
+
+### UI 좌표 진단
+
+`node scripts/custom-lint.mjs --diagnose-ui-coordinates`로 추적 중인 UI 소스를 검사합니다. 명령 뒤에 경로를 넘기면 해당 파일에서 같은 진단을 실행합니다. 진단에는 파일·행·열과 규칙 ID `ui-fixed-coordinate`가 포함됩니다. `--check-ui-coordinates`로 같은 검사를 실행하면 고정 좌표 후보가 남을 때 종료 코드 1을 반환합니다.
+
+TypeScript의 표준 DOM 선언으로 확인되는 `clientX`·`clientY` 또는 `getBoundingClientRect()`의 위치를 0이 아닌 숫자와 직접 비교하는 후보를 보여 줍니다. 좌표를 같은 함수에서 한 번 대입한 변수도 검사합니다. 여기에는 포인터 좌표를 객체 구조 분해로 꺼내거나 이름을 바꿔 대입한 경우가 포함됩니다. 코드에서 타입을 확인할 수 없거나 동명 사용자 정의 필드가 함께 나타나는 경우는 진단 범위에서 제외합니다. 비교 기준은 실측한 DOM 위치나 크기에서 가져오고, 의도한 고정값은 해당 파일·위치, 규칙 ID, 근거, 관련 이슈를 남겨 검토합니다. 현재 진단은 검토용이며 CI 차단 범위는 [#4315](https://github.com/tae2089/vellum/issues/4315)에서 확정합니다.
 
 ### 코드 스타일 · 네이밍 · 폴더 구조 규칙
 
