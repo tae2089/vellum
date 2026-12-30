@@ -13,7 +13,6 @@ import {
   readChartChildren,
 } from "./office-chart/chart-xml-children.js";
 import { parseMajorTickMark } from "./office-chart/major-tick-marks.js";
-import { parseManualChartLayout } from "./office-chart/manual-layout.js";
 import { parseUnsignedChartVal } from "./office-chart/series-order.js";
 import { readChart3DSurface } from "./office-chart/style-effects.js";
 import { extractSolidFillHex } from "./office-chart-format.js";
@@ -233,38 +232,6 @@ export function parseChartAxesMeta(
     ...(secondaryValAxis ? { secondaryValAxis } : {}),
     ...(scatterXAxis ? { scatterXAxis } : {}),
     ...(scatterXIds.size > 1 ? { scatterXAxes } : {}),
-  };
-}
-
-/**
- * Parses legend visibility and position from `<c:chart>`.
- * Bare plot snippets without `<c:chart>` return `{}` (backward-compatible default: shown).
- * Charts WITH `<c:chart>` and no `<c:legend>` (or `<c:delete val="1"/>`) return `showLegend: false`.
- */
-export function parseLegendMeta(
-  xml: string,
-): Pick<OoxmlChart, "showLegend" | "legendPos" | "deletedLegendEntries" | "legendLayout"> {
-  const chartNode = matchBalancedTags(xml, ["c:chart"])[0];
-  if (!chartNode) return {};
-  const legendNode = matchBalancedTags(chartNode.body, ["c:legend", "c:plotArea", "c:title"]).find(
-    (n) => n.tag === "c:legend",
-  );
-  if (!legendNode) return { showLegend: false };
-  const nodes = matchBalancedTags(legendNode.body, ["c:legendEntry", "c:delete", "c:extLst"]);
-  const deleted = nodes.find((n) => n.tag === "c:delete");
-  if (deleted && parseBoolTagVal(deleted.full, "c:delete") === true) return { showLegend: false };
-  const deletedLegendEntries: number[] = [];
-  for (const entry of nodes) {
-    if (entry.tag !== "c:legendEntry" || parseBoolTagVal(entry.body, "c:delete") !== true) continue;
-    const index = parseUnsignedChartVal(matchBalancedTags(entry.body, ["c:idx"])[0]?.attrs ?? "");
-    if (index !== undefined) deletedLegendEntries.push(index);
-  }
-  const pos = /<c:legendPos\b[^>]*\bval\s*=\s*["']([^"']+)["']/i.exec(legendNode.body)?.[1];
-  const legendLayout = parseManualChartLayout(legendNode.body);
-  return {
-    ...(pos ? { legendPos: pos } : {}),
-    ...(legendLayout ? { legendLayout } : {}),
-    ...(deletedLegendEntries.length > 0 ? { deletedLegendEntries } : {}),
   };
 }
 
