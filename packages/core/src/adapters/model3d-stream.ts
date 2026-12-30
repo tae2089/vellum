@@ -233,18 +233,26 @@ export async function streamBinaryStlMesh(
 }
 
 /** Streams an OBJ text file line-by-line in 4 MiB chunks with deterministic face/vertex caps. */
-function appendObjFace(line: string, verticesLen: number, faces: TriFace[]): boolean {
+function appendObjFace(
+  line: string,
+  declaredVertexCount: number,
+  retainedVertexCount: number,
+  faces: TriFace[],
+): boolean {
   if (faces.length >= MAX_OBJ_FACES) return false;
   const idxs = line
     .split(/\s+/)
     .slice(1)
     .map((t) => Number.parseInt(t.split("/")[0] ?? "0", 10))
-    .map((n) => (n < 0 ? verticesLen + n : n - 1))
-    .filter((n) => n >= 0 && n < verticesLen);
-  for (let i = 1; i + 1 < idxs.length && faces.length < MAX_OBJ_FACES; i++) {
-    const a = idxs[0];
-    const b = idxs[i];
-    const c = idxs[i + 1];
+    .map((n) => (n < 0 ? declaredVertexCount + n : n - 1));
+  // Retained vertices are a prefix of the declaration order. Dropping just an
+  // omitted index would connect neighboring vertices into a different face.
+  if (idxs.some((n) => n >= retainedVertexCount && n < declaredVertexCount)) return true;
+  const retainedIndices = idxs.filter((n) => n >= 0 && n < retainedVertexCount);
+  for (let i = 1; i + 1 < retainedIndices.length && faces.length < MAX_OBJ_FACES; i++) {
+    const a = retainedIndices[0];
+    const b = retainedIndices[i];
+    const c = retainedIndices[i + 1];
     if (a !== undefined && b !== undefined && c !== undefined) faces.push([a, b, c]);
   }
   return true;
@@ -254,10 +262,12 @@ function appendObjFace(line: string, verticesLen: number, faces: TriFace[]): boo
 export async function streamObjMesh(source: RandomAccessSource): Promise<Mesh3d> {
   const vertices: Vec3[] = [];
   const faces: TriFace[] = [];
+  let declaredVertexCount = 0;
   let truncated = false;
   await streamTextLines(source, (line) => {
     const trimmed = line.trim();
     if (trimmed.startsWith("v ")) {
+      declaredVertexCount++;
       if (vertices.length >= MAX_OBJ_VERTICES) {
         truncated = true;
         return undefined;
@@ -266,7 +276,10 @@ export async function streamObjMesh(source: RandomAccessSource): Promise<Mesh3d>
       vertices.push([Number(p[1]) || 0, Number(p[2]) || 0, Number(p[3]) || 0]);
       return undefined;
     }
-    if (trimmed.startsWith("f ") && !appendObjFace(trimmed, vertices.length, faces)) {
+    if (
+      trimmed.startsWith("f ") &&
+      !appendObjFace(trimmed, declaredVertexCount, vertices.length, faces)
+    ) {
       truncated = true;
       return false;
     }
