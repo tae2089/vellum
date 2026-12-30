@@ -1,3 +1,5 @@
+import { truncateToGraphemeBoundary } from "./graphemes.js";
+
 const DEFAULT_MAX_LENGTH = 120;
 
 function isBidiOrControlCode(code: number): boolean {
@@ -17,11 +19,7 @@ function cleanName(raw: string): string {
 
 function shorten(cleaned: string, limit: number): string {
   if (cleaned.length <= limit) return cleaned;
-  let end = limit - 1;
-  // Keep the UTF-16 length budget without splitting a surrogate pair.
-  const last = cleaned.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end--;
-  return `${cleaned.slice(0, end).trimEnd()}…`;
+  return `${truncateToGraphemeBoundary(cleaned, limit - 1).trimEnd()}…`;
 }
 
 /**

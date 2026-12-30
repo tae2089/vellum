@@ -13,6 +13,7 @@ export function* graphemes(token: string): Iterable<string> {
 /** Fits a string to a UTF-16 code unit budget using the available grapheme segmentation. */
 export function truncateToGraphemeBoundary(text: string, maxCodeUnits: number): string {
   if (text.length <= maxCodeUnits) return text;
+  if (!(maxCodeUnits > 0)) return "";
   let end = 0;
   for (const segment of graphemes(text)) {
     if (end + segment.length > maxCodeUnits) break;
