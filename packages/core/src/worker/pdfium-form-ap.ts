@@ -200,7 +200,7 @@ function findOrCreateHelvFont(
 function matchesCjkFont(body: string, spec: ScriptFontSpec): boolean {
   return (
     getPdfDictName(body, "/Subtype") === "/Type0" &&
-    getPdfDictName(body, "/Encoding") === `/${spec.encoding}` &&
+    getPdfDictName(body, "/Encoding") === spec.encoding &&
     hasTopLevelPdfDictKey(body, "/DescendantFonts")
   );
 }
