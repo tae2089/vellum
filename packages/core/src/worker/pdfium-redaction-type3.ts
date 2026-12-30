@@ -1,10 +1,11 @@
 import { VellumError } from "../errors.js";
-import { parseIndirectObjects } from "../pdf-object-parser.js";
+import { scanPdfDictEntries } from "../pdf-dict-strip.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { scanPdfReferences } from "../pdf-reference-scan.js";
 import { resolveLatestPdfTrailer } from "../pdf-trailer-resolve.js";
 import { resolveOrderedPages } from "../searchable-pdf-writer.js";
 import type { PageInfo } from "../types.js";
+import { unpackPdfForRedactionScrub } from "./pdf-redact-unpack.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import type { PartialRedactPdfiumModule } from "./pdfium-redaction-partial.js";
 import { readSafeCharBox } from "./pdfium-redaction-text.js";
@@ -56,43 +57,79 @@ export function countUnredactedChars(
 
 const FPDF_BITMAP_BGRA = 4;
 
-export function hasType3FontInPdf(pdfBytes?: Uint8Array): boolean {
-  if (!pdfBytes || pdfBytes.byteLength === 0) return false;
-  return /\/Subtype\s*\/Type3\b/.test(decodeRawLatin1(pdfBytes));
+function isType3FontDict(dictText: string): boolean {
+  return scanPdfDictEntries(dictText).some(
+    (e) =>
+      e.decodedKey === "/Subtype" &&
+      /^\/Type3(?=$|[\s/<>[\]()%])/.test(dictText.slice(e.valueStart, e.valueEnd)),
+  );
 }
 
-function dictReferencesType3Font(dictBody: string, objMap: ReadonlyMap<number, string>): boolean {
-  let resourcesText = dictBody;
-  const resRef = /\/Resources\s+(\d+)\s+\d+\s+R/.exec(resourcesText)?.[1];
-  if (resRef) resourcesText = objMap.get(Number.parseInt(resRef, 10)) ?? resourcesText;
-  if (/\/Subtype\s*\/Type3\b/.test(resourcesText)) return true;
-  let fontText = resourcesText;
-  const fontRef = /\/Font\s+(\d+)\s+\d+\s+R/.exec(fontText)?.[1];
-  if (fontRef) fontText = objMap.get(Number.parseInt(fontRef, 10)) ?? fontText;
-  for (const { objectNumber } of scanPdfReferences(fontText)) {
-    const body = objMap.get(objectNumber) ?? "";
-    if (/\/Subtype\s*\/Type3\b/.test(body)) return true;
+function getDictEntryRaw(dictText: string, key: string): string | undefined {
+  const entry = scanPdfDictEntries(dictText).find((e) => e.decodedKey === key);
+  return entry ? dictText.slice(entry.valueStart, entry.valueEnd).trim() : undefined;
+}
+
+function unpackObjectsForType3(
+  pdfBytes: Uint8Array,
+): { objMap: Map<number, string>; rootObjNum: number } | null {
+  try {
+    const unpacked = unpackPdfForRedactionScrub(pdfBytes, "Type 3 font detection", false);
+    const objMap = new Map<number, string>();
+    for (const obj of unpacked.objects) {
+      objMap.set(obj.objectNumber, decodeRawLatin1(obj.bodyBytes));
+    }
+    const rootObjNum = unpacked.rootObjNum || (resolveLatestPdfTrailer(pdfBytes)?.rootObjNum ?? 0);
+    return { objMap, rootObjNum };
+  } catch {
+    return null;
+  }
+}
+
+export function hasType3FontInPdf(pdfBytes?: Uint8Array): boolean {
+  if (!pdfBytes || pdfBytes.byteLength === 0) return false;
+  const unpacked = unpackObjectsForType3(pdfBytes);
+  if (!unpacked) return /\/Subtype\s*\/Type3\b/.test(decodeRawLatin1(pdfBytes));
+  for (const body of unpacked.objMap.values()) {
+    if (isType3FontDict(body)) return true;
   }
   return false;
 }
 
-/** Detects whether a specific page (including inherited `/Parent` `/Resources`) references a `/Subtype /Type3` font (#641, #701). */
-export function pageUsesType3Font(pdfBytes: Uint8Array | undefined, pageIndex: number): boolean {
-  if (!pdfBytes || pdfBytes.byteLength === 0 || !hasType3FontInPdf(pdfBytes)) return false;
-  const trailer = resolveLatestPdfTrailer(pdfBytes);
-  if (!trailer?.rootObjNum) return true;
-  const objMap = new Map<number, string>();
-  for (const obj of parseIndirectObjects(pdfBytes)) {
-    objMap.set(obj.objectNumber, decodeRawLatin1(obj.bodyBytes));
+function dictReferencesType3Font(dictBody: string, objMap: ReadonlyMap<number, string>): boolean {
+  const resRaw = getDictEntryRaw(dictBody, "/Resources");
+  if (!resRaw) return false;
+  const resRef = /^(\d+)\s+\d+\s+R\b/.exec(resRaw)?.[1];
+  const resourcesText = resRef ? (objMap.get(Number.parseInt(resRef, 10)) ?? resRaw) : resRaw;
+  if (isType3FontDict(resourcesText)) return true;
+  const fontRaw = getDictEntryRaw(resourcesText, "/Font");
+  if (!fontRaw) return false;
+  const fontRef = /^(\d+)\s+\d+\s+R\b/.exec(fontRaw)?.[1];
+  const fontText = fontRef ? (objMap.get(Number.parseInt(fontRef, 10)) ?? fontRaw) : fontRaw;
+  if (isType3FontDict(fontText)) return true;
+  for (const { objectNumber } of scanPdfReferences(fontText)) {
+    const body = objMap.get(objectNumber) ?? "";
+    if (isType3FontDict(body)) return true;
   }
-  const target = resolveOrderedPages(trailer.rootObjNum, objMap)[pageIndex];
-  if (!target) return true;
+  return false;
+}
+
+/** Detects whether a specific page (including inherited `/Parent` `/Resources` and `/ObjStm`) references a `/Subtype /Type3` font (#641, #701, #4050). */
+export function pageUsesType3Font(pdfBytes: Uint8Array | undefined, pageIndex: number): boolean {
+  if (!pdfBytes || pdfBytes.byteLength === 0) return false;
+  const unpacked = unpackObjectsForType3(pdfBytes);
+  if (!unpacked) return /\/Subtype\s*\/Type3\b/.test(decodeRawLatin1(pdfBytes));
+  const { objMap, rootObjNum } = unpacked;
+  if (!rootObjNum) return [...objMap.values()].some(isType3FontDict);
+  const target = resolveOrderedPages(rootObjNum, objMap)[pageIndex];
+  if (!target) return [...objMap.values()].some(isType3FontDict);
   let curDict: string | undefined = target.dictBody;
   const seen = new Set<string>();
   while (curDict && !seen.has(curDict)) {
     seen.add(curDict);
     if (dictReferencesType3Font(curDict, objMap)) return true;
-    const parentRef: string | undefined = /\/Parent\s+(\d+)\s+\d+\s+R/.exec(curDict)?.[1];
+    const parentRaw = getDictEntryRaw(curDict, "/Parent");
+    const parentRef = parentRaw ? /^(\d+)\s+\d+\s+R\b/.exec(parentRaw)?.[1] : undefined;
     curDict = parentRef ? objMap.get(Number.parseInt(parentRef, 10)) : undefined;
   }
   return false;

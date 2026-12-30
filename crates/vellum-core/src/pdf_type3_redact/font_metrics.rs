@@ -74,8 +74,12 @@ pub(crate) fn transform_box(b: RectBox, m: Matrix6) -> RectBox {
 pub(crate) struct FontMetrics {
     pub(crate) obj_num: u32,
     pub(crate) code_bytes: u8,
+    pub(crate) is_type3: bool,
+    pub(crate) vertical: bool,
     pub(crate) font_matrix: Matrix6,
     pub(crate) default_bbox: RectBox,
+    pub(crate) ascent: f64,
+    pub(crate) descent: f64,
     pub(crate) widths: BTreeMap<u32, f64>,
     pub(crate) default_width: f64,
     pub(crate) code_to_glyph: BTreeMap<u32, String>,
@@ -165,13 +169,29 @@ fn parse_type3_metrics(
     FontMetrics {
         obj_num,
         code_bytes: 1,
+        is_type3: true,
+        vertical: false,
         font_matrix,
         default_bbox,
+        ascent: default_bbox.top,
+        descent: default_bbox.bottom,
         widths,
         default_width: 0.0,
         code_to_glyph,
         glyph_boxes,
     }
+}
+
+fn parse_ascent_descent(fd_dict: &str, bbox: RectBox) -> (f64, f64) {
+    let ascent = get_dict_value(fd_dict, "/Ascent")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .unwrap_or(bbox.top);
+    let descent = get_dict_value(fd_dict, "/Descent")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v < 0.0)
+        .unwrap_or(bbox.bottom);
+    (ascent, descent)
 }
 
 pub(crate) fn parse_font_metrics(
@@ -183,13 +203,14 @@ pub(crate) fn parse_font_metrics(
     match get_dict_value(dict, "/Subtype")?.as_str() {
         "/Type3" => Some(parse_type3_metrics(obj_num, dict, obj_map, raw_obj_map)),
         "/Type0" => {
-            if get_dict_value(dict, "/Encoding")?.trim() != "/Identity-H" {
-                return None;
-            }
+            let vertical = match get_dict_value(dict, "/Encoding")?.trim() {
+                "/Identity-H" => false,
+                "/Identity-V" => true,
+                _ => return None,
+            };
             let desc_raw =
                 resolve_dict_text(get_dict_value(dict, "/DescendantFonts").as_deref(), obj_map);
-            let desc_ref = parse_all_refs(&desc_raw).into_iter().next()?;
-            let desc_dict = obj_map.get(&desc_ref)?;
+            let desc_dict = obj_map.get(&parse_all_refs(&desc_raw).into_iter().next()?)?;
             let default_width = get_dict_value(desc_dict, "/DW")
                 .and_then(|v| v.parse::<f64>().ok())
                 .unwrap_or(1000.0);
@@ -208,11 +229,16 @@ pub(crate) fn parse_font_metrics(
                     top: 800.0,
                 },
             );
+            let (ascent, descent) = parse_ascent_descent(&fd_dict, default_bbox);
             Some(FontMetrics {
                 obj_num,
                 code_bytes: 2,
+                is_type3: false,
+                vertical,
                 font_matrix: [0.001, 0.0, 0.0, 0.001, 0.0, 0.0],
                 default_bbox,
+                ascent,
+                descent,
                 widths,
                 default_width,
                 code_to_glyph: BTreeMap::new(),
@@ -242,11 +268,16 @@ pub(crate) fn parse_font_metrics(
                     top: 800.0,
                 },
             );
+            let (ascent, descent) = parse_ascent_descent(&fd_dict, default_bbox);
             Some(FontMetrics {
                 obj_num,
                 code_bytes: 1,
+                is_type3: false,
+                vertical: false,
                 font_matrix: [0.001, 0.0, 0.0, 0.001, 0.0, 0.0],
                 default_bbox,
+                ascent,
+                descent,
                 widths,
                 default_width: 500.0,
                 code_to_glyph: BTreeMap::new(),
@@ -281,12 +312,27 @@ pub(crate) fn measure_glyph_in_page_space(
         .copied()
         .unwrap_or(font.default_width);
     let w0 = raw_w * font.font_matrix[0];
-    let local = font
-        .code_to_glyph
-        .get(&code)
-        .and_then(|name| font.glyph_boxes.get(name))
-        .copied()
-        .unwrap_or(font.default_bbox);
+    let local = if font.is_type3 {
+        font.code_to_glyph
+            .get(&code)
+            .and_then(|name| font.glyph_boxes.get(name))
+            .copied()
+            .unwrap_or(font.default_bbox)
+    } else if font.vertical {
+        RectBox {
+            left: -raw_w * 0.5,
+            bottom: -1000.0,
+            right: raw_w * 0.5,
+            top: 0.0,
+        }
+    } else {
+        RectBox {
+            left: 0.0,
+            bottom: font.descent.min(font.ascent),
+            right: raw_w.max(1.0),
+            top: font.ascent.max(font.descent),
+        }
+    };
     (w0, transform_box(local, mul_matrix(trm, font.font_matrix)))
 }
 

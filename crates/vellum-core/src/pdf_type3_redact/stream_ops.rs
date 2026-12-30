@@ -183,16 +183,24 @@ fn is_structural_subpath(sub: &SubPathBuf, b: RectBox, boxes: &[RectBox]) -> boo
     let pw = (b.right - b.left).max(0.0);
     let ph = (b.top - b.bottom).max(0.0);
     let area = pw * ph;
-    if area <= 0.0 || sub.has_bezier || sub.seg_count > 6 {
+    if area <= 0.0 || sub.has_bezier || sub.seg_count > 4 {
         return false;
     }
     let mut covered = 0.0;
+    let mut max_box_width = 0.0_f64;
+    let mut max_box_height = 0.0_f64;
     for m in boxes {
         let ix = (b.right.min(m.right) - b.left.max(m.left)).max(0.0);
         let iy = (b.top.min(m.top) - b.bottom.max(m.bottom)).max(0.0);
-        covered += ix * iy;
+        if ix > 0.0 && iy > 0.0 {
+            covered += ix * iy;
+            max_box_width = max_box_width.max((m.right - m.left).max(0.0));
+            max_box_height = max_box_height.max((m.top - m.bottom).max(0.0));
+        }
     }
-    covered < area * 0.5 && (pw <= 3.0 || ph <= 3.0 || sub.seg_count <= 5)
+    let long_vertical = pw <= 3.0 && ph >= max_box_height * 3.0 && ph >= 24.0;
+    let long_horizontal = ph <= 3.0 && pw >= max_box_width * 3.0 && pw >= 24.0;
+    covered < area * 0.25 && (long_vertical || long_horizontal)
 }
 
 fn flush_clip_only_path(
@@ -281,4 +289,46 @@ pub(crate) fn flush_path(
         out.push(format!("{kept_ops}\n{op}"));
     }
     (None, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redacts_short_thin_strokes_and_keeps_long_borders() {
+        let mask = RectBox {
+            left: 10.0,
+            bottom: 10.0,
+            right: 30.0,
+            top: 20.0,
+        };
+        let short_stroke = SubPathBuf {
+            ops: Vec::new(),
+            pts: vec![(15.0, 15.0), (25.0, 15.0)],
+            has_bezier: false,
+            seg_count: 1,
+        };
+        let short_box = RectBox {
+            left: 15.0,
+            bottom: 14.5,
+            right: 25.0,
+            top: 15.5,
+        };
+        assert!(!is_structural_subpath(&short_stroke, short_box, &[mask]));
+
+        let border = SubPathBuf {
+            ops: Vec::new(),
+            pts: vec![(0.0, 15.0), (200.0, 15.0)],
+            has_bezier: false,
+            seg_count: 1,
+        };
+        let border_box = RectBox {
+            left: 0.0,
+            bottom: 14.5,
+            right: 200.0,
+            top: 15.5,
+        };
+        assert!(is_structural_subpath(&border, border_box, &[mask]));
+    }
 }
