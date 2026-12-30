@@ -77,10 +77,12 @@ function readFiletimeProperty(view: DataView, tag: number): string {
   // Top-level message __properties_version1.0 has a 32-byte header, then 16-byte property entries.
   for (let off = 32; off + 16 <= view.byteLength; off += 16) {
     if (view.getUint32(off, true) !== tag) continue;
-    const lo = view.getUint32(off + 8, true);
-    const hi = view.getUint32(off + 12, true);
-    const ms = (hi * 0x100000000 + lo) / 10_000 - EPOCH_DIFF_MS;
-    if (Number.isFinite(ms) && ms > 0) return new Date(ms).toUTCString();
+    const ticks = view.getBigUint64(off + 8, true);
+    if (ticks === 0n) continue;
+    // The displayed date has second precision. Divide before converting to Number
+    // so a fractional second just before the Unix epoch stays in the preceding second.
+    const seconds = Number(ticks / 10_000_000n);
+    return new Date(seconds * 1_000 - EPOCH_DIFF_MS).toUTCString();
   }
   return "";
 }
