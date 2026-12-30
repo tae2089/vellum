@@ -6,7 +6,9 @@ use crate::xlsx::colors::{default_indexed_colors, normalize_argb, parse_theme_sl
 use crate::xlsx::numfmt_round::is_valid_numfmt_code;
 use crate::xlsx::styles_dxf::{DxfAcc, TableStylesAcc};
 use crate::xlsx::styles_handlers::{handle_border_start, handle_fill_start, handle_font_start};
-use crate::xlsx::styles_parts::{FillBuilder, apply_xf_alignment, build_xf_from_attrs};
+use crate::xlsx::styles_parts::{
+    FillBuilder, apply_xf_alignment, build_xf_from_attrs, inherit_style_xf,
+};
 pub use crate::xlsx::styles_parts::{
     FillEntry, FontEntry, ParsedStyles, XlsxStyleInfo, parse_underline_attr,
 };
@@ -23,11 +25,11 @@ enum Section {
     Fonts,
     Fills,
     Borders,
+    CellStyleXfs,
     CellXfs,
     Dxfs,
     TableStyles,
     IndexedColors,
-    Other,
 }
 
 struct StyleParseState {
@@ -36,6 +38,7 @@ struct StyleParseState {
     fonts: Vec<FontEntry>,
     fills: Vec<FillEntry>,
     borders: Vec<Option<XlsxCellBorders>>,
+    style_xfs: Vec<XlsxStyleInfo>,
     xfs: Vec<XlsxStyleInfo>,
     dxfs: Vec<XlsxDxfStyle>,
     table_styles: TableStylesAcc,
@@ -81,10 +84,7 @@ impl StyleParseState {
                     }
                 }
                 "indexedColors" if !self_closing => self.section = Section::IndexedColors,
-                "cellStyleXfs" if !self_closing => {
-                    self.section = Section::Other;
-                    self.skip_depth = 1;
-                }
+                "cellStyleXfs" if !self_closing => self.section = Section::CellStyleXfs,
                 _ => {}
             }
             return;
@@ -143,9 +143,30 @@ impl StyleParseState {
                 &self.theme_slots,
                 &self.indexed_colors,
             ),
-            Section::CellXfs => {
+            Section::CellStyleXfs => {
                 if ln == "xf" {
                     let xf = build_xf_from_attrs(attrs, &self.fonts, &self.fills, &self.borders);
+                    if self_closing {
+                        self.style_xfs.push(xf);
+                    } else {
+                        self.cur_xf = Some(xf);
+                    }
+                } else if let Some(xf) = self.cur_xf.as_mut()
+                    && ln == "alignment"
+                {
+                    apply_xf_alignment(xf, attrs);
+                }
+            }
+            Section::CellXfs => {
+                if ln == "xf" {
+                    let mut xf =
+                        build_xf_from_attrs(attrs, &self.fonts, &self.fills, &self.borders);
+                    if let Some(base) = find_attr(attrs, "xfId")
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .and_then(|id| self.style_xfs.get(id))
+                    {
+                        inherit_style_xf(&mut xf, base, attrs);
+                    }
                     if self_closing {
                         self.xfs.push(xf);
                     } else {
@@ -229,6 +250,12 @@ impl StyleParseState {
                 self.cur_border_side = None;
             }
             Section::Borders if ln == "borders" => self.section = Section::Root,
+            Section::CellStyleXfs if ln == "xf" => {
+                if let Some(xf) = self.cur_xf.take() {
+                    self.style_xfs.push(xf);
+                }
+            }
+            Section::CellStyleXfs if ln == "cellStyleXfs" => self.section = Section::Root,
             Section::CellXfs if ln == "xf" => {
                 if let Some(xf) = self.cur_xf.take() {
                     self.xfs.push(xf);
@@ -278,6 +305,7 @@ pub fn parse_xlsx_styles(styles_xml: Option<&str>, theme_xml: Option<&str>) -> P
         fonts: Vec::new(),
         fills: Vec::new(),
         borders: Vec::new(),
+        style_xfs: Vec::new(),
         xfs: Vec::new(),
         dxfs: Vec::new(),
         table_styles: TableStylesAcc::default(),
@@ -323,5 +351,6 @@ pub fn parse_xlsx_styles(styles_xml: Option<&str>, theme_xml: Option<&str>) -> P
         indexed_colors: st.indexed_colors,
         dxfs: st.dxfs,
         table_styles,
+        locale: None,
     }
 }

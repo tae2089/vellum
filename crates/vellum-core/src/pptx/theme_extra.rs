@@ -61,9 +61,33 @@ pub(crate) fn with_clr_map_override(
     cloned
 }
 
-/// Resolves `+mj-*` / `+mn-*` theme font tokens to concrete font family names (#1677).
+/// Maps a BCP-47 language tag (e.g. `ja-JP`, `zh-CN`, `zh-TW`, `ko-KR`) to its OOXML script tag.
 #[must_use]
-pub(crate) fn resolve_font_token(theme: &PptxThemeColors, raw: &str) -> Option<String> {
+pub(crate) fn lang_to_script(lang: &str) -> Option<&'static str> {
+    let lower = lang.trim().to_ascii_lowercase();
+    if lower.starts_with("ko") {
+        Some("Hang")
+    } else if lower.starts_with("ja") {
+        Some("Jpan")
+    } else if lower.starts_with("zh-tw")
+        || lower.starts_with("zh-hk")
+        || lower.starts_with("zh-hant")
+    {
+        Some("Hant")
+    } else if lower.starts_with("zh") {
+        Some("Hans")
+    } else {
+        None
+    }
+}
+
+/// Resolves `+mj-*` / `+mn-*` theme font tokens with optional BCP-47 run language for EA scripts.
+#[must_use]
+pub(crate) fn resolve_font_token_for_lang(
+    theme: &PptxThemeColors,
+    raw: &str,
+    lang: Option<&str>,
+) -> Option<String> {
     let tf = raw.trim();
     if tf.is_empty() {
         return None;
@@ -71,15 +95,22 @@ pub(crate) fn resolve_font_token(theme: &PptxThemeColors, raw: &str) -> Option<S
     if !tf.starts_with('+') {
         return Some(tf.to_string());
     }
+    let script = lang.and_then(lang_to_script);
     match tf.to_ascii_lowercase().as_str() {
         "+mj-lt" => theme.major_font.clone(),
-        "+mj-ea" => theme.major_ea.clone(),
+        "+mj-ea" => theme.resolve_ea_font(true, script).map(str::to_string),
         "+mj-cs" => theme.major_cs.clone(),
         "+mn-lt" => theme.minor_font.clone(),
-        "+mn-ea" => theme.minor_ea.clone(),
+        "+mn-ea" => theme.resolve_ea_font(false, script).map(str::to_string),
         "+mn-cs" => theme.minor_cs.clone(),
         _ => None,
     }
+}
+
+/// Resolves `+mj-*` / `+mn-*` theme font tokens to concrete font family names (#1677).
+#[must_use]
+pub(crate) fn resolve_font_token(theme: &PptxThemeColors, raw: &str) -> Option<String> {
+    resolve_font_token_for_lang(theme, raw, None)
 }
 
 fn pattern_fg_ratio(preset: &str) -> f64 {

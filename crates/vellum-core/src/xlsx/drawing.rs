@@ -6,7 +6,8 @@ use serde_json::{Map, Value};
 
 use crate::xlsx::chart_part::{read_chart_part, read_part_rels};
 use crate::xlsx::drawing_anchor::{
-    AnchorGeom, compute_max_anchor_row, find_tag_blocks, keep_anchor_for_sheet, parse_anchor_geom,
+    AnchorGeom, compute_max_anchor_row, find_tag_blocks, keep_anchor_for_sheet,
+    parse_anchor_geom_with_sheet,
 };
 use crate::xlsx::drawing_group::{Group, hidden_starts};
 use crate::xlsx::drawing_shape::{parse_picture_style, shape_part};
@@ -238,7 +239,7 @@ pub fn apply_sheet_drawing(
     let mut charts: Vec<(AnchorGeom, Value)> = Vec::new();
 
     for (anchor_xml, is_abs) in anchors {
-        let geom = parse_anchor_geom(anchor_xml, is_abs);
+        let geom = parse_anchor_geom_with_sheet(anchor_xml, is_abs, Some(sheet));
         if !geom.within_excel_bounds() {
             warnings.push(format!(
                 "Drawing object skipped: anchor position (col {}..{}, row {}..{}) exceeds Excel limits ({XLSX_MAX_COLS} cols, {XLSX_MAX_ROWS} rows).",

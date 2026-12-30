@@ -138,9 +138,12 @@ fn find_language(tag: &str) -> Option<&'static str> {
     find_row(tag).or_else(|| find_row(default))
 }
 
-/// English for a format without a prefix, and for a language without a table.
-pub(crate) fn resolve_date_names(code: &str) -> DateNames {
-    let Some(tag) = locale_tag(code) else {
+/// Resolves date names from an explicit `[$-...]` prefix, or falls back to `fallback_locale`.
+pub(crate) fn resolve_date_names_with_fallback(
+    code: &str,
+    fallback_locale: Option<&str>,
+) -> DateNames {
+    let Some(tag) = locale_tag(code).or(fallback_locale) else {
         return ENGLISH;
     };
     let is_lcid = (3..=8).contains(&tag.len()) && tag.bytes().all(|b| b.is_ascii_hexdigit());
@@ -175,4 +178,10 @@ pub(crate) fn resolve_date_names(code: &str) -> DateNames {
         day_short,
         day_narrow: (!narrow.is_empty()).then_some(narrow),
     }
+}
+
+/// English for a format without a prefix, and for a language without a table.
+#[allow(dead_code)]
+pub(crate) fn resolve_date_names(code: &str) -> DateNames {
+    resolve_date_names_with_fallback(code, None)
 }
