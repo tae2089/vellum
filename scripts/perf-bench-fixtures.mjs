@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import http from "node:http";
 
 export function buildTextPdf(pageCount) {
@@ -133,15 +134,36 @@ function parseSingleByteRange(header, length) {
   return { start: Number(start), end: end >= size ? length - 1 : Number(end) };
 }
 
-export function startRangeServer(pdfBuffer) {
-  return new Promise((resolve) => {
+export function startRangeServer(pdfBuffer, { advertiseVersion = true } = {}) {
+  const etag = `"${randomUUID()}"`;
+  let traffic = [];
+  function takeTraffic() {
+    const snapshot = traffic;
+    traffic = [];
+    return snapshot;
+  }
+  const commonHeaders = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "GET, HEAD, OPTIONS",
+    "access-control-allow-headers": "Range, If-Range",
+    "access-control-expose-headers": "Accept-Ranges, Content-Range, ETag",
+    "cross-origin-resource-policy": "cross-origin",
+    "accept-ranges": "bytes",
+    "content-type": "application/pdf",
+    "cache-control": "no-store",
+    ...(advertiseVersion ? { etag } : {}),
+  };
+  function record(req, status, versionMatched) {
+    traffic.push({
+      method: req.method,
+      range: req.headers.range ?? null,
+      ifRange: req.headers["if-range"] ?? null,
+      status,
+      versionMatched,
+    });
+  }
+  return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
-      const commonHeaders = {
-        "access-control-allow-origin": "*",
-        "cross-origin-resource-policy": "cross-origin",
-        "accept-ranges": "bytes",
-        "content-type": "application/pdf",
-      };
       if (req.method === "OPTIONS") {
         res.writeHead(204, commonHeaders);
         res.end();
@@ -152,33 +174,58 @@ export function startRangeServer(pdfBuffer) {
         res.end();
         return;
       }
-      const range =
-        req.method === "GET" ? parseSingleByteRange(req.headers.range, pdfBuffer.length) : null;
-      if (range?.unsatisfiable) {
+      const range = req.headers.range;
+      const ifRange = req.headers["if-range"];
+      const versionMatched = advertiseVersion && ifRange === etag;
+      const resolved =
+        req.method === "GET" && (ifRange === undefined || versionMatched)
+          ? parseSingleByteRange(range, pdfBuffer.length)
+          : null;
+      if (resolved?.unsatisfiable) {
         res.writeHead(416, {
           ...commonHeaders,
           "content-range": `bytes */${pdfBuffer.length}`,
           "content-length": "0",
         });
+        record(req, 416, versionMatched);
         res.end();
         return;
       }
-      if (range) {
-        const { start, end } = range;
+      if (resolved) {
+        const { start, end } = resolved;
         res.writeHead(206, {
           ...commonHeaders,
           "content-range": `bytes ${start}-${end}/${pdfBuffer.length}`,
           "content-length": String(end - start + 1),
         });
+        record(req, 206, versionMatched);
         res.end(pdfBuffer.subarray(start, end + 1));
         return;
       }
       res.writeHead(200, { ...commonHeaders, "content-length": String(pdfBuffer.length) });
+      record(req, 200, versionMatched);
       res.end(pdfBuffer);
     });
+    server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       const addr = server.address();
-      resolve({ server, url: `http://127.0.0.1:${addr.port}/highres.pdf` });
+      resolve({ server, url: `http://127.0.0.1:${addr.port}/highres.pdf`, takeTraffic });
     });
   });
+}
+
+export function reportRangeTiming(ttfpMs, traffic) {
+  const requests = traffic.filter(({ method }) => method === "GET");
+  const partialRequests = requests.filter(({ status }) => status === 206);
+  const fullRequests = requests.filter(({ status }) => status === 200);
+  const verified =
+    partialRequests.length > 0 &&
+    fullRequests.length === 0 &&
+    partialRequests.every(({ versionMatched }) => versionMatched);
+  return {
+    rangeTtfpMs: verified ? ttfpMs : null,
+    urlTtfpMs: ttfpMs,
+    urlLoadMode: fullRequests.length > 0 ? "full-download" : verified ? "range" : "unverified",
+    requests,
+  };
 }
