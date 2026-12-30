@@ -18,7 +18,7 @@ describe("shared display-point free-text layout (#1423)", () => {
       39,
       10,
     );
-    expect(lines).toEqual(["ONE", "TWO", "WWW", "WWW", "한글", "가나", "다", "👨‍👦e\u0301", "🟦"]);
+    expect(lines).toEqual(["ONE", "TWO", "WWW", "WWW", "한글", "가나", "다", "👨‍👦e\u0301🟦"]);
     expect(lineHeight).toBe(12.5);
   });
 
@@ -67,6 +67,31 @@ describe("shared display-point free-text layout (#1423)", () => {
       expect(actual.baselines).toHaveLength(5);
     },
   );
+
+  it("uses Helvetica metrics for supported accented Latin and WinAnsi glyphs #4196", () => {
+    expect(layoutFreeText("eeee", 35, 10).lines).toEqual(["eeee"]);
+    expect(layoutFreeText("éééé", 35, 10).lines).toEqual(["éééé"]);
+    expect(layoutFreeText("e\u0301".repeat(4), 35, 10).lines).toEqual(["e\u0301".repeat(4)]);
+    // Helvetica's accented i is wider than the unaccented ASCII i.
+    expect(layoutFreeText("iiii", 20, 10).lines).toEqual(["iiii"]);
+    expect(layoutFreeText("íííí", 20, 10).lines).toEqual(["ííí", "í"]);
+    expect(layoutFreeText("œœ", 29, 10).lines).toEqual(["œœ"]);
+  });
+
+  it("estimates unsupported Latin diacritics from their base while keeping wide clusters #4196", () => {
+    const text = "āāāā\n한글한글\n👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦";
+    const native = layoutFreeText(text, 35, 10);
+    expect(native.lines).toEqual(["āāāā", "한글", "한글", "👨‍👩‍👧‍👦👨‍👩‍👧‍👦", "👨‍👩‍👧‍👦"]);
+    vi.stubGlobal(
+      "Intl",
+      Object.defineProperty(Object.create(Intl), "Segmenter", { value: undefined }),
+    );
+    try {
+      expect(layoutFreeText(text, 35, 10)).toEqual(native);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("uses proportional glyph widths and handles a narrower box than a single glyph", () => {
     expect(layoutFreeText("iiiWW", 20, 10).lines).toEqual(["iii", "W", "W"]);
