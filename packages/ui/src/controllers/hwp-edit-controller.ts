@@ -3,6 +3,7 @@ import type {
   HwpCharFormat,
   HwpEditOperation,
   HwpParaFormat,
+  VellumUiMessages,
 } from "@vellum-sdk/core";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { dispatchOperationError } from "./load-failure.js";
@@ -52,6 +53,26 @@ const HWP_MIME_TYPES = new Set([
 ]);
 
 const STATES = new WeakMap<object, HwpEditState>();
+const EDIT_QUEUES = new WeakMap<HwpEditState, Promise<unknown>>();
+
+export function formatHwpEditError(err: unknown, messages?: VellumUiMessages): string {
+  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  const fallback = messages?.hwpEditFailed ?? "Could not apply edit.";
+  const overlap = messages?.hwpMemoOverlapError ?? "A memo already exists on this paragraph.";
+  if (raw.includes("[memo_overlap]")) return overlap;
+  if (raw.trim().startsWith("{")) {
+    try {
+      const parsed = JSON.parse(raw) as { code?: unknown; message?: unknown; error?: unknown };
+      if (parsed.code === "memo_overlap") return overlap;
+      if (typeof parsed.message === "string" && parsed.message) return parsed.message;
+      if (typeof parsed.error === "string" && parsed.error) return parsed.error;
+      return fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  return raw || fallback;
+}
 
 export function isHwpMimeType(mimeType?: string): boolean {
   return typeof mimeType === "string" && HWP_MIME_TYPES.has(mimeType.toLowerCase());
@@ -124,61 +145,84 @@ export function syncHwpDraftFromPageText(state: HwpEditState, pageText: string):
   }
 }
 
-export async function runHwpEditCommand(
+export function runHwpEditCommand(
   viewer: VellumViewerElement | undefined,
   state: HwpEditState,
   command: HwpEditOperation,
   onAfter?: () => void,
+  messages?: VellumUiMessages,
 ): Promise<boolean> {
-  if (!viewer || viewer.readOnly) return false;
-  try {
-    await viewer.getEngine().applyHwpEdit(command);
-    onAfter?.();
-    viewer.refreshAfterDocumentChange();
-    return true;
-  } catch (err) {
-    dispatchOperationError(viewer, err);
-    state.banners = [
-      { kind: "error", message: err instanceof Error ? err.message : "HWP edit failed." },
-    ];
-    viewer.requestUpdate();
-    return false;
-  }
+  if (!viewer || viewer.readOnly) return Promise.resolve(false);
+  const prev = EDIT_QUEUES.get(state) ?? Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      if (viewer.readOnly) return false;
+      try {
+        await viewer.getEngine().applyHwpEdit(command);
+        onAfter?.();
+        viewer.refreshAfterDocumentChange();
+        return true;
+      } catch (err) {
+        dispatchOperationError(viewer, err);
+        state.banners = [{ kind: "error", message: formatHwpEditError(err, messages) }];
+        viewer.requestUpdate();
+        return false;
+      }
+    });
+  EDIT_QUEUES.set(state, next);
+  return next;
 }
 
 export function applyHwpCharFormatChange(
   viewer: VellumViewerElement | undefined,
   state: HwpEditState,
   patch: Partial<HwpCharFormat>,
+  messages?: VellumUiMessages,
 ): Promise<boolean> {
   Object.assign(state, patch);
+  viewer?.requestUpdate();
   const length = Math.max(1, state.draftText.length || state.committedText.length);
-  return runHwpEditCommand(viewer, state, {
-    op: "applyCharFormat",
-    sectionIndex: state.sectionIndex,
-    paraIndex: state.paraIndex,
-    start: 0,
-    end: length,
-    format: {
-      bold: state.bold,
-      italic: state.italic,
-      underline: state.underline,
-      fontSizePt: state.fontSizePt,
-      color: state.color,
+  return runHwpEditCommand(
+    viewer,
+    state,
+    {
+      op: "applyCharFormat",
+      sectionIndex: state.sectionIndex,
+      paraIndex: state.paraIndex,
+      start: 0,
+      end: length,
+      format: {
+        bold: state.bold,
+        italic: state.italic,
+        underline: state.underline,
+        fontSizePt: state.fontSizePt,
+        color: state.color,
+      },
     },
-  });
+    undefined,
+    messages,
+  );
 }
 
 export function applyHwpParaFormatChange(
   viewer: VellumViewerElement | undefined,
   state: HwpEditState,
   patch: Partial<HwpParaFormat>,
+  messages?: VellumUiMessages,
 ): Promise<boolean> {
   Object.assign(state, patch);
-  return runHwpEditCommand(viewer, state, {
-    op: "applyParaFormat",
-    sectionIndex: state.sectionIndex,
-    paraIndex: state.paraIndex,
-    format: { align: state.align, lineSpacing: state.lineSpacing },
-  });
+  viewer?.requestUpdate();
+  return runHwpEditCommand(
+    viewer,
+    state,
+    {
+      op: "applyParaFormat",
+      sectionIndex: state.sectionIndex,
+      paraIndex: state.paraIndex,
+      format: { align: state.align, lineSpacing: state.lineSpacing },
+    },
+    undefined,
+    messages,
+  );
 }

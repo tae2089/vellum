@@ -230,6 +230,7 @@ export const annotationChromeStyles = css`
     font-weight: 600;
   }
   .hwp-select, .hwp-num-input {
+    box-sizing: border-box;
     height: var(--vellum-control-md);
     padding: 0 var(--vellum-space-2);
     border: 1px solid var(--vellum-border);
@@ -238,6 +239,20 @@ export const annotationChromeStyles = css`
     color: var(--vellum-text);
     font: inherit;
     font-size: var(--vellum-text-sm);
+  }
+  .hwp-select {
+    appearance: none;
+    -webkit-appearance: none;
+    line-height: 1;
+    padding: 0 calc(var(--vellum-space-4) + var(--vellum-space-2)) 0 var(--vellum-space-2);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23586760' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 8px center;
+    background-size: 12px 12px;
+    cursor: pointer;
+  }
+  :host([theme="dark"]) .hwp-select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%239baaa4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
   }
   .hwp-num-input { width: 58px; }
   .hwp-field { display: inline-flex; align-items: center; gap: var(--vellum-space-1); font-size: var(--vellum-text-sm); color: var(--vellum-text-muted); }
@@ -270,6 +285,7 @@ export const annotationChromeStyles = css`
   }
   .hwp-opt-btn { font-size: var(--vellum-text-sm); font-weight: 600; }
   .hwp-color-wrap {
+    box-sizing: border-box;
     display: inline-flex;
     align-items: center;
     gap: var(--vellum-space-1);
