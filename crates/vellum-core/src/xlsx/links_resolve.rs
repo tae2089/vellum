@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use crate::xlsx::links::try_parse_cell_ref;
 use crate::xlsx::types::{XlsxCell, XlsxSheetModel};
 use crate::xlsx::types_extra::XlsxCellRef;
+use crate::xlsx::workbook_xml::defined_name_key;
 
 const MAX_NAME_HOPS: usize = 8;
 
@@ -62,8 +63,8 @@ fn resolve_internal_location(
             (current_sheet.to_string(), text.clone())
         };
         let next = defined_names
-            .get(&format!("{scope}!{name}").to_ascii_lowercase())
-            .or_else(|| defined_names.get(&format!("!{name}").to_ascii_lowercase()))?;
+            .get(&defined_name_key(&scope, &name))
+            .or_else(|| defined_names.get(&defined_name_key("", &name)))?;
         text.clone_from(next);
     }
     None
@@ -89,7 +90,7 @@ pub fn resolve_workbook_internal_links(
     let sheet_index: HashMap<String, usize> = sheets
         .iter()
         .enumerate()
-        .map(|(i, s)| (s.name.to_ascii_lowercase(), i))
+        .map(|(i, s)| (s.name.to_lowercase(), i))
         .collect();
     for (idx, sh) in sheets.iter_mut().enumerate() {
         let cur_name = sh.name.clone();
@@ -103,7 +104,7 @@ pub fn resolve_workbook_internal_links(
                 return;
             };
             let target_idx = match target_sheet {
-                Some(ref name) => sheet_index.get(&name.to_ascii_lowercase()).copied(),
+                Some(ref name) => sheet_index.get(&name.to_lowercase()).copied(),
                 None => Some(idx),
             };
             if let Some(ti) = target_idx {

@@ -335,3 +335,51 @@ fn parses_hyperlinks_formula_links_comments_and_threaded_warning() {
             .is_some_and(|w| w.iter().any(|s| s.contains("threaded comments")))
     );
 }
+
+#[test]
+fn internal_links_match_unicode_sheet_and_local_defined_names() {
+    let workbook = r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+        <sheets><sheet name="Лист" sheetId="1" r:id="rId1"/>
+        <sheet name="été" sheetId="2" r:id="rId2"/>
+        <sheet name="О'Брайен" sheetId="3" r:id="rId3"/></sheets>
+        <definedNames><definedName name="Résumé" localSheetId="0">'О''БРАЙЕН'!$B$4</definedName>
+        <definedName name="_xlnm.Print_Area" localSheetId="0">Лист!$A$1:$C$10</definedName></definedNames>
+        </workbook>"#;
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+        <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+        <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
+        </Relationships>"#;
+    let source = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+        <row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c><c r="C1"><v>3</v></c></row>
+        </sheetData><hyperlinks><hyperlink ref="A1" location="ÉTÉ!A1"/>
+        <hyperlink ref="B1" location="'о''брайен'!C2"/>
+        <hyperlink ref="C1" location="RÉSUMÉ"/></hyperlinks></worksheet>"#;
+    let empty = b"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>";
+    let bytes = build_zip(&[
+        ("xl/workbook.xml", workbook.as_bytes()),
+        ("xl/_rels/workbook.xml.rels", rels.as_bytes()),
+        ("xl/worksheets/sheet1.xml", source.as_bytes()),
+        ("xl/worksheets/sheet2.xml", empty),
+        ("xl/worksheets/sheet3.xml", empty),
+    ]);
+    let workbook = parse_xlsx_workbook(&bytes, "unicode-links.xlsx", &XlsxParseOptions::default())
+        .expect("parse");
+    let cells = &workbook.sheets[0].cells;
+    for (address, sheet, row, col) in [("0:0", 1, 0, 0), ("0:1", 2, 1, 2), ("0:2", 2, 3, 1)] {
+        let cell = &cells[address];
+        assert_eq!(cell.hyperlink_sheet_index, Some(sheet), "{address}");
+        assert_eq!(
+            cell.hyperlink_cell.map(|target| (target.row, target.col)),
+            Some((row, col))
+        );
+    }
+    assert_eq!(workbook.sheets[1].name, "été");
+    assert_eq!(workbook.sheets[2].name, "О'Брайен");
+    let area = workbook.sheets[0]
+        .print_area
+        .as_ref()
+        .expect("local print area");
+    assert_eq!((area.end_row, area.end_col), (9, 2));
+}

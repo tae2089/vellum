@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 
 use crate::xlsx::sparkline::{ParsedSparkline, json_num, parse_range_ref};
 use crate::xlsx::types::{XlsxCell, XlsxSheetModel};
+use crate::xlsx::workbook_xml::defined_name_key;
 
 const MAX_SPARKLINE_CELLS: usize = 1000;
 
@@ -78,8 +79,8 @@ fn resolve_source_range(
         if let Some(r) = parse_range_ref(&cur) {
             return Some(r);
         }
-        let local_key = format!("{sheet_name}!{cur}").to_ascii_lowercase();
-        let global_key = format!("!{cur}").to_ascii_lowercase();
+        let local_key = defined_name_key(sheet_name, &cur);
+        let global_key = defined_name_key("", &cur);
         let next = defined_names
             .get(&local_key)
             .or_else(|| defined_names.get(&global_key))?;
@@ -99,7 +100,7 @@ pub fn resolve_workbook_sparklines(
     let name_to_idx: HashMap<String, usize> = sheets
         .iter()
         .enumerate()
-        .map(|(i, s)| (s.name.to_ascii_lowercase(), i))
+        .map(|(i, s)| (s.name.to_lowercase(), i))
         .collect();
 
     for (idx, list) in raw_per_sheet.into_iter().enumerate() {
@@ -119,7 +120,7 @@ pub fn resolve_workbook_sparklines(
                         usize::try_from(ec.saturating_sub(sc) + 1).unwrap_or(usize::MAX),
                     );
                 let target_idx = match ref_sh {
-                    Some(n) => name_to_idx.get(&n.to_ascii_lowercase()).copied(),
+                    Some(n) => name_to_idx.get(&n.to_lowercase()).copied(),
                     None => Some(idx),
                 };
                 if let Some(t_idx) = target_idx

@@ -24,6 +24,11 @@ pub struct WorkbookMeta {
     pub defined_names: HashMap<String, String>,
 }
 
+/// Uses the same locale-independent Unicode lowercase policy as the TS workbook resolver.
+pub(super) fn defined_name_key(scope: &str, name: &str) -> String {
+    format!("{scope}!{name}").to_lowercase()
+}
+
 pub fn parse_workbook_xml(xml: &str) -> Result<WorkbookMeta, XlsxParseError> {
     let mut tok = XmlStreamTokenizer::new(xml)
         .map_err(|e| XlsxParseError::document_open_failed(e.to_string()))?;
@@ -110,10 +115,7 @@ pub fn parse_workbook_xml(xml: &str) -> Result<WorkbookMeta, XlsxParseError> {
                 None => continue,
             },
         };
-        defined_names.insert(
-            format!("{scope}!{name}").to_ascii_lowercase(),
-            val.trim().to_string(),
-        );
+        defined_names.insert(defined_name_key(scope, &name), val.trim().to_string());
     }
     Ok(WorkbookMeta {
         date1904,
