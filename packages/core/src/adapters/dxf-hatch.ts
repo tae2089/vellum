@@ -1,4 +1,4 @@
-import { expandPolylineBulges } from "./dxf-bulge.js";
+import { expandPolylineBulges, normalizeDeg } from "./dxf-bulge.js";
 import { applyDxfCommonMeta, buildEntityMeta } from "./dxf-entity-build.js";
 import {
   buildHatchFillLines,
@@ -21,6 +21,12 @@ export {
   MAX_DXF_HATCH_FILL_LINES,
   scanHatchFillLines,
 };
+
+// Hatches are flattened before viewport scale is known, so the error is measured
+// in drawing units. Keep the existing per-edge work cap and angular detail floor.
+const HATCH_ARC_CHORD_TOLERANCE = 0.5;
+const MAX_HATCH_ARC_SEGMENTS = 48;
+const HATCH_ARC_SEGMENT_WARNING = `DXF hatch arc segment limit (${MAX_HATCH_ARC_SEGMENTS}) reached. The curve may exceed the chord tolerance.`;
 
 interface HatchLoop {
   points: DxfPoint[];
@@ -61,6 +67,13 @@ function resetArcState(state: HatchScan): void {
   state.hasArcEnd = false;
 }
 
+function hatchArcSteps(radius: number, sweep: number): number {
+  // Chord sagitta is 2r sin²(θ/4). This form stays precise for large radii.
+  const quarterAngle = Math.asin(Math.sqrt(Math.min(1, HATCH_ARC_CHORD_TOLERANCE / (2 * radius))));
+  const byTolerance = Math.ceil((sweep * Math.PI) / (180 * 4 * quarterAngle));
+  return Math.max(12, Math.round(sweep / 15), byTolerance);
+}
+
 function flushArcEdge(state: HatchScan): void {
   const { px: cx, py: cy, arcRadius: r, arcStartDeg, arcEndDeg, arcCcw } = state;
   resetArcState(state);
@@ -69,12 +82,13 @@ function flushArcEdge(state: HatchScan): void {
     pushHatchWarningOnce(state.warnings, HATCH_COORD_LIMIT_WARNING);
     return;
   }
-  let sweep = arcEndDeg - arcStartDeg;
-  if (sweep <= 0) sweep += 360;
-  if (sweep > 360) sweep = 360;
-  const steps = Math.max(12, Math.min(48, Math.round(sweep / 15)));
+  const span = arcEndDeg - arcStartDeg;
+  const sweep = Math.abs(span) >= 360 ? 360 : normalizeDeg(span) || 360;
+  const requestedSteps = hatchArcSteps(r, sweep);
+  const steps = Math.min(requestedSteps, MAX_HATCH_ARC_SEGMENTS);
+  if (requestedSteps > steps) pushHatchWarningOnce(state.warnings, HATCH_ARC_SEGMENT_WARNING);
   // DXF clockwise arcs (code 73=0) store negated angles and sweep clockwise (#1651).
-  const start = arcCcw ? arcStartDeg : -arcStartDeg;
+  const start = normalizeDeg(arcCcw ? arcStartDeg : -arcStartDeg);
   const dir = arcCcw ? 1 : -1;
   for (let i = 0; i <= steps; i++) {
     const rad = ((start + (dir * sweep * i) / steps) * Math.PI) / 180;
