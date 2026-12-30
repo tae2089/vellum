@@ -70,6 +70,34 @@ describe("EML multipart/digest", () => {
   });
 });
 
+describe("EML subject-derived attachment names (#4103)", () => {
+  const prefix = "a".repeat(79);
+  it.each([
+    [`${prefix}😀`, `${prefix}.eml`],
+    [`${prefix}e\u0301`, `${prefix}.eml`],
+    [`${"a".repeat(78)}🇰🇷`, `${"a".repeat(78)}.eml`],
+    [`${"a".repeat(78)}😀`, `${"a".repeat(78)}😀.eml`],
+    ["Forwarded: notes.EML", "Forwarded_ notes.EML"],
+  ])("uses a complete subject prefix and keeps the .eml suffix for %s", (subject, filename) => {
+    const subjectWord = `=?UTF-8?B?${Buffer.from(subject, "utf8").toString("base64")}?=`;
+    const parsed = parseEmailBytes(
+      eml(
+        "Subject: Forwarded",
+        "Content-Type: multipart/mixed; boundary=part",
+        "",
+        "--part",
+        "Content-Type: message/rfc822",
+        "",
+        `Subject: ${subjectWord}`,
+        "",
+        "Nested text",
+        "--part--",
+      ),
+    );
+    expect(parsed.attachments.map((file) => file.filename)).toEqual([filename]);
+  });
+});
+
 describe("EML content disposition", () => {
   const withDisposition = (disposition: string) =>
     eml(

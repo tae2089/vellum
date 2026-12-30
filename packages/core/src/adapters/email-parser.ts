@@ -1,4 +1,5 @@
 import { documentWarnings } from "../document-warnings.js";
+import { truncateToGraphemeBoundary } from "../graphemes.js";
 import { decodeRawLatin1 } from "../pdf-raw-latin1.js";
 import { isCfbfMagic } from "./cfbf-reader.js";
 import { type EmailBodyPart, joinEmailBodyParts, withBytes } from "./email-body-parts.js";
@@ -72,9 +73,9 @@ function parseHeadersTracked(headerBlock: string, context: MimeContext): Map<str
 
 function extractNestedSubjectFilename(rawBody: string, context: MimeContext): string {
   const [nestedHdr] = splitHeaderAndBody(rawBody);
-  const subject = parseHeadersTracked(nestedHdr, context).get("subject")?.trim();
-  if (!subject) return "attached-message.eml";
-  const safe = subject.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 80);
+  const subject = parseHeadersTracked(nestedHdr, context).get("subject")?.trim() ?? "";
+  const safe = truncateToGraphemeBoundary(subject.replace(/[\\/:*?"<>|]+/g, "_"), 80);
+  if (!safe) return "attached-message.eml";
   return safe.toLowerCase().endsWith(".eml") ? safe : `${safe}.eml`;
 }
 
