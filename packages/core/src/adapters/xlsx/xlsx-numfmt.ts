@@ -9,6 +9,7 @@ import { roundDecimalHalfUp } from "./xlsx-numfmt-round.js";
 import {
   extractSectionAffixText,
   pickFormatSection,
+  splitFormatSections,
   tryFormatDigitMask,
   tryFormatFraction,
 } from "./xlsx-numfmt-special.js";
@@ -62,24 +63,6 @@ function countMinIntegerZeros(section: string): number {
 function countTrailingScaleCommas(section: string): number {
   const match = /([0#?])(,+)(?=[^0#?,]|$)/.exec(section);
   return match?.[2]?.length ?? 0;
-}
-
-function splitFormatSections(code: string): string[] {
-  const sections: string[] = [];
-  let cur = "";
-  let inQuotes = false;
-  for (let i = 0; i < code.length; i++) {
-    const ch = code[i] ?? "";
-    if (ch === '"') inQuotes = !inQuotes;
-    if (ch === ";" && !inQuotes) {
-      sections.push(cur);
-      cur = "";
-    } else {
-      cur += ch;
-    }
-  }
-  sections.push(cur);
-  return sections;
 }
 
 function extractAffixes(section: string): { prefix: string; suffix: string } {

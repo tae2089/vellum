@@ -191,6 +191,48 @@ fn handles_numfmt_half_up_and_1904_dates() {
 }
 
 #[test]
+fn number_format_separates_only_unconsumed_semicolons() {
+    let render = |value, code: &str| {
+        format_xlsx_number(
+            value,
+            Some(164),
+            &HashMap::from([(164, code.to_string())]),
+            false,
+            &[],
+        )
+    };
+    let escaped = r#"0\;" kg";[Red](0)"#;
+    assert_eq!(render("2", escaped).text, "2; kg");
+    let negative = render("-2", escaped);
+    assert_eq!(negative.text, "(2)");
+    assert_eq!(negative.color.as_deref(), Some("#ff0000"));
+
+    for (code, positive) in [
+        (r"0\\;(0)", "2\\"),
+        (r#"0\";(0)"#, "2\""),
+        (r#"0";";(0)"#, "2;"),
+        ("0_;;(0)", "2"),
+    ] {
+        assert_eq!(render("2", code).text, positive, "{code}");
+        assert_eq!(render("-2", code).text, "(2)", "{code}");
+    }
+    let fill = render("2", "0*;;(0)");
+    assert_eq!(fill.text, "2");
+    assert_eq!(fill.fill.map(|v| (v.at, v.ch)), Some((1, ";".into())));
+    assert_eq!(render("-2", "0*;;(0)").text, "(2)");
+
+    for code in [r#"0\;;(0);"none";"Name: "@"#, r#"0;(0);"none";"Name: "@"#] {
+        assert_eq!(render("-2", code).text, "(2)");
+        assert_eq!(render("0", code).text, "none");
+        let formats = HashMap::from([(164, code.to_string())]);
+        assert_eq!(
+            format_xlsx_text("Ada", Some(164), &formats, &[]).text,
+            "Name: Ada"
+        );
+    }
+}
+
+#[test]
 fn rejects_invalid_zip_and_limits() {
     let err = parse_xlsx_workbook(b"not-a-zip", "bad.xlsx", &XlsxParseOptions::default())
         .expect_err("invalid zip must fail");

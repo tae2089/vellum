@@ -96,6 +96,24 @@ function readAffixToken(slice: string, i: number): { text: string; next: number 
   return { text: ch === "@" ? "" : ch, next: i + 1 };
 }
 
+/** Split on semicolons that are outside quoted, escaped, bracketed, gap and fill tokens. */
+export function splitFormatSections(code: string): string[] {
+  const sections: string[] = [];
+  let start = 0;
+  let i = 0;
+  while (i < code.length) {
+    if (code[i] === ";") {
+      sections.push(code.slice(start, i));
+      i++;
+      start = i;
+    } else {
+      i = readAffixToken(code, i).next;
+    }
+  }
+  sections.push(code.slice(start));
+  return sections;
+}
+
 /**
  * Extracts literal display text from an Excel section that contains no numeric
  * placeholders (`0`, `#`, `?`), supporting quoted text, escapes, and empty sections (#716).
