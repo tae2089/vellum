@@ -142,6 +142,16 @@ it("reports direct UI coordinate thresholds while preserving measured comparison
     expect(lint("--diagnose-ui-coordinates", join(root, file), join(root, typed)).stdout).toBe(
       all.stdout,
     );
+    expect(lint("--check-ui-coordinates")).toMatchObject({
+      status: 1,
+      stdout: all.stdout,
+    });
+    expect(
+      lint("--check-ui-coordinates", "packages/ui/src/components/event-type.ts"),
+    ).toMatchObject({
+      status: 0,
+      stdout: "[custom-lint] 0 UI coordinate diagnostics\n",
+    });
     expect(lint().stdout).toContain("0 findings");
   } finally {
     rmSync(root, { recursive: true, force: true });
