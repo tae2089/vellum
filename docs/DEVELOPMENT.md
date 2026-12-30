@@ -82,6 +82,10 @@
 
 테스트 파일명 규칙의 예외는 `scripts/custom-lint-exceptions.json`에 기록합니다. `fixture`는 경로를 뺀 소문자 파일명입니다. 같은 위치의 비교 대상이 다른 등록 파일로 바뀌면 새 위반과 쓰이지 않는 기존 예외를 함께 보고합니다.
 
+### Office XML 정규식 진단
+
+`node scripts/custom-lint.mjs --diagnose-office-xml`로 Office 어댑터의 XML 추출 정규식 후보를 검토합니다. `--check-office-xml`로 같은 검사를 실행하면 후보 또는 사용되지 않는 예외가 남을 때 종료 코드 1을 반환합니다. 승인된 예외 목록은 두 명령 모두 `--reviewed-exceptions <파일>`로 지정합니다. 승인 기준과 기본 CI 적용 범위는 [#4314](https://github.com/tae2089/vellum/issues/4314)에서 확정합니다.
+
 ### 코드 스타일 · 네이밍 · 폴더 구조 규칙
 
 | 영역                        | 규칙                                                                                                                                         |
