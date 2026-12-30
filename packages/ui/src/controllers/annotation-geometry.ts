@@ -4,6 +4,10 @@ import { scaleInkStrokeWidth } from "./touch-gesture-controller.js";
 export const MIN_RECT_SIZE = 0.005;
 const MIN_MARKUP_LINE_HEIGHT = 0.018;
 
+function fitRectOrigin(origin: number, size: number): number {
+  return Math.max(0, Math.min(origin, 1 - size));
+}
+
 /**
  * Allows horizontal drags along a text line to create highlight/underline/strikeOut
  * while still ignoring tiny accidental clicks (#582).
@@ -14,7 +18,10 @@ export function normalizeMarkupRect(rect: AnnotationRect): AnnotationRect | null
     rect.width >= MIN_RECT_SIZE * 2 && rect.height < MIN_MARKUP_LINE_HEIGHT
       ? {
           ...rect,
-          y: clamp01(rect.y + rect.height / 2 - MIN_MARKUP_LINE_HEIGHT / 2),
+          y: fitRectOrigin(
+            rect.y + rect.height / 2 - MIN_MARKUP_LINE_HEIGHT / 2,
+            MIN_MARKUP_LINE_HEIGHT,
+          ),
           height: MIN_MARKUP_LINE_HEIGHT,
         }
       : rect;
@@ -96,8 +103,8 @@ export function draftInkWidth(pressures: readonly number[] = []) {
 export function boundingRectFromPoints(points: AnnotationPoint[], strokeWidth = 0): AnnotationRect {
   if (points.length === 1) {
     // Keep the selection box inside the page without moving a dot at its edge.
-    const size = Math.max(MIN_RECT_SIZE, strokeWidth);
-    const origin = (p: number) => Math.min(1 - size, clamp01(p - size / 2));
+    const size = Math.min(1, Math.max(MIN_RECT_SIZE, strokeWidth));
+    const origin = (p: number) => fitRectOrigin(p - size / 2, size);
     return { x: origin(points[0].x), y: origin(points[0].y), width: size, height: size };
   }
   let minX = 1;
@@ -110,12 +117,9 @@ export function boundingRectFromPoints(points: AnnotationPoint[], strokeWidth = 
     maxX = Math.max(maxX, clamp01(pt.x));
     maxY = Math.max(maxY, clamp01(pt.y));
   }
-  return {
-    x: minX,
-    y: minY,
-    width: Math.max(MIN_RECT_SIZE, maxX - minX),
-    height: Math.max(MIN_RECT_SIZE, maxY - minY),
-  };
+  const width = Math.max(MIN_RECT_SIZE, maxX - minX);
+  const height = Math.max(MIN_RECT_SIZE, maxY - minY);
+  return { x: fitRectOrigin(minX, width), y: fitRectOrigin(minY, height), width, height };
 }
 
 /** Position within the displayed quad, measured along the axis across the line.

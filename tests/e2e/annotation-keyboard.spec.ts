@@ -330,3 +330,33 @@ test("the cursor can be seen with the colours of the system", async ({ page, bro
   }));
   expect(colours.line).not.toBe(colours.hint);
 });
+
+for (const tool of ["ink", "highlight"] as const) {
+  test(`${tool} selection stays within the page at the keyboard cursor boundary (#4100)`, async ({
+    page,
+  }) => {
+    const viewer = await open(page);
+    await choose(page, viewer, tool);
+    const drawing = layer(viewer);
+    await expect(drawing).toBeFocused();
+    const box = await drawing.boundingBox();
+    if (!box) throw new Error("Missing annotation layer");
+    const isInk = tool === "ink";
+    await press(
+      page,
+      isInk ? "Shift+ArrowRight" : "Shift+ArrowDown",
+      Math.ceil((isInk ? box.width : box.height) / 50),
+    );
+    await page.keyboard.press("Enter");
+    await press(page, isInk ? "ArrowDown" : "ArrowRight", 4);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => marks(viewer)).toHaveLength(1);
+    const [mark] = await marks(viewer);
+    expect(mark.kind.type).toBe(tool);
+    const farEdge = isInk ? mark.rect.x + mark.rect.width : mark.rect.y + mark.rect.height;
+    expect(farEdge).toBeCloseTo(1, 7);
+    if (mark.kind.type === "ink") {
+      expect(mark.kind.strokes[0].every((point) => point.x === 1)).toBe(true);
+    }
+  });
+}
