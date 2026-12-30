@@ -67,6 +67,31 @@ describe("xfa-parser", () => {
       readOnly: true,
     });
   });
+
+  it.each([
+    ["in", 36],
+    ["mm", 36 / 25.4],
+    ["CM", 36 / 2.54],
+    ["pt", 0.5],
+    ["", 0.5],
+  ])("#4207 parses fractional geometry with or without the leading zero (%s)", (unit, points) => {
+    const xml = `<template>
+      <field name="short" x=".5${unit}" y="-.5${unit}" w=".5${unit}" h=".5 ${unit}"></field>
+      <field name="full" x="0.5${unit}" y="-0.5${unit}" w="0.5${unit}" h="0.5${unit}"></field>
+    </template>`;
+    const [short, full] = parseXfaXml(xml).fields;
+    for (const field of [short, full]) {
+      expect(field).toMatchObject({ xPt: points, yPt: -points, widthPt: points, heightPt: points });
+    }
+  });
+
+  it.each([".", "-.", "1..5in", "..5mm", ".5pt-extra", ".5px", ".5in 2pt", "1e-2in"])(
+    "#4207 rejects malformed or unsupported measurement %j",
+    (value) => {
+      const { fields } = parseXfaXml(`<template><field name="a" x="${value}"></field></template>`);
+      expect(fields[0]).not.toHaveProperty("xPt");
+    },
+  );
 });
 
 describe("XFA exact template attributes (#4205)", () => {
