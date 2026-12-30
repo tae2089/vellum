@@ -89,6 +89,32 @@ describe("#4056 UI i18n, layout, lifecycle, and structured metadata", () => {
     expect(ws.tabs[0]?.title).toBe("report.bin");
   });
 
+  it("uses the MIME essence for automatic Office titles and extension fallbacks #4255", () => {
+    const mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    const typed = new File(["x"], "typed.bin", { type: `${mime}; charset=utf-8` });
+    const fallback = new File(["x"], "fallback.docx", {
+      type: "application/octet-stream; charset=utf-8",
+    });
+    const typedState = new WorkspaceState();
+    expect(typedState.updateFileTitle(typed)).toBe(true);
+    expect(typedState.tabs[0]?.title).toBe("typed.bin");
+    expect(
+      typedState.updateFileTitle(typed, undefined, `  ${mime.toUpperCase()} ; charset=utf-8`),
+    ).toBe(false);
+    expect(typedState.tabs[0]?.title).toBe("typed.bin");
+
+    const fallbackState = new WorkspaceState();
+    expect(fallbackState.updateFileTitle(fallback)).toBe(true);
+    expect(fallbackState.tabs[0]?.title).toBe("fallback.docx");
+    const pdf = new File(["x"], "document.pdf", { type: "application/pdf; charset=utf-8" });
+    expect(fallbackState.updateFileTitle(pdf)).toBe(true);
+    expect(fallbackState.tabs[0]?.title).toBe("Document 1");
+
+    const custom = fallbackState.addTab("My title");
+    expect(fallbackState.updateFileTitle(typed, custom.id)).toBe(false);
+    expect(custom.title).toBe("My title");
+  });
+
   it("checks container width first in narrow()", () => {
     const viewer = {
       isConnected: true,
