@@ -143,7 +143,8 @@ function familyComparisonKey(name: string): string {
 function wildcardToRegex(pattern: string): RegExp {
   const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
   const regexSource = escaped.replace(/\*/g, ".*").replace(/\?/g, ".");
-  return new RegExp(`^${regexSource}$`, "i");
+  // Unicode mode makes a wildcard question mark consume one code point.
+  return new RegExp(`^${regexSource}$`, "iu");
 }
 
 export function matchFontPattern(requested: string, pattern: FontMatchPattern): boolean {
