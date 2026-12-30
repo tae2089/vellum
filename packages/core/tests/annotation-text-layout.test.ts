@@ -22,6 +22,17 @@ describe("shared display-point free-text layout (#1423)", () => {
     expect(lineHeight).toBe(12.5);
   });
 
+  it.each(["\u2028", "\u2029"])(
+    "uses explicit Unicode separators for line and baseline positions",
+    (separator) => {
+      const expected = layoutFreeText("ab\ncd\n\n  ef\n", 200, 12);
+      const actual = layoutFreeText(`ab${separator}cd\r\n${separator}  ef${separator}`, 200, 12);
+      expect(actual).toEqual(expected);
+      expect(actual.lines).toEqual(["ab", "cd", "", "  ef", ""]);
+      expect(actual.baselines).toHaveLength(5);
+    },
+  );
+
   it("uses proportional glyph widths and handles a narrower box than a single glyph", () => {
     expect(layoutFreeText("iiiWW", 20, 10).lines).toEqual(["iii", "W", "W"]);
     expect(layoutFreeText("한글", 2, 12).lines).toEqual(["한", "글"]);
