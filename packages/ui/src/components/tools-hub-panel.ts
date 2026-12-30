@@ -5,6 +5,7 @@ import {
   type PdfAttachmentRow,
   type PdfEncryptionOptions,
   type PdfLayer,
+  type VellumLocale,
   type VellumUiMessages,
 } from "@vellum/core";
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
@@ -52,6 +53,7 @@ export class VellumToolsHubElement extends LitElement {
     docked: { type: Boolean, reflect: true },
     activeTab: { type: String, reflect: true },
     enabledTools: { attribute: false },
+    locale: { type: String },
     messages: { attribute: false },
     layers: { attribute: false },
     layerLimitExceeded: { attribute: false },
@@ -79,6 +81,7 @@ export class VellumToolsHubElement extends LitElement {
   docked = false;
   activeTab: ToolsHubTab = "layers";
   enabledTools: readonly ToolsHubTab[] = DEFAULT_ENABLED_TOOLS;
+  locale: VellumLocale = "en";
   messages: VellumUiMessages = enMessages.ui;
   layers: PdfLayer[] = [];
   layerLimitExceeded = false;
@@ -218,7 +221,7 @@ export class VellumToolsHubElement extends LitElement {
               ? html`<div class="hub-unavailable" role="status" data-unavailable-tool="measurements">${this.messages.measurementNotConfigured}</div>`
               : nothing
           }
-          <vellum-measurement-layer .measurements=${this.measurements}></vellum-measurement-layer>
+          <vellum-measurement-layer .locale=${this.locale} .measurements=${this.measurements}></vellum-measurement-layer>
         `;
       case "diff":
         return html`

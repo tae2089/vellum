@@ -3,6 +3,7 @@ import {
   type AnnotationColor,
   isSafeAnnotationImageDataUrl,
   type Rotation,
+  resolveStrokeWidthPt,
 } from "@vellum/core";
 import { html, nothing, svg, type TemplateResult } from "lit";
 import { toDisplayPoint, toDisplayRect } from "../controllers/annotation-controller.js";
@@ -89,6 +90,11 @@ export function renderExtendedShape(
       const e = toDisplayPoint(annot.kind.end, rotation);
       const color = toRgba(annot.color);
       const markerId = `arrow-${annot.id}`;
+      const pageW = Math.max(1, page?.width ?? 600);
+      const strokePct = Math.max(
+        0.4,
+        (resolveStrokeWidthPt(annot.kind.strokeWidth, pageW) / pageW) * 100,
+      );
       return html`
         <svg class="annot-svg ${selectedClass}" viewBox="0 0 100 100" preserveAspectRatio="none" data-annot-id=${annot.id} data-annot-type="arrow">
           ${svg`
@@ -103,7 +109,7 @@ export function renderExtendedShape(
               x2=${(e.x * 100).toFixed(2)}
               y2=${(e.y * 100).toFixed(2)}
               stroke=${color}
-              stroke-width=${Math.max(0.4, annot.kind.strokeWidth * 100).toFixed(2)}
+              stroke-width=${strokePct.toFixed(2)}
               marker-end="url(#${markerId})"
               @click=${selectClick}
             />
@@ -113,12 +119,14 @@ export function renderExtendedShape(
     }
     case "cloud": {
       const display = toDisplayRect(annot.rect, rotation);
+      const pageW = Math.max(1, page?.width ?? 600);
+      const borderWidth = Math.max(1.5, resolveStrokeWidthPt(annot.kind.strokeWidth, pageW) * zoom);
       return html`
         <div
           class="annot-item annot-cloud ${selectedClass}"
           data-annot-id=${annot.id}
           data-annot-type="cloud"
-          ${elementStyle({ ...rectStyle(display), "border-color": toRgba(annot.color) })}
+          ${elementStyle({ ...rectStyle(display), "border-color": toRgba(annot.color), "border-width": `${borderWidth.toFixed(1)}px` })}
           @click=${selectClick}
         ></div>
       `;
@@ -129,7 +137,11 @@ export function renderExtendedShape(
         .map((p) => `${(p.x * 100).toFixed(2)},${(p.y * 100).toFixed(2)}`)
         .join(" ");
       const stroke = toRgba(annot.color);
-      const sw = Math.max(0.4, annot.kind.strokeWidth * 100).toFixed(2);
+      const pageW = Math.max(1, page?.width ?? 600);
+      const sw = Math.max(
+        0.4,
+        (resolveStrokeWidthPt(annot.kind.strokeWidth, pageW) / pageW) * 100,
+      ).toFixed(2);
       const isOpen = annot.kind.closed === false;
       return html`
         <svg class="annot-svg ${selectedClass}" viewBox="0 0 100 100" preserveAspectRatio="none" data-annot-id=${annot.id} data-annot-type=${isOpen ? "polyline" : "polygon"}>

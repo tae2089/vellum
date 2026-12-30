@@ -245,7 +245,9 @@ export class VellumSignatureModalElement extends LitElement {
     if (!file) return;
     // Preserve any existing drawn or uploaded signature when a new upload is rejected (#1366).
     if (isUnsupportedSignatureImage(file)) {
-      this.uploadError = "Unsupported image format. Upload a PNG, JPEG, or WebP image.";
+      this.uploadError =
+        this.messages?.sigUnsupportedFormat ??
+        "Unsupported image format. Upload a PNG, JPEG, or WebP image.";
       return;
     }
     if (file.size > MAX_SIGNATURE_UPLOAD_BYTES) {
@@ -258,14 +260,15 @@ export class VellumSignatureModalElement extends LitElement {
       if (seq !== this.uploadSeq) return;
       const dataUrl = typeof reader.result === "string" ? reader.result : null;
       if (!dataUrl) {
-        this.uploadError = "Failed to read the selected image file.";
+        this.uploadError =
+          this.messages?.sigReadFailed ?? "Failed to read the selected image file.";
         return;
       }
       this.decodeUploadedImage(dataUrl, seq);
     };
     reader.onerror = () => {
       if (seq !== this.uploadSeq) return;
-      this.uploadError = "Failed to read the selected image file.";
+      this.uploadError = this.messages?.sigReadFailed ?? "Failed to read the selected image file.";
     };
     reader.readAsDataURL(file);
   }
@@ -289,7 +292,8 @@ export class VellumSignatureModalElement extends LitElement {
     };
     img.onerror = () => {
       if (seq !== this.uploadSeq) return;
-      this.uploadError = "Unable to decode the selected image file.";
+      this.uploadError =
+        this.messages?.sigDecodeFailed ?? "Unable to decode the selected image file.";
     };
     img.src = dataUrl;
   }

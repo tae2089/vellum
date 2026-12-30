@@ -55,6 +55,7 @@ export function renderToolsPanel(props: ViewerShellProps) {
     docked
     .trustedTypesPolicy=${props.trustedTypesPolicy}
     .onModuleError=${props.onModuleError}
+    .locale=${props.locale ?? "en"}
     .messages=${props.messages}
     .layers=${props.pdfLayers ?? []}
     .layerLimitExceeded=${props.pdfLayerLimitExceeded ?? false}

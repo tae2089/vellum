@@ -35,9 +35,12 @@ export function resolveEmptyHint(
   }
   if (labels.length === 0) return messages.emptyHint;
   const joined = labels.join(" / ");
-  return locale === "ko"
-    ? `${joined} 파일을 여기에 놓거나 파일 열기를 클릭하세요.`
-    : `Drop a ${joined} file here, or click Open File.`;
+  const tpl =
+    messages.emptyDropFormatsHint ??
+    (locale === "ko"
+      ? "{formats} 파일을 여기에 놓거나 파일 열기를 클릭하세요."
+      : "Drop a {formats} file here, or click Open File.");
+  return tpl.replace("{formats}", joined);
 }
 
 /**

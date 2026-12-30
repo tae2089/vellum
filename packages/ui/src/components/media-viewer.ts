@@ -264,7 +264,11 @@ export class VellumMediaViewerElement extends LitElement {
       ctx.fillStyle = "#64748b";
       ctx.font = "11px system-ui, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("No waveform data", w / 2, h / 2 - 6);
+      ctx.fillText(
+        getMessages(this.locale).ui.mediaNoWaveformData ?? "No waveform data",
+        w / 2,
+        h / 2 - 6,
+      );
       ctx.textAlign = "left";
       return;
     }

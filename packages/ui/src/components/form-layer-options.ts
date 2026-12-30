@@ -1,4 +1,4 @@
-import type { VellumLocale } from "@vellum/core";
+import { getMessages, type VellumLocale } from "@vellum/core";
 import { html, nothing, type TemplateResult } from "lit";
 
 export interface FormLayerOptions {
@@ -28,52 +28,28 @@ export interface FormLayerCopy {
   unmaskAction: string;
 }
 
-const EN_COPY: FormLayerCopy = {
-  textField: "Text field",
-  checkboxField: "Checkbox field",
-  radioField: "Radio field",
-  selectField: "Select field",
-  selectPlaceholder: "— Select —",
-  maskedText: "••••••",
-  maskedSelect: "Masked",
-  maskedCheckGlyph: "—",
-  maskedStatus: "value masked",
-  signatureLabelEmpty: "Signature · Unsigned",
-  signatureLabelSigned: "Signature · Signed",
-  signatureLabelMasked: "Signature · Masked",
-  signatureUnsupportedNote: "Inline entry unsupported",
-  signatureAriaEmpty: "Unsigned signature field. Inline signature entry is not supported.",
-  signatureAriaSigned: "Signed signature field. Inline signature entry is not supported.",
-  signatureAriaMasked: "Signature field value is masked. Editing is paused.",
-  maskNotice:
-    "Form values are masked in this view. Editing is paused. Does not apply to print, export, PDF body text, or unsupported field types.",
-  unmaskAction: "Show values",
-};
-
-const KO_COPY: FormLayerCopy = {
-  textField: "텍스트 입력란",
-  checkboxField: "체크박스",
-  radioField: "라디오 버튼",
-  selectField: "선택 목록",
-  selectPlaceholder: "— 선택 —",
-  maskedText: "••••••",
-  maskedSelect: "가려짐",
-  maskedCheckGlyph: "—",
-  maskedStatus: "값 가림",
-  signatureLabelEmpty: "서명란 · 미서명",
-  signatureLabelSigned: "서명란 · 서명됨",
-  signatureLabelMasked: "서명란 · 가려짐",
-  signatureUnsupportedNote: "직접 서명 입력 미지원",
-  signatureAriaEmpty: "미서명 서명란입니다. 직접 서명 입력은 지원하지 않습니다.",
-  signatureAriaSigned: "서명된 서명란입니다. 직접 서명 입력은 지원하지 않습니다.",
-  signatureAriaMasked: "서명란 값이 가려져 있으며 편집이 중지되었습니다.",
-  maskNotice:
-    "보기 화면에서 양식 입력값이 가려지고 편집이 일시 중지됩니다. 인쇄·내보내기·본문 글자 및 미지원 필드에는 적용되지 않습니다.",
-  unmaskAction: "값 표시",
-};
-
 export function getFormCopy(locale?: VellumLocale): FormLayerCopy {
-  return locale === "ko" ? KO_COPY : EN_COPY;
+  const ui = getMessages(locale).ui;
+  return {
+    textField: ui.formTextField ?? "",
+    checkboxField: ui.formCheckboxField ?? "",
+    radioField: ui.formRadioField ?? "",
+    selectField: ui.formSelectField ?? "",
+    selectPlaceholder: ui.formSelectPlaceholder ?? "",
+    maskedText: ui.formMaskedText ?? "",
+    maskedSelect: ui.formMaskedSelect ?? "",
+    maskedCheckGlyph: ui.formMaskedCheckGlyph ?? "",
+    maskedStatus: ui.formMaskedStatus ?? "",
+    signatureLabelEmpty: ui.formSignatureLabelEmpty ?? "",
+    signatureLabelSigned: ui.formSignatureLabelSigned ?? "",
+    signatureLabelMasked: ui.formSignatureLabelMasked ?? "",
+    signatureUnsupportedNote: ui.formSignatureUnsupportedNote ?? "",
+    signatureAriaEmpty: ui.formSignatureAriaEmpty ?? "",
+    signatureAriaSigned: ui.formSignatureAriaSigned ?? "",
+    signatureAriaMasked: ui.formSignatureAriaMasked ?? "",
+    maskNotice: ui.formMaskNotice ?? "",
+    unmaskAction: ui.formUnmaskAction ?? "",
+  };
 }
 
 const optionContextStack: FormLayerOptions[] = [];

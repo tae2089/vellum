@@ -1,4 +1,9 @@
-import { formatTimecode, type MediaTimecodeAnnotation, type VellumLocale } from "@vellum/core";
+import {
+  formatTimecode,
+  getMessages,
+  type MediaTimecodeAnnotation,
+  type VellumLocale,
+} from "@vellum/core";
 import { css, html, type TemplateResult } from "lit";
 
 export const MARKER_COLORS = ["#38bdf8", "#f59e0b", "#4ade80", "#a78bfa", "#f472b6"] as const;
@@ -26,30 +31,17 @@ export interface MediaViewerLabels {
   noteSeekHint: string;
 }
 
-const LABELS_EN: MediaViewerLabels = {
-  unknownDuration: "--:--.-",
-  errorAborted: "Media loading was aborted. Check the source and try again.",
-  errorNetwork: "Network error occurred while loading this media file.",
-  errorDecode: "Unable to decode this media file. Frame capture and timecode notes are disabled.",
-  errorUnsupported:
-    "This media format is unsupported or corrupted. Frame capture and timecode notes are disabled.",
-  errorUnknown: "Failed to load this media file. Frame capture and timecode notes are disabled.",
-  noteSeekHint: "Seek to timecode",
-};
-
-const LABELS_KO: MediaViewerLabels = {
-  unknownDuration: "--:--.-",
-  errorAborted: "미디어 불러오기가 중단되었습니다. 원본 파일을 확인한 뒤 다시 시도하세요.",
-  errorNetwork: "미디어 파일을 불러오는 중 네트워크 오류가 발생했습니다.",
-  errorDecode: "미디어 파일을 디코딩할 수 없습니다. 프레임 캡처와 시점 메모 등록이 제한됩니다.",
-  errorUnsupported:
-    "지원하지 않거나 손상된 미디어 형식입니다. 프레임 캡처와 시점 메모 등록이 제한됩니다.",
-  errorUnknown: "미디어 파일을 열 수 없습니다. 프레임 캡처와 시점 메모 등록이 제한됩니다.",
-  noteSeekHint: "해당 시점으로 이동",
-};
-
 export function getMediaViewerLabels(locale: VellumLocale): MediaViewerLabels {
-  return locale === "ko" ? LABELS_KO : LABELS_EN;
+  const ui = getMessages(locale).ui;
+  return {
+    unknownDuration: ui.mediaUnknownDuration ?? "--:--.-",
+    errorAborted: ui.mediaErrorAborted ?? "",
+    errorNetwork: ui.mediaErrorNetwork ?? "",
+    errorDecode: ui.mediaErrorDecode ?? "",
+    errorUnsupported: ui.mediaErrorUnsupported ?? "",
+    errorUnknown: ui.mediaErrorUnknown ?? "",
+    noteSeekHint: ui.mediaNoteSeekHint ?? "",
+  };
 }
 
 /** Maps `HTMLMediaElement.error.code` (1..4) to a localized user-facing message (#1622). */
