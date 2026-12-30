@@ -1,3 +1,4 @@
+import { formatChartWarnings } from "../adapters/office-chart/chart-warnings.js";
 import { attachChartUserShapes } from "../adapters/office-chart/extras/index.js";
 import { resolveChartTheme } from "../adapters/office-chart/theme-fill.js";
 import { parseOoxmlChartXml } from "../adapters/office-charts-omml.js";
@@ -31,13 +32,12 @@ function readChart(raw: RawChart, theme: Theme, warnings: string[]): XlsxSheetCh
   const { chartPath, chartXml, drawingXml, drawingPictures, ...anchor } = raw;
   if (chartXml === undefined) return raw;
   const parsed = parseOoxmlChartXml(normalizeOfficeXml(chartXml));
+  const chartWarnings = formatChartWarnings(parsed, chartPath);
+  warnings.push(...chartWarnings);
   if (!parsed.series.some((s) => s.values.length > 0)) {
-    const reason = parsed.warnings?.[0];
-    warnings.push(
-      reason
-        ? `Chart skipped (${chartPath}): ${reason}`
-        : `Unsupported or empty chart: ${chartPath}`,
-    );
+    if (parsed.type !== "unsupported" || chartWarnings.length === 0) {
+      warnings.push(`Unsupported or empty chart: ${chartPath}`);
+    }
     return { ...anchor, chart: null, fallbackLabel: parsed.title || "Chart unavailable" };
   }
   const pictures = drawingPictures && new Map(Object.entries(drawingPictures));

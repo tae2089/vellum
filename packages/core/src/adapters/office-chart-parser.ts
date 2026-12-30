@@ -6,6 +6,7 @@ import {
   resolveOrthogonalValAxIds,
   resolveSecondaryValAxIds,
 } from "./office-chart/axis-linkage.js";
+import { categoryLimitWarning, readCategoryCache } from "./office-chart/category-cache.js";
 import { readChartTitle, resolveChartTitle } from "./office-chart/chart-title.js";
 import type { OoxmlChart, OoxmlChartSeries, OoxmlChartType } from "./office-chart/chart-types.js";
 import {
@@ -75,6 +76,7 @@ class ChartLimitError extends Error {
 interface ChartParseBudget {
   seriesCount: number;
   totalPoints: number;
+  omittedCategoryLevels: number;
 }
 
 function extractFirstTagBody(xml: string, tag: string): string | undefined {
@@ -154,14 +156,6 @@ function extractStringPoints(block: string | undefined, budget: ChartParseBudget
   return extractIndexedPoints(block, (raw) => decodeXmlEntities(raw), "", budget);
 }
 
-function extractCategoryLevels(block: string | undefined, budget: ChartParseBudget): string[][] {
-  const ref = matchBalancedTags(block ?? "", ["c:multiLvlStrRef"])[0];
-  const cache = matchBalancedTags(ref?.body ?? "", ["c:multiLvlStrCache"])[0];
-  return matchBalancedTags(cache?.body ?? "", ["c:lvl"])
-    .slice(0, 8)
-    .map(({ body }) => extractStringPoints(body, budget));
-}
-
 function parseSingleSeries(
   series: ChartXmlChild,
   blockAttrs: string,
@@ -175,7 +169,9 @@ function parseSingleSeries(
   const txBlock = extractFirstTagBody(serXml, "c:tx");
   const name = extractFirstTagBody(txBlock ?? "", "c:v")?.trim() ?? "";
   const catBlock = extractFirstTagBody(serXml, "c:cat");
-  const [leaf, ...categoryLevels] = extractCategoryLevels(catBlock, budget);
+  const { bodies, omitted } = readCategoryCache(catBlock);
+  budget.omittedCategoryLevels += omitted;
+  const [leaf, ...categoryLevels] = bodies.map((body) => extractStringPoints(body, budget));
   const categories = leaf ?? extractStringPoints(catBlock, budget);
   const data = matchBalancedTags(serXml, ["c:errBars", "c:val", "c:yVal", "c:xVal", "c:extLst"]);
   const yBlock =
@@ -272,13 +268,8 @@ function readSinglePlotGrouping(plots: ReturnType<typeof matchBalancedTags>): st
 function parsePlotsInArea(
   plots: ReturnType<typeof matchBalancedTags>,
   secondaryAxIds: Set<string>,
-): {
-  series: OoxmlChartSeries[];
-  barDir?: string;
-  grouping?: string;
-  hasSecondaryAxis: boolean;
-} {
-  const budget: ChartParseBudget = { seriesCount: 0, totalPoints: 0 };
+) {
+  const budget: ChartParseBudget = { seriesCount: 0, totalPoints: 0, omittedCategoryLevels: 0 };
   const series: OoxmlChartSeries[] = [];
   const isCombo = plots.length > 1;
   let barDir: string | undefined;
@@ -306,7 +297,13 @@ function parsePlotsInArea(
     }
     series.push(...parsed);
   }
-  return { series: sortOrderedSeries(series), barDir, grouping, hasSecondaryAxis };
+  return {
+    series: sortOrderedSeries(series),
+    barDir,
+    grouping,
+    hasSecondaryAxis,
+    categoryWarning: categoryLimitWarning(budget.omittedCategoryLevels),
+  };
 }
 
 function describeChartPlots(
@@ -382,6 +379,7 @@ export function parseOoxmlChartXml(xml: string): OoxmlChart {
       ...axesMeta,
       ...resolveChartTitle(titleSource, parsed.series),
       series: parsed.series,
+      ...(parsed.categoryWarning ? { warnings: [parsed.categoryWarning] } : {}),
     });
   } catch (err) {
     if (err instanceof ChartLimitError) {

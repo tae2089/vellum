@@ -39,13 +39,19 @@ interface RawTagSpan {
   selfClosing: boolean;
 }
 
+interface SpanCollection {
+  spans: RawTagSpan[];
+  omitted: number;
+  limit: number;
+}
+
 interface OpenTagFrame {
   tag: string;
   start: number;
   attrsStart: number;
   attrsEnd: number;
   bodyStart: number;
-  nested: RawTagSpan[];
+  nested: SpanCollection;
 }
 
 function isXmlWhitespace(code: number): boolean {
@@ -160,14 +166,9 @@ function decrementCount(counts: Map<string, number>, tag: string): void {
   else counts.set(tag, prev - 1);
 }
 
-function recordCompletedSpan(
-  span: RawTagSpan,
-  stack: OpenTagFrame[],
-  topLevel: RawTagSpan[],
-): void {
-  const parent = stack.at(-1);
-  if (parent) parent.nested.push(span);
-  else topLevel.push(span);
+function keepSpan(collection: SpanCollection, span: RawTagSpan): void {
+  if (collection.spans.length < collection.limit) collection.spans.push(span);
+  else collection.omitted += 1;
 }
 
 function handleClosingTag(
@@ -176,7 +177,7 @@ function handleClosingTag(
   closeStart: number,
   stack: OpenTagFrame[],
   openCounts: Map<string, number>,
-  topLevel: RawTagSpan[],
+  topLevel: SpanCollection,
 ): void {
   if (!openCounts.has(tagName)) return;
   let matchIdx = -1;
@@ -194,20 +195,16 @@ function handleClosingTag(
   const frame = stack.pop();
   if (!frame) return;
   decrementCount(openCounts, frame.tag);
-  recordCompletedSpan(
-    {
-      tag: frame.tag,
-      start: frame.start,
-      attrsStart: frame.attrsStart,
-      attrsEnd: frame.attrsEnd,
-      bodyStart: frame.bodyStart,
-      bodyEnd: closeStart,
-      end: closeEnd,
-      selfClosing: false,
-    },
-    stack,
-    topLevel,
-  );
+  keepSpan(stack.at(-1)?.nested ?? topLevel, {
+    tag: frame.tag,
+    start: frame.start,
+    attrsStart: frame.attrsStart,
+    attrsEnd: frame.attrsEnd,
+    bodyStart: frame.bodyStart,
+    bodyEnd: closeStart,
+    end: closeEnd,
+    selfClosing: false,
+  });
 }
 
 function materializeSpan(xml: string, span: RawTagSpan): BalancedTagMatch {
@@ -235,7 +232,7 @@ type TagVisitor = (
 
 /** Reuse the balanced scanner for namespace scopes, skipping comments and CDATA. */
 export function visitOfficeTags(xml: string, visit: TagVisitor) {
-  collectTopLevelSpans(xml, new Set(), false, OFFICE_MAX_XML_DEPTH, undefined, visit);
+  collectTopLevelSpans(xml, new Set(), undefined, visit);
 }
 
 interface ScanContext {
@@ -245,7 +242,7 @@ interface ScanContext {
   allowPrefix: boolean;
   maxDepth: number;
   stats: XmlTagMatchStats | undefined;
-  topLevel: RawTagSpan[];
+  topLevel: SpanCollection;
   stack: OpenTagFrame[];
   openCounts: Map<string, number>;
 }
@@ -259,20 +256,16 @@ function recordTrackedOpen(
 ): void {
   const nextPos = tagEnd.gt + 1;
   if (tagEnd.selfClosing) {
-    recordCompletedSpan(
-      {
-        tag: tagName,
-        start: lt,
-        attrsStart: nameEnd,
-        attrsEnd: tagEnd.attrsEnd,
-        bodyStart: nextPos,
-        bodyEnd: nextPos,
-        end: nextPos,
-        selfClosing: true,
-      },
-      ctx.stack,
-      ctx.topLevel,
-    );
+    keepSpan(ctx.stack.at(-1)?.nested ?? ctx.topLevel, {
+      tag: tagName,
+      start: lt,
+      attrsStart: nameEnd,
+      attrsEnd: tagEnd.attrsEnd,
+      bodyStart: nextPos,
+      bodyEnd: nextPos,
+      end: nextPos,
+      selfClosing: true,
+    });
     return;
   }
   const depth = ctx.stack.length + 1;
@@ -284,7 +277,7 @@ function recordTrackedOpen(
     attrsStart: nameEnd,
     attrsEnd: tagEnd.attrsEnd,
     bodyStart: nextPos,
-    nested: [],
+    nested: { spans: [], omitted: 0, limit: ctx.topLevel.limit },
   });
   ctx.openCounts.set(tagName, (ctx.openCounts.get(tagName) ?? 0) + 1);
 }
@@ -329,22 +322,22 @@ function stepTagAt(ctx: ScanContext, lt: number): number {
 function collectTopLevelSpans(
   xml: string,
   targetSet: ReadonlySet<string>,
-  allowPrefix: boolean,
-  maxDepth: number,
-  stats?: XmlTagMatchStats,
+  options?: MatchBalancedTagsOptions,
   visit?: TagVisitor,
-): RawTagSpan[] {
+  limit = Number.POSITIVE_INFINITY,
+): SpanCollection {
   const ctx: ScanContext = {
     visit,
     xml,
     targetSet,
-    allowPrefix,
-    maxDepth,
-    stats,
-    topLevel: [],
+    allowPrefix: options?.allowPrefix ?? false,
+    maxDepth: options?.maxDepth ?? OFFICE_MAX_XML_DEPTH,
+    stats: options?.stats,
+    topLevel: { spans: [], omitted: 0, limit },
     stack: [],
     openCounts: new Map(),
   };
+  const { stats } = ctx;
   let pos = 0;
   while (pos < xml.length) {
     const lt = xml.indexOf("<", pos);
@@ -358,7 +351,8 @@ function collectTopLevelSpans(
     pos = nextPos;
   }
   for (const frame of ctx.stack) {
-    for (const span of frame.nested) ctx.topLevel.push(span);
+    for (const span of frame.nested.spans) keepSpan(ctx.topLevel, span);
+    ctx.topLevel.omitted += frame.nested.omitted;
   }
   return ctx.topLevel;
 }
@@ -373,10 +367,7 @@ export function matchBalancedTags(
   options?: MatchBalancedTagsOptions,
 ): BalancedTagMatch[] {
   if (tagNames.length === 0 || xml.length === 0) return [];
-  const targetSet = new Set(tagNames);
-  const allowPrefix = options?.allowPrefix ?? false;
-  const maxDepth = options?.maxDepth ?? OFFICE_MAX_XML_DEPTH;
-  const spans = collectTopLevelSpans(xml, targetSet, allowPrefix, maxDepth, options?.stats);
+  const { spans } = collectTopLevelSpans(xml, new Set(tagNames), options);
   return spans.map((span) => materializeSpan(xml, span));
 }
 
@@ -387,4 +378,10 @@ export function extractFirstBalancedBody(xml: string, tag: string): string | und
 /** Single-pass helper returning all top-level balanced inner bodies for `tag` (#1289). */
 export function extractAllTagBodies(xml: string, tag: string): string[] {
   return matchBalancedTags(xml, [tag]).map((m) => m.body);
+}
+
+/** Retains only the first `limit` bodies and counts later balanced matches in the same scan. */
+export function extractLimitedTagBodies(xml: string, tag: string, limit: number) {
+  const { spans, omitted } = collectTopLevelSpans(xml, new Set([tag]), undefined, undefined, limit);
+  return { bodies: spans.map(({ bodyStart, bodyEnd }) => xml.slice(bodyStart, bodyEnd)), omitted };
 }

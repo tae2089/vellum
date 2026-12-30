@@ -76,6 +76,13 @@ const warningTemplates = [
   ["Unsupported or empty chart: {path}", "지원하지 않거나 비어 있는 차트: {path}"],
   ["Drawing XML missing: {path}", "드로잉 XML을 찾을 수 없습니다: {path}"],
   ["Chart skipped ({path}): {reason}", "차트를 건너뛰었습니다({path}): {reason}"],
+  ["Chart skipped: {reason}", "차트를 건너뛰었습니다: {reason}"],
+  ["Chart ({path}): {reason}", "차트({path}): {reason}"],
+  ["Chart: {reason}", "차트: {reason}"],
+  [
+    "Omitted {nCount} of the chart's category levels because the limit is {nLimit} per series.",
+    "계열당 {nLimit}단계 한도를 넘어 차트 범주 {nCount}단계를 생략했습니다.",
+  ],
   [
     "Chart data point index {index} exceeds limit (0..{nMax}).",
     "차트 데이터 점 인덱스 {index}이(가) 한도(0..{nMax})를 넘었습니다.",

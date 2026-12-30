@@ -1,5 +1,6 @@
 import { VellumError } from "../../errors.js";
 import { resolveOfficeAlternates } from "../office-alternates.js";
+import { formatChartWarnings } from "../office-chart/chart-warnings.js";
 import { type OoxmlChart, parseOoxmlChartXml } from "../office-charts-omml.js";
 import { DOCX_MAX_BLOCKS, DOCX_MAX_TABLES } from "../office-limits.js";
 import { matchBalancedTags } from "../office-xml-balance.js";
@@ -227,7 +228,7 @@ export async function readDocxMediaAndCharts(
       media.set(entry.name, await readZipEntryBytes(bytes, entry, { budget }));
     } else if (/^word\/charts\/.*\.xml$/.test(lower)) {
       const parsed = parseOoxmlChartXml(await readZipEntryText(bytes, entry, { budget }));
-      for (const w of parsed.warnings ?? []) warnings?.push(`Chart skipped (${entry.name}): ${w}`);
+      warnings?.push(...formatChartWarnings(parsed, entry.name));
       charts.set(lower, parsed);
     }
   }
