@@ -6,6 +6,16 @@ export const responsiveStyles = css`
     justify-self: end;
   }
   @container viewer (max-width: 768px) {
+    .viewport {
+      /* The room for the page bar below is set by the width of the view. */
+      padding-top: 12px;
+      padding-inline: 12px;
+      touch-action: pan-x pan-y;
+    }
+  }
+
+  /* Overlay sidebar only on phone/narrow embeds, keeping desktop Split View panes (~640px) docked. */
+  @container viewer (max-width: 570px) {
     .sidebar {
       position: absolute;
       inset: 0 auto 0 0;
@@ -16,13 +26,6 @@ export const responsiveStyles = css`
     .annotation-toolbar + .sidebar { inset-inline-start: var(--vellum-rail-width); }
     /* The page bar stays in reach while the panel lies over the page. */
     .body:has(.viewer-dock) .sidebar { bottom: var(--vellum-page-bar-space); }
-
-    .viewport {
-      /* The room for the page bar below is set by the width of the view. */
-      padding-top: 12px;
-      padding-inline: 12px;
-      touch-action: pan-x pan-y;
-    }
   }
 
   /* Here the page bar takes two rows, see viewer-bar-styles. */
