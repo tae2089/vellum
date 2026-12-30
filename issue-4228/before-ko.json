@@ -1,0 +1,21 @@
+{
+  "locale": "ko",
+  "pageWidthCssPx": 2448,
+  "snapshots": [
+    "- status: 가로 13%, 세로 10%",
+    "- status: 가로 13%, 세로 10%",
+    "- status: 가로 13%, 세로 10%",
+    "- status: 가로 13%, 세로 10%"
+  ],
+  "atEdge": "- status: 가로 0%, 세로 10%",
+  "blocked": "- status: 가로 0%, 세로 10%",
+  "awayFromEdge": "- status: 가로 0%, 세로 10%",
+  "cursorAtEdge": {
+    "x": 0,
+    "y": 0.10101010101010101
+  },
+  "cursorWhenBlocked": {
+    "x": 0,
+    "y": 0.10101010101010101
+  }
+}

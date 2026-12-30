@@ -1,0 +1,21 @@
+{
+  "locale": "en",
+  "pageWidthCssPx": 2448,
+  "snapshots": [
+    "- status: 13% across, 10% down",
+    "- status: 13% across, 10% down",
+    "- status: 13% across, 10% down",
+    "- status: 13% across, 10% down"
+  ],
+  "atEdge": "- status: 0% across, 10% down",
+  "blocked": "- status: 0% across, 10% down",
+  "awayFromEdge": "- status: 0% across, 10% down",
+  "cursorAtEdge": {
+    "x": 0,
+    "y": 0.10101010101010101
+  },
+  "cursorWhenBlocked": {
+    "x": 0,
+    "y": 0.10101010101010101
+  }
+}
