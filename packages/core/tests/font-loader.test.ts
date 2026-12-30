@@ -70,6 +70,23 @@ describe("font-manifest", () => {
     );
   });
 
+  it("matches a single Unicode code point with a wildcard question mark #4222", () => {
+    const single = { match: "A?B", target: "Custom" };
+    expect(matchFontPattern("A한B", single)).toBe(true);
+    expect(matchFontPattern("a𠀀b", single)).toBe(true);
+    expect(matchFontPattern("A𠀀한B", single)).toBe(false);
+    expect(matchFontPattern("AB", single)).toBe(false);
+
+    const multiple = { match: "A*B", target: "Custom" };
+    expect(matchFontPattern("A𠀀한B", multiple)).toBe(true);
+    expect(matchFontPattern("AB", multiple)).toBe(true);
+    expect(matchFontPattern("A𠀀B", { ...single, type: "exact" })).toBe(false);
+    expect(matchFontPattern("A𠀀B", { ...single, type: "regex", match: "^A.B$" })).toBe(false);
+    expect(matchFontPattern("A𠀀B", { ...single, type: "regex", match: "^A..B$" })).toBe(true);
+    expect(matchFontPattern("A.+𠀀[B]", { ...single, match: "A.+?[B]" })).toBe(true);
+    expect(matchFontPattern("Ax+𠀀[B]", { ...single, match: "A.+?[B]" })).toBe(false);
+  });
+
   it("returns the same default Korean fallback for canonically equivalent names #4221", () => {
     const manifest = parseFontManifest({ ...SAMPLE_MANIFEST, fallback: undefined });
     const pairs = [
