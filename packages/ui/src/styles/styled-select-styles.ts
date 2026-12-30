@@ -54,6 +54,8 @@ export const styledSelectStyles = css`
     margin: 0;
     padding: 0;
     border: 0;
+    background: var(--vellum-surface, #ffffff);
+    color: var(--vellum-text, #16211d);
     opacity: 0;
     cursor: pointer;
     font: inherit;

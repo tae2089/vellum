@@ -297,7 +297,7 @@ describe("Phase 89-3 review panel & XFDF UI regressions", () => {
     const markup = collectMarkupText(tpl);
     expect(markup).toContain("value=ink ?selected=true");
     expect(markup).toContain("value=rectangle ?selected=false");
-    expect(markup).toContain('value="all" ?selected=false');
+    expect(markup).toContain("value=all ?selected=false");
     void rect;
   });
 });

@@ -73,13 +73,13 @@ export function getPdfDictInt(dictText: string, key: string): number | undefined
 
 export function getPdfDictArrayInner(dictText: string, key: string): string | undefined {
   const val = getPdfDictValue(dictText, key);
-  if (!val || !val.startsWith("[") || !val.endsWith("]")) return undefined;
+  if (!val?.startsWith("[") || !val.endsWith("]")) return undefined;
   return val.slice(1, -1);
 }
 
 export function getPdfDictSubdict(dictText: string, key: string): string | undefined {
   const val = getPdfDictValue(dictText, key);
-  if (!val || !val.startsWith("<<") || !val.endsWith(">>")) return undefined;
+  if (!val?.startsWith("<<") || !val.endsWith(">>")) return undefined;
   return val;
 }
 
