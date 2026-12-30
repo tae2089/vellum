@@ -121,7 +121,7 @@ fn verify_rsa_pkcs1v15(
     }
 }
 
-fn verify_rsa_pss(
+pub(crate) fn verify_rsa_pss(
     n: &[u8],
     e: &[u8],
     params_der: &[u8],
@@ -147,7 +147,7 @@ fn verify_rsa_pss(
     }
 }
 
-fn verify_ecdsa(
+pub(crate) fn verify_ecdsa(
     curve: EcCurve,
     point: &[u8],
     alg: DigestAlg,
@@ -272,6 +272,10 @@ pub fn verify_cms_signature(cms_der: &[u8], part1: &[u8], part2: &[u8]) -> CmsVe
         .serial_hex
         .as_deref()
         .and_then(|s| certs.iter().find(|c| c.serial_hex.eq_ignore_ascii_case(s)))
+        .or_else(|| {
+            si.subject_key_id
+                .and_then(|ski| certs.iter().find(|c| c.subject_key_id == Some(ski)))
+        })
         .or_else(|| (certs.len() == 1).then(|| certs.first()).flatten());
     let Some(cert) = signer_cert else {
         return CmsVerifyOutcome::Unverified;

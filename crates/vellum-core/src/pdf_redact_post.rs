@@ -16,7 +16,7 @@ pub(crate) mod stream_filters;
 mod struct_scrub;
 mod text_scrub;
 mod types;
-mod unpack;
+pub(crate) mod unpack;
 pub(crate) mod unpack_xref;
 mod verify_classify;
 mod verify_cmap;

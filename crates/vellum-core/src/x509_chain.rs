@@ -1,8 +1,14 @@
+use std::collections::BTreeMap;
+
+use crate::pdf_redact_post::dict_scan::{get_dict_entry_value, parse_single_ref};
+use crate::pdf_redact_post::stream_filters::decode_pdf_stream;
+use crate::pdf_redact_post::unpack::parse_top_level_objects;
+use crate::pdf_type3_redact::pdf_parse::latin1_to_string;
 use crate::x509::{
     CertificateChainReport, LtvStatus, OID_TIMESTAMP_TOKEN, X509CertificateInfo, contains_subslice,
     extract_cms_signer_serial,
 };
-use crate::x509_verify::verify_ordered_chain_crypto;
+use crate::x509_verify::{extract_cms_cert_dns, verify_ordered_chain_crypto};
 
 pub type Asn1DateTime = (u32, u8, u8, u8, u8, u8);
 
@@ -41,62 +47,66 @@ fn find_subslice(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .map(|p| from + p)
 }
 
-fn parse_indirect_ref(bytes: &[u8]) -> Option<(u32, u32)> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let mut parts = text.split_ascii_whitespace();
-    let obj = parts.next()?.parse::<u32>().ok()?;
-    let generation = parts.next()?.parse::<u32>().ok()?;
-    if parts.next()? != "R" {
-        return None;
-    }
-    Some((obj, generation))
-}
-
-fn object_body_for_ref(pdf_bytes: &[u8], obj: u32, generation: u32) -> Option<&[u8]> {
-    let needle = format!("{obj} {generation} obj");
-    let mut cursor = 0;
-    while let Some(pos) = find_subslice(pdf_bytes, needle.as_bytes(), cursor) {
-        let valid_prefix = pos == 0 || pdf_bytes[pos - 1].is_ascii_whitespace();
-        let after = pos + needle.len();
-        let valid_suffix = pdf_bytes.get(after).is_some_and(u8::is_ascii_whitespace);
-        if valid_prefix && valid_suffix {
-            let end = find_subslice(pdf_bytes, b"endobj", after)?;
-            return Some(&pdf_bytes[after..end]);
+fn collect_pdf_dicts_with_objstm(pdf_bytes: &[u8]) -> BTreeMap<u32, String> {
+    let mut dicts = BTreeMap::new();
+    for entry in parse_top_level_objects(pdf_bytes) {
+        let obj_type = get_dict_entry_value(&entry.dict, "/Type");
+        if obj_type.as_deref() == Some("/ObjStm")
+            && let Some(raw) = entry.stream.as_deref()
+            && let Some(count) =
+                get_dict_entry_value(&entry.dict, "/N").and_then(|v| v.parse::<usize>().ok())
+            && let Some(first) =
+                get_dict_entry_value(&entry.dict, "/First").and_then(|v| v.parse::<usize>().ok())
+            && count <= 4_096
+            && let Some(inflated) = decode_pdf_stream(&entry.dict, raw, None, 4 * 1024 * 1024)
+            && first <= inflated.len()
+        {
+            let header = latin1_to_string(&inflated[..first]);
+            let nums: Vec<usize> = header
+                .split_whitespace()
+                .filter_map(|s| s.parse::<usize>().ok())
+                .collect();
+            if nums.len() >= count.saturating_mul(2) {
+                let data = &inflated[first..];
+                for i in 0..count {
+                    let Ok(id) = u32::try_from(nums[i * 2]) else {
+                        continue;
+                    };
+                    let start = nums[i * 2 + 1];
+                    let end = if i + 1 < count {
+                        nums[(i + 1) * 2 + 1]
+                    } else {
+                        data.len()
+                    };
+                    if id > 0 && start <= end && end <= data.len() {
+                        dicts.insert(id, latin1_to_string(&data[start..end]));
+                    }
+                }
+            }
         }
-        cursor = after;
+        dicts.insert(entry.obj_num, entry.dict);
     }
-    None
+    dicts
 }
 
-/// Checks for a real PDF catalog `/DSS <N> <G> R` pointing to an object with `/Certs`, `/OCSPs`, or `/CRLs`.
+/// Checks for a real PDF catalog `/DSS <N> <G> R` (or inline `/DSS <<...>>`) pointing to
+/// a dictionary with `/Certs`, `/OCSPs`, or `/CRLs`, including nested Catalogs and `/ObjStm`.
 #[must_use]
 pub fn has_catalog_dss(pdf_bytes: &[u8]) -> bool {
-    let mut cursor = 0;
-    while let Some(pos) = find_subslice(pdf_bytes, b"/Type", cursor) {
-        let after_type = pos + 5;
-        cursor = after_type;
-        let mut i = after_type;
-        while i < pdf_bytes.len() && pdf_bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if !pdf_bytes[i..].starts_with(b"/Catalog") {
+    let dicts = collect_pdf_dicts_with_objstm(pdf_bytes);
+    for dict in dicts.values() {
+        if get_dict_entry_value(dict, "/Type").as_deref() != Some("/Catalog") {
             continue;
         }
-        let dict_end = find_subslice(pdf_bytes, b">>", i).unwrap_or(pdf_bytes.len());
-        let catalog_slice = &pdf_bytes[i..dict_end];
-        let Some(dss_pos) = find_subslice(catalog_slice, b"/DSS", 0) else {
+        let Some(dss_val) = get_dict_entry_value(dict, "/DSS") else {
             continue;
         };
-        let after_dss = &catalog_slice[dss_pos + 4..];
-        let ref_end = after_dss
-            .iter()
-            .position(|b| matches!(b, b'/' | b'>' | b'<'))
-            .unwrap_or(after_dss.len());
-        if let Some((obj, generation)) = parse_indirect_ref(&after_dss[..ref_end])
-            && let Some(body) = object_body_for_ref(pdf_bytes, obj, generation)
-            && (contains_subslice(body, b"/Certs")
-                || contains_subslice(body, b"/OCSPs")
-                || contains_subslice(body, b"/CRLs"))
+        let dss_dict = parse_single_ref(&dss_val)
+            .and_then(|id| dicts.get(&id).map(String::as_str))
+            .unwrap_or(dss_val.as_str());
+        if get_dict_entry_value(dss_dict, "/Certs").is_some()
+            || get_dict_entry_value(dss_dict, "/OCSPs").is_some()
+            || get_dict_entry_value(dss_dict, "/CRLs").is_some()
         {
             return true;
         }
@@ -186,6 +196,56 @@ fn evaluate_validity_status(
     None
 }
 
+fn order_certificate_chain_with_cms(
+    certs: &[X509CertificateInfo],
+    signer_serial_hex: Option<&str>,
+    cms_der: &[u8],
+) -> Vec<X509CertificateInfo> {
+    if certs.len() <= 1 || cms_der.is_empty() {
+        return order_certificate_chain(certs, signer_serial_hex);
+    }
+    let raw_dns = extract_cms_cert_dns(cms_der);
+    let find_dn = |fp: &str| {
+        raw_dns
+            .iter()
+            .find(|(f, _, _)| f.eq_ignore_ascii_case(fp))
+            .map(|(_, iss, subj)| (*iss, *subj))
+    };
+    let leaf_idx = signer_serial_hex
+        .and_then(|serial| {
+            certs
+                .iter()
+                .position(|c| c.serial_hex.eq_ignore_ascii_case(serial))
+        })
+        .or_else(|| certs.iter().position(|c| !c.is_ca))
+        .unwrap_or(0);
+    let mut ordered = Vec::with_capacity(certs.len());
+    let mut used = vec![false; certs.len()];
+    used[leaf_idx] = true;
+    ordered.push(certs[leaf_idx].clone());
+    while let Some(last) = ordered.last() {
+        let next_idx = if let Some((issuer_der, _)) = find_dn(&last.fingerprint_sha256) {
+            certs.iter().enumerate().position(|(i, c)| {
+                !used[i]
+                    && c.is_ca
+                    && find_dn(&c.fingerprint_sha256).is_some_and(|(_, subj)| subj == issuer_der)
+            })
+        } else if let Some(issuer_cn) = last.issuer_cn.as_deref() {
+            certs.iter().enumerate().position(|(i, c)| {
+                !used[i] && c.is_ca && c.subject_cn.as_deref() == Some(issuer_cn)
+            })
+        } else {
+            None
+        };
+        let Some(idx) = next_idx else {
+            break;
+        };
+        used[idx] = true;
+        ordered.push(certs[idx].clone());
+    }
+    ordered
+}
+
 /// Evaluates CA trust-chain linkage by SHA-256 fingerprint, validity window, and LTV readiness.
 #[must_use]
 pub fn evaluate_certificate_chain_at(
@@ -213,7 +273,7 @@ pub fn evaluate_certificate_chain_at(
     }
 
     let signer_serial = extract_cms_signer_serial(cms_der);
-    let ordered = order_certificate_chain(certs, signer_serial.as_deref());
+    let ordered = order_certificate_chain_with_cms(certs, signer_serial.as_deref(), cms_der);
 
     if let Some(now) = now_utc.and_then(parse_asn1_time)
         && let Some(time_status) = evaluate_validity_status(&ordered, now)
