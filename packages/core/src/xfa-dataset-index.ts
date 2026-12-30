@@ -1,4 +1,5 @@
 import { checkPdfDataLimit } from "./pdf-data-limits.js";
+import type { XfaDataElementSpan } from "./xfa-data-span.js";
 import { tokenizeXfaDataBlock } from "./xfa-xml-scan.js";
 import { decodeXmlEntities } from "./xml-entities.js";
 
@@ -106,7 +107,10 @@ function pushDatasetFrame(
  * Parses `<xfa:data>`/`<data>` into O(1) lookup maps keyed by exact path, bounded trailing
  * suffix, and leaf name while retaining explicit empty leaf values (#1438, #1489).
  */
-export function parseXfaDatasetIndex(xml: string): XfaDatasetIndex {
+export function parseXfaDatasetIndex(
+  xml: string,
+  span: XfaDataElementSpan | null,
+): XfaDatasetIndex {
   const index: XfaDatasetIndex = {
     leaves: [],
     byIndexedPath: new Map(),
@@ -117,7 +121,7 @@ export function parseXfaDatasetIndex(xml: string): XfaDatasetIndex {
   };
   const stack: DatasetFrame[] = [];
   const rootCounts = new Map<string, number>();
-  for (const tok of tokenizeXfaDataBlock(xml)) {
+  for (const tok of tokenizeXfaDataBlock(xml, span)) {
     if (tok.kind === "text") {
       const top = stack.at(-1);
       if (top) top.text += tok.value;

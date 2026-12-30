@@ -3,6 +3,7 @@ import { scanPdfDictEntries } from "./pdf-dict-strip.js";
 import { parseIndirectObjects, splitObjectStream } from "./pdf-object-parser.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { pdfHasAcroFormXfa, resolveLatestPdfTrailer } from "./pdf-trailer-resolve.js";
+import { findFirstDataElementSpan } from "./xfa-data-span.js";
 import {
   findExactIndexedLeaf,
   findMatchingLeavesBySuffix,
@@ -343,10 +344,12 @@ export function detectXfaInPdf(pdfBytes: Uint8Array): boolean {
  * accumulation, explicit empty dataset overrides, and repeating-row binding (#520, #1438, #1489).
  */
 export function parseXfaXml(xml: string): XfaDocumentResult {
-  if (!xml || !/<(?:template|xfa:datasets|field)\b/i.test(xml)) {
+  const hasLegacyMarker = /<(?:template|xfa:datasets|field)\b/i.test(xml);
+  const dataSpan = findFirstDataElementSpan(xml, hasLegacyMarker);
+  if (!dataSpan?.namespaced && !hasLegacyMarker) {
     return { isXfa: false, fields: [] };
   }
-  const ds = parseXfaDatasetIndex(xml);
+  const ds = parseXfaDatasetIndex(xml, dataSpan);
   const templateFields = parseTemplateFields(xml);
   const counts = countTemplateFields(templateFields);
 

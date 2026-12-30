@@ -21,11 +21,11 @@ import {
 } from "./pdf-page-tree-parse.js";
 import { decodeLatin1Fast, encodeRawLatin1 } from "./pdf-raw-latin1.js";
 import { pdfReferencePairs } from "./pdf-reference-scan.js";
+import { findFirstDataElementSpan, XFA_DATA_NAMESPACE } from "./xfa-data-span.js";
 import {
   assertValidXmlText,
   assertWellFormedXml,
   findExactTagSpans,
-  findFirstDataElementSpan,
   hasChildXmlElement,
   validateTagName,
 } from "./xfa-xml-scan.js";
@@ -111,16 +111,16 @@ export function updateXfaDatasetsXml(xfaXml: string, values: Record<string, stri
       const updated = `<${dataSpan.tag}${attrs}>${inner}</${dataSpan.tag}>`;
       return xfaXml.slice(0, dataSpan.start) + updated + xfaXml.slice(dataSpan.end);
     }
-    const closeLen = `</${dataSpan.tag}>`.length;
     const openTag = xfaXml.slice(dataSpan.start, dataSpan.openTagEnd);
-    const innerRaw = xfaXml.slice(dataSpan.openTagEnd, dataSpan.end - closeLen);
+    const innerRaw = xfaXml.slice(dataSpan.openTagEnd, dataSpan.closeTagStart);
     const inner = updateDataInner(innerRaw, values);
-    const updated = `${openTag}${inner}</${dataSpan.tag}>`;
+    const closeTag = xfaXml.slice(dataSpan.closeTagStart, dataSpan.end);
+    const updated = `${openTag}${inner}${closeTag}`;
     return xfaXml.slice(0, dataSpan.start) + updated + xfaXml.slice(dataSpan.end);
   }
 
   const inserted = updateDataInner("", values);
-  const block = `<xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data>${inserted}</xfa:data></xfa:datasets>`;
+  const block = `<xfa:datasets xmlns:xfa="${XFA_DATA_NAMESPACE}"><xfa:data>${inserted}</xfa:data></xfa:datasets>`;
   const closeXdp = /<\/xdp:xdp>/i.exec(xfaXml);
   if (closeXdp && closeXdp.index !== undefined) {
     return xfaXml.slice(0, closeXdp.index) + block + xfaXml.slice(closeXdp.index);
