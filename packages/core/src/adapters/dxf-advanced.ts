@@ -68,7 +68,7 @@ function evalDeBoor(
       const kLeft = knots[j + span - degree] ?? 0;
       const kRight = knots[j + 1 + span - r] ?? 1;
       const denom = kRight - kLeft;
-      const alpha = Math.abs(denom) > 1e-9 ? (t - kLeft) / denom : 0;
+      const alpha = denom > 0 ? (t - kLeft) / denom : 0;
       const prev = d[j - 1] ?? { x: 0, y: 0, w: 1 };
       const curr = d[j] ?? { x: 0, y: 0, w: 1 };
       d[j] = {
@@ -173,27 +173,68 @@ function applySplineCode(s: SplineScan, code: number, v: number): void {
   }
 }
 
-function tessellateSpline(s: SplineScan, warningsOut?: string[]): DxfPoint[] {
-  const validBspline =
-    s.control.length > s.degree && s.knots.length >= s.control.length + s.degree + 1;
-  if (!validBspline) {
-    if (s.fit.length < 2) return s.control;
-    const segs = Math.max(1, Math.min(8, Math.floor(MAX_DXF_SPLINE_SAMPLES / (s.fit.length - 1))));
-    return sampleCatmullRom(s.fit, segs);
+function collectSplineBoundaries(knots: readonly number[]): number[] {
+  const boundaries: number[] = [];
+  let previous = Number.NEGATIVE_INFINITY;
+  for (const knot of knots) {
+    if (!Number.isFinite(knot) || knot < previous) return [];
+    if (knot > previous) boundaries.push(knot);
+    previous = knot;
   }
-  const tMin = s.knots[s.degree] ?? 0;
-  const tMax = s.knots[s.control.length] ?? 1;
+  return boundaries;
+}
+
+function sampleSplineSpans(
+  boundaries: readonly number[],
+  steps: number,
+  evaluate: (param: number) => DxfPoint,
+): DxfPoint[] {
+  const first = boundaries[0];
+  if (first === undefined) return [];
+  const points = [evaluate(first)];
+  const spanCount = boundaries.length - 1;
+  let start = first;
+  let used = 0;
+  for (const [index, end] of boundaries.slice(1).entries()) {
+    // Allocate by span so a short knot interval gets the same attention as a long one.
+    const prefixSteps = Math.floor(((index + 1) * steps) / spanCount);
+    const divisions = prefixSteps - used;
+    let previous = start;
+    for (let j = 1; j < divisions; j++) {
+      const fraction = j / divisions;
+      const param = (1 - fraction) * start + fraction * end;
+      if (param > previous && param < end) {
+        points.push(evaluate(param));
+        previous = param;
+      }
+    }
+    points.push(evaluate(end));
+    start = end;
+    used = prefixSteps;
+  }
+  return points;
+}
+
+function sampleBSpline(s: SplineScan, boundaries: readonly number[], warningsOut?: string[]) {
   const rawSteps = Math.max(16, s.control.length * 8);
   const steps = Math.min(rawSteps, MAX_DXF_SPLINE_SAMPLES);
   if (rawSteps > MAX_DXF_SPLINE_SAMPLES && warningsOut) {
     warningsOut.push(`DXF SPLINE curve samples capped at ${MAX_DXF_SPLINE_SAMPLES}.`);
   }
-  const points: DxfPoint[] = [];
-  for (let i = 0; i <= steps; i++) {
-    const t = i === steps ? tMax : tMin + ((tMax - tMin) * i) / steps;
-    points.push(evalDeBoor(s.degree, t, s.control, s.weights, s.knots));
+  return sampleSplineSpans(boundaries, steps, (t) =>
+    evalDeBoor(s.degree, t, s.control, s.weights, s.knots),
+  );
+}
+
+function tessellateSpline(s: SplineScan, warningsOut?: string[]): DxfPoint[] {
+  if (s.control.length > s.degree && s.knots.length >= s.control.length + s.degree + 1) {
+    const boundaries = collectSplineBoundaries(s.knots.slice(s.degree, s.control.length + 1));
+    if (boundaries.length >= 2) return sampleBSpline(s, boundaries, warningsOut);
+    warningsOut?.push("DXF SPLINE knot domain is invalid; using fallback points.");
   }
-  return points;
+  if (s.fit.length < 2) return s.control;
+  const segs = Math.max(1, Math.min(8, Math.floor(MAX_DXF_SPLINE_SAMPLES / (s.fit.length - 1))));
+  return sampleCatmullRom(s.fit, segs);
 }
 
 /** Reads a DXF `SPLINE` entity and tessellates it into a smooth `lwpolyline` (#735, #1291, #1649). */
