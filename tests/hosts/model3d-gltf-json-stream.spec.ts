@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import type { VellumEngine } from "../../packages/core/src/engine";
 import { LOCAL_CHUNK_STREAM_THRESHOLD_BYTES } from "../../packages/core/src/local-file-chunk-reader";
 import { RANDOM_ACCESS_HEADER_BYTES } from "../../packages/core/src/random-access-source";
-import { makeTriangleGltf } from "../fixtures/model3d-gltf-json-fixture";
+import { makeTriangleGltf } from "../e2e/model3d-gltf-json-fixture";
 
 test("a glTF JSON file opened from a random-access Blob renders its embedded triangle #4126", async ({
   page,
