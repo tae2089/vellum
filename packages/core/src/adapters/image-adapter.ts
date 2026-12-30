@@ -1,6 +1,6 @@
 import { documentWarnings } from "../document-warnings.js";
 import { VellumError } from "../errors.js";
-import { hasMultipleImageFrames } from "../image-frames.js";
+import { hasMultipleImageFrames, probeStreamingGifFrames } from "../image-frames.js";
 import { sniffImageMimeType } from "../image-mime.js";
 import type {
   DocumentAdapter,
@@ -101,6 +101,11 @@ export class ImageDocumentAdapter implements DocumentAdapter {
       headerCheck.width !== undefined &&
       headerCheck.height !== undefined;
     if (!headerCheck.ok && !shouldDownsample) throwImageHeaderError(headerCheck);
+    const multipleFrames =
+      streaming && mimeType === "image/gif"
+        ? await probeStreamingGifFrames(source.randomAccess, check)
+        : hasMultipleImageFrames(source.bytes);
+    check();
     const blob = await resolveImageBlob(source, streaming, mimeType, options);
     const bitmap =
       shouldDownsample && headerCheck.width !== undefined && headerCheck.height !== undefined
@@ -131,7 +136,7 @@ export class ImageDocumentAdapter implements DocumentAdapter {
     }
     const warnings: string[] = [];
     if (shouldDownsample) warnings.push("Downsampled oversized image to fit memory budget.");
-    if (hasMultipleImageFrames(source.bytes)) warnings.push(documentWarnings.imageFirstFrame);
+    if (multipleFrames) warnings.push(documentWarnings.imageFirstFrame);
     const info: DocumentInfo = {
       title: source.fileName || "Image Document",
       mimeType,
