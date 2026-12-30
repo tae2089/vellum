@@ -1,5 +1,6 @@
 import { getMessages, type VellumLocale } from "@vellum/core";
 import { css, html, LitElement, type TemplateResult } from "lit";
+import { touchTargetStyles } from "../styles/touch-target-styles.js";
 
 const FPS_OPTIONS = [5, 10, 15, 24, 30] as const;
 
@@ -12,7 +13,8 @@ export class VellumDicomCineControlsElement extends LitElement {
     locale: { type: String },
   };
 
-  static styles = css`
+  static styles = [
+    css`
     :host {
       display: flex;
       align-items: center;
@@ -50,7 +52,9 @@ export class VellumDicomCineControlsElement extends LitElement {
       color: #94a3b8;
       white-space: nowrap;
     }
-  `;
+  `,
+    touchTargetStyles,
+  ];
 
   frameIndex = 0;
   totalFrames = 1;

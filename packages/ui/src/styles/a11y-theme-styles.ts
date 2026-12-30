@@ -78,8 +78,11 @@ export const a11yThemeStyles = css`
     flex-direction: row-reverse;
   }
 
-  :host([dir="rtl"]) .body {
-    flex-direction: row-reverse;
+  /* A phone has the tools below the page instead, see small-view-styles. */
+  @media not all and (max-width: 570px) {
+    :host([dir="rtl"]) .body {
+      flex-direction: row-reverse;
+    }
   }
 
   :host([dir="rtl"]) .sidebar {

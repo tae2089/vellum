@@ -1,16 +1,21 @@
 import { expect, type Page, test } from "@playwright/test";
-import { annotate, openMore } from "../more-menu";
+import { annotate, openMore, openTool, pressMore } from "../more-menu";
 import { button, openFile, sample } from "./edit-fixture";
 
 const KEYBOARD = 340;
 
 /** Playwright has no on-screen keyboard: shrink what the page reports as visible, as phones do. */
-async function showKeyboard(p: Page, height = KEYBOARD) {
-  await p.evaluate((h) => {
-    const view = window.visualViewport as VisualViewport;
-    Object.defineProperty(view, "height", { configurable: true, get: () => innerHeight - h });
-    view.dispatchEvent(new Event("resize"));
-  }, height);
+async function showKeyboard(p: Page, height = KEYBOARD, scale = 1) {
+  await p.evaluate(
+    ([h, zoom]) => {
+      const view = window.visualViewport as VisualViewport;
+      const seen = (innerHeight - h) / zoom;
+      Object.defineProperty(view, "height", { configurable: true, get: () => seen });
+      Object.defineProperty(view, "scale", { configurable: true, get: () => zoom });
+      view.dispatchEvent(new Event("resize"));
+    },
+    [height, scale],
+  );
 }
 
 const bottom = async (p: Page, selector: string) => {
@@ -18,12 +23,16 @@ const bottom = async (p: Page, selector: string) => {
   return (box?.y ?? Number.NaN) + (box?.height ?? Number.NaN);
 };
 
-/** Names and sizes of what can be pressed but is under 44px in one direction. */
+/** Names and sizes of what can be pressed but is under 44px, also inside the panels and dialogs. */
 const smallTargets = (p: Page) =>
   p.locator("vellum-viewer").evaluate((viewer) => {
     const targets =
-      "button, select, summary, input:not([type=checkbox], [type=radio], [type=file]), label:has(input)";
-    return [...(viewer.shadowRoot?.querySelectorAll<HTMLElement>(targets) ?? [])]
+      "button, select, summary, input:not([type=checkbox], [type=radio], [type=range], [type=file]), label:has(input)";
+    const find = (root: ShadowRoot | null): HTMLElement[] => [
+      ...(root?.querySelectorAll<HTMLElement>(targets) ?? []),
+      ...[...(root?.querySelectorAll("*") ?? [])].flatMap((el) => find(el.shadowRoot)),
+    ];
+    return find(viewer.shadowRoot)
       .filter((el) => el.checkVisibility({ visibilityProperty: true }) && !el.closest(".page-slot"))
       .map((el) => ({ el, box: el.getBoundingClientRect() }))
       .filter(({ box }) => box.width > 1 && (box.height < 43.5 || box.width < 43.5))
@@ -69,6 +78,48 @@ for (const [name, width, height] of [
       expect.soft(await smallTargets(p), "comments").toEqual([]);
       await openMore(p);
       expect.soft(await smallTargets(p), "menu").toEqual([]);
+    });
+
+    test("the tools and their dialogs are as easy to press #4020", async ({ page: p }) => {
+      await openFile(p, sample);
+      for (const tool of ["layers", "attachments", "measurements", "diff", "security"] as const) {
+        await openTool(p, tool);
+        await expect(p.locator(".hub-drawer")).toHaveAttribute("data-active-tool", tool);
+        await p.waitForTimeout(250);
+        expect.soft(await smallTargets(p), tool).toEqual([]);
+        const drawer = await p.locator(".hub-drawer").boundingBox();
+        expect
+          .soft((drawer?.y ?? 0) + (drawer?.height ?? 0), `${tool} below`)
+          .toBeCloseTo(await bottom(p, ".body"), 0);
+      }
+    });
+
+    test("the text of a dialog is large enough not to be zoomed #4020", async ({ page: p }) => {
+      await openFile(p, sample);
+      await pressMore(p, "add-watermark");
+      const fields = p.locator(".watermark-dialog").locator("textarea, input[type=text], select");
+      await expect(fields.first()).toBeVisible();
+      for (const field of await fields.all())
+        expect(await field.evaluate((el) => getComputedStyle(el).fontSize)).toBe("16px");
+      expect.soft(await smallTargets(p)).toEqual([]);
+    });
+
+    test("the password field stays above the keyboard and is not zoomed #4020", async ({
+      page: p,
+    }) => {
+      await p.goto("/");
+      await p.locator("#file-picker").setInputFiles("tests/fixtures/encrypted-sample.pdf");
+      const field = p.locator(".password-input");
+      await field.focus();
+      // iOS zooms the page for a field with smaller text.
+      expect(await field.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize))).toBe(
+        16,
+      );
+      expect.soft(await smallTargets(p)).toEqual([]);
+      await showKeyboard(p);
+      await expect
+        .poll(() => bottom(p, "vellum-password-modal .password-dialog"))
+        .toBeLessThanOrEqual(height - KEYBOARD);
     });
 
     test("comments come up from below #4020", async ({ page: p }) => {
@@ -153,5 +204,31 @@ test.describe("on a phone", () => {
     await showKeyboard(p, 60);
     await p.waitForTimeout(100);
     expect(await padding()).toBe("0px");
+  });
+
+  test("a page zoomed by hand still stays above the keyboard #4020", async ({ page: p }) => {
+    await openFile(p, sample);
+    const padding = () =>
+      p
+        .locator("vellum-viewer")
+        .evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingBottom));
+    await button(p, "Search").tap();
+    await p.locator(".search-input").focus();
+    // Zoom alone also shows less of the page.
+    await showKeyboard(p, 0, 1.5);
+    await p.waitForTimeout(100);
+    expect(await padding()).toBe(0);
+    await showKeyboard(p, KEYBOARD, 1.5);
+    await expect.poll(padding).toBeGreaterThan(200);
+  });
+
+  test("the tools stay below the page from right to left #4020", async ({ page: p }) => {
+    await openFile(p, sample);
+    await p.locator("vellum-viewer").evaluate((el) => el.setAttribute("dir", "rtl"));
+    await annotate(p);
+    const stage = await p.locator(".stage").boundingBox();
+    expect(stage?.width).toBe(390);
+    const tools = await p.locator('[data-action="toggle-comments"]').boundingBox();
+    expect(tools?.y).toBeGreaterThanOrEqual((stage?.y ?? 0) + (stage?.height ?? 0) - 1);
   });
 });

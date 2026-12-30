@@ -2,21 +2,11 @@ import { css } from "lit";
 
 /** Phones and portrait tablets, and a viewer that is just as narrow on a larger screen. */
 export const smallViewStyles = css`
-  /* Fingers need larger targets than a mouse pointer. */
   @media (pointer: coarse) {
     :host {
       --vellum-control-md: calc(44px * var(--vellum-scale, 1));
       --vellum-control-sm: calc(44px * var(--vellum-scale, 1));
     }
-    :is(button, select, summary, label:has(> input),
-      input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"])
-    ):not(.sr-only, .page-slot *) {
-      box-sizing: border-box;
-      min-width: 44px;
-      min-height: 44px;
-    }
-    /* iOS zooms the page when a field with smaller text gets the focus. */
-    .search-input, .reply-input, .note-input, .review-filter-input, .page-input { font-size: 16px; }
     /* Room for the five actions of a page side by side. */
     .sidebar { width: min(288px, 100%); }
   }

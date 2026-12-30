@@ -8,6 +8,7 @@ import {
 import { html, LitElement, type TemplateResult } from "lit";
 import { HotkeyRegistry } from "../controllers/hotkey-manager.js";
 import { mediaViewerStyles } from "../styles/media-viewer-styles.js";
+import { touchTargetStyles } from "../styles/touch-target-styles.js";
 import {
   captureMediaFrameCanvas,
   computeCaptureDimensions,
@@ -34,7 +35,7 @@ export class VellumMediaViewerElement extends LitElement {
     frameReady: { state: true },
   };
 
-  static styles = [mediaViewerStyles, mediaViewerExtraStyles];
+  static styles = [mediaViewerStyles, mediaViewerExtraStyles, touchTargetStyles];
 
   src = "";
   mediaType: "video" | "audio" = "video";

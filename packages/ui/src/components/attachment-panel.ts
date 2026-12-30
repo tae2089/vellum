@@ -13,6 +13,7 @@ import { customElement, property, state } from "lit/decorators.js";
 import { createAttachmentDownloadGuard } from "../controllers/attachment-download-guard.js";
 import { actionConfirmationStyles } from "../styles/action-confirmation-styles.js";
 import { attachmentPanelStyles } from "../styles/attachment-panel-styles.js";
+import { touchTargetStyles } from "../styles/touch-target-styles.js";
 import { requestActionConfirmation } from "./action-confirmation.js";
 
 export function triggerAttachmentDownload(attachment: PdfAttachment): boolean {
@@ -164,7 +165,7 @@ export function mailAttachmentsOf(hub: Element): MailAttachments | undefined {
 
 @customElement("vellum-attachment-panel")
 export class VellumAttachmentPanelElement extends LitElement {
-  static styles = [actionConfirmationStyles, attachmentPanelStyles];
+  static styles = [actionConfirmationStyles, attachmentPanelStyles, touchTargetStyles];
 
   @property({ type: Array }) attachments: PdfAttachmentRow[] = [];
   @property({ attribute: false }) messages: VellumUiMessages = enMessages.ui;

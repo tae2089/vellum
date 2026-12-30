@@ -10,6 +10,7 @@ import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { focusedElement, trapFocusInContainer } from "../controllers/a11y-controller.js";
 import { dispatchLocalDetail } from "../controllers/local-detail.js";
 import { encryptionDialogStyles } from "../styles/encryption-dialog-styles.js";
+import { touchTargetStyles } from "../styles/touch-target-styles.js";
 
 type PasswordValidationKey = "passwordTooShortError" | "passwordMismatchError";
 
@@ -32,7 +33,7 @@ export class VellumEncryptionDialogElement extends LitElement {
     initialEncryption: { attribute: false },
   };
 
-  static styles = encryptionDialogStyles;
+  static styles = [encryptionDialogStyles, touchTargetStyles];
 
   open = true;
   returnFocus: HTMLElement | null = null;

@@ -9,11 +9,13 @@ const followed = new WeakMap<HTMLElement, () => void>();
 
 /** Px of the page below what can be seen, when a keyboard opened for a field of this viewer. */
 function keyboardCover(view: VisualViewport, field: Element | null | undefined): number {
-  // Pinch zoom shrinks the visible part as well, without a keyboard.
-  if (!field?.matches(TEXT_FIELD) || Math.abs(view.scale - 1) > 0.01) return 0;
+  if (!field?.matches(TEXT_FIELD)) return 0;
   const pageHeight = document.documentElement.clientHeight;
-  if (pageHeight - view.height < MIN_KEYBOARD_PX) return 0;
-  return Math.max(0, Math.round(pageHeight - view.offsetTop - view.height));
+  // Zoom shrinks the visible part as well, without a keyboard.
+  const keyboard = pageHeight - view.height * view.scale;
+  if (keyboard < MIN_KEYBOARD_PX) return 0;
+  const below = pageHeight - view.offsetTop - view.height;
+  return Math.max(0, Math.round(Math.min(below, keyboard)));
 }
 
 /**

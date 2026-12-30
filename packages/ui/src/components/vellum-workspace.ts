@@ -14,6 +14,7 @@ import type {
 } from "../controllers/workspace-tab-snapshot.js";
 import { WorkspaceApi } from "../generated/workspace-api.js";
 import { actionConfirmationStyles } from "../styles/action-confirmation-styles.js";
+import { touchTargetStyles } from "../styles/touch-target-styles.js";
 import { workspaceStyles } from "../styles/workspace-styles.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { ViewerOptionsElement } from "./viewer-options.js";
@@ -34,7 +35,7 @@ declare global {
 
 @customElement("vellum-workspace")
 export class VellumWorkspaceElement extends WorkspaceApi {
-  static styles = [workspaceStyles, actionConfirmationStyles];
+  static styles = [workspaceStyles, actionConfirmationStyles, touchTargetStyles];
   private closeLifetime = new AbortController();
 
   @state() private readonly ws = new WorkspaceState();
