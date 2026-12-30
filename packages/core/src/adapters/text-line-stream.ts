@@ -4,21 +4,28 @@ import { scanTextLine } from "./text-line-scan.js";
 
 const DEFAULT_CHUNK_BYTES = 4 * 1024 * 1024;
 
+interface TextStreamOptions {
+  chunkBytes?: number;
+  maxLineChars?: number;
+  createDecoder?: (firstChunk: Uint8Array) => TextDecoder;
+}
+
 type TextConsumer = (text: string) => boolean | undefined | Promise<boolean | undefined>;
 
-/** Decode UTF-8 incrementally, returning false when the consumer stops early. */
+/** Decode text incrementally (UTF-8 by default), returning false when the consumer stops early. */
 export async function streamTextChunks(
   source: RandomAccessSource,
   onChunk: TextConsumer,
-  options?: { chunkBytes?: number },
+  options?: TextStreamOptions,
 ): Promise<boolean> {
   const chunkBytes = options?.chunkBytes ?? DEFAULT_CHUNK_BYTES;
-  const decoder = new TextDecoder("utf-8", { fatal: false });
+  let decoder: TextDecoder | undefined;
   let offset = 0;
   while (offset < source.size) {
     const len = Math.min(chunkBytes, source.size - offset);
     const chunk = await source.readSlice(offset, len);
     offset += len;
+    decoder ??= options?.createDecoder?.(chunk) ?? new TextDecoder("utf-8", { fatal: false });
     const text = decoder.decode(chunk, { stream: offset < source.size });
     if ((await onChunk(text)) === false) return false;
   }
@@ -40,14 +47,14 @@ export function assertStreamLineLength(length: number, maxLineChars: number | un
 }
 
 /**
- * Streams UTF-8 text lines from a `RandomAccessSource` in fixed-size chunks (`4 MiB` default)
+ * Streams text lines (UTF-8 by default) from a `RandomAccessSource` in fixed-size chunks (`4 MiB` default)
  * using incremental decoding so 1 GB+ OBJ/IFC/DXF files never materialize in RAM (#3974).
  * Returning `false` from `onLine` stops scanning early.
  */
 export async function streamTextLines(
   source: RandomAccessSource,
   onLine: TextConsumer,
-  options?: { chunkBytes?: number; maxLineChars?: number },
+  options?: TextStreamOptions,
 ): Promise<void> {
   let carry = "";
   const limit = options?.maxLineChars;

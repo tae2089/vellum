@@ -1,4 +1,5 @@
 import type { RandomAccessSource } from "../random-access-source.js";
+import { createDxfTextDecoder } from "./dxf-encoding.js";
 import { type ParsedDxfDocument, parseDxfDocument } from "./dxf-parser.js";
 import { streamTextLines } from "./text-line-stream.js";
 
@@ -42,8 +43,7 @@ function processDxfEntityPair(s: DxfStreamState, code: string, val: string): voi
 }
 
 function processDxfPair(s: DxfStreamState, code: string, val: string): void {
-  const control = code === "0" ? val.trim().toUpperCase() : "";
-  if (control === "SECTION") {
+  if (code === "0" && val === "SECTION") {
     s.expectSectionName = true;
     s.section = "";
     pushDxfPair(s, code, val);
@@ -51,11 +51,11 @@ function processDxfPair(s: DxfStreamState, code: string, val: string): void {
   }
   if (s.expectSectionName && code === "2") {
     s.expectSectionName = false;
-    s.section = val.trim().toUpperCase();
+    s.section = val.toUpperCase();
     if (!SKIP_SECTIONS.has(s.section)) pushDxfPair(s, code, val);
     return;
   }
-  if (control === "ENDSEC") {
+  if (code === "0" && val === "ENDSEC") {
     if (!SKIP_SECTIONS.has(s.section)) pushDxfPair(s, code, val);
     s.section = "";
     return;
@@ -82,21 +82,31 @@ export async function streamDxfDocument(source: RandomAccessSource): Promise<Par
     entityCount: 0,
     truncated: false,
   };
-  await streamTextLines(source, (raw) => {
-    if (s.pendingCode === null) {
-      s.pendingCode = raw.trim();
+  const warnings: string[] = [];
+  await streamTextLines(
+    source,
+    (raw) => {
+      if (s.pendingCode === null) {
+        s.pendingCode = raw.trim();
+        return undefined;
+      }
+      const code = Number.parseInt(s.pendingCode, 10);
+      s.pendingCode = null;
+      if (Number.isFinite(code)) processDxfPair(s, String(code), raw);
       return undefined;
-    }
-    const code = Number.parseInt(s.pendingCode, 10);
-    s.pendingCode = null;
-    if (Number.isFinite(code)) processDxfPair(s, String(code), raw);
-    return undefined;
-  });
+    },
+    {
+      createDecoder(firstChunk) {
+        const detected = createDxfTextDecoder(firstChunk, source.size);
+        warnings.push(...detected.warnings);
+        return detected.decoder;
+      },
+    },
+  );
   if (s.section) s.out.push("0", "ENDSEC");
   s.out.push("0", "EOF");
   const doc = parseDxfDocument(s.out.join("\n"));
-  if (s.truncated) {
-    doc.warnings = [...doc.warnings, "DXF entities truncated to fit streaming memory budget."];
-  }
+  doc.warnings = [...warnings, ...doc.warnings];
+  if (s.truncated) doc.warnings.push("DXF entities truncated to fit streaming memory budget.");
   return doc;
 }
