@@ -201,6 +201,58 @@ describe("OCR plugin interface & text layer merge", () => {
     expect(searchMergedPages([p0, p1], "2026 보고서").matches).toHaveLength(0);
   });
 
+  it("finds composed and decomposed OCR words at their original boxes #4122", () => {
+    const cafe = "café";
+    const hangul = "한글";
+    const words = [cafe.normalize("NFD"), hangul.normalize("NFD"), "suffix", cafe, hangul].map(
+      (text, index) => ({
+        text,
+        rect: { left: 0.1, top: index / 10, width: 0.2, height: 0.04 },
+      }),
+    );
+    const page = mergeOcrWithPageText(blankPage, { pageIndex: 0, words });
+    expect(page.fullText).toBe(words.map(({ text }) => text).join(" "));
+    for (const query of [cafe, cafe.normalize("NFD"), hangul, hangul.normalize("NFD"), "suffix"]) {
+      const result = searchMergedPages([page], query);
+      expect(result.query).toBe(query);
+      expect(result.matches).toEqual(
+        words
+          .filter(({ text }) => text.normalize("NFC") === query.normalize("NFC"))
+          .map(({ rect }) => ({ pageIndex: 0, rects: [rect] })),
+      );
+    }
+    expect(searchMergedPages([page], `${cafe} ${hangul}`).matches).toEqual([
+      { pageIndex: 0, rects: [words[0].rect, words[1].rect] },
+      { pageIndex: 0, rects: [words[3].rect, words[4].rect] },
+    ]);
+  });
+
+  it("restores partial OCR ranges and retains raw regex and whole-word search behavior #4122", () => {
+    const nfc = "café";
+    const nfd = nfc.normalize("NFD");
+    const first = { left: 0.1, top: 0.1, width: 0.3, height: 0.04 };
+    const second = { ...first, top: 0.2 };
+    const page = mergeOcrWithPageText(blankPage, {
+      pageIndex: 0,
+      words: [
+        { text: `x ${nfd} y`, rect: first },
+        { text: `x${nfc} y`, rect: second },
+      ],
+    });
+    const raw = searchMergedPages([page], nfd, { regex: true });
+    expect(raw.matches).toHaveLength(1);
+    expect(searchMergedPages([page], nfc, { wholeWord: true }).matches).toEqual(raw.matches);
+    expect(searchMergedPages([page], nfc).matches).toHaveLength(2);
+    expect(searchMergedPages([page], nfc, { regex: true, wholeWord: true }).matches).toHaveLength(
+      0,
+    );
+    expect(searchMergedPages([page], nfc, { regex: true }).matches[0]?.rects[0]?.top).toBe(
+      second.top,
+    );
+    expect(searchMergedPages([page], "CAFÉ", { caseSensitive: true }).matches).toHaveLength(0);
+    expect(searchMergedPages([page], "CAFÉ", { wholeWord: true }).matches).toEqual(raw.matches);
+  });
+
   it("preserves successful pages and existing text when middle or last page OCR fails (#251)", async () => {
     const failures: Array<{ pageIndex: number; error: string }> = [];
     const provider: OcrProvider = {

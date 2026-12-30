@@ -236,6 +236,31 @@ function normalizeSearchText(fullText: string, canonical: boolean) {
   };
 }
 
+/** Compiles a synchronous page matcher. Regex offsets refer to raw text. */
+export function compileOfficePageSearch(query: string, options?: SearchOptions) {
+  const regexMode = Boolean(options?.regex);
+  const canonical = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function";
+  const folded = regexMode ? query : foldOfficeSpaces(query);
+  const pattern = !regexMode && canonical ? folded.normalize("NFC") : folded;
+  const regex = buildOfficeSearchRegex(pattern, options);
+  if (!regex) return null;
+  return {
+    regex,
+    matchPage(pageIndex: number, { fullText, spans }: OfficeSearchPage): SearchMatch[] {
+      if (regexMode) return findPageTextMatches(pageIndex, fullText, spans, regex);
+      const normalized = normalizeSearchText(fullText, canonical);
+      return matchMappedText(
+        pageIndex,
+        normalized.text,
+        spans,
+        regex,
+        normalized.originalOffset,
+        options?.wholeWord,
+      );
+    },
+  };
+}
+
 export async function searchOfficePages<T>(
   query: string,
   options: SearchOptions | undefined,
@@ -243,12 +268,9 @@ export async function searchOfficePages<T>(
   getText: (page: T, index: number) => OfficeSearchPage,
   policy?: TrustedTypesPolicyLike,
 ): Promise<SearchResult> {
-  // Regex searches still operate on raw text; normalize only literal searches.
-  const canonical = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function";
-  const literal = canonical ? foldOfficeSpaces(query).normalize("NFC") : foldOfficeSpaces(query);
-  const regex = buildOfficeSearchRegex(options?.regex ? query : literal, options);
+  const pageSearch = compileOfficePageSearch(query, options);
   const matches: SearchMatch[] = [];
-  if (!regex) return { query, matches };
+  if (!pageSearch) return { query, matches };
 
   const pages = getPages();
   const checkCurrent = () => {
@@ -274,15 +296,7 @@ export async function searchOfficePages<T>(
           options?.wholeWord,
         );
       } else {
-        const normalized = normalizeSearchText(text.fullText, canonical);
-        for (const match of matchMappedText(
-          pageIndex,
-          normalized.text,
-          text.spans,
-          regex,
-          normalized.originalOffset,
-          options?.wholeWord,
-        )) {
+        for (const match of pageSearch.matchPage(pageIndex, text)) {
           matches.push(match);
         }
       }
@@ -298,7 +312,7 @@ export async function searchOfficePages<T>(
     () => import("../regex-session.js"),
   );
   checkCurrent();
-  const result = await withRegexSession(regex, search, policy);
+  const result = await withRegexSession(pageSearch.regex, search, policy);
   checkCurrent();
   return result;
 }

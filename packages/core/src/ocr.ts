@@ -1,4 +1,4 @@
-import { buildOfficeSearchRegex, findPageTextMatches } from "./adapters/office-adapter.js";
+import { compileOfficePageSearch } from "./adapters/office-search.js";
 import { VellumError } from "./errors.js";
 import {
   clonePageText,
@@ -365,13 +365,13 @@ export function searchMergedPages(
   query: string,
   options: SearchOptions = {},
 ): SearchResult {
-  const regex = buildOfficeSearchRegex(query, options);
-  if (!regex) {
-    return { query, matches: [] };
-  }
+  const search = compileOfficePageSearch(query, options);
   const matches: SearchMatch[] = [];
+  if (!search) return { query, matches };
   for (const page of pages) {
-    matches.push(...findPageTextMatches(page.pageIndex, page.fullText, page.spans, regex));
+    for (const match of search.matchPage(page.pageIndex, page)) {
+      matches.push(match);
+    }
   }
   return { query, matches };
 }
