@@ -12,12 +12,19 @@ export interface XfaDataElementSpan {
   closeTagStart: number;
   selfClosing: boolean;
   namespaced: boolean;
+  preserveSpace: boolean;
 }
 
 interface DataOpening {
   tag: SaxesTagNS;
   start: number;
   openTagEnd: number;
+  preserveSpace: boolean;
+}
+
+export function resolveXfaXmlSpace(value: string | undefined, inherited: boolean): boolean {
+  if (value === "preserve") return true;
+  return value !== "default" && inherited;
 }
 
 function shouldTrack(tag: SaxesTagNS, allowLegacy: boolean): boolean {
@@ -38,7 +45,7 @@ function pairedCloseStart(
 }
 
 function finishSpan(xml: string, opening: DataOpening, end: number): XfaDataElementSpan | null {
-  const { tag, start, openTagEnd } = opening;
+  const { tag, start, openTagEnd, preserveSpace } = opening;
   const closeTagStart = tag.isSelfClosing ? end : pairedCloseStart(xml, tag.name, openTagEnd, end);
   if (closeTagStart === null) return null;
   return {
@@ -49,6 +56,7 @@ function finishSpan(xml: string, opening: DataOpening, end: number): XfaDataElem
     closeTagStart,
     selfClosing: tag.isSelfClosing,
     namespaced: tag.uri === XFA_DATA_NAMESPACE,
+    preserveSpace,
   };
 }
 
@@ -99,15 +107,22 @@ export function findFirstDataElementSpan(
   let legacy: XfaDataElementSpan | null = null;
   let namespaced: XfaDataElementSpan | null = null;
   const found = Symbol("XFA data span found");
+  const spaceScope: boolean[] = [];
   parser.on("opentagstart", () => {
     tagStart = xml.lastIndexOf("<", parser.position - 1);
   });
   parser.on("opentag", (tag) => {
+    const preserveSpace = resolveXfaXmlSpace(
+      tag.attributes["xml:space"]?.value,
+      spaceScope.at(-1) ?? false,
+    );
+    spaceScope.push(preserveSpace);
     if (!opening && shouldTrack(tag, allowLegacy && legacy === null)) {
-      opening = { tag, start: tagStart, openTagEnd: parser.position };
+      opening = { tag, start: tagStart, openTagEnd: parser.position, preserveSpace };
     }
   });
   parser.on("closetag", (tag) => {
+    spaceScope.pop();
     if (tag !== opening?.tag) return;
     const span = finishSpan(xml, opening, parser.position);
     if (!span) return;

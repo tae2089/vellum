@@ -186,3 +186,57 @@ describe("XFA datasets insertion in an XDP packet (#4201)", () => {
     );
   });
 });
+
+describe("XFA authored dataset whitespace (#4204)", () => {
+  it.each(["  Hi  ", " \t\r\n ", "\u00a0", ""])(
+    "roundtrips exactly the saved text value %j",
+    (value) => {
+      const xml = `<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/">
+        <template><field name="a"><value><text>Default</text></value></field></template>
+        <xfa:datasets><xfa:data><a>Old</a></xfa:data></xfa:datasets>
+      </xdp:xdp>`;
+      const saved = saveXfaValuesToPdf(buildXfaPdf(xml), { a: value });
+      const reloaded = extractXfaXmlFromPdf(saved.bytes);
+      expect(reloaded).toBe(saved.updatedXml);
+      expect(parseXfaXml(reloaded ?? "").fields).toMatchObject([{ name: "a", value }]);
+    },
+  );
+
+  it("keeps authored whitespace-only text while formatting and empty elements stay empty", () => {
+    const template = ["preserved", "layout", "empty", "self", "cdata", "reference"]
+      .map((name) => `<field name="${name}"><value><text>Default</text></value></field>`)
+      .join("");
+    const xml = `<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/" xml:space="preserve">
+      <template>${template}<field name="numeric"><ui><numericEdit/></ui></field></template>
+      <xfa:datasets><xfa:data>
+        <preserved>  </preserved>
+        <layout xml:space="default">
+        </layout>
+        <empty></empty><self/>
+        <cdata xml:space="default"><![CDATA[ \t ]]></cdata>
+        <reference xml:space="default">&#32;&#x9;</reference>
+        <numeric>  42  </numeric>
+      </xfa:data></xfa:datasets>
+    </xdp:xdp>`;
+    expect(parseXfaXml(xml).fields.map(({ name, value }) => [name, value])).toEqual([
+      ["preserved", "  "],
+      ["layout", ""],
+      ["empty", ""],
+      ["self", ""],
+      ["cdata", " \t "],
+      ["reference", " \t"],
+      ["numeric", "42"],
+    ]);
+  });
+
+  it("does not turn group indentation or a lookalike xml:space attribute into a value", () => {
+    const xml = `<xfa:datasets><xfa:data>
+      <group>
+        <text>  Hi  </text>
+        <indent note="xml:space='preserve'">
+        </indent>
+      </group>
+    </xfa:data></xfa:datasets>`;
+    expect(parseXfaXml(xml).fields).toMatchObject([{ name: "text", value: "  Hi  " }]);
+  });
+});
