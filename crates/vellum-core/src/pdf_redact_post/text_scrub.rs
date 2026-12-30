@@ -244,7 +244,13 @@ fn is_valid_boundary(chars: &[char], idx: usize, token: &[char]) -> bool {
     if token.len() >= 3 && token.iter().all(|&c| is_hangul(c)) {
         return prev.is_none_or(|c| !is_hangul(c));
     }
-    true
+    let start_ok = token
+        .first()
+        .is_none_or(|c| !c.is_alphanumeric() || prev.is_none_or(|p| !p.is_alphanumeric()));
+    let end_ok = token
+        .last()
+        .is_none_or(|c| !c.is_alphanumeric() || next.is_none_or(|n| !n.is_alphanumeric()));
+    start_ok && end_ok
 }
 
 fn lower_chars_1to1(s: &str) -> Vec<char> {

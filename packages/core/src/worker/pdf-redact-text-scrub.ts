@@ -146,19 +146,12 @@ function hasNonAscii(value: string): boolean {
   return false;
 }
 
-function isValidBoundaryMatch(text: string, idx: number, token: string): boolean {
-  const prev = idx > 0 ? text[idx - 1] : undefined;
-  const after = text.slice(idx + token.length);
-  const next = after[0];
-  const nonAscii = hasNonAscii(token);
-  if (!nonAscii) {
-    const startOk =
-      !isAsciiWordChar(token[0]) ||
-      !isAsciiWordChar(prev) ||
-      (token.includes("@") && text.slice(Math.max(0, idx - 7), idx).toLowerCase() === "mailto:");
-    const endOk = !isAsciiWordChar(token[token.length - 1]) || !isAsciiWordChar(next);
-    return startOk && endOk;
-  }
+function isValidUnicodeBoundary(
+  token: string,
+  prev: string | undefined,
+  next: string | undefined,
+  after: string,
+): boolean {
   if (token.length === 1) {
     return (
       (prev === undefined || !UNICODE_ALNUM_RE.test(prev)) &&
@@ -173,7 +166,25 @@ function isValidBoundaryMatch(text: string, idx: number, token: string): boolean
   if (THREE_PLUS_HANGUL_RE.test(token)) {
     return prev === undefined || !HANGUL_RE.test(prev);
   }
-  return true;
+  const firstAlnum = UNICODE_ALNUM_RE.test(token[0] ?? "");
+  const lastAlnum = UNICODE_ALNUM_RE.test(token[token.length - 1] ?? "");
+  return (
+    (!firstAlnum || prev === undefined || !UNICODE_ALNUM_RE.test(prev)) &&
+    (!lastAlnum || next === undefined || !UNICODE_ALNUM_RE.test(next))
+  );
+}
+
+function isValidBoundaryMatch(text: string, idx: number, token: string): boolean {
+  const prev = idx > 0 ? text[idx - 1] : undefined;
+  const after = text.slice(idx + token.length);
+  const next = after[0];
+  if (hasNonAscii(token)) return isValidUnicodeBoundary(token, prev, next, after);
+  const startOk =
+    !isAsciiWordChar(token[0]) ||
+    !isAsciiWordChar(prev) ||
+    (token.includes("@") && text.slice(Math.max(0, idx - 7), idx).toLowerCase() === "mailto:");
+  const endOk = !isAsciiWordChar(token[token.length - 1]) || !isAsciiWordChar(next);
+  return startOk && endOk;
 }
 
 /** Finds boundary-safe case-insensitive spans for `token` inside decoded text (#960, #3957). */
@@ -267,9 +278,61 @@ function escapeXmlText(text: string): string {
     .replace(/'/g, "&apos;");
 }
 
+function scrubXmlStartTag(
+  xml: string,
+  start: number,
+  scrubSegment: (raw: string) => string,
+): { out: string; next: number } {
+  let i = start;
+  let out = "";
+  let quote: string | null = null;
+  let attrStart = -1;
+  while (i < xml.length) {
+    const ch = xml[i];
+    if (quote) {
+      if (ch === quote) {
+        out += scrubSegment(xml.slice(attrStart, i));
+        out += ch;
+        quote = null;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      attrStart = i + 1;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+    if (ch === ">") break;
+  }
+  if (quote) out += xml.slice(attrStart);
+  return { out, next: i };
+}
+
+const XML_VERBATIM_DELIMS: ReadonlyArray<readonly [string, string]> = [
+  ["<!--", "-->"],
+  ["<![CDATA[", "]]>"],
+  ["<?", "?>"],
+];
+
+function findVerbatimXmlTokenEnd(xml: string, pos: number): number | null {
+  for (const [open, close] of XML_VERBATIM_DELIMS) {
+    if (xml.startsWith(open, pos)) {
+      const end = xml.indexOf(close, pos + open.length);
+      return end < 0 ? xml.length : end + close.length;
+    }
+  }
+  return null;
+}
+
 /**
- * Scrubs redacted tokens inside XMP XML element text nodes and quoted attributes,
- * decoding numeric character references (`&#xD64D;`) before boundary matching (#3957).
+ * Scrubs redacted tokens inside XMP XML element text nodes and quoted attributes using a
+ * state-machine tokenizer that preserves comments, CDATA, processing instructions, and `>`
+ * inside quoted attribute values (#3957, #4050).
  */
 export function scrubXmpXmlText(
   xml: string,
@@ -283,8 +346,25 @@ export function scrubXmpXmlText(
     for (const t of res.matchedTokens) matched.add(t);
     return escapeXmlText(res.text);
   };
-  let next = xml.replace(/>([^<]+)</g, (_full, inner: string) => `>${scrubSegment(inner)}<`);
-  next = next.replace(/="([^"]*)"/g, (_full, val: string) => `="${scrubSegment(val)}"`);
-  next = next.replace(/='([^']*)'/g, (_full, val: string) => `='${scrubSegment(val)}'`);
-  return { xml: next, matchedTokens: [...matched] };
+  let out = "";
+  let i = 0;
+  while (i < xml.length) {
+    if (xml[i] !== "<") {
+      const nextLt = xml.indexOf("<", i);
+      const end = nextLt < 0 ? xml.length : nextLt;
+      out += scrubSegment(xml.slice(i, end));
+      i = end;
+      continue;
+    }
+    const verbatimEnd = findVerbatimXmlTokenEnd(xml, i);
+    if (verbatimEnd !== null) {
+      out += xml.slice(i, verbatimEnd);
+      i = verbatimEnd;
+      continue;
+    }
+    const tag = scrubXmlStartTag(xml, i, scrubSegment);
+    out += tag.out;
+    i = tag.next;
+  }
+  return { xml: out, matchedTokens: [...matched] };
 }

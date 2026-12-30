@@ -193,3 +193,37 @@ pub(crate) fn parse_cid_widths(
     }
     widths
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::font_metrics::{measure_glyph_in_page_space, parse_font_metrics};
+    use super::*;
+
+    #[test]
+    fn uses_individual_glyph_width_and_supports_identity_v() {
+        let mut obj_map = BTreeMap::new();
+        obj_map.insert(
+            10,
+            "<< /Type /Font /Subtype /TrueType /FirstChar 65 /Widths [600] /FontDescriptor << /FontBBox [0 -200 1000 800] /Ascent 750 /Descent -250 >> >>".to_string(),
+        );
+        let tt = parse_font_metrics(10, &obj_map, &BTreeMap::new()).expect("truetype");
+        let (w0, bx) = measure_glyph_in_page_space(&tt, 65, [10.0, 0.0, 0.0, 10.0, 0.0, 0.0]);
+        assert!((w0 - 0.6).abs() < 1e-6);
+        assert!((bx.right - 6.0).abs() < 1e-6 && (bx.top - 7.5).abs() < 1e-6);
+
+        obj_map.insert(
+            20,
+            "<< /Type /Font /Subtype /Type0 /Encoding /Identity-V /DescendantFonts [21 0 R] >>"
+                .to_string(),
+        );
+        obj_map.insert(
+            21,
+            "<< /DW 1000 /FontDescriptor << /FontBBox [0 -200 1000 800] >> >>".to_string(),
+        );
+        assert!(
+            parse_font_metrics(20, &obj_map, &BTreeMap::new())
+                .expect("id-v")
+                .vertical
+        );
+    }
+}
