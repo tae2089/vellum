@@ -42,6 +42,8 @@ export interface PdfGenerateOptions {
   ttfFontBytes?: Uint8Array;
   /** Allow lossy ASCII fallback when `ttfFontBytes` is omitted on non-ASCII text. */
   allowAsciiFallback?: boolean;
+  /** Permit substitution when a supplied TrueType font does not cover the source text. */
+  allowMissingGlyphFallback?: boolean;
 }
 
 export type { PortfolioFileEntry };
@@ -210,6 +212,13 @@ function createPdfFromLines(
       const data = encodeRawLatin1(ops.join("\n"));
       return addStream(`<< /Length ${data.byteLength} >>`, data);
     });
+    if (missing.size > 0 && !options.allowMissingGlyphFallback) {
+      throw new VellumError(
+        "RENDER_FAILED",
+        "The supplied TrueType font is missing glyphs required by the source text.",
+        { details: { missingGlyphCount: missing.size } },
+      );
+    }
     const fontId = ttf
       ? embedTrueTypeFontPdf(ttf, gidToUni, addText, addStream, UTF8_ENC)
       : addText(
