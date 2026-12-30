@@ -27,7 +27,12 @@ import {
 import { drawDxfEntity, resolveEntityColor } from "./dxf-render.js";
 import { streamDxfDocument } from "./dxf-stream.js";
 import { findLayerInfo } from "./dxf-tables.js";
-import { computeTextEntityBounds, expandTextBounds } from "./dxf-text-render.js";
+import {
+  computeTextEntityBounds,
+  type DxfLineMeasure,
+  expandTextBounds,
+  withDxfTextMeasurement,
+} from "./dxf-text-render.js";
 import { isStreamingRandomAccessSource } from "./office-media-loader.js";
 
 export type { DxfEntity, DxfLayerInfo, DxfPoint, DxfVisibleLayerSelection, ParsedDxfDocument };
@@ -71,7 +76,10 @@ function computePolyBounds(points: readonly DxfPoint[]) {
   return { minX, minY, maxX, maxY };
 }
 
-export function computeEntityBounds(e: DxfEntity): {
+export function computeEntityBounds(
+  e: DxfEntity,
+  measureText?: DxfLineMeasure,
+): {
   minX: number;
   minY: number;
   maxX: number;
@@ -97,7 +105,7 @@ export function computeEntityBounds(e: DxfEntity): {
     return Number.isFinite(b.minX) ? b : { minX: 0, minY: 0, maxX: 0, maxY: 0 };
   }
   if (e.kind === "lwpolyline" && e.points.length > 0) return computePolyBounds(e.points);
-  if (e.kind === "text") return computeTextEntityBounds(e);
+  if (e.kind === "text") return computeTextEntityBounds(e, measureText);
   return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
 }
 
@@ -108,17 +116,18 @@ export function cullDxfEntities(
   viewMinY: number,
   viewMaxX: number,
   viewMaxY: number,
+  measureText?: DxfLineMeasure,
 ): DxfEntity[] {
   const out: DxfEntity[] = [];
   for (const e of entities) {
-    const b = computeEntityBounds(e);
+    const b = computeEntityBounds(e, measureText);
     if (b.maxX < viewMinX || b.minX > viewMaxX || b.maxY < viewMinY || b.minY > viewMaxY) continue;
     out.push(e);
   }
   return out;
 }
 
-function computeDxfBounds(entities: readonly DxfEntity[]) {
+function computeDxfBounds(entities: readonly DxfEntity[], measureText?: DxfLineMeasure) {
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
@@ -131,7 +140,7 @@ function computeDxfBounds(entities: readonly DxfEntity[]) {
   };
   for (const e of entities) {
     if (e.kind === "text") {
-      expandTextBounds(e, expand);
+      expandTextBounds(e, expand, measureText);
       continue;
     }
     const b = computeEntityBounds(e);
@@ -251,21 +260,29 @@ export class DxfCadDocumentAdapter implements DocumentAdapter {
     if (!ctx) return;
 
     const visible = resolveVisibleDxfEntities(this.entities, this.visibleLayers);
-    const bounds = computeDxfBounds(visible.length > 0 ? visible : this.entities);
     const pad = 40;
-    const spanX = Math.max(1e-6, bounds.maxX - bounds.minX);
-    const spanY = Math.max(1e-6, bounds.maxY - bounds.minY);
-    const fitScale = Math.min((DXF_W - pad * 2) / spanX, (DXF_H - pad * 2) / spanY);
+    const { bounds, fitScale, toDraw } = withDxfTextMeasurement(
+      ctx,
+      Math.min(DXF_W, DXF_H),
+      (measure) => {
+        const bounds = computeDxfBounds(visible.length > 0 ? visible : this.entities, measure);
+        const spanX = Math.max(1e-6, bounds.maxX - bounds.minX);
+        const spanY = Math.max(1e-6, bounds.maxY - bounds.minY);
+        const fitScale = Math.min((DXF_W - pad * 2) / spanX, (DXF_H - pad * 2) / spanY);
+        const worldPad = 4 / Math.max(fitScale, 1e-6);
+        const toDraw = cullDxfEntities(
+          visible,
+          bounds.minX - worldPad,
+          bounds.minY - worldPad,
+          bounds.maxX + worldPad,
+          bounds.maxY + worldPad,
+          measure,
+        );
+        return { bounds, fitScale, toDraw };
+      },
+    );
     const mapX = (x: number) => pad + (x - bounds.minX) * fitScale;
     const mapY = (y: number) => DXF_H - pad - (y - bounds.minY) * fitScale;
-    const worldPad = 4 / Math.max(fitScale, 1e-6);
-    const toDraw = cullDxfEntities(
-      visible,
-      bounds.minX - worldPad,
-      bounds.minY - worldPad,
-      bounds.maxX + worldPad,
-      bounds.maxY + worldPad,
-    );
 
     ctx.save();
     ctx.translate(canvas.width / 2, canvas.height / 2);

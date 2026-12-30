@@ -1,9 +1,41 @@
+import { graphemes } from "../graphemes.js";
 import type { DxfEntity } from "./dxf-parser.js";
 
 /** Line-height multiplier used when rendering multi-line DXF `MTEXT` blocks (#1645). */
 export const MTEXT_LINE_SPACING = 1.35;
 
 export type DxfTextEntity = Extract<DxfEntity, { kind: "text" }>;
+/** Returns the normalized line's horizontal advance in ems when measurable. */
+export type DxfLineMeasure = (line: string) => number | undefined;
+
+function dxfFont(fontPx: number): string {
+  return `${fontPx}px system-ui, sans-serif`;
+}
+
+function measuredAdvance(ctx: CanvasRenderingContext2D, text: string): number | undefined {
+  const width = ctx.measureText?.(text)?.width;
+  return typeof width === "number" && Number.isFinite(width) && width > 0 ? width : undefined;
+}
+
+/** Measures in ems at the viewport's reference size so drawing units do not set the canvas font. */
+export function withDxfTextMeasurement<T>(
+  ctx: CanvasRenderingContext2D,
+  referencePx: number,
+  run: (measure?: DxfLineMeasure) => T,
+): T {
+  if (typeof ctx.measureText !== "function") return run();
+  ctx.save();
+  try {
+    ctx.font = dxfFont(referencePx);
+    return run((line) => {
+      if (!line) return 0;
+      const advance = measuredAdvance(ctx, line);
+      return advance === undefined ? undefined : advance / referencePx;
+    });
+  } finally {
+    ctx.restore();
+  }
+}
 
 function resolveTextAlign(hAlign: number | undefined): CanvasTextAlign {
   if (hAlign === 1 || hAlign === 4) return "center";
@@ -20,21 +52,25 @@ function resolveTextBaseline(vAlign: number | undefined): CanvasTextBaseline {
 
 function estimateLineUnits(line: string): number {
   let units = 0;
-  for (let i = 0; i < line.length; i++) {
-    units += line.charCodeAt(i) > 0x7f ? 1.05 : 0.72;
+  for (const grapheme of graphemes(line)) {
+    // The shared iterator falls back to code points on older hosts. Combining
+    // marks that survive NFC normalization still have no independent advance.
+    if (/^\p{Mark}+$/u.test(grapheme)) continue;
+    units += (grapheme.codePointAt(0) ?? 0) > 0x7f ? 1.05 : 0.72;
   }
   return units;
 }
 
-/** Estimates single-line or multi-line DXF text width (max line width) in world units (#1197, #1645). */
-export function estimateTextWidth(e: DxfTextEntity): number {
+/** Returns the widest line in world units, using font advances if there is a canvas (#1197, #1645). */
+export function estimateTextWidth(e: DxfTextEntity, measure?: DxfLineMeasure): number {
   const lines = e.text.split("\n");
   let maxUnits = 0;
   for (const line of lines) {
-    const u = estimateLineUnits(line);
+    const normalized = line.normalize("NFC");
+    const u = measure?.(normalized) ?? Math.max(1, estimateLineUnits(normalized));
     if (u > maxUnits) maxUnits = u;
   }
-  return Math.max(e.height, maxUnits * e.height);
+  return maxUnits * e.height;
 }
 
 /** Returns total multi-line block height in world units (#1645). */
@@ -49,12 +85,13 @@ function expandTwoPointTextBounds(
   x2: number,
   y2: number,
   expand: (x: number, y: number) => void,
+  measure?: DxfLineMeasure,
 ): void {
   const dx = x2 - e.x;
   const dy = y2 - e.y;
   const len = Math.hypot(dx, dy);
   const baseH = Math.max(e.height, 1e-6);
-  const estW = estimateTextWidth(e);
+  const estW = e.hAlign === 3 ? estimateTextWidth(e, measure) : 0;
   const h = e.hAlign === 3 && len > 1e-6 && estW > 1e-6 ? baseH * (len / estW) : baseH;
   const nx = len > 1e-6 ? -dy / len : 0;
   const ny = len > 1e-6 ? dx / len : 1;
@@ -65,12 +102,16 @@ function expandTwoPointTextBounds(
 }
 
 /** Expands world-space fit bounds with all lines and alignment/rotation of a DXF text entity (#1197, #1645, #1646). */
-export function expandTextBounds(e: DxfTextEntity, expand: (x: number, y: number) => void): void {
+export function expandTextBounds(
+  e: DxfTextEntity,
+  expand: (x: number, y: number) => void,
+  measure?: DxfLineMeasure,
+): void {
   if ((e.hAlign === 3 || e.hAlign === 5) && e.x2 !== undefined && e.y2 !== undefined) {
-    expandTwoPointTextBounds(e, e.x2, e.y2, expand);
+    expandTwoPointTextBounds(e, e.x2, e.y2, expand, measure);
     return;
   }
-  const w = estimateTextWidth(e);
+  const w = estimateTextWidth(e, measure);
   const h = computeTextBlockHeight(e);
   const x0 = e.hAlign === 1 || e.hAlign === 4 ? -w / 2 : e.hAlign === 2 ? -w : 0;
   const x1 = x0 + w;
@@ -90,7 +131,10 @@ export function expandTextBounds(e: DxfTextEntity, expand: (x: number, y: number
 }
 
 /** Computes a tight axis-aligned bounding box for culling a DXF text entity (#1645, #1646). */
-export function computeTextEntityBounds(e: DxfTextEntity): {
+export function computeTextEntityBounds(
+  e: DxfTextEntity,
+  measure?: DxfLineMeasure,
+): {
   minX: number;
   minY: number;
   maxX: number;
@@ -100,23 +144,19 @@ export function computeTextEntityBounds(e: DxfTextEntity): {
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
-  expandTextBounds(e, (x, y) => {
-    if (x < minX) minX = x;
-    if (y < minY) minY = y;
-    if (x > maxX) maxX = x;
-    if (y > maxY) maxY = y;
-  });
+  expandTextBounds(
+    e,
+    (x, y) => {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    },
+    measure,
+  );
   return Number.isFinite(minX)
     ? { minX, minY, maxX, maxY }
     : { minX: e.x, minY: e.y, maxX: e.x, maxY: e.y };
-}
-
-function measureTextWidthPx(ctx: CanvasRenderingContext2D, text: string, fontPx: number): number {
-  if (typeof ctx.measureText === "function") {
-    const measured = ctx.measureText(text)?.width;
-    if (typeof measured === "number" && measured > 1e-6) return measured;
-  }
-  return estimateLineUnits(text) * fontPx;
 }
 
 function drawTwoPointText(
@@ -137,25 +177,26 @@ function drawTwoPointText(
   const targetW = Math.hypot(dx, dy);
   const fontPx = e.height * fitScale * renderScale;
   if (!(fontPx > 0) || !e.text) return;
+  const text = e.text.normalize("NFC");
 
   ctx.save();
   ctx.translate(sx1, sy1);
   if (targetW > 1e-6) ctx.rotate(Math.atan2(dy, dx));
   if (renderScale !== 1) ctx.scale(1 / renderScale, 1 / renderScale);
-  ctx.font = `${fontPx}px system-ui, sans-serif`;
+  ctx.font = dxfFont(fontPx);
   ctx.fillStyle = color;
   ctx.textAlign = "left";
   ctx.textBaseline = resolveTextBaseline(e.vAlign);
 
   if (targetW > 1e-6) {
-    const measured = measureTextWidthPx(ctx, e.text, fontPx);
+    const measured = measuredAdvance(ctx, text) ?? estimateLineUnits(text) * fontPx;
     if (measured > 1e-6) {
       const ratio = targetW / measured;
       // 72=3 (Aligned) scales uniformly to keep aspect ratio; 72=5 (Fit) keeps height and stretches X (#1646).
       ctx.scale(ratio, e.hAlign === 3 ? ratio : 1);
     }
   }
-  ctx.fillText(e.text, 0, 0);
+  ctx.fillText(text, 0, 0);
   ctx.restore();
 }
 
@@ -191,14 +232,14 @@ export function drawDxfText(
   }
   const fontPx = e.height * fitScale * safeScale;
   if (!(fontPx > 0)) return;
-  const lines = e.text.split("\n");
+  const lines = e.text.normalize("NFC").split("\n");
   const stepPx = fontPx * MTEXT_LINE_SPACING;
 
   ctx.save();
   ctx.translate(mapX(e.x), mapY(e.y));
   if (e.rotationDeg) ctx.rotate((-e.rotationDeg * Math.PI) / 180);
   if (safeScale !== 1) ctx.scale(1 / safeScale, 1 / safeScale);
-  ctx.font = `${fontPx}px system-ui, sans-serif`;
+  ctx.font = dxfFont(fontPx);
   ctx.fillStyle = color;
   ctx.textAlign = resolveTextAlign(e.hAlign);
   ctx.textBaseline = resolveTextBaseline(e.vAlign);
