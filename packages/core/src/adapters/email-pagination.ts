@@ -28,7 +28,7 @@ function measureDisplayWidth(text: string): number {
 
 export interface WrappedEmailLine {
   text: string;
-  joinBefore: "\n" | " " | "";
+  joinBefore: "\n" | " " | "\t" | "";
   /** Drawn in a fixed-width font to keep `<pre>` columns aligned (#2501). */
   monospace?: true;
 }
@@ -57,23 +57,31 @@ function wrapBodyLines(email: ParsedEmail): Array<() => WrappedEmailLine[]> {
   });
 }
 
+function softWrapSeparator(ch: string): " " | "\t" | "" {
+  return ch === " " || ch === "\t" ? ch : "";
+}
+
 function flushWrappedSegment(
   current: string,
   ch: string,
   lastBreakIdx: number,
   out: WrappedEmailLine[],
-  nextJoin: "\n" | " " | "",
-): { next: string; nextJoin: "\n" | " " | "" } {
-  if (lastBreakIdx > Math.floor(current.length * 0.4)) {
-    out.push({ text: current.slice(0, lastBreakIdx).trimEnd(), joinBefore: nextJoin });
-    return { next: current.slice(lastBreakIdx + 1) + ch, nextJoin: " " };
+  joinBefore: WrappedEmailLine["joinBefore"],
+): { next: string; nextJoin: WrappedEmailLine["joinBefore"] } {
+  const boundarySeparator = softWrapSeparator(ch);
+  if (boundarySeparator) {
+    out.push({ text: current, joinBefore });
+    return { next: "", nextJoin: boundarySeparator };
   }
-  const endsSpace = /\s$/.test(current);
-  out.push({ text: current.trimEnd(), joinBefore: nextJoin });
-  return {
-    next: ch === " " ? "" : ch,
-    nextJoin: ch === " " || endsSpace ? " " : "",
-  };
+  if (lastBreakIdx > Math.floor(current.length * 0.4)) {
+    out.push({ text: current.slice(0, lastBreakIdx), joinBefore });
+    return {
+      next: current.slice(lastBreakIdx + 1) + ch,
+      nextJoin: softWrapSeparator(current.charAt(lastBreakIdx)),
+    };
+  }
+  out.push({ text: current, joinBefore });
+  return { next: ch, nextJoin: "" };
 }
 
 /** Wraps a single line into segments retaining soft-wrap joiners for cross-line search (#1024). */
@@ -81,12 +89,11 @@ export function wrapEmailLineDetailed(line: string, maxUnits = 74): WrappedEmail
   if (line.length === 0) return [{ text: "", joinBefore: "\n" }];
   const out: WrappedEmailLine[] = [];
   let current = "";
-  let joinBefore: "\n" | " " | "" = "\n";
+  let joinBefore: WrappedEmailLine["joinBefore"] = "\n";
   let width = 0;
   let lastBreakIdx = -1;
   for (const ch of line) {
     const cw = charDisplayWidth(ch);
-    if (ch === " " || ch === "\t") lastBreakIdx = current.length;
     if (width + cw > maxUnits && current.length > 0) {
       const res = flushWrappedSegment(current, ch, lastBreakIdx, out, joinBefore);
       current = res.next;
@@ -94,11 +101,14 @@ export function wrapEmailLineDetailed(line: string, maxUnits = 74): WrappedEmail
       width = measureDisplayWidth(current);
       lastBreakIdx = -1;
     } else {
+      if (softWrapSeparator(ch)) lastBreakIdx = current.length;
       current += ch;
       width += cw;
     }
   }
-  if (current.length > 0 || out.length === 0) out.push({ text: current, joinBefore });
+  const last = out.at(-1);
+  if (current || !last) out.push({ text: current, joinBefore });
+  else last.text += joinBefore; // Keep a trailing separator without emitting an empty display row.
   return out;
 }
 
