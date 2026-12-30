@@ -1,5 +1,6 @@
+import { matchBalancedTags } from "../../office-xml-balance.js";
 import type { DocxRelationship } from "../docx-types.js";
-import { getXmlAttr, matchTagBlocks } from "../docx-xml.js";
+import { getXmlAttr, matchTagBlocks, readToggle } from "../docx-xml.js";
 import { CELL_BREAK, edges, tableRows } from "./header/table-mark.js";
 
 /**
@@ -13,54 +14,100 @@ export { CELL_BREAK };
 
 const text = (value: string) => `<w:r><w:t>${value}</w:t></w:r>`;
 
-const off = (rPr: string, tag: string) =>
-  new RegExp(`<w:${tag}\\b[^>]*w:val="(?:0|false|off|none)"`).test(rPr);
-const on = (rPr: string, tag: string) => new RegExp(`<w:${tag}\\b`).test(rPr) && !off(rPr, tag);
+function readAttr(xml: string, tag: string, attr: string): string | null {
+  const match = matchBalancedTags(xml, [tag])[0];
+  return match ? getXmlAttr(match.attrs, attr) : null;
+}
 
 /** `b;i;u;color;size` of the formatting a run states. */
 function runFormat(rPr: string): string {
-  const flags = ["b", "i", "u"].map((tag) => (on(rPr, tag) ? "1" : ""));
-  const color = /<w:color\b[^>]*w:val="([0-9a-fA-F]{6})"/.exec(rPr)?.[1] ?? "";
-  const half = /<w:sz\b[^>]*w:val="(\d+)"/.exec(rPr)?.[1];
-  const values = [...flags, color.toLowerCase(), half ? `${Number(half) / 2}` : ""];
+  const flags = ["w:b", "w:i", "w:u"].map((tag) => (readToggle(rPr, tag) === true ? "1" : ""));
+  const colorRaw = readAttr(rPr, "w:color", "w:val") ?? "";
+  const color = /^[0-9a-fA-F]{6}$/.test(colorRaw) ? colorRaw.toLowerCase() : "";
+  const halfRaw = readAttr(rPr, "w:sz", "w:val");
+  const half = halfRaw && /^\d+$/.test(halfRaw) ? Number(halfRaw) : 0;
+  const values = [...flags, color, half ? `${half / 2}` : ""];
   return values.some(Boolean) ? values.join(";") : "";
 }
 
 /** A picture run becomes a mark with its part path and size in points. */
 function pictureMark(run: string, rels?: ReadonlyMap<string, DocxRelationship>): string {
-  const id = /<a:blip\b[^>]*r:embed="([^"]+)"/.exec(run)?.[1];
+  const id = readAttr(run, "a:blip", "r:embed");
   const target = rels?.get(id ?? "")?.target;
-  const extent = /<wp:extent\b[^>]*>/.exec(run)?.[0];
+  const extent = matchBalancedTags(run, ["wp:extent"])[0];
   if (!target || !extent) return "";
-  const points = (name: string) => (Number(getXmlAttr(extent, name)) || 0) / 12700;
+  const points = (name: string) => (Number(getXmlAttr(extent.attrs, name)) || 0) / 12700;
   const path = `word/${target.replace(/^\/?(?:word\/|\.\.\/)?/, "")}`;
   // A floating picture keeps its anchor, so layout can place it outside the line.
-  const anchor = /<wp:anchor\b[^>]*>/.exec(run)?.[0];
-  const position = run.match(/<wp:position([HV])\b[\s\S]*?<\/wp:position\1>/g)?.join("") ?? "";
-  // The wrap is kept for layout, which makes room in the body for it (#3465).
-  const wrap =
-    /<wp:wrap(Square|Tight|Through|TopAndBottom)\b(?:[^>]*\/>|[\s\S]*?<\/wp:wrap\1>)/.exec(
-      run,
-    )?.[0] ?? "<wp:wrapNone/>";
-  const floating = anchor ? encodeURIComponent(`${anchor}${position}${wrap}</wp:anchor>`) : "";
+  const anchor = matchBalancedTags(run, ["wp:anchor"])[0];
+  const floating = anchor
+    ? encodeURIComponent(
+        `<wp:anchor${anchor.attrs}>${matchBalancedTags(anchor.body, [
+          "wp:positionH",
+          "wp:positionV",
+        ])
+          .map((m) => m.full)
+          .join("")}${
+          matchBalancedTags(anchor.body, [
+            "wp:wrapSquare",
+            "wp:wrapTight",
+            "wp:wrapThrough",
+            "wp:wrapTopAndBottom",
+          ])[0]?.full ?? "<wp:wrapNone/>"
+        }</wp:anchor>`,
+      )
+    : "";
   return text(`\uE008${path}|${points("cx")}|${points("cy")}|${floating}\uE009`);
 }
 
+function replaceSpans(
+  xml: string,
+  replacements: Array<{ start: number; end: number; value: string }>,
+) {
+  if (replacements.length === 0) return xml;
+  let out = "";
+  let cursor = 0;
+  for (const rep of replacements) {
+    out += xml.slice(cursor, rep.start) + rep.value;
+    cursor = rep.end;
+  }
+  return out + xml.slice(cursor);
+}
+
 function markRuns(xml: string, rels?: ReadonlyMap<string, DocxRelationship>): string {
-  return xml.replace(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g, (run) => {
-    if (run.includes("<a:blip")) return pictureMark(run, rels) || run;
-    const format = runFormat(/<w:rPr>([\s\S]*?)<\/w:rPr>/.exec(run)?.[1] ?? "");
-    // A field's number is drawn with the format of the run that opens it.
-    if (!format || !/<w:(?:t|fldChar)\b/.test(run)) return run;
-    return `${text(`\uE005${format}\uE006`)}${run}${text("\uE005\uE006")}`;
-  });
+  const reps: Array<{ start: number; end: number; value: string }> = [];
+  for (const match of matchBalancedTags(xml, ["w:r"])) {
+    const run = match.full;
+    if (matchBalancedTags(match.body, ["a:blip"]).length > 0) {
+      const pic = pictureMark(match.body, rels);
+      if (pic) reps.push({ start: match.start, end: match.end, value: pic });
+      continue;
+    }
+    const rPr = matchBalancedTags(match.body, ["w:rPr"])[0]?.body ?? "";
+    const format = runFormat(rPr);
+    const hasTextOrField = matchBalancedTags(match.body, ["w:t", "w:fldChar"]).length > 0;
+    if (!format || !hasTextOrField) continue;
+    reps.push({
+      start: match.start,
+      end: match.end,
+      value: `${text(`\uE005${format}\uE006`)}${run}${text("\uE005\uE006")}`,
+    });
+  }
+  return replaceSpans(xml, reps);
 }
 
 function markParagraphBorders(xml: string): string {
-  return xml.replace(/<w:pBdr>([\s\S]*?)<\/w:pBdr>([\s\S]*?<\/w:pPr>)/g, (_, borders, rest) => {
-    const lines = edges(borders, ["top", "bottom", "left", "right"]);
-    return lines.length ? `${rest}${text(`\uE00A|${lines.join(",")}\uE00B`)}` : rest;
-  });
+  const reps: Array<{ start: number; end: number; value: string }> = [];
+  for (const pPr of matchBalancedTags(xml, ["w:pPr"])) {
+    const pBdr = matchBalancedTags(pPr.body, ["w:pBdr"])[0];
+    if (!pBdr) continue;
+    const lines = edges(pBdr.body, ["top", "bottom", "left", "right"]);
+    const stripped = pPr.body.slice(0, pBdr.start) + pPr.body.slice(pBdr.end);
+    const open = pPr.full.slice(0, pPr.openEnd - pPr.start);
+    const suffix = lines.length ? text(`\uE00A|${lines.join(",")}\uE00B`) : "";
+    reps.push({ start: pPr.start, end: pPr.end, value: `${open}${stripped}</w:pPr>${suffix}` });
+  }
+  return replaceSpans(xml, reps);
 }
 
 export function markHeaderContent(
