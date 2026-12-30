@@ -54,8 +54,11 @@ for (const modifier of ["Control", "Meta"]) {
     await page.keyboard.press(`${modifier}+-`);
     await expectZoom(viewer, 100);
 
-    // Width fit reserves 64 CSS pixels and rounds zoom to whole percentages.
-    const available = await viewer.locator(".viewport").evaluate((el) => el.clientWidth - 64);
+    // Width fit leaves the viewport's own padding and rounds zoom to whole percentages.
+    const available = await viewer.locator(".viewport").evaluate((el) => {
+      const { paddingLeft, paddingRight } = getComputedStyle(el);
+      return el.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight);
+    });
     const fitted = Math.round((available / originalWidth) * 100);
     expect(fitted).toBeGreaterThan(125);
     await page.keyboard.press(`${modifier}+0`);

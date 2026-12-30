@@ -294,7 +294,8 @@ describe("Phase 89-3 review panel & XFDF UI regressions", () => {
       onStatusChange: vi.fn(),
       onSubmitReply: vi.fn(),
     });
-    const markup = collectMarkupText(tpl);
+    // Quotes only tell whether the template wrote the value itself or bound it.
+    const markup = collectMarkupText(tpl).replaceAll('"', "");
     expect(markup).toContain("value=ink ?selected=true");
     expect(markup).toContain("value=rectangle ?selected=false");
     expect(markup).toContain("value=all ?selected=false");
