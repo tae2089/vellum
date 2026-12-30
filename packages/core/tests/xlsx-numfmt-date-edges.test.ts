@@ -47,3 +47,17 @@ describe("XLSX date serial edges (#2713)", () => {
     expect(fmt(-1, 'yyyy-mm-dd;"없음"')).toBe("없음");
   });
 });
+
+describe("XLSX elapsed time token boundaries (#4231)", () => {
+  it.each([
+    [45100, 'yyyy-mm-dd "[h]"', "2023-06-23 [h]"],
+    [2, '0 "[h]"', "2 [h]"],
+    [2, String.raw`0 \[\h\]`, "2 [h]"],
+    [1.5, "[h]:mm:ss", "36:00:00"],
+    [1.5, "[M]", "2160"],
+    [1.5, "[ss]", "129600"],
+    [1.5, '[h] "[m]"', "36 [m]"],
+  ])("shows %s with %s", (value, code, shown) => {
+    expect(fmt(value, code)).toBe(shown);
+  });
+});

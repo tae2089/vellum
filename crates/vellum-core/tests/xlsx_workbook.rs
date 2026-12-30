@@ -233,6 +233,23 @@ fn number_format_separates_only_unconsumed_semicolons() {
 }
 
 #[test]
+fn elapsed_date_formats_ignore_quoted_and_escaped_brackets() {
+    for (value, code, shown) in [
+        ("45100", r#"yyyy-mm-dd "[h]""#, "2023-06-23 [h]"),
+        ("2", r#"0 "[h]""#, "2 [h]"),
+        ("2", r"0 \[\h\]", "2 [h]"),
+        ("1.5", "[h]:mm:ss", "36:00:00"),
+        ("1.5", "[M]", "2160"),
+        ("1.5", "[ss]", "129600"),
+        ("1.5", r#"[h] "[m]""#, "36 [m]"),
+    ] {
+        let custom = HashMap::from([(164, code.to_string())]);
+        let actual = format_xlsx_number(value, Some(164), &custom, false, &[]);
+        assert_eq!(actual.text, shown, "{value} with {code}");
+    }
+}
+
+#[test]
 fn rejects_invalid_zip_and_limits() {
     let err = parse_xlsx_workbook(b"not-a-zip", "bad.xlsx", &XlsxParseOptions::default())
         .expect_err("invalid zip must fail");

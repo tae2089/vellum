@@ -85,7 +85,9 @@ function readDateWordToken(section: string, i: number): { token: DateToken; next
   return { token: { kind: "lit", text: ch }, next: i + 1 };
 }
 
-function tokenizeDateFormat(section: string, keepElapsed = false): DateToken[] {
+const ELAPSED_TOKEN = /^\[(?:h+|m+|s+)\]$/;
+
+function tokenizeDateFormat(section: string): DateToken[] {
   const tokens: DateToken[] = [];
   let i = 0;
   while (i < section.length) {
@@ -95,7 +97,7 @@ function tokenizeDateFormat(section: string, keepElapsed = false): DateToken[] {
       if (end >= 0) {
         const raw = section.slice(i, end + 1);
         const lower = raw.toLowerCase();
-        if (keepElapsed && /^\[(?:h+|m+|s+)\]$/.test(lower)) {
+        if (ELAPSED_TOKEN.test(lower)) {
           tokens.push({ kind: "code", raw, lower });
         }
         i = end + 1;
@@ -113,6 +115,10 @@ function tokenizeDateFormat(section: string, keepElapsed = false): DateToken[] {
     i = next;
   }
   return tokens;
+}
+
+function hasElapsedToken(tokens: readonly DateToken[]): boolean {
+  return tokens.some((token) => token.kind === "code" && ELAPSED_TOKEN.test(token.lower));
 }
 
 function isMinuteContext(tokens: DateToken[], idx: number): boolean {
@@ -298,8 +304,7 @@ function formatElapsedToken(
   return lower;
 }
 
-function formatElapsedTime(serial: number, code: string): string {
-  const tokens = tokenizeDateFormat(code, true);
+function formatElapsedTime(serial: number, tokens: DateToken[]): string {
   const { wholeSec, fracVal, fracDigits } = computeElapsedParts(serial * 86_400, tokens);
   const hasBracketH = tokens.some((t) => t.kind === "code" && /^\[h+\]$/.test(t.lower));
   return tokens
@@ -343,11 +348,8 @@ export function formatExcelDate(serial: number, code: string, date1904: boolean)
     return date1904 ? `-${formatExcelDate(-serial, code, date1904)}` : "####";
   }
   if (serial >= END_OF_DATES) return "####";
-  const lowerBracket = code.toLowerCase();
-  if (/\[h+\]|\[m+\]|\[s+\]/.test(lowerBracket)) {
-    return formatElapsedTime(serial, code);
-  }
   const tokens = tokenizeDateFormat(code);
+  if (hasElapsedToken(tokens)) return formatElapsedTime(serial, tokens);
   const shown = roundToShownSeconds(serial, tokens);
   const date = { ...resolveSerialDate(shown, date1904), names: resolveDateNames(code) };
   const korean = /\[\$-(?:0*412|ko-KR)\]/i.test(code);
@@ -384,7 +386,7 @@ export function isDateOrTimeFormat(
 ): boolean {
   if (DATE_FMT_IDS.has(numFmtId) || /^[^#0?%a-z]*g{0,3}e{1,4}(?![a-z])/i.test(stripped))
     return true;
-  if (/\[h+\]|\[m+\]|\[s+\]/i.test(rawSection)) return true;
+  if (rawSection.includes("[") && hasElapsedToken(tokenizeDateFormat(rawSection))) return true;
   if (/aaa|오전\/오후/i.test(stripped)) return true;
   const codes = stripped.replace(/\.0+|general/gi, "");
   // `E+` and `E-` make a number scientific; any other `e` is the year of an era (#2898).

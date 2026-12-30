@@ -60,7 +60,9 @@ pub(crate) fn tokenize(section: &str) -> Vec<DateToken<'_>> {
                     tokens.push(DateToken::Lit(text));
                 }
                 Literal::Gap => tokens.push(DateToken::Lit(" ")),
-                Literal::Bracket(inner) => tokens.extend(elapsed_unit(inner)),
+                Literal::Bracket(inner) if rest[..len].ends_with(']') => {
+                    tokens.extend(elapsed_unit(inner));
+                }
                 _ => {}
             }
             continue;
@@ -153,7 +155,7 @@ fn date_codes(stripped: &str) -> String {
 pub fn is_date_or_time_format(num_fmt_id: u32, stripped: &str, section: &str) -> bool {
     if matches!(num_fmt_id, 14..=22 | 27..=36 | 45..=47 | 50..=58)
         || starts_with_era(stripped)
-        || has_elapsed_token(section)
+        || (section.contains('[') && has_elapsed_token(&tokenize(section)))
     {
         return true;
     }
@@ -334,7 +336,7 @@ pub fn format_excel_date_locale(
         return OUT_OF_RANGE.to_string();
     }
     let tokens = tokenize(section);
-    if has_elapsed_token(section) {
+    if has_elapsed_token(&tokens) {
         return format_elapsed_time(serial, &tokens);
     }
     let parts = resolve_serial(round_to_shown_seconds(serial, &tokens), date1904);

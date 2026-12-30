@@ -6,14 +6,10 @@ use crate::xlsx::numfmt_date::DateToken;
 use crate::xlsx::numfmt_round::days_from_civil;
 
 /// Whether a section counts hours, minutes or seconds past their usual limit.
-pub(crate) fn has_elapsed_token(section: &str) -> bool {
-    section.split('[').skip(1).any(|rest| {
-        rest.split_once(']').is_some_and(|(inner, _)| {
-            let first = inner.bytes().next().unwrap_or(0).to_ascii_lowercase();
-            matches!(first, b'h' | b'm' | b's')
-                && inner.bytes().all(|b| b.eq_ignore_ascii_case(&first))
-        })
-    })
+pub(crate) fn has_elapsed_token(tokens: &[DateToken<'_>]) -> bool {
+    tokens
+        .iter()
+        .any(|token| matches!(token, DateToken::Elapsed(..)))
 }
 
 fn shows(tokens: &[DateToken<'_>], unit: u8) -> bool {
