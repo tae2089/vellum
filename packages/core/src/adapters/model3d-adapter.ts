@@ -14,6 +14,7 @@ import {
   isGlbMagic,
   parseGlbMesh,
   parseGltfJsonMesh,
+  readBoundedGltfJsonBytes,
 } from "./model3d-gltf.js";
 import { bindModel3dOrbitControls } from "./model3d-orbit.js";
 import { MAX_OBJ_FACE_VERTICES, parseObjMesh, parseStlMesh } from "./model3d-parsers.js";
@@ -56,6 +57,22 @@ export interface Model3dAdapterOptions {
 const VIEW_W = 640;
 const VIEW_H = 480;
 
+type Model3dFormat = "glb" | "gltf" | "stl" | "obj";
+
+function model3dMimeEssence(mimeType: string): string {
+  return mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+}
+
+function resolveModel3dFormat(source: LoadedDocumentSource, mimeType: string): Model3dFormat {
+  const fileName = source.fileName.toLowerCase();
+  if (fileName.endsWith(".glb") || mimeType === "model/gltf-binary" || isGlbMagic(source.bytes)) {
+    return "glb";
+  }
+  if (fileName.endsWith(".gltf") || mimeType === "model/gltf+json") return "gltf";
+  if (fileName.endsWith(".stl") || mimeType === "model/stl") return "stl";
+  return "obj";
+}
+
 /**
  * Zero-dependency 3D `.obj`/`.stl`/`.gltf`/`.glb` preview adapter with Z-buffer shading,
  * per-face glTF material colors, DPI/zoom-scaled rastering, rAF-coalesced orbit controls,
@@ -87,7 +104,7 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   }
 
   canHandle(mimeType: string, fileName: string): boolean {
-    const lowerMime = mimeType.toLowerCase();
+    const lowerMime = model3dMimeEssence(mimeType);
     const lowerName = fileName.toLowerCase();
     return (
       lowerMime === "model/obj" ||
@@ -239,23 +256,11 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
     ctx.restore();
   }
 
-  private parseMeshLocally(source: LoadedDocumentSource): Mesh3d {
-    const lowerName = source.fileName.toLowerCase();
-    const lowerMime = source.mimeType.toLowerCase();
-    if (
-      lowerName.endsWith(".glb") ||
-      lowerMime === "model/gltf-binary" ||
-      isGlbMagic(source.bytes)
-    ) {
-      return parseGlbMesh(source.bytes);
-    }
-    if (lowerName.endsWith(".gltf") || lowerMime === "model/gltf+json") {
-      return parseGltfJsonMesh(new TextDecoder("utf-8").decode(source.bytes));
-    }
-    if (lowerName.endsWith(".stl") || lowerMime === "model/stl") {
-      return parseStlMesh(source.bytes);
-    }
-    return parseObjMesh(new TextDecoder("utf-8").decode(source.bytes));
+  private parseMeshLocally(format: Model3dFormat, bytes: Uint8Array): Mesh3d {
+    if (format === "glb") return parseGlbMesh(bytes);
+    if (format === "gltf") return parseGltfJsonMesh(new TextDecoder("utf-8").decode(bytes));
+    if (format === "stl") return parseStlMesh(bytes);
+    return parseObjMesh(new TextDecoder("utf-8").decode(bytes));
   }
 
   private buildDocInfo(source: LoadedDocumentSource, warnings?: readonly string[]): DocumentInfo {
@@ -270,15 +275,17 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
   }
 
   async load(source: LoadedDocumentSource, options: EngineOptions): Promise<DocumentInfo> {
-    if (isStreamingRandomAccessSource(source)) {
-      const lowerName = source.fileName.toLowerCase();
-      const lowerMime = source.mimeType.toLowerCase();
+    const randomAccess = isStreamingRandomAccessSource(source) ? source.randomAccess : undefined;
+    if (!randomAccess) assert3dLimits(source.bytes.byteLength, 0, 0);
+    const mimeType = model3dMimeEssence(source.mimeType);
+    const format = resolveModel3dFormat(source, mimeType);
+    if (format !== "gltf" && randomAccess) {
       const streamed =
-        lowerName.endsWith(".glb") || lowerMime === "model/gltf-binary" || isGlbMagic(source.bytes)
-          ? await streamGlbMesh(source.randomAccess)
-          : lowerName.endsWith(".stl") || lowerMime === "model/stl"
-            ? await streamStlMesh(source.randomAccess)
-            : await streamObjMesh(source.randomAccess);
+        format === "glb"
+          ? await streamGlbMesh(randomAccess)
+          : format === "stl"
+            ? await streamStlMesh(randomAccess)
+            : await streamObjMesh(randomAccess);
       this.cancelPendingRerender();
       this.workerRenderer.dispose();
       this.mesh = streamed;
@@ -288,9 +295,12 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
       this.liveTargets.clear();
       return this.buildDocInfo(source, streamed.warnings);
     }
-    assert3dLimits(source.bytes.byteLength, 0, 0);
-    if (this.workerRenderer.shouldLoadInWorker(source.bytes.byteLength, this.preferWorker)) {
-      const payload = await this.workerRenderer.loadOffThread(source, options);
+    const bytes = randomAccess ? await readBoundedGltfJsonBytes(randomAccess) : source.bytes;
+    if (this.workerRenderer.shouldLoadInWorker(bytes.byteLength, this.preferWorker)) {
+      const payload = await this.workerRenderer.loadOffThread(
+        { bytes, fileName: source.fileName, mimeType },
+        options,
+      );
       if (payload) {
         this.cancelPendingRerender();
         this.workerRenderer.dispose();
@@ -308,7 +318,7 @@ export class Model3dDocumentAdapter implements DocumentAdapter {
         return this.buildDocInfo(source, payload.warnings);
       }
     }
-    const parsed = this.parseMeshLocally(source);
+    const parsed = this.parseMeshLocally(format, bytes);
     if (parsed.faces.length === 0) {
       throw new VellumError(
         "DOCUMENT_OPEN_FAILED",

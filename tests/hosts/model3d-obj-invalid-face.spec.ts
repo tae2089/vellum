@@ -70,3 +70,15 @@ test("a streamed OBJ viewer preserves references around malformed vertices #4287
   await expect(canvas).toHaveAttribute("data-obj-faces", "[[0,1,2],[0,2,3]]");
   await expect(canvas).toHaveAttribute("data-obj-vertices", "[[0,0,0],[2,0,0],[0,2,0],[2,2,0]]");
 });
+
+test("a streamed OBJ viewer preserves the notch in a concave face #4114", async ({ page }) => {
+  const canvas = await openStreamedObj(page, [
+    "v 0 0 0",
+    "v 3 0 0",
+    "v 3 3 0",
+    "v 2 1 0",
+    "v 0 3 0",
+    "f 1 2 3 4 5",
+  ]);
+  await expect(canvas).toHaveAttribute("data-obj-faces", "[[1,2,3],[0,1,3],[0,3,4]]");
+});

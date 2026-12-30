@@ -1,5 +1,6 @@
 import { VellumError } from "../errors.js";
 import type { Mesh3d, TriFace, Vec3 } from "./model3d-adapter.js";
+import { parseObjFaceIndices, triangulateObjFace } from "./model3d-obj-face.js";
 import { ObjVertexIndices } from "./model3d-obj-index.js";
 import {
   parseObjVertexCoordinates,
@@ -11,7 +12,6 @@ import {
   MAX_OBJ_FACE_VERTICES,
   type Model3dLimits,
   resolve3dLimits,
-  triangulatePolygon3d,
 } from "./model3d-transform.js";
 import { scanTextLine } from "./text-line-scan.js";
 
@@ -74,33 +74,6 @@ function estimateUtf8ByteLength(text: string, start = 0, end = text.length): num
   return bytes;
 }
 
-function parseObjFaceIndices(
-  line: string,
-  afterCommandPos: number,
-  vertexIndices: ObjVertexIndices,
-  maxObjFaceVertices: number,
-): number[] | undefined {
-  const idx: number[] = [];
-  let valid = true;
-  let tokenCount = 0;
-  let pos = skipObjWhitespace(line, afterCommandPos);
-  while (pos < line.length) {
-    const end = readObjTokenEnd(line, pos);
-    tokenCount += 1;
-    if (tokenCount > maxObjFaceVertices) {
-      throw new VellumError(
-        "DOCUMENT_OPEN_FAILED",
-        `OBJ face vertex count exceeds limit (${maxObjFaceVertices}).`,
-      );
-    }
-    const resolved = vertexIndices.resolve(line.slice(pos, end));
-    if (resolved !== undefined) idx.push(resolved);
-    else valid = false;
-    pos = skipObjWhitespace(line, end);
-  }
-  return valid ? idx : undefined;
-}
-
 function appendObjFaceFromLine(
   line: string,
   afterCommandPos: number,
@@ -112,16 +85,9 @@ function appendObjFaceFromLine(
   const idx = parseObjFaceIndices(line, afterCommandPos, vertexIndices, limits.maxObjFaceVertices);
   if (!idx || idx.length < 3) return;
   assert3dLimits(0, vertices.length, faces.length + (idx.length - 2), limits);
-  const polyPts = idx.map((i) => vertices[i] ?? ([0, 0, 0] as Vec3));
-  // Use ear-clipping triangulation so concave OBJ polygons preserve holes (#867).
-  for (const [ti, tj, tk] of triangulatePolygon3d(polyPts)) {
-    const a = idx[ti];
-    const b = idx[tj];
-    const c = idx[tk];
-    if (a !== undefined && b !== undefined && c !== undefined) {
-      assert3dLimits(0, vertices.length, faces.length + 1, limits);
-      faces.push([a, b, c]);
-    }
+  for (const triangle of triangulateObjFace(vertices, idx)) {
+    assert3dLimits(0, vertices.length, faces.length + 1, limits);
+    faces.push(triangle);
   }
 }
 
