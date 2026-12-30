@@ -1,0 +1,10 @@
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+/* Leave display alone: the viewer lays out its bars and body with its own flex column. */
+vellum-viewer {
+  height: 100%;
+}
