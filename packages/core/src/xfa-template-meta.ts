@@ -22,7 +22,7 @@ function readAttrValue(attrs: string, attrName: string): string | undefined {
 /** Converts an XFA measurement string (`in`, `mm`, `cm`, `pt`, or bare number) to PDF points (#823). */
 export function parseXfaLengthPt(raw: string | undefined): number | undefined {
   if (!raw) return undefined;
-  const m = /^\s*(-?\d+(?:\.\d+)?)\s*(in|mm|cm|pt)?\s*$/i.exec(raw);
+  const m = /^\s*(-?(?:\d+(?:\.\d+)?|\.\d+))\s*(in|mm|cm|pt)?\s*$/i.exec(raw);
   if (!m?.[1]) return undefined;
   const num = Number.parseFloat(m[1]);
   if (!Number.isFinite(num)) return undefined;

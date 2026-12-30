@@ -27,7 +27,7 @@ function reviewPage() {
   ].join("\n");
 }
 
-export function editMetadataPdf(xfa = false): Buffer {
+export function editMetadataPdf(xfa: boolean | string = false): Buffer {
   const form = xfa ? " /AcroForm << /Fields [] /XFA 8 0 R >>" : "";
   const objects = [
     `<< /Type /Catalog /Pages 2 0 R${form} >>`,
@@ -41,9 +41,11 @@ export function editMetadataPdf(xfa = false): Buffer {
   if (xfa) {
     objects.push(
       stream(
-        '<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/"><template><subform>' +
-          '<field name="reviewOwner" x="49pt" y="223pt" w="270pt" h="32pt">' +
-          "<ui><textEdit/></ui></field></subform></template></xdp:xdp>",
+        typeof xfa === "string"
+          ? xfa
+          : '<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/"><template><subform>' +
+              '<field name="reviewOwner" x="49pt" y="223pt" w="270pt" h="32pt">' +
+              "<ui><textEdit/></ui></field></subform></template></xdp:xdp>",
       ),
     );
   }
