@@ -23,6 +23,7 @@ import {
   markupLine,
   signatureRotation,
 } from "../controllers/annotation-geometry.js";
+import { penPressure, pointerToNormalized } from "../controllers/annotation-pointer.js";
 import { isWorksheetComment } from "../controllers/worksheet-comment.js";
 import { elementStyle, rectStyle } from "../styles/element-style.js";
 import {
@@ -64,17 +65,6 @@ export interface AnnotationLayerProps {
 function toRgba(color: AnnotationColor, alphaOverride?: number): string {
   const alpha = alphaOverride ?? color.a / 255;
   return `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha.toFixed(2)})`;
-}
-
-function pointerToNormalized(event: PointerEvent): AnnotationPoint {
-  const target = event.currentTarget as HTMLElement;
-  const bounds = target.getBoundingClientRect();
-  const width = bounds.width > 0 ? bounds.width : 1;
-  const height = bounds.height > 0 ? bounds.height : 1;
-  return {
-    x: (event.clientX - bounds.left) / width,
-    y: (event.clientY - bounds.top) / height,
-  };
 }
 
 function renderInk(
@@ -332,9 +322,6 @@ export function renderAnnotationLayer(props: AnnotationLayerProps): TemplateResu
   const { pageIndex, annotations, tool, draft } = props;
   const visibleAnnotations = annotations.filter((annot) => !annot.inReplyTo);
   const isDrawing = tool !== "select";
-
-  const penPressure = (event: PointerEvent): number | undefined =>
-    event.pointerType === "pen" && event.pressure > 0 ? event.pressure : undefined;
 
   const onPointerDown = (event: PointerEvent) => {
     if (!isDrawing) return startMove(event, props);

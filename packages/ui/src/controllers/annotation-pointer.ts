@@ -43,3 +43,19 @@ export function bindDraftPointer(
     },
   };
 }
+
+/** Where the pointer is on the page as it is seen, from 0 to 1. */
+export function pointerToNormalized(event: PointerEvent): AnnotationPoint {
+  const target = event.currentTarget as HTMLElement;
+  const bounds = target.getBoundingClientRect();
+  const width = bounds.width > 0 ? bounds.width : 1;
+  const height = bounds.height > 0 ? bounds.height : 1;
+  return {
+    x: (event.clientX - bounds.left) / width,
+    y: (event.clientY - bounds.top) / height,
+  };
+}
+
+export function penPressure(event: PointerEvent): number | undefined {
+  return event.pointerType === "pen" && event.pressure > 0 ? event.pressure : undefined;
+}
