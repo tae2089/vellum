@@ -4,7 +4,6 @@ import type {
   PageInfo,
   PageLink,
   PageTextContent,
-  Rotation,
   VellumLocale,
   ViewerState,
 } from "@vellum/core";
