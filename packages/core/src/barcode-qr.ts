@@ -237,6 +237,8 @@ function buildVectorOps(opts: BarcodeStampOptions): string {
  * Stamps a crisp vector Code 128B barcode or QR Code onto `options.pageIndex`
  * in page-tree order, isolating prior graphics transforms and preserving indirect
  * `/Contents` arrays via an incremental PDF update (#788, #789, #790, #797).
+ * @throws {VellumError} PAGE_OPERATION_FAILED if the stamp bounds are not
+ * finite or its width or height is not positive.
  */
 export function stampBarcodeOnPdf(pdfBytes: Uint8Array, options: BarcodeStampOptions): Uint8Array {
   const ctx = loadEditablePdfContext(pdfBytes, "stamp barcode");
@@ -251,6 +253,21 @@ export function stampBarcodeOnPdf(pdfBytes: Uint8Array, options: BarcodeStampOpt
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
       `Page object ${targetPage.objNum} is not directly accessible.`,
+    );
+  }
+
+  const { x, y, width, height } = options;
+  if (
+    ![x, y, width, height].every(Number.isFinite) ||
+    width <= 0 ||
+    height <= 0 ||
+    !Number.isFinite(x + width) ||
+    !Number.isFinite(y + height)
+  ) {
+    throw new VellumError(
+      "PAGE_OPERATION_FAILED",
+      "Barcode placement requires finite bounds and positive width and height.",
+      { details: { x, y, width, height } },
     );
   }
 
