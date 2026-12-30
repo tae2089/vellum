@@ -4,6 +4,7 @@ pub(crate) const OID_SHA256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04,
 pub(crate) const OID_SHA384: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02];
 pub(crate) const OID_SHA512: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03];
 const OID_MESSAGE_DIGEST: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x04];
+const OID_SUBJECT_KEY_ID: &[u8] = &[0x55, 0x1D, 0x0E];
 
 pub(crate) const OID_RSA_ENC: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01];
 pub(crate) const OID_MGF1: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x08];
@@ -41,11 +42,13 @@ pub(crate) enum PublicKeyMaterial<'a> {
 
 pub(crate) struct ParsedCertKey<'a> {
     pub(crate) serial_hex: String,
+    pub(crate) subject_key_id: Option<&'a [u8]>,
     pub(crate) key: PublicKeyMaterial<'a>,
 }
 
 pub(crate) struct ParsedSignerInfo<'a> {
     pub(crate) serial_hex: Option<String>,
+    pub(crate) subject_key_id: Option<&'a [u8]>,
     pub(crate) digest_alg: DigestAlg,
     pub(crate) signed_attrs_raw: Option<&'a [u8]>,
     pub(crate) message_digest: Option<&'a [u8]>,
@@ -166,6 +169,40 @@ pub(crate) fn extract_spki_key_info(subject_rest: &[u8]) -> (Option<String>, Opt
     }
 }
 
+fn parse_subject_key_id(tbs_rest: &[u8]) -> Option<&[u8]> {
+    let mut cur = tbs_rest;
+    while let Some(item) = read_tlv(cur) {
+        cur = item.rest;
+        if item.tag != 0xA3 {
+            continue;
+        }
+        let exts = read_tlv(item.value).filter(|t| t.tag == 0x30)?;
+        let mut ext_cur = exts.value;
+        while let Some(ext) = read_tlv(ext_cur) {
+            ext_cur = ext.rest;
+            if ext.tag != 0x30 {
+                continue;
+            }
+            let Some(oid) = read_tlv(ext.value).filter(|t| t.tag == 0x06) else {
+                continue;
+            };
+            if oid.value != OID_SUBJECT_KEY_ID {
+                continue;
+            }
+            let mut next = read_tlv(oid.rest);
+            if let Some(ref c) = next
+                && c.tag == 0x01
+            {
+                next = read_tlv(c.rest);
+            }
+            let ext_val = next.filter(|t| t.tag == 0x04)?;
+            let ski = read_tlv(ext_val.value).filter(|t| t.tag == 0x04)?;
+            return Some(ski.value);
+        }
+    }
+    None
+}
+
 fn parse_cert_key(cert_inner: &[u8]) -> Option<ParsedCertKey<'_>> {
     let tbs = read_tlv(cert_inner)?;
     if tbs.tag != 0x30 {
@@ -190,6 +227,7 @@ fn parse_cert_key(cert_inner: &[u8]) -> Option<ParsedCertKey<'_>> {
     }
     Some(ParsedCertKey {
         serial_hex: bytes_to_hex(serial.value),
+        subject_key_id: parse_subject_key_id(spki.rest),
         key: parse_spki(spki.value)?,
     })
 }
@@ -226,16 +264,16 @@ fn parse_signer_info(si_value: &[u8]) -> Option<ParsedSignerInfo<'_>> {
         return None;
     }
     let sid = read_tlv(version.rest)?;
-    let serial_hex = if sid.tag == 0x30 {
-        let issuer = read_tlv(sid.value)?;
-        let serial = read_tlv(issuer.rest)?;
-        if serial.tag == 0x02 {
-            Some(bytes_to_hex(serial.value))
-        } else {
-            None
+    let (serial_hex, subject_key_id) = match sid.tag {
+        0x30 => {
+            let issuer = read_tlv(sid.value)?;
+            let serial = read_tlv(issuer.rest)?;
+            let s = (serial.tag == 0x02).then(|| bytes_to_hex(serial.value));
+            (s, None)
         }
-    } else {
-        None
+        // RFC 5652 §5.3: CMS v3 SignerIdentifier [0] IMPLICIT SubjectKeyIdentifier.
+        0x80 => (None, Some(sid.value)),
+        _ => (None, None),
     };
 
     let digest_alg_tlv = read_tlv(sid.rest)?;
@@ -269,6 +307,7 @@ fn parse_signer_info(si_value: &[u8]) -> Option<ParsedSignerInfo<'_>> {
 
     Some(ParsedSignerInfo {
         serial_hex,
+        subject_key_id,
         digest_alg,
         signed_attrs_raw,
         message_digest,

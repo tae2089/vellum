@@ -1,5 +1,3 @@
-use p256::ecdsa::{Signature as P256Sig, VerifyingKey as P256Key};
-use p384::ecdsa::{Signature as P384Sig, VerifyingKey as P384Key};
 use rsa::BigUint;
 use rsa::RsaPublicKey;
 use rsa::pkcs1v15::{Signature as RsaSig, VerifyingKey as RsaKey};
@@ -7,9 +5,10 @@ use sha2::{Sha256 as RsaSha256, Sha384 as RsaSha384, Sha512 as RsaSha512};
 use signature::Verifier;
 
 use crate::cms_parse::{
-    EcCurve, OID_ECDSA_SHA256, OID_ECDSA_SHA384, OID_RSA_SHA256, OID_RSA_SHA384, OID_RSA_SHA512,
-    PublicKeyMaterial, parse_spki,
+    DigestAlg, EcCurve, OID_ECDSA_SHA256, OID_ECDSA_SHA384, OID_ECDSA_SHA512, OID_RSA_SHA256,
+    OID_RSA_SHA384, OID_RSA_SHA512, OID_RSASSA_PSS, PublicKeyMaterial, parse_spki,
 };
+use crate::cms_verify::{CmsVerifyOutcome, verify_ecdsa, verify_rsa_pss};
 use crate::sha256::{Sha256, digest_hex};
 use crate::x509::{X509CertificateInfo, read_tlv};
 
@@ -21,6 +20,7 @@ struct ParsedCert<'a> {
     tbs_der: &'a [u8],
     tbs_sig_alg_oid: &'a [u8],
     outer_sig_alg_oid: &'a [u8],
+    outer_sig_alg_params: &'a [u8],
     sig_bytes: &'a [u8],
     issuer_der: &'a [u8],
     subject_der: &'a [u8],
@@ -153,7 +153,9 @@ fn parse_raw_cert(cert_der: &[u8]) -> Option<ParsedCert<'_>> {
     {
         return None;
     }
-    let outer_sig_alg_oid = parse_oid(outer_sig_alg.value)?;
+    let outer_oid_tlv = read_tlv(outer_sig_alg.value)?;
+    let (outer_sig_alg_oid, outer_sig_alg_params) =
+        (outer_oid_tlv.tag == 0x06).then_some((outer_oid_tlv.value, outer_oid_tlv.rest))?;
     let sig_bytes = &sig_bits.value[1..];
 
     let first = read_tlv(tbs_tlv.value)?;
@@ -202,6 +204,7 @@ fn parse_raw_cert(cert_der: &[u8]) -> Option<ParsedCert<'_>> {
         tbs_der,
         tbs_sig_alg_oid,
         outer_sig_alg_oid,
+        outer_sig_alg_params,
         sig_bytes,
         issuer_der,
         subject_der,
@@ -255,7 +258,10 @@ fn extract_cms_raw_certs(cms_der: &[u8]) -> Vec<ParsedCert<'_>> {
     certs
 }
 
-fn verify_rsa_cert(n: &[u8], e: &[u8], oid: &[u8], tbs: &[u8], sig: &[u8]) -> bool {
+fn verify_rsa_cert(n: &[u8], e: &[u8], oid: &[u8], params: &[u8], tbs: &[u8], sig: &[u8]) -> bool {
+    if oid == OID_RSASSA_PSS {
+        return verify_rsa_pss(n, e, params, tbs, sig) == CmsVerifyOutcome::Verified;
+    }
     let Ok(pk) = RsaPublicKey::new(BigUint::from_bytes_be(n), BigUint::from_bytes_be(e)) else {
         return false;
     };
@@ -271,27 +277,13 @@ fn verify_rsa_cert(n: &[u8], e: &[u8], oid: &[u8], tbs: &[u8], sig: &[u8]) -> bo
 }
 
 fn verify_ec_cert(curve: EcCurve, point: &[u8], oid: &[u8], tbs: &[u8], sig: &[u8]) -> bool {
-    match (curve, oid) {
-        (EcCurve::P256, OID_ECDSA_SHA256) => {
-            let Ok(vk) = P256Key::from_sec1_bytes(point) else {
-                return false;
-            };
-            let Ok(parsed) = P256Sig::from_der(sig) else {
-                return false;
-            };
-            vk.verify(tbs, &parsed).is_ok()
-        }
-        (EcCurve::P384, OID_ECDSA_SHA384) => {
-            let Ok(vk) = P384Key::from_sec1_bytes(point) else {
-                return false;
-            };
-            let Ok(parsed) = P384Sig::from_der(sig) else {
-                return false;
-            };
-            vk.verify(tbs, &parsed).is_ok()
-        }
-        _ => false,
-    }
+    let alg = match oid {
+        OID_ECDSA_SHA256 => DigestAlg::Sha256,
+        OID_ECDSA_SHA384 => DigestAlg::Sha384,
+        OID_ECDSA_SHA512 => DigestAlg::Sha512,
+        _ => return false,
+    };
+    verify_ecdsa(curve, point, alg, tbs, sig) == CmsVerifyOutcome::Verified
 }
 
 fn verify_cert_signature(child: &ParsedCert<'_>, issuer: &ParsedCert<'_>) -> bool {
@@ -306,6 +298,7 @@ fn verify_cert_signature(child: &ParsedCert<'_>, issuer: &ParsedCert<'_>) -> boo
             n,
             e,
             child.outer_sig_alg_oid,
+            child.outer_sig_alg_params,
             child.tbs_der,
             child.sig_bytes,
         ),
@@ -317,6 +310,14 @@ fn verify_cert_signature(child: &ParsedCert<'_>, issuer: &ParsedCert<'_>) -> boo
             child.sig_bytes,
         ),
     }
+}
+
+/// Extracts `(fingerprint_sha256, issuer_der, subject_der)` for raw certs inside CMS `SignedData`.
+pub(crate) fn extract_cms_cert_dns(cms_der: &[u8]) -> Vec<(String, &[u8], &[u8])> {
+    extract_cms_raw_certs(cms_der)
+        .into_iter()
+        .map(|c| (c.fingerprint_sha256, c.issuer_der, c.subject_der))
+        .collect()
 }
 
 /// Cryptographically verifies an ordered certificate chain (leaf -> intermediate -> root)

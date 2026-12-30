@@ -1,12 +1,19 @@
 use std::collections::HashMap;
 
+use super::increment_parse::{get_entry, parse_top_level_dict_entries};
 use super::{find_subslice, is_boundary, is_ws, parse_uint};
+use crate::pdf_redact_post::stream_filters::decode_pdf_stream;
+use crate::pdf_type3_redact::pdf_parse::latin1_to_string;
+
+const MAX_PREV_OBJSTM_INFLATE: usize = 4 * 1024 * 1024;
+const MAX_PREV_OBJSTM_COUNT: usize = 4_096;
 
 /// Incremental linear-time index of prior PDF object bodies and trailer `/Root` (#1278).
 /// Scans each byte of `prev_pdf` at most once and serves lookups in O(1).
 #[derive(Debug, Default)]
 pub(super) struct PrevObjectIndex {
     objects: HashMap<u32, (usize, usize)>,
+    objstm_objects: HashMap<u32, Vec<u8>>,
     last_trailer_root: Option<(usize, usize)>,
     pub(super) scanned_up_to: usize,
     pub(super) bytes_scanned: usize,
@@ -25,9 +32,11 @@ impl PrevObjectIndex {
         index
     }
 
-    pub(super) fn get_body<'a>(&self, pdf: &'a [u8], obj_num: u32) -> Option<&'a [u8]> {
-        let &(start, end) = self.objects.get(&obj_num)?;
-        pdf.get(start..end).map(u8_trim_ascii)
+    pub(super) fn get_body<'a>(&'a self, pdf: &'a [u8], obj_num: u32) -> Option<&'a [u8]> {
+        if let Some(&(start, end)) = self.objects.get(&obj_num) {
+            return pdf.get(start..end).map(u8_trim_ascii);
+        }
+        self.objstm_objects.get(&obj_num).map(|v| u8_trim_ascii(v))
     }
 
     pub(super) fn last_trailer_root<'a>(&self, pdf: &'a [u8]) -> Option<&'a [u8]> {
@@ -184,6 +193,89 @@ impl PrevObjectIndex {
         Some((obj_num, generation, i4 + 3))
     }
 
+    fn index_special_object(&mut self, pdf: &[u8], body_start: usize, body_end: usize) {
+        let Some(body) = pdf.get(body_start..body_end) else {
+            return;
+        };
+        let Some((entries, stream_start)) = parse_top_level_dict_entries(body) else {
+            return;
+        };
+        let Some(obj_type) = get_entry(&entries, b"/Type").map(u8_trim_ascii) else {
+            return;
+        };
+        if obj_type == b"/XRef" {
+            if let Some(root_val) = get_entry(&entries, b"/Root").map(u8_trim_ascii) {
+                let rel = root_val.as_ptr() as usize - body.as_ptr() as usize;
+                let abs_start = body_start + rel;
+                let abs_end = abs_start + root_val.len();
+                if abs_end <= pdf.len() {
+                    self.last_trailer_root = Some((abs_start, abs_end));
+                }
+            }
+            return;
+        }
+        if obj_type != b"/ObjStm" {
+            return;
+        }
+        let Some(ss) = stream_start else {
+            return;
+        };
+        let dict_str = latin1_to_string(&body[..ss]);
+        let count = get_entry(&entries, b"/N")
+            .and_then(|v| parse_uint(u8_trim_ascii(v), 0).map(|(n, _)| n as usize));
+        let first = get_entry(&entries, b"/First")
+            .and_then(|v| parse_uint(u8_trim_ascii(v), 0).map(|(n, _)| n as usize));
+        let (Some(count), Some(first)) = (count, first) else {
+            return;
+        };
+        if count == 0 || count > MAX_PREV_OBJSTM_COUNT {
+            return;
+        }
+        let mut raw = &body[ss..];
+        if let Some(end) = find_subslice(raw, b"endstream", 0) {
+            raw = &raw[..end];
+        }
+        let raw = raw
+            .strip_suffix(b"\r\n")
+            .or_else(|| raw.strip_suffix(b"\n"))
+            .or_else(|| raw.strip_suffix(b"\r"))
+            .unwrap_or(raw);
+        let Some(inflated) = decode_pdf_stream(&dict_str, raw, None, MAX_PREV_OBJSTM_INFLATE)
+        else {
+            return;
+        };
+        if first > inflated.len() {
+            return;
+        }
+        let header = latin1_to_string(&inflated[..first]);
+        let nums: Vec<usize> = header
+            .split_whitespace()
+            .filter_map(|s| s.parse::<usize>().ok())
+            .collect();
+        if nums.len() < count.saturating_mul(2) {
+            return;
+        }
+        let data = &inflated[first..];
+        for i in 0..count {
+            let Ok(obj_num) = u32::try_from(nums[i * 2]) else {
+                continue;
+            };
+            let start = nums[i * 2 + 1];
+            let end = if i + 1 < count {
+                nums[(i + 1) * 2 + 1]
+            } else {
+                data.len()
+            };
+            if obj_num == 0 || start > end || end > data.len() {
+                continue;
+            }
+            self.objects.remove(&obj_num);
+            self.objstm_objects
+                .insert(obj_num, u8_trim_ascii(&data[start..end]).to_vec());
+            self.objects_indexed += 1;
+        }
+    }
+
     /// Extends the index up to `limit`, scanning only newly revealed bytes.
     pub(super) fn extend_to(&mut self, pdf: &[u8], limit: usize) {
         let clamped_limit = limit.min(pdf.len());
@@ -216,8 +308,10 @@ impl PrevObjectIndex {
             {
                 if let Some(body_end) = self.find_object_end(pdf, body_start, clamped_limit) {
                     if generation == 0 {
+                        self.objstm_objects.remove(&obj_num);
                         self.objects.insert(obj_num, (body_start, body_end));
                         self.objects_indexed += 1;
+                        self.index_special_object(pdf, body_start, body_end);
                     }
                     i = (body_end + b"endobj".len()).min(clamped_limit);
                     continue;

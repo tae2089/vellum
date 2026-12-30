@@ -58,12 +58,41 @@ pub(crate) struct DerTlv<'a> {
     pub(crate) rest: &'a [u8],
 }
 
-pub(crate) fn read_tlv(input: &[u8]) -> Option<DerTlv<'_>> {
+const MAX_BER_INDEFINITE_DEPTH: u8 = 32;
+
+fn find_ber_eoc(input: &[u8], start: usize, depth: u8) -> Option<usize> {
+    if depth >= MAX_BER_INDEFINITE_DEPTH {
+        return None;
+    }
+    let mut cur = start;
+    while cur + 1 < input.len() {
+        if input[cur] == 0x00 && input[cur + 1] == 0x00 {
+            return Some(cur);
+        }
+        let tlv = read_tlv_depth(&input[cur..], depth + 1)?;
+        cur = input.len() - tlv.rest.len();
+    }
+    None
+}
+
+fn read_tlv_depth(input: &[u8], depth: u8) -> Option<DerTlv<'_>> {
     if input.len() < 2 {
         return None;
     }
     let tag = input[0];
     let len_byte = input[1];
+    if len_byte == 0x80 {
+        // X.690 §8.1.3.6: indefinite length is only valid for constructed encodings.
+        if tag & 0x20 == 0 {
+            return None;
+        }
+        let content_end = find_ber_eoc(input, 2, depth)?;
+        return Some(DerTlv {
+            tag,
+            value: &input[2..content_end],
+            rest: &input[content_end + 2..],
+        });
+    }
     let (len, header_len) = if len_byte & 0x80 == 0 {
         (usize::from(len_byte), 2)
     } else {
@@ -88,6 +117,10 @@ pub(crate) fn read_tlv(input: &[u8]) -> Option<DerTlv<'_>> {
     })
 }
 
+pub(crate) fn read_tlv(input: &[u8]) -> Option<DerTlv<'_>> {
+    read_tlv_depth(input, 0)
+}
+
 pub(crate) fn bytes_to_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -100,6 +133,23 @@ pub(crate) fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && haystack.windows(needle.len()).any(|w| w == needle)
 }
 
+fn decode_asn1_string(tag: u8, value: &[u8]) -> Option<String> {
+    if tag == 0x1E {
+        // BMPString: UCS-2 / UTF-16BE.
+        if !value.len().is_multiple_of(2) {
+            return None;
+        }
+        let units: Vec<u16> = value
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[hi, lo]| u16::from_be_bytes([hi, lo]))
+            .collect();
+        return String::from_utf16(&units).ok();
+    }
+    std::str::from_utf8(value).ok().map(ToString::to_string)
+}
+
 fn extract_cn_from_name(name_der: &[u8]) -> Option<String> {
     let mut cur = name_der;
     while let Some(rdn_set) = read_tlv(cur) {
@@ -110,18 +160,18 @@ fn extract_cn_from_name(name_der: &[u8]) -> Option<String> {
         let mut set_cur = rdn_set.value;
         while let Some(attr_seq) = read_tlv(set_cur) {
             set_cur = attr_seq.rest;
-            if attr_seq.tag != 0x30 {
-                continue;
-            }
-            let Some(oid) = read_tlv(attr_seq.value) else {
+            let Some(oid) = (attr_seq.tag == 0x30)
+                .then(|| read_tlv(attr_seq.value))
+                .flatten()
+            else {
                 continue;
             };
             if oid.tag == 0x06
                 && oid.value == OID_COMMON_NAME
                 && let Some(val) = read_tlv(oid.rest)
-                && let Ok(s) = std::str::from_utf8(val.value)
+                && let Some(s) = decode_asn1_string(val.tag, val.value)
             {
-                return Some(s.to_string());
+                return Some(s);
             }
         }
     }
@@ -135,13 +185,10 @@ fn parse_validity(validity_der: &[u8]) -> (Option<String>, Option<String>) {
     let Some(second) = read_tlv(first.rest) else {
         return (None, None);
     };
-    let nb = std::str::from_utf8(first.value)
-        .ok()
-        .map(ToString::to_string);
-    let na = std::str::from_utf8(second.value)
-        .ok()
-        .map(ToString::to_string);
-    (nb, na)
+    (
+        std::str::from_utf8(first.value).ok().map(String::from),
+        std::str::from_utf8(second.value).ok().map(String::from),
+    )
 }
 
 /// Strictly parses the X.509 v3 `[3]` Extensions -> `BasicConstraints` (`2.5.29.19`) -> `cA` boolean.
@@ -152,45 +199,32 @@ fn detect_basic_constraints_ca(tbs_rest: &[u8]) -> bool {
         if item.tag != 0xA3 {
             continue;
         }
-        let Some(exts_seq) = read_tlv(item.value) else {
+        let Some(exts_seq) = read_tlv(item.value).filter(|t| t.tag == 0x30) else {
             return false;
         };
-        if exts_seq.tag != 0x30 {
-            return false;
-        }
         let mut ext_cur = exts_seq.value;
         while let Some(ext) = read_tlv(ext_cur) {
             ext_cur = ext.rest;
-            if ext.tag != 0x30 {
-                continue;
-            }
-            let Some(oid) = read_tlv(ext.value) else {
+            let Some(oid) = (ext.tag == 0x30).then(|| read_tlv(ext.value)).flatten() else {
                 continue;
             };
             if oid.tag != 0x06 || oid.value != OID_BASIC_CONSTRAINTS {
                 continue;
             }
             let mut next = read_tlv(oid.rest);
-            // Skip optional `critical BOOLEAN` field inside Extension.
-            if let Some(ref maybe_crit) = next
-                && maybe_crit.tag == 0x01
+            if let Some(ref c) = next
+                && c.tag == 0x01
             {
-                next = read_tlv(maybe_crit.rest);
+                next = read_tlv(c.rest);
             }
-            let Some(ext_val) = next else {
+            let Some(bc) = next
+                .filter(|t| t.tag == 0x04)
+                .and_then(|v| read_tlv(v.value))
+                .filter(|t| t.tag == 0x30)
+            else {
                 return false;
             };
-            if ext_val.tag != 0x04 {
-                return false;
-            }
-            let Some(bc_seq) = read_tlv(ext_val.value) else {
-                return false;
-            };
-            if bc_seq.tag != 0x30 {
-                return false;
-            }
-            return read_tlv(bc_seq.value)
-                .is_some_and(|ca_bool| ca_bool.tag == 0x01 && ca_bool.value == [0xFF]);
+            return read_tlv(bc.value).is_some_and(|b| b.tag == 0x01 && b.value == [0xFF]);
         }
         return false;
     }
@@ -235,7 +269,7 @@ pub fn parse_x509_certificate(der: &[u8]) -> Option<X509CertificateInfo> {
     let subject_cn = extract_cn_from_name(subject.value);
     let issuer_cn = extract_cn_from_name(issuer.value);
     let (not_before, not_after) = parse_validity(validity.value);
-    let self_signed = subject_cn.is_some() && subject_cn == issuer_cn;
+    let self_signed = !subject.value.is_empty() && subject.value == issuer.value;
     let is_ca = detect_basic_constraints_ca(subject.rest);
 
     let (key_algorithm, key_bits, weak_key) = extract_spki_key_info(subject.rest);
