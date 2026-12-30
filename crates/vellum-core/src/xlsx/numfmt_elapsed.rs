@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use crate::xlsx::numfmt_date::DateToken;
 use crate::xlsx::numfmt_locale::NumberOutput;
-use crate::xlsx::numfmt_round::days_from_civil;
+use crate::xlsx::numfmt_round::{civil_from_days, days_from_civil};
 
 /// Whether a section counts hours, minutes or seconds past their usual limit.
 pub(crate) fn has_elapsed_token(tokens: &[DateToken<'_>]) -> bool {
@@ -95,8 +95,14 @@ fn two_digits(text: &str, separator: Option<char>) -> Option<(u32, &str)> {
 fn parse_time_ms(text: &str) -> Option<u32> {
     let (hour, rest) = two_digits(text, None)?;
     let (minute, mut rest) = two_digits(rest, Some(':'))?;
+    if hour >= 24 || minute >= 60 {
+        return None;
+    }
     let mut ms = (hour * 60 + minute) * 60_000;
     if let Some((second, after)) = two_digits(rest, Some(':')) {
+        if second >= 60 {
+            return None;
+        }
         ms += second * 1_000;
         rest = after;
         if let Some(fraction) = after.strip_prefix('.') {
@@ -121,9 +127,14 @@ pub fn parse_iso_date_to_serial(raw: &str, date1904: bool) -> Option<f64> {
     if !year.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
+    let year = year.parse().ok()?;
     let (month, rest) = two_digits(&text[4..], Some('-'))?;
     let (day, rest) = two_digits(rest, Some('-'))?;
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    if civil_from_days(days) != (year, month, day) {
         return None;
     }
     let ms = match rest.strip_prefix(['T', 't', ' ']) {
@@ -131,7 +142,6 @@ pub fn parse_iso_date_to_serial(raw: &str, date1904: bool) -> Option<f64> {
         None if rest.is_empty() => 0,
         None => return None,
     };
-    let days = days_from_civil(year.parse().ok()?, month, day);
     let since = if date1904 {
         days - days_from_civil(1904, 1, 1)
     } else {
@@ -139,4 +149,42 @@ pub fn parse_iso_date_to_serial(raw: &str, date1904: bool) -> Option<f64> {
         if days >= 60 { days + 1 } else { days }
     };
     Some(since as f64 + f64::from(ms) / 86_400_000.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_iso_date_to_serial;
+
+    #[test]
+    fn date_cell_rejects_invalid_calendar_fields() {
+        for date1904 in [false, true] {
+            for text in [
+                "2023-02-29",
+                "1900-02-29",
+                "2100-02-29",
+                "2024-04-31",
+                "2024-01-01T24:00:00",
+                "2024-01-01T23:60:00",
+                "2024-01-01T23:59:60",
+            ] {
+                assert_eq!(parse_iso_date_to_serial(text, date1904), None, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn date_cell_preserves_leap_days_times_and_excel_epochs() {
+        assert_eq!(
+            parse_iso_date_to_serial("1900-02-28T12:00", false),
+            Some(59.5)
+        );
+        assert_eq!(parse_iso_date_to_serial("1900-03-01", false), Some(61.0));
+        assert_eq!(parse_iso_date_to_serial("1904-01-01", true), Some(0.0));
+        for (date1904, expected) in [(false, 45_351.5), (true, 43_889.5)] {
+            assert_eq!(
+                parse_iso_date_to_serial("2024-02-29T12:00:00Z", date1904),
+                Some(expected)
+            );
+        }
+    }
 }

@@ -12,8 +12,8 @@ import {
   resolveCellValue,
 } from "./xlsx-cols.js";
 import { formatXlsxNumberWithColor, formatXlsxText, type XlsxParsedStyles } from "./xlsx-format.js";
+import { parseIsoDateToSerial } from "./xlsx-iso-date.js";
 import type { XlsxFormatted } from "./xlsx-numfmt.js";
-import { parseIsoDateToSerial } from "./xlsx-numfmt-date.js";
 import { stripPhoneticRuns } from "./xlsx-phonetic.js";
 import { detectXlsxCellHasCachedValue } from "./xlsx-share-summary.js";
 import type { XlsxCell, XlsxCellRawType, XlsxTextRun } from "./xlsx-types.js";
