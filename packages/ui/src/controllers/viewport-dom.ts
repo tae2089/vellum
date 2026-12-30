@@ -1,7 +1,23 @@
 import { focusedElement } from "./a11y-controller.js";
 
+function viewportPadding(viewport: HTMLElement | null): { x: number; y: number; top: number } {
+  if (!viewport || typeof globalThis.getComputedStyle !== "function") {
+    return { x: 64, y: 64, top: 24 };
+  }
+  const style = globalThis.getComputedStyle(viewport);
+  const pl = Number.parseFloat(style.paddingLeft) || 0;
+  const pr = Number.parseFloat(style.paddingRight) || 0;
+  const pt = Number.parseFloat(style.paddingTop) || 0;
+  const pb = Number.parseFloat(style.paddingBottom) || 0;
+  const x = pl + pr;
+  const y = pt + pb;
+  return { x: x > 0 ? x : 64, y: y > 0 ? y : 64, top: pt > 0 ? pt : 24 };
+}
+
 export function pageSlotScrollTop(slot: HTMLElement): number {
-  return Math.max(0, slot.offsetTop - 24);
+  const viewport = slot.closest?.(".viewport") as HTMLElement | null | undefined;
+  const top = viewport ? viewportPadding(viewport).top : 24;
+  return Math.max(0, slot.offsetTop - top);
 }
 
 export function scrollToPageSlot(root: ParentNode, pageNumber: number): void {
@@ -69,7 +85,7 @@ export function computeFitWidthZoom(
   const viewport = root.querySelector<HTMLElement>(".viewport");
   if (!viewport) return null;
   const base = rotation % 180 !== 0 ? page.height : page.width;
-  return Math.max(200, viewport.clientWidth - 64 - gap) / base;
+  return Math.max(200, viewport.clientWidth - viewportPadding(viewport).x - gap) / base;
 }
 
 /** Gap between a page that fits the view and the page bar floating below it. */
@@ -86,11 +102,12 @@ export function computeFitPageZoom(
   const swapped = rotation % 180 !== 0;
   const w = swapped ? page.height : page.width;
   const h = swapped ? page.width : page.height;
-  const zx = Math.max(200, viewport.clientWidth - 64 - gap) / w;
+  const pad = viewportPadding(viewport);
+  const zx = Math.max(200, viewport.clientWidth - pad.x - gap) / w;
   // Measured, because the bar wraps in a narrow view and follows --vellum-scale.
   const bar = root.querySelector<HTMLElement>(".viewer-dock")?.offsetHeight;
   const below = bar ? bar + PAGE_BAR_GAP_PX : 0;
-  const zy = Math.max(200, viewport.clientHeight - 64 - below) / h;
+  const zy = Math.max(200, viewport.clientHeight - pad.y - below) / h;
   return Math.min(zx, zy);
 }
 

@@ -239,14 +239,14 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       const total = st?.document?.pages.length ?? 0;
       if (!ctx.renderer.setThumbScroll(scrollTop, clientHeight, total)) return;
       ctx.requestUpdate();
-      setTimeout(() => {
+      void Promise.resolve(ctx.host.updateComplete).then(() => {
         void ctx.renderer.renderThumbnails(
           ctx.renderRoot(),
           st?.document ?? null,
           ctx.getEngine(),
           st?.rotation ?? 0,
         );
-      }, 0);
+      });
     },
     toggleSearch: () => {
       const root = ctx.renderRoot();

@@ -16,6 +16,8 @@ import { attachmentPanelStyles } from "../styles/attachment-panel-styles.js";
 import { touchTargetStyles } from "../styles/touch-target-styles.js";
 import { requestActionConfirmation } from "./action-confirmation.js";
 
+const ATTACHMENT_REVOKE_DELAY_MS = 30_000;
+
 export function triggerAttachmentDownload(attachment: PdfAttachment): boolean {
   if (typeof document === "undefined" || typeof URL === "undefined") return false;
   const blob = new Blob([attachment.data.slice()], {
@@ -29,7 +31,17 @@ export function triggerAttachmentDownload(attachment: PdfAttachment): boolean {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  let revoked = false;
+  const win = typeof window !== "undefined" ? window : null;
+  const revoke = () => {
+    if (revoked) return;
+    revoked = true;
+    clearTimeout(timer);
+    win?.removeEventListener?.("pagehide", revoke);
+    URL.revokeObjectURL(url);
+  };
+  const timer = setTimeout(revoke, ATTACHMENT_REVOKE_DELAY_MS);
+  win?.addEventListener?.("pagehide", revoke, { once: true });
   return true;
 }
 

@@ -24,7 +24,7 @@ export function vue(c) {
  setup(props,{emit,expose}){
  const el=shallowRef<${element}|null>(null);
  const vm=getCurrentInstance();
- const api=handle(()=>el.value);
+ const api=handle(()=>el.value${c.properties.locale ? ",()=>props.locale" : ""});
  expose(api);
  let previous:Inputs={};
  function sync(){

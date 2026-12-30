@@ -4,6 +4,9 @@ import {
   type AnnotationStatus,
   canCreateAnnotation,
   canEditAnnotation,
+  enMessages,
+  getMessages,
+  koMessages,
   type VellumUiMessages,
 } from "@vellum/core";
 
@@ -13,16 +16,22 @@ export type ReviewActionCallback<T extends unknown[]> = (...args: T) => unknown;
 
 export function isReviewKorean(locale?: "en" | "ko", messages?: VellumUiMessages): boolean {
   if (locale) return locale === "ko";
-  return messages?.readOnlyMode === "읽기 전용 모드";
+  return Boolean(
+    messages?.reviewUnsupportedFormat &&
+      messages.reviewUnsupportedFormat === koMessages.ui.reviewUnsupportedFormat,
+  );
 }
 
 export function formatUnsupportedReviewReason(
   locale?: "en" | "ko",
   messages?: VellumUiMessages,
 ): string {
-  return isReviewKorean(locale, messages)
-    ? "이 문서 형식에서는 기존 메모의 답글 등록 및 상태 변경을 지원하지 않습니다(읽기 전용)."
-    : "Replies and status changes are read-only and not supported for this document format.";
+  return (
+    messages?.reviewUnsupportedFormat ??
+    getMessages(locale ?? "en").ui.reviewUnsupportedFormat ??
+    enMessages.ui.reviewUnsupportedFormat ??
+    ""
+  );
 }
 
 export function formatReviewActionError(
@@ -30,15 +39,21 @@ export function formatReviewActionError(
   locale?: "en" | "ko",
   messages?: VellumUiMessages,
 ): string {
-  const ko = isReviewKorean(locale, messages);
+  const fallback = getMessages(locale ?? "en").ui;
   if (kind === "reply") {
-    return ko
-      ? "답글을 등록하지 못했습니다. 입력한 내용은 유지됩니다."
-      : "Could not post the reply. Your draft has been kept.";
+    return (
+      messages?.reviewReplyFailed ??
+      fallback.reviewReplyFailed ??
+      enMessages.ui.reviewReplyFailed ??
+      ""
+    );
   }
-  return ko
-    ? "상태를 변경하지 못했습니다. 이전 상태로 되돌렸습니다."
-    : "Could not update status. Reverted to the previous value.";
+  return (
+    messages?.reviewStatusFailed ??
+    fallback.reviewStatusFailed ??
+    enMessages.ui.reviewStatusFailed ??
+    ""
+  );
 }
 
 export function isReviewActionSuccess(result: unknown): boolean {

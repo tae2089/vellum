@@ -86,11 +86,17 @@ export type VellumViewerHandle = Pick<
   getElement(): VellumViewerElement | null;
   readonly element: VellumViewerElement | null;
 };
-function handle(get: () => VellumViewerElement | null): VellumViewerHandle {
+function handle(
+  get: () => VellumViewerElement | null,
+  getLocale?: () => Parameters<typeof getMessages>[0],
+): VellumViewerHandle {
   function mounted() {
     const el = get();
     if (!el)
-      throw new VellumError("DOCUMENT_NOT_LOADED", getMessages("en").errors.DOCUMENT_NOT_LOADED);
+      throw new VellumError(
+        "DOCUMENT_NOT_LOADED",
+        getMessages(getLocale?.() ?? "en").errors.DOCUMENT_NOT_LOADED,
+      );
     return el;
   }
   return {
@@ -296,7 +302,17 @@ export const VellumViewer = React.forwardRef<VellumViewerHandle, VellumViewerPro
   function VellumViewer(props, ref) {
     const current = useRef<VellumViewerElement>(null);
     const previous = useRef<Inputs>({});
-    useImperativeHandle(ref, () => handle(() => current.current), []);
+    const localeRef = useRef(props.locale);
+    localeRef.current = props.locale;
+    useImperativeHandle(
+      ref,
+      () =>
+        handle(
+          () => current.current,
+          () => localeRef.current,
+        ),
+      [],
+    );
     useLayoutEffect(() => {
       const el = current.current;
       if (!el) return;

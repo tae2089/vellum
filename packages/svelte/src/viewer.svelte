@@ -17,7 +17,7 @@ export { el as element };
 export function getElement() {
   return el;
 }
-const api = handle(getElement);
+const api = handle(getElement, () => props.locale);
 export const verifySignatures = api.verifySignatures;
 export const clearDocument = api.clearDocument;
 export const getLastLoadedSource = api.getLastLoadedSource;

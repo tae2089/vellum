@@ -274,10 +274,11 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     return this.splitMode;
   }
   private onPrimaryLoad(event: Event): void {
-    if (!this.primary.onLoad(event.currentTarget as VellumViewerElement, this.ws.activeTabId))
-      return;
     const viewer = event.currentTarget as VellumViewerElement;
-    if (this.ws.updateFileTitle(viewer.getLastLoadedSource())) this.requestUpdate();
+    if (!this.primary.onLoad(viewer, this.ws.activeTabId)) return;
+    const src = viewer.getLastLoadedSource();
+    const mime = viewer.viewerState?.document?.mimeType;
+    if (this.ws.updateFileTitle(src, undefined, mime)) this.requestUpdate();
     this.tabSources.delete(this.ws.activeTabId);
     this.secondary.primaryMovedOn(this.ws.activeTabId);
     if (!this.splitMode || this.ws.secondaryTabId !== this.ws.activeTabId) return;
@@ -304,15 +305,12 @@ export class VellumWorkspaceElement extends WorkspaceApi {
     const session = this.session;
     const primaryTab = this.ws.getTab(this.ws.activeTabId) ?? this.ws.tabs[0];
     const secondaryTab = this.ws.getTab(this.ws.secondaryTabId) ?? primaryTab;
-    const primaryLoad = (event: Event) => {
-      if (session !== this.session) return;
-      this.onPrimaryLoad(event);
-    };
-    const secondaryLoad = (event: Event) => {
-      if (session !== this.session || !secondaryTab) return;
-      const pane = event.currentTarget as VellumViewerElement;
-      if (this.edits.loadSecondary(pane)) this.requestUpdate();
-    };
+    const primaryLoad = (e: Event) => session === this.session && this.onPrimaryLoad(e);
+    const secondaryLoad = (e: Event) =>
+      session === this.session &&
+      secondaryTab &&
+      this.edits.loadSecondary(e.currentTarget as VellumViewerElement) &&
+      this.requestUpdate();
     const isSplit = this.splitMode || this.closingSplit;
     const ui = getMessages(this.locale).ui;
     return html`

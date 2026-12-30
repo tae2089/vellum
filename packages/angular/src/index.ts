@@ -104,7 +104,10 @@ export class VellumViewer implements OnChanges, OnDestroy, AfterViewInit {
   get element() {
     return this.getElement();
   }
-  private readonly api = handle(() => this.getElement());
+  private readonly api = handle(
+    () => this.getElement(),
+    () => this.locale,
+  );
   readonly verifySignatures: VellumViewerElement["verifySignatures"] = this.api.verifySignatures;
   readonly clearDocument: VellumViewerElement["clearDocument"] = this.api.clearDocument;
   readonly getLastLoadedSource: VellumViewerElement["getLastLoadedSource"] =

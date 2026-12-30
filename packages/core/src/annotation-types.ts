@@ -56,6 +56,8 @@ export interface Annotation {
   status?: AnnotationStatus | null;
   /** Review note of a shape annotation (square, cloud, arrow, polygon), if it has one. */
   contents?: string;
+  /** Structured origin tag (e.g. `"xlsx-comment"` for spreadsheet cell notes already painted in bitmap). */
+  source?: "xlsx-comment";
   kind: AnnotationKind;
 }
 

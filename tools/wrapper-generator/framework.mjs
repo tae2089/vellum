@@ -52,8 +52,8 @@ export function model(c) {
  }>&{
  getElement():${element}|null;readonly element:${element}|null;
  };
- function handle(get:()=>${element}|null):${component}Handle{
- function mounted(){const el=get();if(!el)throw new VellumError("DOCUMENT_NOT_LOADED",getMessages("en").errors.DOCUMENT_NOT_LOADED);return el;}
+ function handle(get:()=>${element}|null,getLocale?:()=>Parameters<typeof getMessages>[0]):${component}Handle{
+ function mounted(){const el=get();if(!el)throw new VellumError("DOCUMENT_NOT_LOADED",getMessages(getLocale?.()??"en").errors.DOCUMENT_NOT_LOADED);return el;}
  return {getElement:get,get element(){return get();},${delegates}};
  }
  const setters:Partial<Record<keyof Inputs,(el:${element},next:Inputs)=>void>>={${sync}};
@@ -78,7 +78,7 @@ export function react(c) {
  export const ${component}=React.forwardRef<${component}Handle,${component}Props>(function ${component}(props,ref){
  const current=useRef<${element}>(null);
  const previous=useRef<Inputs>({});
- useImperativeHandle(ref,()=>handle(()=>current.current),[]);
+ ${c.properties.locale ? `const localeRef=useRef(props.locale);localeRef.current=props.locale;\n useImperativeHandle(ref,()=>handle(()=>current.current,()=>localeRef.current),[]);` : `useImperativeHandle(ref,()=>handle(()=>current.current),[]);`}
  useLayoutEffect(()=>{
  const el=current.current;
  if(!el)return;

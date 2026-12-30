@@ -16,11 +16,18 @@ import {
   measurementKoUi,
 } from "./i18n-measurement.js";
 import { type MergeUiMessages, mergeEnUi, mergeKoUi } from "./i18n-merge.js";
+import {
+  type SignatureReviewUiMessages,
+  signatureReviewEnUi,
+  signatureReviewKoUi,
+} from "./i18n-signature-review.js";
 import type { SignerWorkflowUiMessages } from "./i18n-signer-workflow.js";
 
 export type { HwpEncryptionUiMessages } from "./i18n-hwp-encryption.js";
 export type { ImageUiMessages } from "./i18n-image.js";
 export type { MeasurementUiMessages } from "./i18n-measurement.js";
+export type { SignatureReviewUiMessages } from "./i18n-signature-review.js";
+export { signatureReviewEnUi, signatureReviewKoUi } from "./i18n-signature-review.js";
 export const enMessages: VellumMessages = {
   ...baseEnMessages,
   ui: {
@@ -31,6 +38,7 @@ export const enMessages: VellumMessages = {
     ...mergeEnUi,
     ...controlEnUi,
     ...editsEnUi,
+    ...signatureReviewEnUi,
   },
 };
 export const koMessages: VellumMessages = {
@@ -43,6 +51,7 @@ export const koMessages: VellumMessages = {
     ...mergeKoUi,
     ...controlKoUi,
     ...editsKoUi,
+    ...signatureReviewKoUi,
     documentWarningMessages: {
       ...baseKoMessages.ui.documentWarningMessages,
       ...imageKoWarnings,
@@ -59,26 +68,8 @@ export interface VellumUiMessages
     MeasurementUiMessages,
     MergeUiMessages,
     ControlUiMessages,
-    EditUiMessages {
-  hwpEditorTitle?: string;
-  hwpBold?: string;
-  hwpItalic?: string;
-  hwpUnderline?: string;
-  hwpAlignCenter?: string;
-  hwpInsertTable?: string;
-  hwpInsertMemo?: string;
-  hwpInsertParagraph?: string;
-  hwpApplyText?: string;
-  hwpUnsavedTextWarning?: string;
-  hwpParagraphEditorLabel?: string;
-  hwpExportHwp?: string;
-  hwpExportHwpx?: string;
-  hwpExportHml?: string;
-  hwpExportPdf?: string;
-  hwpPasswordPlaceholder?: string;
-  hwpContentLossWarning?: string;
-  hwpContentLossNone?: string;
-  hwpContentLossUnavailable?: string;
+    EditUiMessages,
+    SignatureReviewUiMessages {
   openFile: string;
   hidePanel: string;
   showPanel: string;

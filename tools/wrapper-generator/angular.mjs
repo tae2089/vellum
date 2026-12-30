@@ -25,7 +25,7 @@ export function angular(c) {
  private dispose?:()=>void;
  getElement(){return this.host?.nativeElement??null;}
  get element(){return this.getElement();}
- private readonly api=handle(()=>this.getElement());
+ private readonly api=handle(()=>this.getElement()${c.properties.locale ? ",()=>this.locale" : ""});
  ${Object.keys(c.methods)
    .map((k) => `readonly ${k}:${element}["${k}"]=this.api.${k};`)
    .join("\n")}
