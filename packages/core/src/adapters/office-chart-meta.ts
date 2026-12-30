@@ -6,6 +6,12 @@ import {
   readChartPlotFrame,
 } from "./office-chart/chart-frame.js";
 import { parseChartTextAppearance } from "./office-chart/chart-text-appearance.js";
+import {
+  type ChartAxisMarkup,
+  type ChartXmlChild,
+  chartChildValue,
+  readChartChildren,
+} from "./office-chart/chart-xml-children.js";
 import { parseMajorTickMark } from "./office-chart/major-tick-marks.js";
 import { parseManualChartLayout } from "./office-chart/manual-layout.js";
 import { parseUnsignedChartVal } from "./office-chart/series-order.js";
@@ -75,11 +81,13 @@ export function extractFormatCode(block: string | undefined): string | undefined
   return decodeXmlEntities(raw);
 }
 
-function parseAxisCrossing(body: string): Pick<OoxmlChartAxis, "crosses" | "crossesAt"> {
-  const raw = /<c:crossesAt\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(body)?.[1]?.trim();
+function parseAxisCrossing(
+  children: readonly ChartXmlChild[],
+): Pick<OoxmlChartAxis, "crosses" | "crossesAt"> {
+  const raw = chartChildValue(children, "crossesAt")?.trim();
   const crossesAt = raw ? Number(raw) : NaN;
   if (Number.isFinite(crossesAt)) return { crossesAt };
-  const crosses = /<c:crosses\b[^>]*\bval\s*=\s*["'](autoZero|min|max)["']/.exec(body)?.[1];
+  const crosses = chartChildValue(children, "crosses");
   if (crosses === "autoZero" || crosses === "min" || crosses === "max") return { crosses };
   return {};
 }
@@ -94,11 +102,6 @@ function parseTickLabelSkip(body: string): Pick<OoxmlChartAxis, "tickLblSkip"> {
   return value >= 1 && value <= 0xffffffff ? { tickLblSkip: value } : {};
 }
 
-function parseLogBase(scaling: string): Pick<OoxmlChartAxis, "logBase"> {
-  const logBase = Number(/<c:logBase\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(scaling)?.[1]);
-  return logBase >= 2 && logBase <= 1000 ? { logBase } : {};
-}
-
 const DISPLAY_UNITS = new Map([
   ["hundreds", 1e2],
   ["thousands", 1e3],
@@ -111,17 +114,13 @@ const DISPLAY_UNITS = new Map([
   ["trillions", 1e12],
 ]);
 
-function parseValueAxisTicks(
-  body: string,
-): Pick<OoxmlChartAxis, "majorUnit" | "majorGridlines" | "displayUnit"> {
-  const majorUnit = Number(/<c:majorUnit\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(body)?.[1]);
+function parseValueAxisTicks(body: string): Pick<OoxmlChartAxis, "majorGridlines" | "displayUnit"> {
   const grid = /<c:majorGridlines\b/.test(body);
   const units = matchBalancedTags(body, ["c:dispUnits"])[0]?.body ?? "";
   const builtIn = /<c:builtInUnit\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(units)?.[1] ?? "";
   const custom = Number(/<c:custUnit\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(units)?.[1]);
   const divisor = DISPLAY_UNITS.get(builtIn) ?? custom;
   return {
-    ...(Number.isFinite(majorUnit) && majorUnit > 0 ? { majorUnit } : {}),
     ...(grid ? { majorGridlines: true } : {}),
     ...(Number.isFinite(divisor) && divisor > 0 ? { displayUnit: divisor } : {}),
   };
@@ -145,13 +144,30 @@ export function parseChartNumFmt(body: string, keepGeneral = false): string | un
     : undefined;
 }
 
-function parseSingleAxis(body: string, attrs: string): OoxmlChartAxis {
-  const scaling = matchBalancedTags(body, ["c:scaling"])[0]?.body ?? "";
-  const orientation = /<c:orientation\b[^>]*\bval\s*=\s*["'](minMax|maxMin)["']/.exec(scaling)?.[1];
-  const minRaw = /<c:min\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(scaling)?.[1];
-  const maxRaw = /<c:max\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(scaling)?.[1];
-  const min = minRaw !== undefined ? Number.parseFloat(minRaw) : undefined;
-  const max = maxRaw !== undefined ? Number.parseFloat(maxRaw) : undefined;
+function parseAxisScaling(
+  axis: ChartAxisMarkup,
+): Pick<OoxmlChartAxis, "min" | "max" | "logBase" | "orientation"> {
+  const node = axis.children.find(({ localName }) => localName === "scaling");
+  if (!node) return {};
+  const scaling = readChartChildren(node.body, [node.attrs, ...axis.scopes]);
+  const min = Number.parseFloat(chartChildValue(scaling, "min") ?? "");
+  const max = Number.parseFloat(chartChildValue(scaling, "max") ?? "");
+  const logBase = Number(chartChildValue(scaling, "logBase"));
+  const orientation = chartChildValue(scaling, "orientation");
+  return {
+    ...(Number.isFinite(min) ? { min } : {}),
+    ...(Number.isFinite(max) ? { max } : {}),
+    ...(logBase >= 2 && logBase <= 1000 ? { logBase } : {}),
+    ...(orientation === "minMax" || orientation === "maxMin" ? { orientation } : {}),
+  };
+}
+
+function parseSingleAxis(axis: ChartAxisMarkup): OoxmlChartAxis {
+  const {
+    children,
+    element: { body },
+  } = axis;
+  const majorUnit = Number(chartChildValue(children, "majorUnit"));
   const titleNode = matchBalancedTags(body, ["c:title"])[0];
   const titleText = titleNode
     ? extractAllTagBodies(titleNode.body, "a:t").join("").trim() ||
@@ -160,18 +176,16 @@ function parseSingleAxis(body: string, attrs: string): OoxmlChartAxis {
   const numFmt = parseChartNumFmt(body);
   const tickLblPos = /<c:tickLblPos\b[^>]*\bval\s*=\s*["']none["']/.test(body) ? "none" : undefined;
   return {
-    ...parseAxisCrossing(body),
+    ...parseAxisCrossing(children),
     ...parseCrossBetween(body),
     ...parseTickLabelSkip(body),
     ...parseTickLabelRotation(body),
-    ...parseLogBase(scaling),
+    ...parseAxisScaling(axis),
     ...parseValueAxisTicks(body),
-    ...parseMajorTickMark(body, attrs),
+    ...parseMajorTickMark(children),
+    ...(Number.isFinite(majorUnit) && majorUnit > 0 ? { majorUnit } : {}),
     ...(parseBoolTagVal(body, "c:delete") === true ? { deleted: true } : {}),
     ...(tickLblPos ? { tickLblPos } : {}),
-    ...(orientation === "minMax" || orientation === "maxMin" ? { orientation } : {}),
-    ...(min !== undefined && Number.isFinite(min) ? { min } : {}),
-    ...(max !== undefined && Number.isFinite(max) ? { max } : {}),
     ...(titleText ? { title: decodeXmlEntities(titleText) } : {}),
     ...(numFmt ? { numFmt } : {}),
   };
@@ -181,25 +195,29 @@ function hasAxisMeta(ax: OoxmlChartAxis | undefined): ax is OoxmlChartAxis {
   return Boolean(ax && Object.keys(ax).length);
 }
 
-function readCategoryAxis(plotArea: string): OoxmlChartAxis | undefined {
-  const node = matchBalancedTags(plotArea, ["c:catAx", "c:dateAx"])[0];
+function readCategoryAxis(axes: readonly ChartAxisMarkup[]): OoxmlChartAxis | undefined {
+  const node = axes.find(
+    ({ element }) => element.localName === "catAx" || element.localName === "dateAx",
+  );
   if (!node) return undefined;
-  const axis = parseSingleAxis(node.body, node.attrs);
-  return node.tag === "c:dateAx" ? { ...axis, dateAxis: true } : axis;
+  const axis = parseSingleAxis(node);
+  return node.element.localName === "dateAx" ? { ...axis, dateAxis: true } : axis;
 }
 
 /** Parses category/date axis and primary/secondary value axis metadata from `c:plotArea`. */
 export function parseChartAxesMeta(
-  plotArea: string,
+  axes: readonly ChartAxisMarkup[],
   secondaryValAxIds: ReadonlySet<string>,
   scatterXIds: ReadonlySet<string>,
   primaryValAxIds?: ReadonlySet<string>,
 ): Pick<OoxmlChart, "catAxis" | "valAxis" | "secondaryValAxis" | "scatterXAxis" | "scatterXAxes"> {
-  const catAxis = readCategoryAxis(plotArea);
-  const valueAxes = matchBalancedTags(plotArea, ["c:valAx"]).map(({ body, attrs }) => ({
-    id: /<c:axId\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(body)?.[1] ?? "",
-    axis: parseSingleAxis(body, attrs),
-  }));
+  const catAxis = readCategoryAxis(axes);
+  const valueAxes = axes
+    .filter(({ element }) => element.localName === "valAx")
+    .map((axis) => ({
+      id: axis.id ?? "",
+      axis: parseSingleAxis(axis),
+    }));
   const scatterXAxes = new Map(
     valueAxes.filter(({ id }) => scatterXIds.has(id)).map(({ id, axis }) => [id, axis]),
   );
