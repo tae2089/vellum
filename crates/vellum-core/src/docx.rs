@@ -42,7 +42,7 @@ use crate::docx::sections::settings::{apply_even_and_odd, default_tab_stop_pt};
 use crate::docx::sections::{parse_page_background, parse_sect_pr_full};
 use crate::docx::styles::parse_styles_xml;
 use crate::docx::tables::{TableParseEnv, parse_table_xml_full};
-use crate::docx::theme::{apply_docx_theme, parse_docx_theme};
+use crate::docx::theme::{apply_docx_theme, extract_settings_ea_lang, parse_docx_theme};
 use crate::docx::types::{
     DocxBlock, DocxDocumentModel, DocxPageSetup, DocxParseError, DocxParseOptions,
 };
@@ -86,20 +86,6 @@ pub fn parse_docx_archive(
     let (doc_dir, doc_rels_path) = part_rels_path(&doc_path);
     let doc_rels = read_text_opt(bytes, &entries, &doc_rels_path, &mut budget)
         .map_or_default(|r| parse_sheet_rels(&r, &doc_dir));
-    let theme_path = doc_rels
-        .values()
-        .find(|rel| !rel.is_external && rel.rel_type.ends_with("/theme"))
-        .map_or_else(
-            || "word/theme/theme1.xml".to_string(),
-            |rel| rel.target.trim_start_matches('/').to_string(),
-        );
-    let theme_xml = read_text_opt(bytes, &entries, &theme_path, &mut budget);
-    let theme = theme_xml.as_deref().map(parse_docx_theme);
-    let apply_theme = |xml: String| match &theme {
-        Some(t) => apply_docx_theme(&xml, t),
-        None => xml,
-    };
-    let doc_xml = apply_theme(doc_xml_raw);
     let rel_or = |suffix: &str, fallback: &str| {
         doc_rels
             .values()
@@ -109,6 +95,20 @@ pub fn parse_docx_archive(
                 |rel| rel.target.trim_start_matches('/').to_string(),
             )
     };
+    let settings_path = rel_or("/settings", "word/settings.xml");
+    let settings_xml = read_text_opt(bytes, &entries, &settings_path, &mut budget);
+    let theme_path = rel_or("/theme", "word/theme/theme1.xml");
+    let theme_xml = read_text_opt(bytes, &entries, &theme_path, &mut budget);
+    let theme = theme_xml.as_deref().map(|tx| {
+        let mut t = parse_docx_theme(tx);
+        t.set_default_ea_lang(extract_settings_ea_lang(settings_xml.as_deref()));
+        t
+    });
+    let apply_theme = |xml: String| match &theme {
+        Some(t) => apply_docx_theme(&xml, t),
+        None => xml,
+    };
+    let doc_xml = apply_theme(doc_xml_raw);
     let styles_path = rel_or("/styles", "word/styles.xml");
     let styles_xml = read_text_opt(bytes, &entries, &styles_path, &mut budget).map(apply_theme);
     let mut styles = styles_xml
@@ -127,8 +127,6 @@ pub fn parse_docx_archive(
         .iter()
         .map(|e| e.name.trim_start_matches('/').to_string())
         .collect();
-    let settings_path = rel_or("/settings", "word/settings.xml");
-    let settings_xml = read_text_opt(bytes, &entries, &settings_path, &mut budget);
     styles.shape_theme = theme_xml.as_deref().map(parse_theme_xml);
     styles.default_tab_stop_pt = Some(default_tab_stop_pt(settings_xml.as_deref()));
     let legacy_auto_space = settings_xml

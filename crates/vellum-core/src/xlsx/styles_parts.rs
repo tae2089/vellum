@@ -82,6 +82,7 @@ pub struct ParsedStyles {
     pub indexed_colors: Vec<String>,
     pub dxfs: Vec<XlsxDxfStyle>,
     pub table_styles: Option<XlsxTableStyleCatalog>,
+    pub locale: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -233,6 +234,50 @@ pub(crate) fn build_xf_from_attrs(
         xf.borders = Some(b.clone());
     }
     xf
+}
+
+fn apply_enabled(attrs: &str, name: &str) -> bool {
+    matches!(
+        find_attr(attrs, name)
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("1" | "true")
+    )
+}
+
+/// Inherits base attributes from a `<cellStyleXfs>` entry into a `<cellXfs>` entry
+/// when the corresponding `apply*` attribute is false/omitted (`ECMA-376 §18.8.45`).
+pub(crate) fn inherit_style_xf(xf: &mut XlsxStyleInfo, base: &XlsxStyleInfo, attrs: &str) {
+    if !apply_enabled(attrs, "applyNumberFormat") && xf.num_fmt_id.is_none() {
+        xf.num_fmt_id = base.num_fmt_id;
+    }
+    if !apply_enabled(attrs, "applyFont") {
+        xf.bold |= base.bold;
+        xf.italic |= base.italic;
+        xf.strike |= base.strike;
+        xf.underline = xf.underline.clone().or_else(|| base.underline.clone());
+        xf.font_name = xf.font_name.clone().or_else(|| base.font_name.clone());
+        xf.font_size = xf.font_size.or(base.font_size);
+        xf.color = xf.color.clone().or_else(|| base.color.clone());
+        xf.font_vert_align = xf
+            .font_vert_align
+            .clone()
+            .or_else(|| base.font_vert_align.clone());
+    }
+    if !apply_enabled(attrs, "applyFill") && xf.fill.is_none() && xf.gradient_fill.is_none() {
+        xf.fill.clone_from(&base.fill);
+        xf.gradient_fill.clone_from(&base.gradient_fill);
+        xf.pattern_fill.clone_from(&base.pattern_fill);
+    }
+    if !apply_enabled(attrs, "applyBorder") && xf.borders.is_none() {
+        xf.borders.clone_from(&base.borders);
+    }
+    if !apply_enabled(attrs, "applyAlignment") {
+        xf.wrap_text |= base.wrap_text;
+        xf.shrink_to_fit |= base.shrink_to_fit;
+        xf.align = xf.align.clone().or_else(|| base.align.clone());
+        xf.vert_align = xf.vert_align.clone().or_else(|| base.vert_align.clone());
+    }
 }
 
 pub(crate) fn apply_xf_alignment(xf: &mut XlsxStyleInfo, attrs: &str) {

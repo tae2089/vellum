@@ -37,6 +37,8 @@ pub struct XlsxParseOptions {
     pub max_shared_strings_chars: Option<usize>,
     #[serde(default)]
     pub defer_media: bool,
+    #[serde(default)]
+    pub locale: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]

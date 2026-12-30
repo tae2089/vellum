@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use crate::xlsx::cell_map::XlsxCellMap;
-use crate::xlsx::numfmt::{FormattedValue, format_xlsx_number_val, format_xlsx_text};
+use crate::xlsx::numfmt::{FormattedValue, format_xlsx_number_val_locale, format_xlsx_text_locale};
 use crate::xlsx::numfmt_elapsed::parse_iso_date_to_serial;
 use crate::xlsx::shared_strings::{ParsedSharedStrings, unescape_ooxml_hex};
 use crate::xlsx::sheet_meta::ColMetaState;
@@ -288,23 +288,25 @@ fn format_cell_value(
         } else {
             num_fmt_id
         };
-        let shown = format_xlsx_number_val(
+        let shown = format_xlsx_number_val_locale(
             num,
             fmt_id,
             &styles.custom_formats,
             date1904,
             &styles.indexed_colors,
+            styles.locale.as_deref(),
         );
         return (shown, None);
     }
     if !matches!(raw_type, "s" | "str" | "inlineStr") {
         return (plain(), None);
     }
-    let shown = format_xlsx_text(
+    let shown = format_xlsx_text_locale(
         safe_raw,
         num_fmt_id,
         &styles.custom_formats,
         &styles.indexed_colors,
+        styles.locale.as_deref(),
     );
     let runs = if shown.text == safe_raw && raw_type == "s" {
         shared_string_index.and_then(|idx| shared.runs.get(&idx).cloned())

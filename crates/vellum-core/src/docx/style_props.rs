@@ -254,13 +254,36 @@ pub(crate) fn relative_pts(units: Option<i64>, basis: f64) -> Option<f64> {
     }
 }
 
-/// Approximate natural line-height ratio by font family (#3722, #4054).
+/// Approximate natural line-height ratio by font family (#3722, #4054, #4072).
 fn line_ratio_for_font(font_family: Option<&str>) -> f64 {
     let f = font_family.unwrap_or("").trim().to_ascii_lowercase();
-    if f.contains("noto sans cjk") || f.contains("noto serif cjk") {
+    if f.contains("noto sans cjk") || f.contains("noto serif cjk") || f.contains("source han") {
         1.45
-    } else if f.contains("malgun gothic") || f.contains("맑은 고딕") {
+    } else if f.contains("malgun gothic")
+        || f.contains("맑은 고딕")
+        || f.contains("nanum")
+        || f.contains("나눔")
+    {
         1.33
+    } else if f.contains("batang")
+        || f.contains("바탕")
+        || f.contains("gulim")
+        || f.contains("굴림")
+        || f.contains("dotum")
+        || f.contains("돋움")
+        || f.contains("yu gothic")
+        || f.contains("meiryo")
+        || f.contains("ms gothic")
+        || f.contains("ms mincho")
+        || f.contains("microsoft yahei")
+        || f.contains("microsoft jhenghei")
+        || f.contains("pingfang")
+        || f.contains("simsun")
+        || f.contains("simhei")
+    {
+        1.30
+    } else if f.contains("segoe ui") || f.contains("georgia") {
+        1.25
     } else if f.contains("calibri") {
         1.22
     } else {

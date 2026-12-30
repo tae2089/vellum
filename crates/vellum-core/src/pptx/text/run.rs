@@ -147,12 +147,21 @@ pub(crate) fn style_of(inner: &str, ctx: &RunContext<'_>) -> (PptxRun, bool) {
     );
     run.highlight_color =
         child(content, "highlight").and_then(|h| resolve_drawing_color(body(h), ctx.theme));
+    let run_lang = find_attr(header, "lang");
     for (name, slot) in [
         ("latin", &mut run.font_family),
         ("ea", &mut run.east_asia_font),
         ("cs", &mut run.cs_font),
     ] {
-        if let Some(face) = typeface(content, name, ctx.theme) {
+        if let Some(raw_node) = child(content, name)
+            && let Some(tf) = attr(raw_node, "typeface")
+        {
+            if let Some(face) =
+                crate::pptx::theme_extra::resolve_font_token_for_lang(ctx.theme, &tf, run_lang)
+            {
+                *slot = Some(face);
+            }
+        } else if let Some(face) = typeface(content, name, ctx.theme) {
             *slot = Some(face);
         }
     }

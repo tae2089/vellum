@@ -167,7 +167,8 @@ pub fn parse_xlsx_workbook(
         Some(e) => Some(read_zip_entry_text(bytes, e, &mut zip_budget)?),
         None => None,
     };
-    let styles = parse_xlsx_styles(styles_xml.as_deref(), theme_xml.as_deref());
+    let mut styles = parse_xlsx_styles(styles_xml.as_deref(), theme_xml.as_deref());
+    styles.locale.clone_from(&options.locale);
 
     let max_ss_chars = options
         .max_shared_strings_chars

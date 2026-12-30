@@ -2,7 +2,9 @@
 
 use std::fmt::Write as _;
 
-use crate::xlsx::numfmt_date_names::{DateNames, locale_tag, pick, resolve_date_names};
+use crate::xlsx::numfmt_date_names::{
+    DateNames, locale_tag, pick, resolve_date_names_with_fallback,
+};
 use crate::xlsx::numfmt_elapsed::{format_elapsed_time, has_elapsed_token};
 use crate::xlsx::numfmt_locale::era_token;
 use crate::xlsx::numfmt_round::{civil_from_days, days_from_civil};
@@ -311,11 +313,19 @@ fn asks_for(code: &str, lcid: &str, tag: &str) -> bool {
 }
 
 #[must_use]
-pub fn format_excel_date(serial: f64, section: &str, date1904: bool) -> String {
+pub fn format_excel_date_locale(
+    serial: f64,
+    section: &str,
+    date1904: bool,
+    fallback_locale: Option<&str>,
+) -> String {
     if serial < 0.0 {
         // Excel has no negative dates or times in the 1900 system; the 1904 system signs them.
         return if date1904 {
-            format!("-{}", format_excel_date(-serial, section, date1904))
+            format!(
+                "-{}",
+                format_excel_date_locale(-serial, section, date1904, fallback_locale)
+            )
         } else {
             OUT_OF_RANGE.to_string()
         };
@@ -329,7 +339,7 @@ pub fn format_excel_date(serial: f64, section: &str, date1904: bool) -> String {
     }
     let parts = resolve_serial(round_to_shown_seconds(serial, &tokens), date1904);
     let style = Style {
-        names: resolve_date_names(section),
+        names: resolve_date_names_with_fallback(section, fallback_locale),
         korean: asks_for(section, "412", "ko-KR"),
         japanese: asks_for(section, "411", "ja-JP")
             || tokens.iter().any(|t| matches!(t, DateToken::Code(b'g', _))),
@@ -352,4 +362,9 @@ pub fn format_excel_date(serial: f64, section: &str, date1904: bool) -> String {
         }
     }
     out
+}
+
+#[must_use]
+pub fn format_excel_date(serial: f64, section: &str, date1904: bool) -> String {
+    format_excel_date_locale(serial, section, date1904, None)
 }

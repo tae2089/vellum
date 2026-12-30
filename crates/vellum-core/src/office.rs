@@ -69,25 +69,41 @@ fn parse_outline_level(attrs: &str) -> Option<u8> {
     (lvl <= 5).then_some(lvl + 1)
 }
 
+fn visual_cols(text: &str) -> usize {
+    text.chars()
+        .map(|c| {
+            let u = c as u32;
+            let wide = (0x1100..=0x115F).contains(&u)
+                || (0x2E80..=0xA4CF).contains(&u)
+                || (0xAC00..=0xD7A3).contains(&u)
+                || (0xF900..=0xFAFF).contains(&u)
+                || (0xFE10..=0xFE6F).contains(&u)
+                || (0xFF00..=0xFF60).contains(&u)
+                || (0x20000..=0x2FFFD).contains(&u);
+            if wide { 2 } else { 1 }
+        })
+        .sum()
+}
+
 fn estimate_block_height_pt(block: &OfficeBlock) -> u32 {
     match block {
         OfficeBlock::Heading { level, text } => {
-            let lines = u32::try_from(text.chars().count().div_ceil(48).max(1)).unwrap_or(1);
+            let lines = u32::try_from(visual_cols(text).div_ceil(48).max(1)).unwrap_or(1);
             lines.saturating_mul(if *level <= 2 { 28 } else { 24 })
         }
         OfficeBlock::Paragraph { text } => {
-            let lines = u32::try_from(text.chars().count().div_ceil(72).max(1)).unwrap_or(1);
+            let lines = u32::try_from(visual_cols(text).div_ceil(72).max(1)).unwrap_or(1);
             lines.saturating_mul(24)
         }
         OfficeBlock::TableRow { cells } => {
-            let max_chars = cells.iter().map(|c| c.chars().count()).max().unwrap_or(0);
-            let lines = u32::try_from(max_chars.div_ceil(24).max(1)).unwrap_or(1);
+            let max_cols = cells.iter().map(|c| visual_cols(c)).max().unwrap_or(0);
+            let lines = u32::try_from(max_cols.div_ceil(24).max(1)).unwrap_or(1);
             lines.saturating_mul(24)
         }
     }
 }
 
-fn paginate(items: &[ParsedBlock]) -> Vec<OfficePage> {
+fn paginate(items: &[ParsedBlock], body_height_pt: u32) -> Vec<OfficePage> {
     if items.is_empty() {
         return vec![OfficePage {
             page_index: 0,
@@ -99,8 +115,7 @@ fn paginate(items: &[ParsedBlock]) -> Vec<OfficePage> {
     let mut used_h = 0u32;
     for item in items {
         let h = estimate_block_height_pt(&item.block);
-        if !cur.is_empty()
-            && (item.page_break_before || used_h.saturating_add(h) > PAGE_BODY_HEIGHT_PT)
+        if !cur.is_empty() && (item.page_break_before || used_h.saturating_add(h) > body_height_pt)
         {
             pages.push(OfficePage {
                 page_index: pages.len(),
@@ -192,7 +207,24 @@ impl StreamState {
             "p" if self.para_depth == 0 => {
                 self.para_depth = 1;
                 self.para_text.clear();
-                self.heading_level = None;
+                self.heading_level = if is_docx {
+                    None
+                } else {
+                    find_attr(attrs, "styleIDRef")
+                        .or_else(|| find_attr(attrs, "paraPrIDRef"))
+                        .and_then(|v| {
+                            let low = v.to_ascii_lowercase();
+                            if low.contains("heading") || low.contains("개요") {
+                                low.chars()
+                                    .find(char::is_ascii_digit)
+                                    .and_then(|c| c.to_digit(10))
+                                    .and_then(|d| u8::try_from(d).ok())
+                                    .filter(|&d| (1..=6).contains(&d))
+                            } else {
+                                None
+                            }
+                        })
+                };
                 self.para_break_before = std::mem::take(&mut self.pending_break);
             }
             "p" => self.para_depth = self.para_depth.saturating_add(1),
@@ -288,6 +320,35 @@ fn parse_blocks_streaming(xml: &str, is_docx: bool) -> Vec<ParsedBlock> {
     state.blocks
 }
 
+fn docx_body_height_pt(xml: &str) -> u32 {
+    let pg_sz = crate::xlsx::drawing_anchor::find_tag_blocks(xml, "pgSz")
+        .into_iter()
+        .next()
+        .map(|b| crate::pptx::theme::split_block(b).0);
+    let pg_mar = crate::xlsx::drawing_anchor::find_tag_blocks(xml, "pgMar")
+        .into_iter()
+        .next()
+        .map(|b| crate::pptx::theme::split_block(b).0);
+    let twips = |attrs: Option<&str>, key: &str| {
+        attrs.and_then(|a| {
+            find_attr(a, key)
+                .or_else(|| find_attr(a, &format!("w:{key}")))
+                .and_then(|v| v.parse::<u32>().ok())
+        })
+    };
+    let Some(h) = twips(pg_sz, "h") else {
+        return PAGE_BODY_HEIGHT_PT;
+    };
+    let top = twips(pg_mar, "top").unwrap_or(1440);
+    let bottom = twips(pg_mar, "bottom").unwrap_or(1440);
+    let body_pt = h.saturating_sub(top.saturating_add(bottom)) / 20;
+    if body_pt >= 100 {
+        body_pt
+    } else {
+        PAGE_BODY_HEIGHT_PT
+    }
+}
+
 /// Parses HWPX section XML (`Contents/section*.xml`) into a normalized `OfficeDocumentIr`.
 #[must_use]
 pub fn parse_hwpx_xml(title: &str, xml: &str) -> OfficeDocumentIr {
@@ -295,7 +356,7 @@ pub fn parse_hwpx_xml(title: &str, xml: &str) -> OfficeDocumentIr {
     OfficeDocumentIr {
         format: OfficeFormat::Hwpx,
         title: title.to_string(),
-        pages: paginate(&blocks),
+        pages: paginate(&blocks, PAGE_BODY_HEIGHT_PT),
     }
 }
 
@@ -306,6 +367,6 @@ pub fn parse_docx_xml(title: &str, xml: &str) -> OfficeDocumentIr {
     OfficeDocumentIr {
         format: OfficeFormat::Docx,
         title: title.to_string(),
-        pages: paginate(&blocks),
+        pages: paginate(&blocks, docx_body_height_pt(xml)),
     }
 }

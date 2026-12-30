@@ -6,10 +6,14 @@ use crate::xlsx::types::XlsxSheetModel;
 use crate::xlsx_stream::{XLSX_MAX_COLS, XLSX_MAX_ROWS};
 use crate::xml_stream::{XmlStreamTokenizer, XmlToken, find_attr, local_name};
 
+#[path = "drawing_anchor_bounds.rs"]
+mod bounds;
+use bounds::span_end;
+pub use bounds::{compute_max_anchor_row, keep_anchor_for_sheet};
+
 const EMU_PER_PX: f64 = 9525.0;
 pub(crate) const DEFAULT_COL_PX: f64 = 104.0;
 pub(crate) const DEFAULT_ROW_PX: f64 = 26.0;
-const XLSX_MAX_ANCHOR_EMPTY_PAGES: u32 = 10;
 
 #[derive(Debug, Clone, Default)]
 pub struct AnchorGeom {
@@ -166,6 +170,16 @@ struct CoordPart {
 #[allow(clippy::too_many_lines)]
 #[allow(clippy::cast_precision_loss)]
 pub fn parse_anchor_geom(anchor_xml: &str, is_absolute: bool) -> AnchorGeom {
+    parse_anchor_geom_with_sheet(anchor_xml, is_absolute, None)
+}
+
+#[allow(clippy::too_many_lines)]
+#[allow(clippy::cast_precision_loss)]
+pub fn parse_anchor_geom_with_sheet(
+    anchor_xml: &str,
+    is_absolute: bool,
+    sheet: Option<&XlsxSheetModel>,
+) -> AnchorGeom {
     let mut from = CoordPart::default();
     let mut to = CoordPart::default();
     let mut ext: Option<(i64, i64)> = None;
@@ -272,10 +286,8 @@ pub fn parse_anchor_geom(anchor_xml: &str, is_absolute: bool) -> AnchorGeom {
             0
         };
         let (w, h) = ext.unwrap_or((120, 80));
-        #[allow(clippy::cast_possible_truncation)]
-        let to_col = ((((abs_x as f64) + (w as f64)) / DEFAULT_COL_PX).ceil() as i64 - 1).max(0);
-        #[allow(clippy::cast_possible_truncation)]
-        let to_row = ((((abs_y as f64) + (h as f64)) / DEFAULT_ROW_PX).ceil() as i64 - 1).max(0);
+        let to_col = span_end(0, abs_x as f64, w as f64, sheet, true);
+        let to_row = span_end(0, abs_y as f64, h as f64, sheet, false);
         let oob =
             !finite || to_col >= i64::from(XLSX_MAX_COLS) || to_row >= i64::from(XLSX_MAX_ROWS);
         return AnchorGeom {
@@ -296,13 +308,10 @@ pub fn parse_anchor_geom(anchor_xml: &str, is_absolute: bool) -> AnchorGeom {
         (from.col.max(to.col), from.row.max(to.row))
     } else {
         let (w, h) = ext.unwrap_or((160, 120));
-        #[allow(clippy::cast_possible_truncation)]
-        let dc =
-            ((((w as f64) + (from.col_off_px as f64)) / DEFAULT_COL_PX).ceil() as i64 - 1).max(0);
-        #[allow(clippy::cast_possible_truncation)]
-        let dr =
-            ((((h as f64) + (from.row_off_px as f64)) / DEFAULT_ROW_PX).ceil() as i64 - 1).max(0);
-        (from.col + dc, from.row + dr)
+        (
+            span_end(from.col, from.col_off_px as f64, w as f64, sheet, true),
+            span_end(from.row, from.row_off_px as f64, h as f64, sheet, false),
+        )
     };
     let mc = i64::from(XLSX_MAX_COLS);
     let mr = i64::from(XLSX_MAX_ROWS);
@@ -331,42 +340,4 @@ pub fn parse_anchor_geom(anchor_xml: &str, is_absolute: bool) -> AnchorGeom {
         abs_y: None,
         out_of_bounds: oob,
     }
-}
-
-#[must_use]
-pub fn compute_max_anchor_row(sheet: &XlsxSheetModel) -> u32 {
-    let has_print = sheet.print_area.is_some()
-        || sheet
-            .manual_row_breaks
-            .as_ref()
-            .is_some_and(|b| !b.is_empty());
-    let rows_per_page: u32 = if has_print { 40 } else { 400 };
-    let content_pages = sheet.rows.max(1).div_ceil(rows_per_page);
-    (content_pages.saturating_add(XLSX_MAX_ANCHOR_EMPTY_PAGES) * rows_per_page)
-        .saturating_sub(1)
-        .min(XLSX_MAX_ROWS - 1)
-}
-
-pub fn keep_anchor_for_sheet(
-    sheet_name: &str,
-    geom: &AnchorGeom,
-    label: &str,
-    max_row: u32,
-    warnings: &mut Vec<String>,
-) -> bool {
-    if !geom.within_excel_bounds() {
-        warnings.push(format!(
-            "Sheet \"{sheet_name}\": skipped {label} outside Excel limits ({XLSX_MAX_COLS} cols, {XLSX_MAX_ROWS} rows)."
-        ));
-        return false;
-    }
-    if geom.from_row > i64::from(max_row) || geom.to_row > i64::from(max_row) {
-        warnings.push(format!(
-            "Sheet \"{sheet_name}\": skipped {label} at row {} (exceeds empty-page expansion cap at row {}).",
-            geom.to_row + 1,
-            max_row + 1
-        ));
-        return false;
-    }
-    true
 }
