@@ -16,6 +16,8 @@ import {
   undoStore,
   updateStoreAnnotation,
 } from "../src/worker/annotation-store-bridge.js";
+import { handleAnnotationWorkerRequest } from "../src/worker/pdf-worker-annot.js";
+import type { PdfiumRuntime } from "../src/worker/pdfium-runtime.js";
 import type { VellumCoreModule } from "../src/worker/pdfium-types.js";
 import { HAS_WASM, loadWasm } from "./xlsx-cell/pdf-annot-helpers.js";
 
@@ -69,6 +71,14 @@ describe.skipIf(!HAS_WASM)("#4543 marks whose area was permanently redacted", ()
         updateStoreAnnotation(core, store, to);
         recordJournalUpdate(core, store, before, from, to);
       },
+      /** Sends an update the way the viewer does, and tells whether it changed anything. */
+      update(storeHandle: number, next: Annotation) {
+        const response = handleAnnotationWorkerRequest(
+          { requireStore: () => ({ core, storeHandle }) } as unknown as PdfiumRuntime,
+          { id: 1, type: "updateAnnotation", annotation: next },
+        );
+        return response?.ok && response.type === "updateAnnotation" && response.changed;
+      },
       redact(rect: Annotation["rect"]) {
         const result = scrubStoreAnnotationsForRedactions(core, store, [{ pageIndex: 0, rect }]);
         const handle = result.newStoreHandle ? track(core, result.newStoreHandle) : store;
@@ -118,5 +128,19 @@ describe.skipIf(!HAS_WASM)("#4543 marks whose area was permanently redacted", ()
     store.move(annotation("mark", area), annotation("mark", elsewhere));
     const { handle } = store.redact(area);
     expect(store.ids(handle)).toEqual(["mark"]);
+  });
+
+  it("come back at the new position when a move was already on its way", async () => {
+    const store = await open();
+    const mark = annotation("mark", area);
+    store.add(mark);
+    const { handle } = store.redact(area);
+    expect(store.update(handle, mark)).toBe(false);
+    expect(store.ids(handle)).toEqual([]);
+    const moved = { ...mark, rect: elsewhere };
+    expect(store.update(handle, moved)).toBe(true);
+    expect(store.ids(handle)).toEqual(["mark"]);
+    expect(store.update(handle, { ...annotation("unknown", elsewhere) })).toBe(false);
+    expect(store.undoAll(handle)).toEqual([[]]);
   });
 });

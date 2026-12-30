@@ -297,6 +297,10 @@ export function scrubStoreAnnotationsForRedactions(
   );
   try {
     verifyCleanStore(core, nextStore, cleanJournal, maskedIds, regions);
+    cleanJournal.spentMarks = [
+      ...(journal.spentMarks ?? []),
+      ...removed.filter(isPendingMark).map(cloneAnnot),
+    ];
     JOURNALS.set(nextStore, cleanJournal);
     return {
       newStoreHandle: nextStore,
@@ -309,4 +313,26 @@ export function scrubStoreAnnotationsForRedactions(
     core._vellum_rs_store_destroy(nextStore);
     throw err;
   }
+}
+
+/**
+ * Adds back a mark that a redaction already removed when a late edit moves it to another area.
+ * That area was not redacted, so losing the mark would silently leave its content unprotected.
+ */
+export function restoreMovedMark(
+  core: VellumCoreModule,
+  storeHandle: number,
+  next: Annotation,
+): boolean {
+  const journal = JOURNALS.get(storeHandle);
+  const spent = journal?.spentMarks?.find((a) => a.id === next.id);
+  if (!journal || !spent || !isPendingMark(next)) return false;
+  const area = ({ pageIndex, rect: { x, y, width, height } }: Annotation) =>
+    [pageIndex, x, y, width, height].join();
+  if (area(spent) === area(next)) return false;
+  const before = listStoreAnnotations(core, storeHandle);
+  addStoreAnnotation(core, storeHandle, next);
+  recordJournalAdd(core, storeHandle, before, next);
+  journal.spentMarks = journal.spentMarks?.filter((a) => a !== spent);
+  return true;
 }
