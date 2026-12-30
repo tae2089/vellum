@@ -54,11 +54,17 @@ export type VellumWorkspaceHandle = Pick<
   getElement(): VellumWorkspaceElement | null;
   readonly element: VellumWorkspaceElement | null;
 };
-function handle(get: () => VellumWorkspaceElement | null): VellumWorkspaceHandle {
+function handle(
+  get: () => VellumWorkspaceElement | null,
+  getLocale?: () => Parameters<typeof getMessages>[0],
+): VellumWorkspaceHandle {
   function mounted() {
     const el = get();
     if (!el)
-      throw new VellumError("DOCUMENT_NOT_LOADED", getMessages("en").errors.DOCUMENT_NOT_LOADED);
+      throw new VellumError(
+        "DOCUMENT_NOT_LOADED",
+        getMessages(getLocale?.() ?? "en").errors.DOCUMENT_NOT_LOADED,
+      );
     return el;
   }
   return {
@@ -201,7 +207,17 @@ export const VellumWorkspace = React.forwardRef<VellumWorkspaceHandle, VellumWor
   function VellumWorkspace(props, ref) {
     const current = useRef<VellumWorkspaceElement>(null);
     const previous = useRef<Inputs>({});
-    useImperativeHandle(ref, () => handle(() => current.current), []);
+    const localeRef = useRef(props.locale);
+    localeRef.current = props.locale;
+    useImperativeHandle(
+      ref,
+      () =>
+        handle(
+          () => current.current,
+          () => localeRef.current,
+        ),
+      [],
+    );
     useLayoutEffect(() => {
       const el = current.current;
       if (!el) return;

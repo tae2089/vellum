@@ -1,4 +1,23 @@
 export interface HwpEncryptionUiMessages {
+  hwpEditorTitle?: string;
+  hwpBold?: string;
+  hwpItalic?: string;
+  hwpUnderline?: string;
+  hwpAlignCenter?: string;
+  hwpInsertTable?: string;
+  hwpInsertMemo?: string;
+  hwpInsertParagraph?: string;
+  hwpApplyText?: string;
+  hwpUnsavedTextWarning?: string;
+  hwpParagraphEditorLabel?: string;
+  hwpExportHwp?: string;
+  hwpExportHwpx?: string;
+  hwpExportHml?: string;
+  hwpExportPdf?: string;
+  hwpPasswordPlaceholder?: string;
+  hwpContentLossWarning?: string;
+  hwpContentLossNone?: string;
+  hwpContentLossUnavailable?: string;
   hwpExportFormatLabel?: string;
   hwpPasswordConfirmPlaceholder?: string;
   hwpPasswordMismatchError?: string;

@@ -342,6 +342,7 @@ export class XlsxDocumentAdapter implements DocumentAdapter {
         out.push({
           id: `xlsx-comment-${i}-${cell.ref}`,
           pageIndex: i,
+          source: "xlsx-comment",
           rect: {
             x: rect.x / layout.width,
             y: rect.y / layout.height,

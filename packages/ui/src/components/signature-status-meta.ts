@@ -1,8 +1,11 @@
-import type {
-  PdfSignatureInfo,
-  PdfSignatureReport,
-  VellumLocale,
-  VellumUiMessages,
+import {
+  enMessages,
+  getMessages,
+  koMessages,
+  type PdfSignatureInfo,
+  type PdfSignatureReport,
+  type VellumLocale,
+  type VellumUiMessages,
 } from "@vellum/core";
 
 /** Runtime-extended signature report shape carrying failure isolation and policy metadata. */
@@ -17,42 +20,68 @@ export interface SignatureReportView extends PdfSignatureReport {
   policyReasons?: string[];
 }
 
+export interface FailureCopy {
+  verificationFailed: string;
+  verificationFailedDetail: string;
+  partialFailure: string;
+  indeterminate: string;
+  noSignatures: string;
+  policyLabel: string;
+  revocationRequired: string;
+  revocationPolicyUnmet: string;
+  invalidFieldNotice: string;
+}
+
+function toFailureCopy(src: VellumUiMessages): FailureCopy {
+  return {
+    verificationFailed: src.sigVerificationFailed ?? "",
+    verificationFailedDetail: src.sigVerificationFailedDetail ?? "",
+    partialFailure: src.sigPartialFailure ?? "",
+    indeterminate: src.sigIndeterminate ?? "",
+    noSignatures: src.sigNoSignatures ?? "",
+    policyLabel: src.sigPolicyLabel ?? "",
+    revocationRequired: src.sigRevocationRequired ?? "",
+    revocationPolicyUnmet: src.sigRevocationPolicyUnmet ?? "",
+    invalidFieldNotice: src.sigInvalidFieldNotice ?? "",
+  };
+}
+
 export const FAILURE_COPY = {
-  ko: {
-    verificationFailed: "서명 확인 실패",
-    verificationFailedDetail: "문서 형식 오류 또는 검증 중단으로 서명 확인을 완료하지 못했습니다.",
-    partialFailure: "일부 서명 확인 실패",
-    indeterminate: "확인 불가",
-    noSignatures: "서명 없음",
-    policyLabel: "검증 정책",
-    revocationRequired: "폐기 확인 필수",
-    revocationPolicyUnmet: "폐기 여부 미확인 — 정책상 확인 완료로 표시할 수 없음",
-    invalidFieldNotice: "잘못된 숫자 또는 날짜 값으로 확인 불가 처리됨",
-  },
-  en: {
-    verificationFailed: "Signature Verification Failed",
-    verificationFailedDetail:
-      "Signature verification could not finish due to a malformed document or verification error.",
-    partialFailure: "Partial verification failure",
-    indeterminate: "Indeterminate",
-    noSignatures: "No Signatures",
-    policyLabel: "Policy",
-    revocationRequired: "Revocation check required",
-    revocationPolicyUnmet: "Revocation unconfirmed — cannot verify under policy",
-    invalidFieldNotice: "Invalid number or date value treated as indeterminate",
-  },
+  ko: toFailureCopy(koMessages.ui),
+  en: toFailureCopy(enMessages.ui),
 } as const;
 
-export type FailureCopy = (typeof FAILURE_COPY)["ko"] | (typeof FAILURE_COPY)["en"];
-
 export function getFailureCopy(messages: VellumUiMessages, locale?: VellumLocale): FailureCopy {
-  const lang =
-    locale === "ko" || locale === "en"
-      ? locale
-      : /[가-힣]/.test(messages.signatureDetails || messages.close || "")
-        ? "ko"
-        : "en";
-  return FAILURE_COPY[lang];
+  const fallback = getMessages(locale ?? "en").ui;
+  return {
+    verificationFailed:
+      messages.sigVerificationFailed ??
+      fallback.sigVerificationFailed ??
+      FAILURE_COPY.en.verificationFailed,
+    verificationFailedDetail:
+      messages.sigVerificationFailedDetail ??
+      fallback.sigVerificationFailedDetail ??
+      FAILURE_COPY.en.verificationFailedDetail,
+    partialFailure:
+      messages.sigPartialFailure ?? fallback.sigPartialFailure ?? FAILURE_COPY.en.partialFailure,
+    indeterminate:
+      messages.sigIndeterminate ?? fallback.sigIndeterminate ?? FAILURE_COPY.en.indeterminate,
+    noSignatures:
+      messages.sigNoSignatures ?? fallback.sigNoSignatures ?? FAILURE_COPY.en.noSignatures,
+    policyLabel: messages.sigPolicyLabel ?? fallback.sigPolicyLabel ?? FAILURE_COPY.en.policyLabel,
+    revocationRequired:
+      messages.sigRevocationRequired ??
+      fallback.sigRevocationRequired ??
+      FAILURE_COPY.en.revocationRequired,
+    revocationPolicyUnmet:
+      messages.sigRevocationPolicyUnmet ??
+      fallback.sigRevocationPolicyUnmet ??
+      FAILURE_COPY.en.revocationPolicyUnmet,
+    invalidFieldNotice:
+      messages.sigInvalidFieldNotice ??
+      fallback.sigInvalidFieldNotice ??
+      FAILURE_COPY.en.invalidFieldNotice,
+  };
 }
 
 export function isReportFailed(report: SignatureReportView | null | undefined): boolean {

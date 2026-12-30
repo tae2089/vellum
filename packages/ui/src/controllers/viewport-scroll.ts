@@ -63,12 +63,27 @@ export class ViewportScrollSync {
   private pendingTargetPage: number | null = null;
   private targetReached: (() => boolean) | null = null;
   private targetTimer: ReturnType<typeof setTimeout> | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private rafId: number | null = null;
   private enabled = true;
+
+  private supportsScrollEnd(): boolean {
+    return (
+      (typeof window !== "undefined" && "onscrollend" in window) ||
+      Boolean(this.viewport && "onscrollend" in this.viewport)
+    );
+  }
 
   private readonly onScroll = () => {
     if (!this.enabled || !this.viewport || !this.onPageDetected) return;
     if (this.pendingTargetPage !== null) this.refreshTargetTimeout();
+    if (!this.supportsScrollEnd() && this.pendingTargetPage !== null) {
+      if (this.idleTimer !== null) clearTimeout(this.idleTimer);
+      this.idleTimer = setTimeout(() => {
+        this.idleTimer = null;
+        this.onScrollEnd();
+      }, 150);
+    }
     if (typeof requestAnimationFrame !== "function") {
       this.handleScroll();
       return;
@@ -126,10 +141,13 @@ export class ViewportScrollSync {
 
   private refreshTargetTimeout(): void {
     if (this.targetTimer !== null) clearTimeout(this.targetTimer);
-    this.targetTimer = setTimeout(() => {
-      this.pendingTargetPage = null;
-      this.targetTimer = null;
-    }, 600);
+    this.targetTimer = setTimeout(
+      () => {
+        this.pendingTargetPage = null;
+        this.targetTimer = null;
+      },
+      this.supportsScrollEnd() ? 1500 : 600,
+    );
   }
 
   attach(
@@ -164,6 +182,10 @@ export class ViewportScrollSync {
   private clearTargetLock(): void {
     this.targetReached = null;
     this.pendingTargetPage = null;
+    if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
     if (this.targetTimer !== null) {
       clearTimeout(this.targetTimer);
       this.targetTimer = null;

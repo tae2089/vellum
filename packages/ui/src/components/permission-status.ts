@@ -147,10 +147,17 @@ function positionPopover(event: Event): void {
   const popover = details.querySelector<HTMLElement>(".permission-popover");
   if (!summary || !popover || typeof summary.getBoundingClientRect !== "function") return;
   const rect = summary.getBoundingClientRect();
-  const maxLeft = Math.max(8, (globalThis.innerWidth ?? 1024) - 312);
-  const left = Math.max(8, Math.min(rect.left, maxLeft));
+  const popRect =
+    typeof popover.getBoundingClientRect === "function" ? popover.getBoundingClientRect() : null;
+  const popW = popRect && popRect.width > 0 ? popRect.width : 304;
+  const popH = popRect && popRect.height > 0 ? popRect.height : 220;
+  const viewW = globalThis.innerWidth ?? 1024;
+  const viewH = globalThis.innerHeight ?? 768;
+  const left = Math.max(8, Math.min(rect.left, Math.max(8, viewW - popW - 8)));
+  const fitsBelow = rect.bottom + 2 + popH <= viewH - 8;
+  const top = fitsBelow || rect.top - popH - 2 < 8 ? rect.bottom + 2 : rect.top - popH - 2;
   popover.style.left = `${Math.round(left)}px`;
-  popover.style.top = `${Math.round(rect.bottom + 2)}px`;
+  popover.style.top = `${Math.round(Math.max(8, top))}px`;
 }
 
 /**

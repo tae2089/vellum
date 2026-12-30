@@ -39,14 +39,23 @@ export function initPdfWorker(worker: RuntimeClient, base: string, options: Engi
     // Distinguish a failed manifest URL from a host that did not request custom fonts.
     directory = "";
   }
-  return worker.init(
-    base,
-    options.trustedTypesPolicy,
-    options.assetIntegrity && { ...options.assetIntegrity },
-    directory,
-    fontIntegrity ? { ...fontIntegrity } : undefined,
-    fontFetchTimeoutMs,
-  );
+  const integrity = options.assetIntegrity && { ...options.assetIntegrity };
+  if (fontFetchTimeoutMs !== undefined) {
+    return worker.init(
+      base,
+      options.trustedTypesPolicy,
+      integrity,
+      directory,
+      fontIntegrity ? { ...fontIntegrity } : undefined,
+      fontFetchTimeoutMs,
+    );
+  }
+  if (fontIntegrity) {
+    return worker.init(base, options.trustedTypesPolicy, integrity, directory, {
+      ...fontIntegrity,
+    });
+  }
+  return worker.init(base, options.trustedTypesPolicy, integrity, directory);
 }
 
 /** Keep an active worker intact until a replacement is ready, including on failed opens. */

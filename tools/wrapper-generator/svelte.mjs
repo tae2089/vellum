@@ -26,7 +26,7 @@ export function svelte(c) {
  let el:${element}|null=$state.raw(null);
  export {el as element};
  export function getElement(){return el;}
- const api=handle(getElement);
+ const api=handle(getElement${c.properties.locale ? ",()=>props.locale" : ""});
  ${Object.keys(c.methods)
    .map((k) => `export const ${k}=api.${k};`)
    .join("\n ")}

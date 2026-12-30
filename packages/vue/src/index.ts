@@ -128,7 +128,10 @@ const implementation = defineComponent({
   setup(props, { emit, expose }) {
     const el = shallowRef<VellumViewerElement | null>(null);
     const vm = getCurrentInstance();
-    const api = handle(() => el.value);
+    const api = handle(
+      () => el.value,
+      () => props.locale,
+    );
     expose(api);
     let previous: Inputs = {};
     function sync() {

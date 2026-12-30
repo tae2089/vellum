@@ -4,6 +4,17 @@ export interface WorkspaceTab {
   src: string;
 }
 
+const NAMED_OFFICE_MIMES = new Set([
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/x-hwp",
+  "application/haansofthwp",
+  "application/haansofthwpx",
+  "application/vnd.hancom.hwp",
+  "application/vnd.hancom.hwpx",
+]);
+
 export class WorkspaceState {
   tabs: WorkspaceTab[] = [];
   activeTabId = "";
@@ -12,12 +23,17 @@ export class WorkspaceState {
   private seq = 1;
   private readonly automaticTitles = new WeakMap<WorkspaceTab, string>();
 
-  updateFileTitle(source: unknown, id = this.activeTabId): boolean {
+  updateFileTitle(source: unknown, id = this.activeTabId, mimeType?: string): boolean {
     const tab = this.getTab(id);
     if (!tab || typeof File === "undefined" || !(source instanceof File)) return false;
     const fallback = this.automaticTitles.get(tab);
     if (!fallback) return false;
-    const title = /\.(docx|xlsx|pptx|hwp|hwpx)$/i.test(source.name) ? source.name : fallback;
+    const resolvedMime = (mimeType || source.type || "").toLowerCase();
+    const isOfficeOrHwp =
+      resolvedMime && resolvedMime !== "application/octet-stream"
+        ? NAMED_OFFICE_MIMES.has(resolvedMime)
+        : /\.(docx|xlsx|pptx|hwp|hwpx)$/i.test(source.name);
+    const title = isOfficeOrHwp ? source.name : fallback;
     if (title === tab.title) return false;
     tab.title = title;
     return true;

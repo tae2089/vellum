@@ -67,7 +67,10 @@ export class VellumWorkspace implements OnChanges, OnDestroy, AfterViewInit {
   get element() {
     return this.getElement();
   }
-  private readonly api = handle(() => this.getElement());
+  private readonly api = handle(
+    () => this.getElement(),
+    () => this.locale,
+  );
   readonly getDisplayTitle: VellumWorkspaceElement["getDisplayTitle"] = this.api.getDisplayTitle;
   readonly hasUnsavedChanges: VellumWorkspaceElement["hasUnsavedChanges"] =
     this.api.hasUnsavedChanges;

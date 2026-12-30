@@ -221,9 +221,9 @@ export function syncViewerObserver(
         onPageChange(page);
         onRequestUpdate();
         const st = engine.getState();
-        setTimeout(() => {
+        queueMicrotask(() => {
           renderer.syncThumbListToPage(renderRoot, st.document, engine, st.rotation, page);
-        }, 0);
+        });
       },
       fallback,
     );

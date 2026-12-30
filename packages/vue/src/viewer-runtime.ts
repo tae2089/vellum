@@ -85,11 +85,17 @@ export type VellumViewerHandle = Pick<
   getElement(): VellumViewerElement | null;
   readonly element: VellumViewerElement | null;
 };
-function handle(get: () => VellumViewerElement | null): VellumViewerHandle {
+function handle(
+  get: () => VellumViewerElement | null,
+  getLocale?: () => Parameters<typeof getMessages>[0],
+): VellumViewerHandle {
   function mounted() {
     const el = get();
     if (!el)
-      throw new VellumError("DOCUMENT_NOT_LOADED", getMessages("en").errors.DOCUMENT_NOT_LOADED);
+      throw new VellumError(
+        "DOCUMENT_NOT_LOADED",
+        getMessages(getLocale?.() ?? "en").errors.DOCUMENT_NOT_LOADED,
+      );
     return el;
   }
   return {

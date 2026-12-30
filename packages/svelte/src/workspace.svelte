@@ -17,7 +17,7 @@ export { el as element };
 export function getElement() {
   return el;
 }
-const api = handle(getElement);
+const api = handle(getElement, () => props.locale);
 export const getDisplayTitle = api.getDisplayTitle;
 export const hasUnsavedChanges = api.hasUnsavedChanges;
 export const resetWorkspace = api.resetWorkspace;

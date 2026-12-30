@@ -89,7 +89,7 @@ describe("PR 17 UI cache, CSPRNG IDs, and object URL cleanup (#962, #963, #975)"
       compressed: false,
     });
     expect(revoked).toEqual(["blob:vellum-test/1"]);
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(30_000);
     expect(revoked).toEqual(["blob:vellum-test/1", "blob:vellum-test/2", "blob:vellum-test/3"]);
 
     // HWP adapter revokes blob URL even when image loading fails.

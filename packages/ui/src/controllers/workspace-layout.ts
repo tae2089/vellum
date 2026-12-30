@@ -1,12 +1,15 @@
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { computeFitWidthZoom } from "./viewport-dom.js";
 
-/** A window where a side panel covers the document. */
+/** A container or window where a side panel covers the document. */
 export function narrow(viewer: VellumViewerElement): boolean {
-  return (
-    viewer.isConnected &&
-    viewer.ownerDocument.defaultView?.matchMedia?.("(max-width: 768px)").matches === true
-  );
+  if (!viewer.isConnected) return false;
+  const root = typeof viewer.getRootNode === "function" ? viewer.getRootNode() : null;
+  const host = root && "host" in root ? (root as ShadowRoot).host : null;
+  const container =
+    host && typeof (host as HTMLElement).clientWidth === "number" ? (host as HTMLElement) : viewer;
+  if (container.clientWidth > 0) return container.clientWidth <= 768;
+  return viewer.ownerDocument.defaultView?.matchMedia?.("(max-width: 768px)").matches === true;
 }
 
 function fit(viewer: VellumViewerElement): void {
