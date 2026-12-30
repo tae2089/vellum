@@ -91,8 +91,26 @@ fn two_digits(text: &str, separator: Option<char>) -> Option<(u32, &str)> {
         .then(|| Some((digits.parse().ok()?, &text[2..])))?
 }
 
-/// Milliseconds of `hh:mm`, `hh:mm:ss` or `hh:mm:ss.fff`, with an optional `Z`.
-fn parse_time_ms(text: &str) -> Option<u32> {
+fn parse_offset_ms(text: &str) -> Option<i64> {
+    if matches!(text, "" | "Z" | "z") {
+        return Some(0);
+    }
+    let sign = match text.as_bytes().first()? {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    let (hour, rest) = two_digits(&text[1..], None)?;
+    let (minute, rest) = two_digits(rest, Some(':'))?;
+    // Validate extended offsets using the XML Schema dateTime range.
+    if !rest.is_empty() || hour > 14 || minute > 59 || (hour == 14 && minute != 0) {
+        return None;
+    }
+    Some(sign * i64::from((hour * 60 + minute) * 60_000))
+}
+
+/// UTC milliseconds relative to the date's midnight, after any explicit offset.
+fn parse_time_ms(text: &str) -> Option<i64> {
     let (hour, rest) = two_digits(text, None)?;
     let (minute, mut rest) = two_digits(rest, Some(':'))?;
     if hour >= 24 || minute >= 60 {
@@ -115,13 +133,15 @@ fn parse_time_ms(text: &str) -> Option<u32> {
             rest = &fraction[digits..];
         }
     }
-    matches!(rest, "" | "Z" | "z").then_some(ms)
+    Some(i64::from(ms) - parse_offset_ms(rest)?)
 }
 
 /// Parses an ISO 8601 date cell (`t="d"`) into an Excel serial number (#1458).
+/// Explicit offsets are converted to UTC. Without an offset, the stated fields are retained.
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn parse_iso_date_to_serial(raw: &str, date1904: bool) -> Option<f64> {
+    const DAY_MS: i64 = 86_400_000;
     let text = raw.trim();
     let year = text.get(..4)?;
     if !year.bytes().all(|b| b.is_ascii_digit()) {
@@ -142,13 +162,15 @@ pub fn parse_iso_date_to_serial(raw: &str, date1904: bool) -> Option<f64> {
         None if rest.is_empty() => 0,
         None => return None,
     };
+    // Resolve the UTC date before applying Excel's fictitious leap day.
+    let days = days + ms.div_euclid(DAY_MS);
     let since = if date1904 {
         days - days_from_civil(1904, 1, 1)
     } else {
         let days = days - days_from_civil(1899, 12, 31);
         if days >= 60 { days + 1 } else { days }
     };
-    Some(since as f64 + f64::from(ms) / 86_400_000.0)
+    Some(since as f64 + ms.rem_euclid(DAY_MS) as f64 / DAY_MS as f64)
 }
 
 #[cfg(test)]
