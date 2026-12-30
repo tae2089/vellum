@@ -7,6 +7,10 @@ import {
   isHwpMimeType,
   syncHwpDraftFromPageText,
 } from "../src/controllers/hwp-edit-controller.js";
+import {
+  deriveHwpExportFileName,
+  validateHwpExportPassword,
+} from "../src/controllers/hwp-export-actions.js";
 
 function makeProps(mimeType: string, readOnly = false, owner: object = {}): ViewerShellProps {
   return {
@@ -68,5 +72,19 @@ describe("Option D hwpEditChrome", () => {
     expect(state.draftText).toBe("수정 초안");
     expect(koMessages.ui.modeEdit).toBe("편집");
     expect(enMessages.ui.modeEdit).toBe("Edit");
+  });
+
+  it("derives clean export names and enforces HWP/HWPX encryption guards", () => {
+    expect(deriveHwpExportFileName("report.hwp", "hwpx")).toBe("report.hwpx");
+    expect(deriveHwpExportFileName("notes.HML", "pdf")).toBe("notes.pdf");
+    expect(deriveHwpExportFileName(undefined, "hwp")).toBe("document.hwp");
+
+    expect(validateHwpExportPassword("hwpx", "secret", "secret", koMessages.ui)).toEqual({
+      ok: true,
+      password: "secret",
+    });
+    expect(validateHwpExportPassword("hwp", "a", "b", koMessages.ui).ok).toBe(false);
+    expect(validateHwpExportPassword("hml", "secret", "secret", koMessages.ui).ok).toBe(false);
+    expect(validateHwpExportPassword("pdf", "secret", "", koMessages.ui).ok).toBe(false);
   });
 });

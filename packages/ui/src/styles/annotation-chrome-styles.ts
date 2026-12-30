@@ -240,6 +240,8 @@ export const annotationChromeStyles = css`
     font-size: var(--vellum-text-sm);
   }
   .hwp-num-input { width: 58px; }
+  .hwp-field { display: inline-flex; align-items: center; gap: var(--vellum-space-1); font-size: var(--vellum-text-sm); color: var(--vellum-text-muted); }
+  .hwp-short-input { width: 164px; }
   .hwp-opt-btn { font-size: var(--vellum-text-sm); font-weight: 600; }
   .hwp-color-wrap {
     display: inline-flex;

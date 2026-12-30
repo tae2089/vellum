@@ -12,6 +12,13 @@ import {
   syncHwpDraftFromPageText,
 } from "../controllers/hwp-edit-controller.js";
 import { shellAccess } from "../controllers/viewer-permissions.js";
+import {
+  renderExportOptions,
+  renderHwpBanners,
+  renderImageOptions,
+  renderMemoOptions,
+  renderTableOptions,
+} from "./hwp-edit-insert-export.js";
 import { type IconName, icon } from "./icons.js";
 import type { ViewerShellProps } from "./viewer-shell.js";
 
@@ -272,10 +279,14 @@ function renderOptions(
       return renderFormatOptions(state, messages);
     case "paragraph":
       return renderParagraphOptions(state, messages);
-    default:
-      return html`<div class="tool-options hwp-options" role="group" aria-label=${toolLabel(state.tool, messages)}>
-        <span class="hwp-chip">${toolLabel(state.tool, messages)}</span>
-      </div>`;
+    case "table":
+      return renderTableOptions(state, messages);
+    case "image":
+      return renderImageOptions(state, messages);
+    case "memo":
+      return renderMemoOptions(state, messages);
+    case "export":
+      return renderExportOptions(state, messages);
   }
 }
 
@@ -312,7 +323,7 @@ export function hwpEditChrome(props: ViewerShellProps) {
     rail: active ? renderRail(state, props.messages) : nothing,
     options: active ? renderOptions(state, props.messages) : nothing,
     inlineEditor: showInline ? renderInlineEditor(state, props.messages) : nothing,
-    banners: nothing,
+    banners: active ? renderHwpBanners(state, props.messages) : nothing,
   };
 }
 
