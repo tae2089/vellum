@@ -157,3 +157,35 @@ export function buildSyntheticMsg(
   });
   return out;
 }
+
+/** Builds ANSI subject/body properties with a Unicode sender and the requested MAPI codepage tags. */
+export function buildAnsiCodepageMsg(
+  codepages: readonly (readonly [tag: number, codepage: number])[],
+  ansiText: readonly number[],
+): Uint8Array {
+  const raw = new Uint8Array(32 + 16 * codepages.length);
+  const properties = new DataView(raw.buffer);
+  for (const [index, [tag, value]] of codepages.entries()) {
+    const offset = 32 + index * 16;
+    properties.setUint32(offset, tag, true);
+    properties.setUint32(offset + 8, value, true);
+  }
+  const text = Uint8Array.from([...ansiText, 0]);
+  return buildSyntheticMsg([
+    { name: "__properties_version1.0", data: raw },
+    { name: "__substg1.0_0037001E", data: text },
+    { name: "__substg1.0_1000001E", data: text },
+    { name: "__substg1.0_0C1A001F", data: encodeUtf16LeZ("Юникод 한글") },
+  ]);
+}
+
+export const WINDOWS_MSG_CODEPAGE_FIXTURES = [
+  { codepage: 1255, ansiText: [0xf9, 0xec, 0xe5, 0xed], expected: "שלום" },
+  { codepage: 1256, ansiText: [0xe3, 0xd1, 0xcd, 0xc8, 0xc7], expected: "مرحبا" },
+  { codepage: 1257, ansiText: [0xe0, 0xfe, 0x75, 0x6f, 0x6c, 0x61, 0x73], expected: "ąžuolas" },
+  {
+    codepage: 1258,
+    ansiText: [0x54, 0x69, 0xea, 0xec, 0x6e, 0x67, 0x20, 0x56, 0x69, 0xea, 0xf2, 0x74],
+    expected: "Tiê\u0301ng Viê\u0323t",
+  },
+] as const;
