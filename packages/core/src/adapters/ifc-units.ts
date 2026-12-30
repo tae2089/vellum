@@ -64,14 +64,15 @@ export interface IfcUnitEntry {
 }
 
 export interface IfcUnitMaps {
-  projectUnitAssignmentId: number | null;
+  /** Undefined means omitted; null means explicitly invalid or conflicting. */
+  projectUnitAssignmentId: number | null | undefined;
   unitAssignments: Map<number, number[]>;
   units: Map<number, IfcUnitEntry>;
 }
 
 export function createIfcUnitMaps(): IfcUnitMaps {
   return {
-    projectUnitAssignmentId: null,
+    projectUnitAssignmentId: undefined,
     unitAssignments: new Map(),
     units: new Map(),
   };
@@ -105,44 +106,58 @@ export function ingestUnitLine(
     unitMaps.unitAssignments.set(id, refs);
     return true;
   }
-  if (type === "IFCPROJECT") {
-    const refArg = extractStepArg(rawArgs, 8);
-    if (refArg && refArg !== "$" && refArg !== "*") {
-      const ref = parseRefs(refArg)[0];
-      if (ref !== undefined) unitMaps.projectUnitAssignmentId = ref;
-    }
-  }
+  if (type !== "IFCPROJECT") return false;
+  const refArg = extractStepArg(rawArgs, 8);
+  if (!refArg || refArg === "$" || refArg === "*") return false;
+  const ref = /^#\d+$/.test(refArg) ? parseRefs(refArg)[0] : undefined;
+  const previous = unitMaps.projectUnitAssignmentId;
+  unitMaps.projectUnitAssignmentId =
+    previous === undefined || previous === ref ? (ref ?? null) : null;
   return false;
 }
 
-/**
- * Resolves the model's display length unit using `IFCUNITASSIGNMENT` first (#1660).
- * Falls back to standalone `IFCSIUNIT` only when no `IFCUNITASSIGNMENT` or conversion unit exists.
- */
-export function resolveIfcLengthUnit(unitMaps: IfcUnitMaps): {
-  unit: string | undefined;
-  unknown: boolean;
-} {
-  if (unitMaps.unitAssignments.size > 0) {
-    const preferred =
-      unitMaps.projectUnitAssignmentId !== null
-        ? unitMaps.unitAssignments.get(unitMaps.projectUnitAssignmentId)
-        : undefined;
-    const assignedIds = preferred ?? unitMaps.unitAssignments.values().next().value ?? [];
-    for (const uid of assignedIds) {
-      const entry = unitMaps.units.get(uid);
-      if (entry?.isLength) return { unit: entry.unit, unknown: entry.unit === undefined };
+type IfcLengthUnit = { unit: string | undefined; unknown: boolean };
+
+const UNKNOWN_LENGTH_UNIT: IfcLengthUnit = { unit: undefined, unknown: true };
+
+function resolveAssignedLengthUnit(
+  assignments: Iterable<readonly number[]>,
+  units: ReadonlyMap<number, IfcUnitEntry>,
+): IfcLengthUnit {
+  let unit: string | undefined;
+  for (const ids of assignments) {
+    for (const id of ids) {
+      const entry = units.get(id);
+      if (!entry?.isLength) continue;
+      if (entry.unit === undefined || (unit !== undefined && unit !== entry.unit))
+        return UNKNOWN_LENGTH_UNIT;
+      unit = entry.unit;
     }
-    return { unit: undefined, unknown: true };
   }
+  return unit === undefined ? UNKNOWN_LENGTH_UNIT : { unit, unknown: false };
+}
+
+/** Resolves the project assignment or a consistent fallback length unit when omitted (#1660). */
+export function resolveIfcLengthUnit(unitMaps: IfcUnitMaps): IfcLengthUnit {
+  const { projectUnitAssignmentId, unitAssignments, units } = unitMaps;
+  if (projectUnitAssignmentId === null) return UNKNOWN_LENGTH_UNIT;
+  if (projectUnitAssignmentId !== undefined) {
+    const assignedIds = unitAssignments.get(projectUnitAssignmentId);
+    return assignedIds ? resolveAssignedLengthUnit([assignedIds], units) : UNKNOWN_LENGTH_UNIT;
+  }
+  if (unitAssignments.size > 0) return resolveAssignedLengthUnit(unitAssignments.values(), units);
 
   let fallbackSi: string | undefined;
-  let hasConversionLength = false;
-  for (const entry of unitMaps.units.values()) {
+  for (const entry of units.values()) {
     if (!entry.isLength) continue;
-    if (entry.kind === "conversion") hasConversionLength = true;
-    else if (entry.unit) fallbackSi = entry.unit;
+    if (
+      entry.kind !== "si" ||
+      entry.unit === undefined ||
+      (fallbackSi !== undefined && fallbackSi !== entry.unit)
+    ) {
+      return UNKNOWN_LENGTH_UNIT;
+    }
+    fallbackSi = entry.unit;
   }
-  if (hasConversionLength) return { unit: undefined, unknown: true };
   return { unit: fallbackSi, unknown: false };
 }
