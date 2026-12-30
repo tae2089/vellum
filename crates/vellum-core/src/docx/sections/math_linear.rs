@@ -1,5 +1,7 @@
 //! The linear text of OMML nodes and the stacked pieces of their fractions.
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use crate::docx::math::DocxMathItem;
 use crate::docx::sections::math_text::Node;
 
@@ -12,9 +14,8 @@ pub(crate) fn linear(nodes: &[Node]) -> String {
     nodes.iter().map(linear_one).collect()
 }
 
-fn script(nodes: &[Node]) -> String {
-    let text = linear(nodes);
-    if text.chars().count() > 1 {
+pub(crate) fn format_script(text: String) -> String {
+    if text.graphemes(true).nth(1).is_some() {
         format!("({text})")
     } else {
         text
@@ -71,10 +72,10 @@ fn has_outer_fence(text: &str) -> bool {
 }
 
 fn nary_bound(bound: &str) -> String {
-    if bound.chars().nth(1).is_some() && !has_outer_fence(bound) {
-        format!("({bound})")
-    } else {
+    if has_outer_fence(bound) {
         bound.to_string()
+    } else {
+        format_script(bound.to_string())
     }
 }
 
@@ -134,7 +135,7 @@ pub(crate) fn linear_one(node: &Node) -> String {
             for (mark, part) in [('_', sub), ('^', sup)] {
                 if let Some(part) = part {
                     out.push(mark);
-                    out.push_str(&script(part));
+                    out.push_str(&format_script(linear(part)));
                 }
             }
             out

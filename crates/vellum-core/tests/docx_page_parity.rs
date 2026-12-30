@@ -231,3 +231,25 @@ fn nary_text_distinguishes_compound_body_from_following_term() {
     );
     assert_eq!(math_runs(&sum(&r("−x"), &r("i")))[0].0, "∑_i (−x)");
 }
+
+#[test]
+fn omml_scripts_group_displayed_graphemes() {
+    let r = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    for (exponent, expected) in [("𝑛", "x^𝑛"), ("n&#x302;", "x^n\u{302}"), ("n+1", "x^(n+1)")]
+    {
+        let math = format!(
+            "<m:sSup><m:e>{}</m:e><m:sup>{}</m:sup></m:sSup>",
+            r("x"),
+            r(exponent)
+        );
+        assert_eq!(math_runs(&math)[0].0, expected);
+    }
+    let combined = format!(
+        "<m:sSubSup><m:e>{}</m:e><m:sub>{}{}</m:sub><m:sup>{}</m:sup></m:sSubSup>",
+        r("x"),
+        r("i"),
+        r("&#x302;"),
+        r("𝑛")
+    );
+    assert_eq!(math_runs(&combined)[0].0, "x_i\u{302}^𝑛");
+}

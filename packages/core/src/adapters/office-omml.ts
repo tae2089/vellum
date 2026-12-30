@@ -1,3 +1,4 @@
+import { graphemes } from "../graphemes.js";
 import { decodeXmlEntities } from "../xml-entities.js";
 import { assertOfficeXmlDepth } from "./office-limits.js";
 import { getXmlAttr } from "./office-xml-attributes.js";
@@ -230,8 +231,17 @@ function hasOuterFence(text: string): boolean {
   return depth === 1;
 }
 
+function hasMultipleGraphemes(text: string): boolean {
+  let seenFirst = false;
+  for (const _cluster of graphemes(text)) {
+    if (seenFirst) return true;
+    seenFirst = true;
+  }
+  return false;
+}
+
 function formatNaryBound(bound: string): string {
-  return [...bound].length > 1 && !hasOuterFence(bound) ? `(${bound})` : bound;
+  return hasMultipleGraphemes(bound) && !hasOuterFence(bound) ? `(${bound})` : bound;
 }
 
 /** A replacement is rendered in the original body's scope, for stacked fractions. */
@@ -269,7 +279,7 @@ function formatDelimiterNode(node: Extract<OmmlNode, { kind: "delimiter" }>): st
 
 function formatScriptArg(nodes: OmmlNode[]): string {
   const s = formatOmmlToPlainText(nodes);
-  return s.length > 1 ? `(${s})` : s;
+  return hasMultipleGraphemes(s) ? `(${s})` : s;
 }
 
 const LINEAR_OPERATOR = /[+\-−–±∓×÷·∗*/=≠≈<>≤≥→∪∩∧∨⊕⊗]/;

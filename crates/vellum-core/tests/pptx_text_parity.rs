@@ -217,3 +217,29 @@ fn nary_precedence_is_preserved_in_stacked_fraction_text() {
         json!(["∫^(n+1) (", {"num": ["a"], "den": ["b"], "bar": true}, "+y)"])
     );
 }
+
+#[test]
+fn omml_scripts_group_displayed_graphemes_in_stack_items() {
+    let r = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let script = format!(
+        "<m:sSubSup><m:e>{}</m:e><m:sub>{}</m:sub><m:sup>{}</m:sup></m:sSubSup>",
+        r("x"),
+        r("i&#x302;"),
+        r("𝑛")
+    );
+    let nary = format!(
+        "<m:nary><m:sup>{}</m:sup><m:e>{}</m:e></m:nary>",
+        r("n&#x302;"),
+        r("x")
+    );
+    let body = format!(
+        "<a:p><a14:m><m:oMath><m:f><m:num>{script}{nary}</m:num><m:den>{}</m:den></m:f></m:oMath></a14:m></a:p>",
+        r("y")
+    );
+    let run = &text_box(&body)["paragraphs"][0]["runs"][0];
+    assert_eq!(run["text"], "(x_i\u{302}^𝑛∫^n\u{302} x/y)");
+    assert_eq!(
+        run["math"],
+        json!([{"num": ["x_i\u{302}^𝑛∫^n\u{302} x"], "den": ["y"], "bar": true}])
+    );
+}

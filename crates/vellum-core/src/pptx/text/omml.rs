@@ -1,7 +1,7 @@
 //! Office Math in slide text: the one line reading, and the stacked form of fractions (#3406).
 
 use crate::docx::math::DocxMathItem as MathItem;
-use crate::docx::sections::math_linear::{has_top_operator, nary_text};
+use crate::docx::sections::math_linear::{format_script, has_top_operator, nary_text};
 use crate::docx::sections::math_text::argument_hidden;
 use crate::pptx::text::xml::{attr, body, child, children, decode};
 use crate::xlsx::drawing_anchor::find_tag_blocks;
@@ -139,15 +139,6 @@ fn operand(nodes: &[Node]) -> String {
     }
 }
 
-fn script(nodes: &[Node]) -> String {
-    let text = plain(nodes);
-    if text.chars().count() > 1 {
-        format!("({text})")
-    } else {
-        text
-    }
-}
-
 /// A degree on the baseline reads as a factor (`3√x`), so it is raised or named.
 fn radical(degree: &[Node], inner: &[Node]) -> String {
     let from = "0123456789+-−=()abcdefghijklmnoprstuvwxyz";
@@ -195,10 +186,15 @@ fn one(node: &Node) -> String {
             let sign = if *bar { "/" } else { "¦" };
             format!("({}{sign}{})", operand(num), operand(den))
         }
-        Node::Sup(base, up) => format!("{}^{}", plain(base), script(up)),
-        Node::Sub(base, down) => format!("{}_{}", plain(base), script(down)),
+        Node::Sup(base, up) => format!("{}^{}", plain(base), format_script(plain(up))),
+        Node::Sub(base, down) => format!("{}_{}", plain(base), format_script(plain(down))),
         Node::SubSup(base, down, up) => {
-            format!("{}_{}^{}", plain(base), script(down), script(up))
+            format!(
+                "{}_{}^{}",
+                plain(base),
+                format_script(plain(down)),
+                format_script(plain(up))
+            )
         }
         Node::Radical { degree, body } => radical(degree, body),
         Node::Delimiter {
