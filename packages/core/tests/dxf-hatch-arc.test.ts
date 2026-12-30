@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { makeCircularHatchDxf } from "../../../tests/fixtures/dxf-circular-hatch-fixture.js";
+import { makeCircularHatchDxf } from "../../../tests/e2e/dxf-circular-hatch-fixture.js";
 import type { DxfPoint } from "../src/adapters/dxf-parser.js";
 import { parseDxfDocument } from "../src/adapters/dxf-parser.js";
 import { parseDxfStreamWithWasm } from "../src/worker/binary-wasm-bridge.js";
