@@ -52,22 +52,21 @@ function isXmlWhitespace(code: number): boolean {
   return code === 32 || code === 9 || code === 10 || code === 13;
 }
 
+// XML 1.0 NameStartChar and NameChar above ASCII. Extensions may use these names
+// even when the Office vocabulary being read uses conventional ASCII names.
+const NON_ASCII_NAME_START =
+  /[\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02ff\u0370-\u037d\u037f-\u1fff\u200c-\u200d\u2070-\u218f\u2c00-\u2fef\u3001-\ud7ff\uf900-\ufdcf\ufdf0-\ufffd\u{10000}-\u{effff}]/u;
+
 function isNameStartChar(code: number): boolean {
-  return (
-    (code >= 65 && code <= 90) ||
-    (code >= 97 && code <= 122) ||
-    code === 95 || // _
-    code === 58 // :
-  );
+  if (code > 127) return NON_ASCII_NAME_START.test(String.fromCodePoint(code));
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 58;
 }
 
 function isNameChar(code: number): boolean {
-  return (
-    isNameStartChar(code) ||
-    (code >= 48 && code <= 57) ||
-    code === 45 || // -
-    code === 46 // .
-  );
+  if (isNameStartChar(code)) return true;
+  if (code > 127)
+    return code === 0xb7 || (code >= 0x300 && code <= 0x36f) || code === 0x203f || code === 0x2040;
+  return (code >= 48 && code <= 57) || code === 45 || code === 46;
 }
 
 function isNameBoundary(xml: string, pos: number): boolean {
@@ -140,7 +139,11 @@ function findTagEnd(
 
 function readTagNameEnd(xml: string, start: number): number {
   let i = start;
-  while (i < xml.length && isNameChar(xml.charCodeAt(i))) i += 1;
+  while (i < xml.length) {
+    const code = xml.codePointAt(i) ?? 0;
+    if (!isNameChar(code)) break;
+    i += code > 0xffff ? 2 : 1;
+  }
   return i;
 }
 
@@ -227,6 +230,7 @@ type TagVisitor = (
   start: number,
   closing: boolean,
   selfClosing: boolean,
+  end: number,
 ) => void;
 
 /** Reuse the balanced scanner for namespace scopes, skipping comments and CDATA. */
@@ -293,7 +297,7 @@ function stepTagAt(ctx: ScanContext, lt: number): number {
   }
   const isClose = nextCode === 47 /* / */;
   const nameStart = isClose ? lt + 2 : lt + 1;
-  if (nameStart >= xml.length || !isNameStartChar(xml.charCodeAt(nameStart))) {
+  if (nameStart >= xml.length || !isNameStartChar(xml.codePointAt(nameStart) ?? 0)) {
     return lt + 1;
   }
   const nameEnd = readTagNameEnd(xml, nameStart);
@@ -304,7 +308,14 @@ function stepTagAt(ctx: ScanContext, lt: number): number {
 
   const tagName = xml.slice(nameStart, nameEnd);
   const nextPos = tagEnd.gt + 1;
-  ctx.visit?.(tagName, xml.slice(nameEnd, tagEnd.attrsEnd), lt, isClose, tagEnd.selfClosing);
+  ctx.visit?.(
+    tagName,
+    xml.slice(nameEnd, tagEnd.attrsEnd),
+    lt,
+    isClose,
+    tagEnd.selfClosing,
+    nextPos,
+  );
   if (matchesTarget(tagName, ctx.targetSet, ctx.allowPrefix)) {
     if (isClose) {
       handleClosingTag(tagName, nextPos, lt, ctx.stack, ctx.openCounts, ctx.topLevel);

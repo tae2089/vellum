@@ -196,3 +196,118 @@ fn keeps_the_formatting_of_each_math_run() {
     let shown: Vec<(&str, &str)> = runs.iter().map(|r| (r.0.as_str(), r.1.as_str())).collect();
     assert_eq!(shown, [("x+", "#ff0000"), ("ℝ", "#111827")]);
 }
+
+#[test]
+fn omml_escaped_ampersand_does_not_color_the_generated_script_operator() {
+    let a = "<m:r><m:t>a</m:t></m:r>";
+    let b = "<m:r><m:t>b</m:t></m:r>";
+    let amp = r#"<m:r><w:rPr><w:color w:val="FF0000"/></w:rPr><m:t>&amp;</m:t></m:r>"#;
+    for (math, following) in [
+        (format!("{a}{amp}{b}"), "b"),
+        (
+            format!("{a}<m:sSup><m:e>{amp}</m:e><m:sup>{b}</m:sup></m:sSup>"),
+            "^b",
+        ),
+    ] {
+        let style = math_runs(&math);
+        let runs: Vec<_> = style.iter().map(|r| (r.0.as_str(), r.1.as_str())).collect();
+        assert_eq!(
+            runs,
+            [("a", "#111827"), ("&", "#ff0000"), (following, "#111827")]
+        );
+    }
+    let styled = format!("<m:sSup><m:e>{amp}</m:e><m:sup>{amp}</m:sup></m:sSup>");
+    let uniform = math_runs(&styled);
+    assert_eq!(uniform[0].0, "&^&");
+    assert_eq!(uniform[0].1, "#ff0000");
+    assert_eq!(uniform.len(), 1);
+}
+
+#[test]
+fn omml_hide_properties_do_not_contribute_runs_or_fraction_layout() {
+    let r = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let math = format!(
+        r#"<m:rad><m:radPr><m:degHide m:val='&#49;'/></m:radPr><m:deg>{}</m:deg><m:e>{}</m:e></m:rad><m:nary><m:naryPr><m:chr m:val="∑"/><m:subHide/><m:supHide m:val="0"/></m:naryPr><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e>{}</m:e></m:nary>"#,
+        r("3"),
+        r("x"),
+        r("i=1"),
+        r("n"),
+        r("y")
+    );
+    assert_eq!(math_runs(&math)[0].0, "√(x)∑^n y");
+    let fraction = format!("<m:f><m:num>{math}</m:num><m:den>{}</m:den></m:f>", r("z"));
+    let runs = math_runs(&fraction);
+    assert_eq!(runs[0].0, "(√(x)∑^n y/z)");
+    assert!(runs[0].2);
+}
+
+#[test]
+fn nary_text_distinguishes_compound_body_from_following_term() {
+    let r = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let sum = |body: &str, sub: &str| {
+        format!(
+            r#"<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub>{sub}</m:sub><m:e>{body}</m:e></m:nary>"#
+        )
+    };
+    assert_eq!(math_runs(&sum(&r("x+y"), &r("i=1")))[0].0, "∑_(i=1) (x+y)");
+    assert_eq!(math_runs(&(sum(&r("x"), "") + &r("+y")))[0].0, "∑ x+y");
+    assert_eq!(
+        math_runs(&sum(&r("(x+y)"), &r("(i=1)")))[0].0,
+        "∑_(i=1) (x+y)"
+    );
+    assert_eq!(math_runs(&sum(&r("−x"), &r("i")))[0].0, "∑_i (−x)");
+}
+
+#[test]
+fn omml_scripts_group_displayed_graphemes() {
+    let r = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    for (exponent, expected) in [("𝑛", "x^𝑛"), ("n&#x302;", "x^n\u{302}"), ("n+1", "x^(n+1)")]
+    {
+        let math = format!(
+            "<m:sSup><m:e>{}</m:e><m:sup>{}</m:sup></m:sSup>",
+            r("x"),
+            r(exponent)
+        );
+        assert_eq!(math_runs(&math)[0].0, expected);
+    }
+    let combined = format!(
+        "<m:sSubSup><m:e>{}</m:e><m:sub>{}{}</m:sub><m:sup>{}</m:sup></m:sSubSup>",
+        r("x"),
+        r("i"),
+        r("&#x302;"),
+        r("𝑛")
+    );
+    assert_eq!(math_runs(&combined)[0].0, "x_i\u{302}^𝑛");
+}
+
+#[test]
+fn omml_normal_text_switch_respects_explicit_math_style() {
+    for (props, expected) in [
+        ("", (true, false)),
+        ("<m:nor/>", (false, false)),
+        (
+            "<!-- <m:nor/> --><m:ctrlPr><m:nor/></m:ctrlPr>",
+            (true, false),
+        ),
+        (r#"<m:nor m:val="1"/>"#, (false, false)),
+        (r#"<m:nor m:val="0"/>"#, (true, false)),
+        (r#"<m:nor m:val="false"/>"#, (true, false)),
+        (r#"<m:nor m:val="&#48;"/>"#, (true, false)),
+        (
+            r#"<m:nor m:val="false"/><m:sty m:val="p"/>"#,
+            (false, false),
+        ),
+        (r#"<m:nor m:val="false"/><m:sty m:val="b"/>"#, (false, true)),
+        (r#"<m:nor m:val="false"/><m:sty m:val="bi"/>"#, (true, true)),
+        (r#"<m:nor m:val="true"/><m:sty m:val="bi"/>"#, (false, true)),
+    ] {
+        let body =
+            format!("<w:p><m:oMath><m:r><m:rPr>{props}</m:rPr><m:t>x</m:t></m:r></m:oMath></w:p>");
+        let doc = parse(&body, &[]).expect("parses");
+        let vellum_core::docx::types::DocxBlock::Paragraph(paragraph) = &doc.blocks[0] else {
+            panic!("a paragraph");
+        };
+        let style = &paragraph.runs[0].style;
+        assert_eq!((style.italic, style.bold), expected, "{props}");
+    }
+}

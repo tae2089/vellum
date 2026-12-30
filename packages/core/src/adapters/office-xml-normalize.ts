@@ -1,5 +1,6 @@
 import { decodeXmlEntities } from "../xml-entities.js";
 import { assertOfficeXmlDepth } from "./office-limits.js";
+import { type OfficeXmlAttribute, scanOfficeXmlAttributes } from "./office-xml-attributes.js";
 import { visitOfficeTags } from "./office-xml-balance.js";
 import { officeNamespacePrefix } from "./office-xml-namespaces.js";
 
@@ -13,25 +14,6 @@ interface Frame {
   tag: string;
   undo: Undo[];
 }
-interface Attribute {
-  name: string;
-  value: string;
-  start: number;
-}
-
-function attributes(attrs: string): Attribute[] {
-  // Consume whole quoted values before looking for the next attribute. In particular a
-  // literal `xmlns:foo='…'` inside another attribute must never create an XML scope.
-  return Array.from(
-    attrs.matchAll(/(?:^|\s)([^\s=<>/"']+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g),
-    (match) => ({
-      name: match[1],
-      value: match[2] ?? match[3] ?? "",
-      start: match.index + match[0].indexOf(match[1]),
-    }),
-  );
-}
-
 function hasAlias(xml: string): boolean {
   // Most Office files already use canonical names. Native indexOf + a sticky check at
   // namespace declarations avoids tokenizing every row/run of large ordinary parts.
@@ -61,7 +43,7 @@ function leaveScope(undo: Undo[]): void {
   }
 }
 
-function declarations(attrs: readonly Attribute[]): Array<[string, string]> {
+function declarations(attrs: readonly OfficeXmlAttribute[]): Array<[string, string]> {
   return attrs.flatMap(({ name, value }) => {
     if (name === "xmlns") return [["", decodeXmlEntities(value)]];
     return name.startsWith("xmlns:") ? [[name.slice(6), decodeXmlEntities(value)]] : [];
@@ -119,7 +101,7 @@ function closeElement(
 }
 
 function rewriteAttributes(
-  parsed: readonly Attribute[],
+  parsed: readonly OfficeXmlAttribute[],
   base: number,
   nameInScope: QName,
   replace: Patch,
@@ -154,7 +136,8 @@ export function normalizeOfficeXmlPrefixes(xml: string): string {
       return;
     }
     assertOfficeXmlDepth(stack.length + 1);
-    const parsed = attrs.includes(":") || attrs.includes("xmlns") ? attributes(attrs) : [];
+    const parsed =
+      attrs.includes(":") || attrs.includes("xmlns") ? [...scanOfficeXmlAttributes(attrs)] : [];
     const frame: Frame = { tag, undo: [] };
     const extras = enterScope(declarations(parsed), input, output, frame.undo);
     const name = nameInScope(tag, false);

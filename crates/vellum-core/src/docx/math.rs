@@ -3,7 +3,9 @@
 use serde::Serialize;
 
 use crate::docx::hansi::build_run_style;
-use crate::docx::sections::math_linear::{has_fraction, linear, stack};
+use crate::docx::sections::math_linear::{
+    LinearFragment, has_fraction, linear, linear_fragments, stack, trim_fragments,
+};
 use crate::docx::sections::math_text::{Node, Parser, SEQUENCE, direct_math_children, has_tag};
 use crate::docx::style_props::DocxStyleDef;
 use crate::docx::styles::parse_rpr_style;
@@ -57,52 +59,64 @@ fn stacked(body: &str, def: &DocxStyleDef, budget: &mut usize) -> Vec<DocxRun> {
         if text.is_empty() {
             continue;
         }
-        let rpr = parser
-            .runs
-            .first()
-            .map_or("<w:i/>", |(_, rpr)| rpr.as_str());
-        let mut style = formatted(def, rpr);
-        if has_fraction(&nodes) {
-            let mut items = Vec::new();
-            stack(&nodes, 0, &mut items);
-            style.math = Some(items);
+        if !has_fraction(&nodes) {
+            out.extend(style_fragments(linear_fragments(&nodes), &parser.runs, def));
+            continue;
         }
+        let rpr = parser.runs.first().map_or("<w:i/>", String::as_str);
+        let mut style = formatted(def, rpr);
+        let mut items = Vec::new();
+        stack(&nodes, 0, &mut items);
+        style.math = Some(items);
         out.push(run_of(text, style));
     }
     out
 }
 
-/// Cuts the linear formula where each math run's text starts; brackets and operators belong
-/// to the run before them, leading ones to the first.
+/// Keep the formula-wide color and neighboring font metrics for structural characters.
+fn style_fragments(
+    fragments: Vec<LinearFragment>,
+    sources: &[String],
+    def: &DocxStyleDef,
+) -> Vec<DocxRun> {
+    let default = formatted(def, "<w:i/>");
+    let styles: Vec<_> = sources.iter().map(|rpr| formatted(def, rpr)).collect();
+    let mut last_style = fragments
+        .iter()
+        .find_map(|part| part.source.and_then(|index| styles.get(index)))
+        .unwrap_or(&default);
+    let mixed_colors = styles.iter().any(|style| style.color != last_style.color);
+    let mut runs: Vec<DocxRun> = Vec::new();
+    for part in fragments {
+        if part.text.is_empty() {
+            continue;
+        }
+        let source = part.source.and_then(|index| styles.get(index));
+        if let Some(source) = source {
+            last_style = source;
+        }
+        let mut style = last_style.clone();
+        if source.is_none() && mixed_colors {
+            style.color.clone_from(&default.color);
+        }
+        if let Some(previous) = runs.last_mut()
+            && previous.style == style
+        {
+            previous.text.push_str(&part.text);
+        } else {
+            runs.push(run_of(part.text, style));
+        }
+    }
+    runs
+}
+
 fn segmented(body: &str, def: &DocxStyleDef, budget: &mut usize) -> Vec<DocxRun> {
     let mut parser = Parser {
         budget,
         runs: Vec::new(),
     };
     let nodes = parser.sequence(body, 1);
-    let text = linear(&nodes);
-    let text = text.trim();
-    let mut starts: Vec<(usize, &str)> = Vec::new();
-    let mut cursor = 0;
-    for (part, rpr) in &parser.runs {
-        let Some(at) = text[cursor..].find(part.as_str()).map(|at| cursor + at) else {
-            continue;
-        };
-        cursor = at + part.len();
-        if starts.last().is_none_or(|(_, last)| *last != rpr.as_str()) {
-            starts.push((at, rpr));
-        }
-    }
-    let ends = starts.iter().skip(1).map(|(at, _)| *at).chain([text.len()]);
-    starts
-        .iter()
-        .zip(ends)
-        .enumerate()
-        .map(|(i, ((at, rpr), end))| {
-            let from = if i == 0 { 0 } else { *at };
-            run_of(text[from..end].to_string(), formatted(def, rpr))
-        })
-        .collect()
+    style_fragments(trim_fragments(linear_fragments(&nodes)), &parser.runs, def)
 }
 
 /// The runs of an `<m:oMath>`: with fractions, or its own colors, sizes or letter styles
