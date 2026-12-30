@@ -4,6 +4,12 @@ import {
   type PdfTrailerMetadata,
   parseRewriteObjects,
 } from "./pdf-classic-xref.js";
+import {
+  getPdfDictArrayInner,
+  getPdfDictName,
+  getPdfDictRef,
+  hasTopLevelPdfDictKey,
+} from "./pdf-dict-read.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { PdfFontMappings } from "./pdf-font-mappings.js";
 import { splitObjectStream } from "./pdf-object-parser.js";
@@ -43,9 +49,13 @@ function makeStreamBytes(id: number, dict: string, data: Uint8Array): Uint8Array
 }
 
 function hasFontFile(dict: string, objMap: ReadonlyMap<number, string>): boolean {
-  const ref = /\/FontDescriptor\s+(\d+)\s+\d+\s+R\b/.exec(dict)?.[1];
-  const descriptor = ref ? (objMap.get(Number(ref)) ?? "") : dict;
-  return /\/FontFile[23]?\b/.test(descriptor);
+  const ref = getPdfDictRef(dict, "/FontDescriptor");
+  const descriptor = ref !== undefined ? (objMap.get(ref) ?? "") : dict;
+  return (
+    hasTopLevelPdfDictKey(descriptor, "/FontFile") ||
+    hasTopLevelPdfDictKey(descriptor, "/FontFile2") ||
+    hasTopLevelPdfDictKey(descriptor, "/FontFile3")
+  );
 }
 
 function buildCidToGidBytes(cidToGid: ReadonlyMap<number, number>): Uint8Array {
@@ -90,9 +100,10 @@ function buildIdentityUcs2ToUnicodeCMap(): Uint8Array {
 }
 
 function getType0Encoding(dict: string): "ucs2" | "identity" | "other" {
-  if (!/\/Subtype\s*\/Type0\b/.test(dict)) return "other";
-  if (/\/Encoding\s*\/(?:UniKS-UCS2-H|UniGB-UCS2-H|UniJIS-UCS2-H)\b/.test(dict)) return "ucs2";
-  if (/\/Encoding\s*\/Identity-H\b/.test(dict)) return "identity";
+  if (getPdfDictName(dict, "/Subtype") !== "/Type0") return "other";
+  const enc = getPdfDictName(dict, "/Encoding");
+  if (enc === "/UniKS-UCS2-H" || enc === "/UniGB-UCS2-H" || enc === "/UniJIS-UCS2-H") return "ucs2";
+  if (enc === "/Identity-H") return "identity";
   return "other";
 }
 
@@ -147,8 +158,9 @@ function processType0Font(
   newObjects: IncrementalPdfObject[],
   warnings: string[],
 ): number {
-  const descId = /\/DescendantFonts\s*\[\s*(\d+)\s+\d+\s+R/.exec(origDict)?.[1];
-  const cidObjNum = descId ? Number.parseInt(descId, 10) : 0;
+  const descInner = getPdfDictArrayInner(origDict, "/DescendantFonts");
+  const descMatch = descInner ? /^\s*(\d+)\s+\d+\s+R\b/.exec(descInner)?.[1] : undefined;
+  const cidObjNum = descMatch ? Number.parseInt(descMatch, 10) : 0;
   const cidDict = objMap.get(cidObjNum);
   if (!cidDict || hasFontFile(cidDict, objMap)) return 0;
 
@@ -165,7 +177,9 @@ function processType0Font(
   let mapId: number | null = null;
   if (encKind === "ucs2") {
     mapId = alloc.ensureUcs2CidMap();
-    const toUniId = /\/ToUnicode\b/.test(origDict) ? 0 : alloc.ensureIdentityToUnicode();
+    const toUniId = hasTopLevelPdfDictKey(origDict, "/ToUnicode")
+      ? 0
+      : alloc.ensureIdentityToUnicode();
     let nextType0 = stripBalancedPdfDictEntry(origDict.trim(), "/Encoding").text;
     const toUniPatch = toUniId > 0 ? ` /ToUnicode ${toUniId} 0 R` : "";
     nextType0 = nextType0.replace(/>>\s*$/, ` /Encoding /Identity-H${toUniPatch} >>`);
@@ -181,7 +195,7 @@ function processType0Font(
   }
   if (mapId === null) return 0;
   const fdId = alloc.nextId();
-  const baseName = /\/BaseFont\s*\/([^\s/<>[\]()]+)/.exec(cidDict)?.[1] ?? "VellumEmbedded";
+  const baseName = getPdfDictName(cidDict, "/BaseFont")?.slice(1) ?? "VellumEmbedded";
   newObjects.push(buildFontDescriptorObj(fdId, baseName, alloc.ensureFontFile()));
   let patched = stripBalancedPdfDictEntry(cidDict.trim(), "/FontDescriptor").text;
   patched = stripBalancedPdfDictEntry(patched, "/CIDToGIDMap").text;
@@ -199,15 +213,17 @@ function processSingleFontEntry(
   newObjects: IncrementalPdfObject[],
   warnings: string[],
 ): number {
-  if (!/\/Type\s*\/Font\b/.test(origDict) || /\/Subtype\s*\/Type3\b/.test(origDict)) return 0;
+  const type = getPdfDictName(origDict, "/Type");
+  const sub = getPdfDictName(origDict, "/Subtype");
+  if (type !== "/Font" || sub === "/Type3") return 0;
   if (hasFontFile(origDict, objMap)) return 0;
 
-  if (/\/Subtype\s*\/Type0\b/.test(origDict)) {
+  if (sub === "/Type0") {
     return processType0Font(objNum, origDict, objMap, mappings, alloc, newObjects, warnings);
   }
-  if (/\/Subtype\s*\/CIDFontType[02]\b/.test(origDict)) return 0;
+  if (sub === "/CIDFontType0" || sub === "/CIDFontType2") return 0;
 
-  const baseName = /\/BaseFont\s*\/([^\s/<>[\]()]+)/.exec(origDict)?.[1] ?? "VellumFallback";
+  const baseName = getPdfDictName(origDict, "/BaseFont")?.slice(1) ?? "VellumFallback";
   const fdId = alloc.nextId();
   newObjects.push(buildFontDescriptorObj(fdId, baseName, alloc.ensureFontFile()));
   const patched = stripBalancedPdfDictEntry(origDict.trim(), "/FontDescriptor").text.replace(

@@ -1,4 +1,10 @@
 import { decodeTiffLzw } from "./adapters/tiff-lzw.js";
+import {
+  getPdfDictArrayInner,
+  getPdfDictInt,
+  getPdfDictName,
+  getPdfDictSubdict,
+} from "./pdf-dict-read.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { zlibInflateSync } from "./pdf-flate-inflate.js";
 import { decodeRawLatin1 } from "./pdf-raw-latin1.js";
@@ -220,13 +226,13 @@ function decodeAscii85Stream(data: Uint8Array): Uint8Array | null {
 }
 
 function parseStreamFilters(dict: string): string[] | null {
-  const arrMatch = /\/Filter\s*\[([^\]]*)\]/.exec(dict);
-  if (arrMatch?.[1] !== undefined) {
-    const names = [...arrMatch[1].matchAll(/\/([A-Za-z0-9]+)/g)].map((m) => m[1] ?? "");
+  const arrInner = getPdfDictArrayInner(dict, "/Filter");
+  if (arrInner !== undefined) {
+    const names = [...arrInner.matchAll(/\/([A-Za-z0-9]+)/g)].map((m) => m[1] ?? "");
     return names.length > 0 ? names : null;
   }
-  const singleMatch = /\/Filter\s*\/([A-Za-z0-9]+)/.exec(dict);
-  return singleMatch?.[1] ? [singleMatch[1]] : [];
+  const single = getPdfDictName(dict, "/Filter");
+  return single ? [single.slice(1)] : [];
 }
 
 function applySingleStreamFilter(
@@ -267,10 +273,15 @@ export function decodePdfStreamBytes(
   const filters = parseStreamFilters(dict);
   if (filters === null) return { ok: false, reason: "invalid-filter-array" };
   if (filters.length === 0) return { ok: true, data: streamData, compressed: false };
-  if (/\/DecodeParms\b/.test(dict) && /\/Predictor\s+[2-9]\d*/.test(dict)) {
+  const parms = getPdfDictSubdict(dict, "/DecodeParms");
+  const predictor = parms ? getPdfDictInt(parms, "/Predictor") : undefined;
+  if (predictor !== undefined && predictor >= 2) {
     return { ok: false, reason: "unsupported-predictor" };
   }
-  if (/\/EarlyChange\s+0\b/.test(dict)) {
+  const earlyChange = parms
+    ? getPdfDictInt(parms, "/EarlyChange")
+    : getPdfDictInt(dict, "/EarlyChange");
+  if (earlyChange === 0) {
     return { ok: false, reason: "unsupported-lzw-earlychange-0" };
   }
   let current: Uint8Array = streamData;

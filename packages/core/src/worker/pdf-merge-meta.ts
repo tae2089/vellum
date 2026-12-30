@@ -10,7 +10,15 @@ import {
   xrefReference,
 } from "../pdf-classic-xref.js";
 import { concatBytes } from "../pdf-crypto.js";
-import { findBalancedDictRange } from "../pdf-dict-strip.js";
+import {
+  getPdfDictArrayInner,
+  getPdfDictName,
+  getPdfDictRef,
+  getPdfDictValue,
+  hasTopLevelPdfDictKey,
+  replaceTopLevelPdfDictEntry,
+} from "../pdf-dict-read.js";
+import { findBalancedDictRange, scanPdfDictEntries } from "../pdf-dict-strip.js";
 import { readPdfStringEntryBytes } from "../pdf-encryption-inspect.js";
 import { isPdfEncryptedOrUnknown } from "../pdf-object-parser.js";
 import { extractBalancedArrayInner } from "../pdf-page-tree-parse.js";
@@ -155,8 +163,18 @@ export function disambiguateFieldTitles(
 }
 
 export function isActualFieldDict(body: string): boolean {
-  if (/\/(?:Type\s*\/XObject|Subtype\s*\/(?:Form|Image|XObject))\b/.test(body)) return false;
-  return /\/FT\s*\//.test(body) || /\/Kids\s*[[0-9]/.test(body) || /\/T\s*[(<]/.test(body);
+  const type = getPdfDictName(body, "/Type");
+  const sub = getPdfDictName(body, "/Subtype");
+  if (type === "/XObject" || sub === "/Form" || sub === "/Image" || sub === "/XObject") {
+    return false;
+  }
+  const titleVal = getPdfDictValue(body, "/T");
+  return (
+    getPdfDictName(body, "/FT") !== undefined ||
+    getPdfDictArrayInner(body, "/Kids") !== undefined ||
+    getPdfDictRef(body, "/Kids") !== undefined ||
+    Boolean(titleVal && (titleVal.startsWith("(") || titleVal.startsWith("<")))
+  );
 }
 
 /** PDFium saves a classic trailer. An OutputIntent's /Info key and literal
@@ -223,28 +241,28 @@ function resolveWidgetRootField(
   byNum: Map<number, string>,
   modified: Set<number>,
 ): number | null {
-  const parentRef = /\/Parent\s+(\d+)\s+\d+\s+R/.exec(body)?.[1];
-  if (!parentRef) {
-    return /\/FT\s*\//.test(body) ? objNum : null;
+  const parentRef = getPdfDictRef(body, "/Parent");
+  if (parentRef === undefined) {
+    return getPdfDictName(body, "/FT") !== undefined ? objNum : null;
   }
-  let cur = Number.parseInt(parentRef, 10);
+  let cur = parentRef;
   const seen = new Set<number>([objNum]);
   while (Number.isFinite(cur) && byNum.has(cur) && !seen.has(cur)) {
     const curBody = byNum.get(cur) ?? "";
     if (!isActualFieldDict(curBody)) {
-      byNum.set(objNum, body.replace(/\/Parent\s+\d+\s+\d+\s+R\s*/, ""));
+      byNum.set(objNum, replaceTopLevelPdfDictEntry(body, "/Parent", "").text);
       modified.add(objNum);
-      return /\/FT\s*\//.test(body) ? objNum : null;
+      return getPdfDictName(body, "/FT") !== undefined ? objNum : null;
     }
     seen.add(cur);
-    const nextParent = /\/Parent\s+(\d+)\s+\d+\s+R/.exec(curBody)?.[1];
-    if (!nextParent) return cur;
-    cur = Number.parseInt(nextParent, 10);
+    const nextParent = getPdfDictRef(curBody, "/Parent");
+    if (nextParent === undefined) return cur;
+    cur = nextParent;
   }
-  if (!byNum.has(Number.parseInt(parentRef, 10))) {
-    byNum.set(objNum, body.replace(/\/Parent\s+\d+\s+\d+\s+R\s*/, ""));
+  if (!byNum.has(parentRef)) {
+    byNum.set(objNum, replaceTopLevelPdfDictEntry(body, "/Parent", "").text);
     modified.add(objNum);
-    return /\/FT\s*\//.test(body) ? objNum : null;
+    return getPdfDictName(body, "/FT") !== undefined ? objNum : null;
   }
   return null;
 }
@@ -252,7 +270,7 @@ function resolveWidgetRootField(
 function collectFieldRootNums(byNum: Map<number, string>, modified: Set<number>): number[] {
   const roots = new Set<number>();
   for (const [objNum, body] of byNum) {
-    if (!/\/Subtype\s*\/Widget\b/.test(body)) continue;
+    if (getPdfDictName(body, "/Subtype") !== "/Widget") continue;
     const root = resolveWidgetRootField(objNum, body, byNum, modified);
     if (root !== null) roots.add(root);
   }
@@ -260,21 +278,21 @@ function collectFieldRootNums(byNum: Map<number, string>, modified: Set<number>)
 }
 
 function mergeMissingFieldRefs(dictBody: string, fieldRootNums: readonly number[]): string | null {
-  const fieldsMatch = /\/Fields\s*\[/.exec(dictBody);
-  if (!fieldsMatch) {
+  const fieldsEntry = scanPdfDictEntries(dictBody).find((e) => e.decodedKey === "/Fields");
+  if (!fieldsEntry || !hasTopLevelPdfDictKey(dictBody, "/Fields")) {
     const closeIdx = dictBody.lastIndexOf(">>");
     if (closeIdx < 0) return null;
     const refs = fieldRootNums.map((n) => `${n} 0 R`).join(" ");
     return `${dictBody.slice(0, closeIdx)}/Fields [${refs}] ${dictBody.slice(closeIdx)}`;
   }
-  const fields = extractBalancedArrayInner(dictBody, fieldsMatch.index + fieldsMatch[0].length - 1);
+  const fields = extractBalancedArrayInner(dictBody, fieldsEntry.valueStart);
   if (!fields) return null;
   const existingNums = new Set(pdfReferenceNumbers(fields.inner));
   const missing = fieldRootNums.filter((n) => !existingNums.has(n));
   if (missing.length === 0) return null;
   // Preserve the line ending of any comment before the closing bracket.
   const nextInner = [fields.inner, ...missing.map((n) => `${n} 0 R`)].filter(Boolean).join(" ");
-  return `${dictBody.slice(0, fieldsMatch.index)}/Fields [${nextInner}]${dictBody.slice(fields.end)}`;
+  return `${dictBody.slice(0, fieldsEntry.keyStart)}/Fields [${nextInner}]${dictBody.slice(fields.end)}`;
 }
 
 function applyAcroFormCatalogUpdate(
@@ -284,9 +302,8 @@ function applyAcroFormCatalogUpdate(
   catalogBody: string,
   fieldRootNums: readonly number[],
 ): void {
-  const indirectAcroRef = /\/AcroForm\s+(\d+)\s+\d+\s+R/.exec(catalogBody)?.[1];
-  if (indirectAcroRef) {
-    const afNum = Number.parseInt(indirectAcroRef, 10);
+  const afNum = getPdfDictRef(catalogBody, "/AcroForm");
+  if (afNum !== undefined) {
     const afBody = byNum.get(afNum);
     const updatedAf = afBody ? mergeMissingFieldRefs(afBody, fieldRootNums) : null;
     if (updatedAf) {

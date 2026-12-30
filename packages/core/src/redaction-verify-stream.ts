@@ -1,3 +1,9 @@
+import {
+  getPdfDictInt,
+  getPdfDictName,
+  getPdfDictRef,
+  getPdfDictSubdict,
+} from "./pdf-dict-read.js";
 import { scanPdfDictEntries } from "./pdf-dict-strip.js";
 import { zlibInflateSync } from "./pdf-flate-inflate.js";
 import { findDictionaryEnd, skipSpaceOrComments } from "./pdf-object-bounds.js";
@@ -53,8 +59,9 @@ function parseFilterList(dict: string): string[] {
 }
 
 function hasUnsupportedDecodeParms(dict: string): boolean {
-  const predMatch = /\/Predictor\s+(\d+)/.exec(dict);
-  return predMatch?.[1] ? Number.parseInt(predMatch[1], 10) > 1 : false;
+  const parms = getPdfDictSubdict(dict, "/DecodeParms");
+  const pred = parms ? getPdfDictInt(parms, "/Predictor") : getPdfDictInt(dict, "/Predictor");
+  return pred !== undefined && pred > 1;
 }
 
 function applySingleFilter(
@@ -101,10 +108,10 @@ function collectFontResources(
   dictionaries: ReadonlyMap<number, string>,
 ): Map<string, number> {
   const result = new Map<string, number>();
-  const resMatch = /\/Resources\s+(\d+)\s+\d+\s+R\b/.exec(dict)?.[1];
-  const resDict = resMatch ? (dictionaries.get(Number.parseInt(resMatch, 10)) ?? "") : dict;
-  const fontRef = /\/Font\s+(\d+)\s+\d+\s+R\b/.exec(resDict)?.[1];
-  const fontDict = fontRef ? (dictionaries.get(Number.parseInt(fontRef, 10)) ?? "") : resDict;
+  const resRef = getPdfDictRef(dict, "/Resources");
+  const resDict = resRef !== undefined ? (dictionaries.get(resRef) ?? "") : dict;
+  const fontRef = getPdfDictRef(resDict, "/Font");
+  const fontDict = fontRef !== undefined ? (dictionaries.get(fontRef) ?? "") : resDict;
   for (const m of fontDict.matchAll(/(\/[^\s/<>[\]()%]+)\s+(\d+)\s+\d+\s+R\b/g)) {
     if (m[1] && m[2]) result.set(m[1], Number.parseInt(m[2], 10));
   }
@@ -116,7 +123,7 @@ function buildContentFontMaps(
 ): Map<number, Map<string, number>> {
   const map = new Map<number, Map<string, number>>();
   for (const dict of dictionaries.values()) {
-    if (!/\/Type\s*\/Page\b/.test(dict)) continue;
+    if (getPdfDictName(dict, "/Type") !== "/Page") continue;
     const fonts = collectFontResources(dict, dictionaries);
     if (fonts.size === 0) continue;
     const entry = scanPdfDictEntries(dict).find((e) => e.decodedKey === "/Contents");
@@ -134,15 +141,18 @@ function isBinaryNonTextStream(
   id: number,
 ): boolean {
   return (
-    fontFileIds.has(id) || /\/Type\s*\/XRef\b/.test(dict) || /\/Subtype\s*\/Image\b/.test(dict)
+    fontFileIds.has(id) ||
+    getPdfDictName(dict, "/Type") === "/XRef" ||
+    getPdfDictName(dict, "/Subtype") === "/Image"
   );
 }
 
 function collectFontFileIds(dictionaries: ReadonlyMap<number, string>): Set<number> {
   const ids = new Set<number>();
   for (const dict of dictionaries.values()) {
-    for (const m of dict.matchAll(/\/FontFile[23]?\s+(\d+)\s+\d+\s+R\b/g)) {
-      if (m[1]) ids.add(Number.parseInt(m[1], 10));
+    for (const key of ["/FontFile", "/FontFile2", "/FontFile3"]) {
+      const ref = getPdfDictRef(dict, key);
+      if (ref !== undefined) ids.add(ref);
     }
   }
   return ids;
@@ -200,7 +210,7 @@ export function extractPdfVerificationText(
   const registry = buildFontRegistry(dictionaries, streams, reasons);
 
   for (const [id, dict] of dictionaries) {
-    if (!/\/Type\s*\/XRef\b/.test(dict)) collectDictionaryStrings(dict, corpus);
+    if (getPdfDictName(dict, "/Type") !== "/XRef") collectDictionaryStrings(dict, corpus);
     const rawStream = streams.get(id);
     if (!rawStream || isBinaryNonTextStream(dict, fontFileIds, id)) continue;
 
