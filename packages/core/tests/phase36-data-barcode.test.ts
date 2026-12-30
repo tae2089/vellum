@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { VellumError } from "../src/errors.js";
 import {
   createPdfFromMarkdown,
   encodeCode128B,
