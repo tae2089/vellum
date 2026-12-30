@@ -161,3 +161,43 @@ describe("measurement", () => {
     expect(exportMeasurementsXfdf(imported)).toContain('title="Line A"');
   });
 });
+
+describe("#4090 XFDF page heights", () => {
+  const first = {
+    id: "first",
+    pageIndex: 0,
+    kind: "distance" as const,
+    points: [
+      { x: 0, y: 100 },
+      { x: 10, y: 100 },
+    ],
+    scale: { pixelsPerUnit: 1, unit: "px" as const },
+  };
+  const second = { ...first, id: "second", pageIndex: 1 };
+
+  it("uses the height of each page and keeps the uniform height overload", () => {
+    expect(
+      exportMeasurementsXfdf(
+        [second, first],
+        new Map([
+          [0, 792],
+          [1, 842],
+        ]),
+      ),
+    ).toMatch(/page="1".*?0\.00,742\.00;10\.00,742\.00.*?page="0".*?0\.00,692\.00;10\.00,692\.00/s);
+    const uniform = exportMeasurementsXfdf([first, second], 800);
+    expect(uniform.match(/<vertices>0\.00,700\.00;10\.00,700\.00<\/vertices>/g)).toHaveLength(2);
+    expect(exportMeasurementsXfdf([first])).toBe(exportMeasurementsXfdf([first], 792));
+  });
+
+  it.each([undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
+    "rejects a missing or invalid page height (%s) in a per-page map",
+    (value) => {
+      const heights = new Map([[0, 792]]);
+      if (value !== undefined) heights.set(1, value);
+      expect(() => exportMeasurementsXfdf([first, second], heights)).toThrow(
+        expect.objectContaining({ code: "ANNOTATION_FAILED", details: { pageIndex: 1 } }),
+      );
+    },
+  );
+});

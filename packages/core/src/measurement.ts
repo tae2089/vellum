@@ -1,3 +1,5 @@
+import { VellumError } from "./errors.js";
+
 export type MeasurementUnit = "mm" | "cm" | "m" | "in" | "ft" | "px";
 export type MeasurementSummaryUnit = MeasurementUnit | `${MeasurementUnit}²`;
 export type MeasurementKind = "distance" | "perimeter" | "area";
@@ -185,10 +187,25 @@ function escapeXmlAttr(value: string): string {
     .replaceAll(">", "&gt;");
 }
 
-export function exportMeasurementsXfdf(items: MeasurementItem[], pageHeight = 792): string {
+/**
+ * Exports measurements with bottom-up PDF coordinates. A numeric height applies to every page.
+ * A map supplies heights by zero-based page index and must cover every item being exported.
+ */
+export function exportMeasurementsXfdf(
+  items: MeasurementItem[],
+  pageHeights: number | ReadonlyMap<number, number> = 792,
+): string {
   const body = items
     .map((item) => {
-      // Export bottom-up PDF Y coordinates so XFDF importers restore top-down positions accurately.
+      const pageHeight =
+        typeof pageHeights === "number" ? pageHeights : pageHeights.get(item.pageIndex);
+      if (pageHeight === undefined || !Number.isFinite(pageHeight) || pageHeight <= 0) {
+        throw new VellumError(
+          "ANNOTATION_FAILED",
+          `A positive, finite page height is required to export measurements for page index ${item.pageIndex}.`,
+          { details: { pageIndex: item.pageIndex } },
+        );
+      }
       const pts = item.points
         .map((p) => `${p.x.toFixed(2)},${(pageHeight - p.y).toFixed(2)}`)
         .join(";");
