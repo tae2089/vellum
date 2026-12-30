@@ -1,0 +1,51 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { findCrossLineRanges } from "../src/worker/pdfium-search-collapse.js";
+import type { VellumCoreModule } from "../src/worker/pdfium-types.js";
+import {
+  createSearchIndex,
+  destroySearchIndex,
+  querySearchIndex,
+  setSearchIndexPage,
+} from "../src/worker/search-index-bridge.js";
+import { loadRealVellumCoreWasm } from "./xlsx-wasm-parity/load-wasm.js";
+
+const marks = [
+  { name: "nonspacing mark", value: "\u0301" },
+  { name: "supplementary spacing mark", value: "\u{1d165}" },
+  { name: "class-zero spacing mark", value: "\u0f3e" },
+  { name: "enclosing mark", value: "\u20dd" },
+];
+let core: VellumCoreModule;
+
+beforeAll(async () => {
+  core = (await loadRealVellumCoreWasm()) as unknown as VellumCoreModule;
+});
+
+describe("PDF whole-word search with combining marks (#4249)", () => {
+  it.each(marks)("keeps the $name attached in cross-line matches", ({ value }) => {
+    const raw = `😀 (foo\r\nbar${value})`;
+    expect(findCrossLineRanges(raw, /foo bar/gu, true, true)).toEqual([]);
+    expect(findCrossLineRanges(raw, /foo bar/gu, true, false)).toEqual([{ start: 4, length: 8 }]);
+    expect(findCrossLineRanges(raw, new RegExp(`foo bar${value}`, "gu"), true, true)).toEqual([
+      { start: 4, length: 8 + value.length },
+    ]);
+    expect(findCrossLineRanges(`${value}foo\nbar`, /foo bar/gu, true, true)).toEqual([]);
+  });
+
+  it.each(marks)("keeps the $name attached in the actual WASM Rust index", ({ value }) => {
+    const handle = createSearchIndex(core);
+    expect(handle).toBeGreaterThan(0);
+    try {
+      expect(setSearchIndexPage(core, handle, 0, `😀 (cafe${value})`)).toBe(true);
+      expect(querySearchIndex(core, handle, "cafe", { wholeWord: true })).toEqual([]);
+      expect(querySearchIndex(core, handle, "cafe")).toMatchObject([
+        { pageIndex: 0, startChar: 4, charLen: 4 },
+      ]);
+      expect(querySearchIndex(core, handle, `cafe${value}`, { wholeWord: true })).toMatchObject([
+        { pageIndex: 0, startChar: 4, charLen: 4 + value.length },
+      ]);
+    } finally {
+      destroySearchIndex(core, handle);
+    }
+  });
+});

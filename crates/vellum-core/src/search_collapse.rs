@@ -1,3 +1,5 @@
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
+
 use crate::search::TextMatchRange;
 use crate::search_index::IndexedSearchQuery;
 
@@ -10,7 +12,9 @@ pub(crate) fn extract_snippet(chars: &[char], start: usize, len: usize) -> Strin
 }
 
 pub(crate) fn is_word_char(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_'
+    ch.is_alphanumeric()
+        || ch == '_'
+        || (!ch.is_ascii() && ch.general_category_group() == GeneralCategoryGroup::Mark)
 }
 
 pub(crate) fn is_whole_word_boundary(chars: &[char], start: usize, len: usize) -> bool {
