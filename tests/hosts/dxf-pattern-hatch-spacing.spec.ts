@@ -1,7 +1,7 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import type { VellumEngine } from "../../packages/core/src/engine";
-import { makePatternHatchDxf } from "../fixtures/dxf-pattern-hatch-fixture";
+import { makePatternHatchDxf } from "../e2e/dxf-pattern-hatch-fixture";
 
 test("renders the interior pattern of a one-unit DXF hatch #4225", async ({ page }) => {
   await page.goto("/");

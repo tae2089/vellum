@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makePatternHatchDxf } from "../../../tests/fixtures/dxf-pattern-hatch-fixture.js";
+import { makePatternHatchDxf } from "../../../tests/e2e/dxf-pattern-hatch-fixture.js";
 import { hasUnsupportedDxfWasmFeatures } from "../src/adapters/binary-wasm-parity.js";
 import { MAX_DXF_HATCH_FILL_LINES } from "../src/adapters/dxf-hatch-fill.js";
 import { parseDxfDocument } from "../src/adapters/dxf-parser.js";
