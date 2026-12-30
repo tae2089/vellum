@@ -60,5 +60,32 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
   await expect(viewer.locator('[data-hwp-align="center"]')).toHaveAttribute("aria-pressed", "true");
   await viewer.locator('[data-action="hwp-insert-para"]').click();
 
+  // Switch to Table tool & insert a 2x2 table.
+  await viewer.locator('[data-hwp-tool="table"]').click();
+  await viewer.locator("[data-hwp-table-rows]").fill("2");
+  await viewer.locator("[data-hwp-table-cols]").fill("2");
+  await viewer.locator('[data-action="hwp-insert-table"]').click();
+
+  // Switch to Memo tool & insert a memo.
+  await viewer.locator('[data-hwp-tool="memo"]').click();
+  await viewer.locator("[data-hwp-memo-author]").fill("검토자");
+  await viewer.locator("[data-hwp-memo-text]").fill("표 제목 확인 필요");
+  await viewer.locator('[data-action="hwp-insert-memo"]').click();
+
+  // Switch to Export tool & export HWPX and PDF.
+  await viewer.locator('[data-hwp-tool="export"]').click();
+  await viewer.locator('[data-hwp-export-format="hwpx"]').click();
+  const hwpxDownloadPromise = page.waitForEvent("download");
+  await viewer.locator('[data-action="hwp-run-export"]').click();
+  const hwpxDownload = await hwpxDownloadPromise;
+  expect(hwpxDownload.suggestedFilename()).toMatch(/\.hwpx$/i);
+  await expect(viewer.locator("[data-hwp-banners] .hwp-banner.success")).toBeVisible();
+
+  await viewer.locator('[data-hwp-export-format="pdf"]').click();
+  const pdfDownloadPromise = page.waitForEvent("download");
+  await viewer.locator('[data-action="hwp-run-export"]').click();
+  const pdfDownload = await pdfDownloadPromise;
+  expect(pdfDownload.suggestedFilename()).toMatch(/\.pdf$/i);
+
   expect(errors, `unexpected browser errors: ${errors.join("\n")}`).toEqual([]);
 });
