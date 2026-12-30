@@ -1,19 +1,37 @@
 import { EngineLoads, finishLoad } from "./adapters/adapter-load.js";
 import { LazyDocumentAdapter } from "./adapters/lazy-adapter.js";
-import type * as annotTypes from "./annotation-types.js";
+import type {
+  Annotation,
+  AnnotationHistoryState,
+  ApplyRedactionsOptions,
+  RedactionRegion,
+} from "./annotation-types.js";
 import { createDefaultAdapters } from "./default-adapters.js";
 import { resolveDocumentSource } from "./document-loader.js";
 import { EngineEdits } from "./engine-edits.js";
-import * as hwpOps from "./engine-hwp.js";
 import * as pdfOps from "./engine-pdf-ops.js";
-import * as engineProgressive from "./engine-progressive.js";
-import * as engineState from "./engine-state.js";
+import {
+  renderEnginePageTiles as renderEnginePage,
+  runEngineDocumentLoad,
+} from "./engine-progressive.js";
+import {
+  collectRedactionRegions,
+  createInitialViewerState,
+  createUnloadedStatePatch,
+  loadedState,
+  snapshotEngineLoad,
+} from "./engine-state.js";
 import { exportEngineXfdf } from "./engine-xfdf.js";
 import { toVellumError, VellumError } from "./errors.js";
 import { checkLocalSource } from "./local-file-chunk-reader.js";
 import type { PdfSignOptions, PdfSignResult } from "./pdf-signing.js";
 import { validateRegexPattern } from "./regex-limits.js";
-import * as sigPolicy from "./signature-verify-policy.js";
+import { assertSaveEncryptionSupported, checkedSaveOptions } from "./save-options.js";
+import {
+  EngineSignatureContext,
+  type SignatureEngineOptions,
+  type SignaturePolicyOptions,
+} from "./signature-verify-policy.js";
 import type {
   DocumentAdapter,
   DocumentInfo,
@@ -31,10 +49,10 @@ import type {
 type StateListener = (state: ViewerState) => void;
 
 export class VellumEngine {
-  private readonly options: sigPolicy.SignatureEngineOptions;
+  private readonly options: SignatureEngineOptions;
   private readonly adapters: DocumentAdapter[];
   private activeAdapter: DocumentAdapter | null = null;
-  private readonly sigCtx = new sigPolicy.EngineSignatureContext();
+  private readonly sigCtx = new EngineSignatureContext();
   private pendingPasswordAdapter: DocumentAdapter | null = null;
   private listeners = new Set<StateListener>();
   private state: ViewerState;
@@ -44,13 +62,13 @@ export class VellumEngine {
     this.setState({ error: e.message, errorCode: e.code }),
   );
 
-  constructor(options: sigPolicy.SignatureEngineOptions = {}) {
+  constructor(options: SignatureEngineOptions = {}) {
     this.options = options;
     this.adapters = [...(options.adapters ?? []), ...createDefaultAdapters()];
-    this.state = engineState.createInitialViewerState();
+    this.state = createInitialViewerState();
   }
   /** @internal Registers a host policy getter snapshotted on each load (#1636). */
-  setSignaturePolicySource = (s?: () => sigPolicy.SignaturePolicyOptions | undefined): void => {
+  setSignaturePolicySource = (s?: () => SignaturePolicyOptions | undefined): void => {
     this.sigCtx.source = s;
   };
   registerAdapter(adapter: DocumentAdapter): void {
@@ -58,7 +76,7 @@ export class VellumEngine {
     if (allowed && !allowed.includes(adapter.id)) return;
     this.adapters.unshift(adapter);
   }
-  get trustedTypesPolicy(): sigPolicy.SignatureEngineOptions["trustedTypesPolicy"] {
+  get trustedTypesPolicy(): SignatureEngineOptions["trustedTypesPolicy"] {
     return this.options.trustedTypesPolicy;
   }
   getState = (): ViewerState => this.state;
@@ -100,7 +118,7 @@ export class VellumEngine {
       this.pendingPasswordAdapter = null;
     }
     if (this.activeAdapter === target) this.activeAdapter = null;
-    this.setState(engineState.createUnloadedStatePatch(err.message, err.code));
+    this.setState(createUnloadedStatePatch(err.message, err.code));
   }
   async load(source: DocumentSource, loadOptions?: LoadDocumentOptions): Promise<DocumentInfo> {
     if (this.disposed) throw new VellumError("DOCUMENT_OPEN_FAILED", "Engine has been disposed.");
@@ -108,7 +126,7 @@ export class VellumEngine {
       options: opts,
       adapters,
       roots,
-    } = engineState.snapshotEngineLoad(this.options, this.adapters, loadOptions?.password);
+    } = snapshotEngineLoad(this.options, this.adapters, loadOptions?.password);
     const sigPolicy = this.sigCtx.snapshot(this.options);
     const reqId = this.loads.begin(opts, (id) => {
       if (this.edits.active === id) this.setState({ errorCode: this.edits.pdfAborted() });
@@ -118,7 +136,7 @@ export class VellumEngine {
     let candidate: DocumentAdapter | undefined;
     this.setState({ loading: true, loadProgress: null, error: null, errorCode: null });
     try {
-      const loaded = await engineProgressive.runEngineDocumentLoad({
+      const loaded = await runEngineDocumentLoad({
         adapters,
         source,
         opts,
@@ -140,7 +158,7 @@ export class VellumEngine {
       this.activateAdapter(candidate);
       this.sigCtx.commit(roots, sigPolicy);
       this.edits.resetDocument(reqId);
-      this.setState(engineState.loadedState(docInfo));
+      this.setState(loadedState(docInfo));
       return docInfo;
     } catch (err) {
       const vellumErr = toVellumError(err);
@@ -159,14 +177,7 @@ export class VellumEngine {
   async renderPage(p: number, c: HTMLCanvasElement, o?: Partial<RenderOptions>): Promise<void> {
     const doc = this.state.document;
     const warnings = doc?.warnings;
-    await engineProgressive.renderEnginePageTiles(
-      this.activeAdapter,
-      this.state,
-      p,
-      c,
-      undefined,
-      o,
-    );
+    await renderEnginePage(this.activeAdapter, this.state, p, c, undefined, o);
     // HWP can discover font warnings only after loading a page's SVG.
     if (doc && doc === this.state.document && doc.warnings !== warnings)
       this.setState({ document: doc });
@@ -181,7 +192,7 @@ export class VellumEngine {
     o?: Partial<RenderOptions>,
   ): Promise<number> {
     if (!this.supportsTiledRendering()) return this.renderPage(p, c, o).then(() => 0);
-    return engineProgressive.renderEnginePageTiles(this.activeAdapter, this.state, p, c, vp, o);
+    return renderEnginePage(this.activeAdapter, this.state, p, c, vp, o);
   }
   async getPageText(p: number, opts?: { signal?: AbortSignal }) {
     return pdfOps.runEnginePageText(this.activeAdapter, this.state.document?.pages[p], p, opts);
@@ -202,21 +213,21 @@ export class VellumEngine {
       ? (this.activeAdapter.getLoadedAdapter() ?? this.activeAdapter)
       : this.activeAdapter;
   }
-  addAnnotation = async (a: annotTypes.Annotation): Promise<string> =>
+  addAnnotation = async (a: Annotation): Promise<string> =>
     this.edits.annotation(this.requireAdapter().addAnnotation?.(a));
   removeAnnotation = async (id: string): Promise<boolean> =>
     this.edits.annotation(this.requireAdapter().removeAnnotation?.(id));
-  updateAnnotation = async (a: annotTypes.Annotation): Promise<boolean> =>
+  updateAnnotation = async (a: Annotation): Promise<boolean> =>
     this.edits.annotation(this.requireAdapter().updateAnnotation?.(a));
   clearAnnotations = async (): Promise<boolean> =>
     this.edits.annotation(this.requireAdapter().clearAnnotations?.());
-  listAnnotations = async (order?: "workspace"): Promise<annotTypes.Annotation[]> =>
+  listAnnotations = async (order?: "workspace"): Promise<Annotation[]> =>
     (await this.requireAdapter().listAnnotations?.(order)) ?? [];
   undo = async (): Promise<boolean> =>
     this.edits.annotation(this.requireAdapter().undo?.() ?? Promise.resolve(false));
   redo = async (): Promise<boolean> =>
     this.edits.annotation(this.requireAdapter().redo?.() ?? Promise.resolve(false));
-  getHistoryState = async (): Promise<annotTypes.AnnotationHistoryState> =>
+  getHistoryState = async (): Promise<AnnotationHistoryState> =>
     (await this.requireAdapter().getHistoryState?.()) ?? { canUndo: false, canRedo: false };
   exportXfdf = async (): Promise<string> => exportEngineXfdf(this.requireAdapter());
   async importXfdf(xfdf: string, options?: ImportXfdfOptions): Promise<number> {
@@ -289,13 +300,17 @@ export class VellumEngine {
     });
   }
   saveDocument = async (options?: SaveDocumentOptions): Promise<Uint8Array> => {
+    const o = checkedSaveOptions(options);
     const { adapter, fn } = this.requirePageOp("saveDocument", "document saving");
-    const o = pdfOps.prepareEngineSaveOptions(
-      options,
-      this.state.document?.mimeType === "application/pdf",
-      this.options.blockOnRemainingRedactionLocations,
-      this.edits.remainingRedactionLocations.length,
-    );
+    assertSaveEncryptionSupported(o, this.state.document?.mimeType === "application/pdf");
+    const block =
+      o?.blockOnRemainingRedactionLocations ?? this.options.blockOnRemainingRedactionLocations;
+    if (block && this.edits.remainingRedactionLocations.length > 0) {
+      throw new VellumError(
+        "PAGE_OPERATION_FAILED",
+        "Redacted information may still exist in unredacted document elements.",
+      );
+    }
     return this.edits.save(() => fn.call(adapter, o), o?.includeAnnotations);
   };
   signDocument = async (options: PdfSignOptions): Promise<PdfSignResult> =>
@@ -327,31 +342,17 @@ export class VellumEngine {
   }
   setLayerVisibility = (hiddenObjNums: number[]): Promise<void> =>
     this.edits.layers(this.requireAdapter().setLayerVisibility?.(hiddenObjNums));
-  applyHwpEdit = (command: hwpOps.HwpEditOperation) =>
-    this.edits.track(async () => {
-      const out = await hwpOps.runEngineHwpEdit(
-        this.requireAdapter(),
-        this.state.document,
-        command,
-        this.makeDocGuard(),
-      );
-      if (out.document) this.applyDocumentUpdate(out.document);
-      return out.result;
-    });
-  exportHwp = (options: hwpOps.HwpExportOptions) =>
-    hwpOps.runEngineHwpExport(this.requireAdapter(), options);
-  exportHwpPdf = () => hwpOps.runEngineHwpExportPdf(this.requireAdapter());
   supportsRedaction(): boolean {
     if (!this.activeAdapter || !this.state.loaded || this.state.loading) return false;
     return typeof this.requireAdapter().applyRedactions === "function";
   }
-  redactSearchMatches(q: string, o?: SearchOptions, r?: annotTypes.ApplyRedactionsOptions) {
+  redactSearchMatches(q: string, o?: SearchOptions, r?: ApplyRedactionsOptions) {
     const opts = pdfOps.mergeRedactionOptions(r, this.options);
     const req = pdfOps.runGuardedRedactMatches(
       this.requireAdapter(),
       () => this.search(q, o),
       this.makeDocGuard(),
-      engineState.collectRedactionRegions,
+      collectRedactionRegions,
       opts,
     );
     return this.edits.redaction(req);
@@ -362,12 +363,9 @@ export class VellumEngine {
     info: typeof this.edits.removedRedactionSecurity,
     hadSigs?: boolean,
   ) => this.edits.restoreRemovedSecurity(this.activeAdapter, info, hadSigs);
-  applyRedactions = async (
-    r: annotTypes.RedactionRegion[],
-    o?: annotTypes.ApplyRedactionsOptions,
-  ) =>
+  applyRedactions = async (regions: RedactionRegion[], options?: ApplyRedactionsOptions) =>
     this.edits.redaction(
-      pdfOps.runEngineApplyRedactions(this.requireAdapter(), r, o, this.options),
+      pdfOps.runEngineApplyRedactions(this.requireAdapter(), regions, options, this.options),
     );
 
   setZoom = (zoom: number): void => {
@@ -390,7 +388,7 @@ export class VellumEngine {
     this.activeAdapter?.dispose();
     this.activeAdapter = null;
     this.sigCtx.clear();
-    this.setState(engineState.createUnloadedStatePatch());
+    this.setState(createUnloadedStatePatch());
   }
   dispose(): void {
     this.disposed = true;

@@ -1,6 +1,5 @@
 import type { PdfEncryptionOptions } from "@vellum-sdk/core";
 import { html, nothing } from "lit";
-import { isHwpMimeType } from "../controllers/viewer-hwp-editor.js";
 import { shellAccess } from "../controllers/viewer-permissions.js";
 import type { MailAttachments } from "./attachment-panel.js";
 import {
@@ -30,12 +29,10 @@ export function documentTools(props: ViewerShellProps): ToolItem[] {
   const document = props.viewerState?.document;
   if (!document) return [];
   const isPdf = document.mimeType === "application/pdf";
-  const isHwp = isHwpMimeType(document.mimeType);
-  const { readOnly } = shellAccess(props);
   // Undefined for anything but a mail message.
   const mail = (document as { mailAttachments?: MailAttachments }).mailAttachments?.count;
   const count = isPdf ? props.pdfAttachments?.length : mail;
-  const items: ToolItem[] = DEFAULT_ENABLED_TOOLS.filter((tab) => {
+  return DEFAULT_ENABLED_TOOLS.filter((tab) => {
     if (tab === "layers" || tab === "security") return isPdf;
     return tab !== "attachments" || isPdf || mail !== undefined;
   }).map((tab) => ({
@@ -47,17 +44,6 @@ export function documentTools(props: ViewerShellProps): ToolItem[] {
       toolsHubIn(opener)?.openTool(tab);
     },
   }));
-  if (isHwp && !readOnly) {
-    items.unshift({
-      tab: "hwp-edit",
-      label: resolveToolsHubLabel("hwp-edit", props.messages),
-      open: (opener) => {
-        props.onCloseSignaturePanel();
-        toolsHubIn(opener)?.openTool("hwp-edit");
-      },
-    });
-  }
-  return items;
 }
 
 export function renderToolsPanel(props: ViewerShellProps) {

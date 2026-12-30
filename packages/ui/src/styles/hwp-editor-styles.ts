@@ -57,10 +57,6 @@ export const hwpEditorStyles = css`
     font-size: 12px;
     background: #fff;
     color: #0f172a;
-    min-width: 0;
-  }
-  .export-bar input {
-    flex: 1 1 140px;
   }
   .export-bar input:disabled {
     background: #e2e8f0;

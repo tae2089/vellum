@@ -218,7 +218,6 @@ export interface VellumUiMessages
   toolMeasurements: string;
   toolDiff: string;
   toolSecurity: string;
-  toolHwpEdit: string;
   formBuilderTitle: string;
   addField: string;
   fieldName: string;
