@@ -1,10 +1,33 @@
-import { type AnnotationPoint, canCreateAnnotation, type VellumUiMessages } from "@vellum/core";
+import {
+  type AnnotationPoint,
+  canCreateAnnotation,
+  type VellumLocale,
+  type VellumUiMessages,
+} from "@vellum/core";
 import type { AnnotationController } from "./annotation-controller.js";
 
 /** Stands for the keyboard where a draft names its pointer. Browsers never give a negative id. */
 export const KEYBOARD_POINTER = -1;
+export const CURSOR_STEP_PX = 5;
 
-type CursorNews = "at" | "started" | "tooSmall" | "cancelled" | "placed";
+type CursorNews = "at" | "edge" | "started" | "tooSmall" | "cancelled" | "placed";
+
+function fractionDigits(length: number): number {
+  if (!length) return 0;
+  // A normal step must span at least two display increments to keep 0 and 100
+  // reserved for the page edges even after rounding interior positions.
+  const stepPercent = (CURSOR_STEP_PX / length) * 100;
+  return Math.max(0, Math.ceil(Math.log10(2 / stepPercent)));
+}
+
+function formatPosition(value: number, digits: number, locale: VellumLocale): string {
+  const increment = 10 ** -digits;
+  const percent =
+    value > 0 && value < 1
+      ? Math.max(increment, Math.min(value * 100, 100 - increment))
+      : value * 100;
+  return percent.toLocaleString(locale, { maximumFractionDigits: digits });
+}
 
 /** The point on a page where the keyboard places an annotation. */
 export class AnnotationCursor {
@@ -12,6 +35,7 @@ export class AnnotationCursor {
   at: { pageIndex: number; point: AnnotationPoint } | null = null;
   private news: CursorNews | null = null;
   private countBefore = 0;
+  private digits = { x: 0, y: 0 };
   /** Grows with every piece of news, so the same words twice are still announced twice. */
   newsCount = 0;
 
@@ -24,6 +48,16 @@ export class AnnotationCursor {
   tell(news: CursorNews): void {
     this.news = news;
     this.newsCount += 1;
+  }
+
+  setPosition(
+    pageIndex: number,
+    point: AnnotationPoint,
+    size: { width: number; height: number },
+  ): void {
+    this.at = { pageIndex, point };
+    this.digits = { x: fractionDigits(size.width), y: fractionDigits(size.height) };
+    this.tell("at");
   }
 
   /** Remembers how many marks there were, so a refused one is never announced as added. */
@@ -45,10 +79,12 @@ export class AnnotationCursor {
     return mark !== null;
   }
 
-  status(messages: VellumUiMessages): string {
+  status(messages: VellumUiMessages, locale: VellumLocale): string {
     switch (this.news) {
       case "at":
-        return this.position(messages);
+        return this.position(messages, locale);
+      case "edge":
+        return messages.annotationCursorEdge ?? "";
       case "started":
         return messages.annotationCursorStarted ?? "";
       case "tooSmall":
@@ -64,11 +100,11 @@ export class AnnotationCursor {
     }
   }
 
-  private position(messages: VellumUiMessages): string {
+  private position(messages: VellumUiMessages, locale: VellumLocale): string {
     if (!this.at) return "";
     const { x, y } = this.at.point;
     return (messages.annotationCursorAt ?? "")
-      .replace("{x}", String(Math.round(x * 100)))
-      .replace("{y}", String(Math.round(y * 100)));
+      .replace("{x}", formatPosition(x, this.digits.x, locale))
+      .replace("{y}", formatPosition(y, this.digits.y, locale));
   }
 }

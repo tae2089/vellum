@@ -1,8 +1,12 @@
-import type { AnnotationPoint, VellumUiMessages } from "@vellum/core";
+import type { AnnotationPoint, VellumLocale, VellumUiMessages } from "@vellum/core";
 import { html, nothing, type ReactiveElement, type TemplateResult } from "lit";
 import { keyed } from "lit/directives/keyed.js";
 import type { AnnotationTool } from "../controllers/annotation-controller.js";
-import { type AnnotationCursor, KEYBOARD_POINTER } from "../controllers/annotation-cursor.js";
+import {
+  type AnnotationCursor,
+  CURSOR_STEP_PX,
+  KEYBOARD_POINTER,
+} from "../controllers/annotation-cursor.js";
 import { elementStyle } from "../styles/element-style.js";
 import type { AnnotationLayerProps } from "./annotation-layer.js";
 
@@ -14,7 +18,6 @@ export interface PageCursorProps {
   onGoToPage?: (pageNumber: number) => void;
 }
 
-const STEP_PX = 5;
 const FAR_STEP_PX = 50;
 /** How often to look for a page that is being brought into view. */
 const PAGE_TRIES = 40;
@@ -45,8 +48,11 @@ function usableCursor(props: AnnotationLayerProps): AnnotationCursor | null {
 }
 
 /** The middle of what can be seen of the page, or of the whole page when none of it is seen. */
-function startingPoint(layer: HTMLElement, last?: AnnotationPoint): AnnotationPoint {
-  const page = layer.getBoundingClientRect();
+function startingPoint(
+  layer: HTMLElement,
+  page: DOMRectReadOnly,
+  last?: AnnotationPoint,
+): AnnotationPoint {
   const view = layer.closest(".viewport")?.getBoundingClientRect() ?? page;
   if (!page.width || !page.height) return { x: 0.5, y: 0.5 };
   const left = clamp((view.left - page.left) / page.width);
@@ -88,8 +94,8 @@ export function showCursor(event: FocusEvent, props: AnnotationLayerProps): void
 
 function placeCursor(layer: HTMLElement, cursor: AnnotationCursor, pageIndex: number): void {
   const last = cursor.at?.pageIndex === pageIndex ? cursor.at.point : undefined;
-  cursor.at = { pageIndex, point: startingPoint(layer, last) };
-  cursor.tell("at");
+  const page = layer.getBoundingClientRect();
+  cursor.setPosition(pageIndex, startingPoint(layer, page, last), page);
   void redraw(layer);
 }
 
@@ -156,15 +162,16 @@ function press(layer: HTMLElement, props: AnnotationLayerProps, cursor: Annotati
 
 function move(layer: HTMLElement, props: AnnotationLayerProps, arrow: number[], far: boolean) {
   const { cursor, pageIndex } = props;
-  const { width, height } = layer.getBoundingClientRect();
-  if (!cursor?.at || !width || !height) return;
-  const step = far ? FAR_STEP_PX : STEP_PX;
+  const page = layer.getBoundingClientRect();
+  if (!cursor?.at || !page.width || !page.height) return;
+  const step = far ? FAR_STEP_PX : CURSOR_STEP_PX;
+  const { x, y } = cursor.at.point;
   const point = {
-    x: clamp(cursor.at.point.x + (arrow[0] * step) / width),
-    y: clamp(cursor.at.point.y + (arrow[1] * step) / height),
+    x: clamp(x + (arrow[0] * step) / page.width),
+    y: clamp(y + (arrow[1] * step) / page.height),
   };
-  cursor.at = { pageIndex, point };
-  cursor.tell("at");
+  if (point.x === x && point.y === y) cursor.tell("edge");
+  else cursor.setPosition(pageIndex, point, page);
   props.onPointerMove(point, undefined, KEYBOARD_POINTER);
   void redraw(layer);
 }
@@ -241,9 +248,10 @@ export function renderCursor(props: AnnotationLayerProps): TemplateResult | type
 export function renderCursorStatus(
   cursor: AnnotationCursor,
   messages: VellumUiMessages,
+  locale: VellumLocale = "en",
 ): TemplateResult {
   return html`<div class="sr-only" role="status" aria-live="polite" data-status="annotation-cursor"
-  >${keyed(cursor.newsCount, html`<span>${cursor.status(messages)}</span>`)}</div>`;
+  >${keyed(cursor.newsCount, html`<span>${cursor.status(messages, locale)}</span>`)}</div>`;
 }
 
 /** From a chosen tool to what it needs next: its own field first, or else the page. */

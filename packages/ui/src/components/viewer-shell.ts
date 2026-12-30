@@ -186,7 +186,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       aria-atomic="true"
       aria-label=${messages.a11yStatusRegion}
     >${computeLiveStatus(st, messages)}</div>
-    ${renderCursorStatus(props.annotations.cursor, messages)}
+    ${renderCursorStatus(props.annotations.cursor, messages, props.locale)}
     ${bar(
       props,
       renderViewerToolbar({

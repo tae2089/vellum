@@ -203,6 +203,54 @@ test("PageDown takes the cursor to the next page", async ({ page }) => {
   expect((await marks(viewer))[0].pageIndex).toBe(1);
 });
 
+for (const [locale, edge] of [
+  ["en", "Page edge"],
+  ["ko", "페이지 경계"],
+] as const) {
+  test(`an enlarged page reports each cursor step and its edge (${locale})`, async ({ page }) => {
+    const viewer = await open(page);
+    await viewer.evaluate((el, language) => {
+      const host = el as VellumViewerElement;
+      host.locale = language;
+      host.getEngine().setZoom(4);
+    }, locale);
+    await choose(page, viewer, "rectangle");
+    await expect(cursor(viewer)).toBeVisible();
+    const box = await layer(viewer).boundingBox();
+    if (!box) throw new Error("No page");
+    expect(box.width).toBeGreaterThan(2000);
+
+    const progress = status(viewer);
+    await expect(progress).toHaveAttribute("aria-live", "polite");
+    const texts = [await progress.innerText()];
+    const start = await cursorPoint(viewer);
+    for (let step = 0; step < 3; step += 1) {
+      await page.keyboard.press("ArrowRight");
+      texts.push(await progress.innerText());
+    }
+    expect((await cursorPoint(viewer)).x).toBeCloseTo(start.x + 15 / box.width, 3);
+    expect(new Set(texts).size).toBe(texts.length);
+    expect(
+      texts.every((text) =>
+        locale === "ko" ? text.startsWith("가로 ") : text.includes(" across"),
+      ),
+    ).toBe(true);
+
+    for (let step = 0; step <= Math.ceil(box.width / 50); step += 1) {
+      if ((await cursor(viewer).evaluate((el) => (el as HTMLElement).style.left)) === "0%") break;
+      await page.keyboard.press("Shift+ArrowLeft");
+    }
+    await expect(progress).not.toHaveText(edge);
+    const atEdge = await cursorPoint(viewer);
+    expect(atEdge.x).toBeCloseTo(0, 3);
+    await page.keyboard.press("ArrowLeft");
+    await expect(progress).toHaveText(edge);
+    expect(await cursorPoint(viewer)).toEqual(atEdge);
+    await page.keyboard.press("ArrowRight");
+    await expect(progress).not.toHaveText(edge);
+  });
+}
+
 test("the cursor stays on the page and in view", async ({ page }) => {
   const viewer = await open(page);
   await choose(page, viewer, "rectangle");
