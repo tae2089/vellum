@@ -80,4 +80,33 @@ describe("Phase 34.3 — Collaboration CRDT, presence/@mentions & media timecode
     expect(roundtripped).toHaveLength(2);
     expect(roundtripped[1]?.mentions).toEqual(["홍길동"]);
   });
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+    "rejects nonfinite media annotation timestamps (%s) before serialization (#4193)",
+    (value) => {
+      const base = { id: "m1", startSec: 2.5, author: "Alex", content: "Check audio" };
+      for (const invalid of [
+        { ...base, startSec: value },
+        { ...base, endSec: value },
+      ]) {
+        expect(() => createMediaAnnotation(invalid)).toThrow(
+          expect.objectContaining({ name: "VellumError", code: "ANNOTATION_FAILED" }),
+        );
+      }
+    },
+  );
+
+  it("keeps normal times and the existing reversed-range normalization on roundtrip (#4193)", () => {
+    const base = { id: "m1", startSec: 2.5, author: "Alex", content: "Check audio" };
+    const notes = [
+      createMediaAnnotation(base),
+      createMediaAnnotation({ ...base, id: "m2", endSec: 1 }),
+      createMediaAnnotation({ ...base, id: "m3", startSec: -1, endSec: 4 }),
+    ];
+    expect(notes.map(({ startSec, endSec }) => [startSec, endSec])).toEqual([
+      [2.5, undefined],
+      [2.5, 2.5],
+      [0, 4],
+    ]);
+    expect(importMediaAnnotationsJson(exportMediaAnnotationsJson(notes))).toEqual(notes);
+  });
 });

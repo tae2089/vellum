@@ -49,9 +49,14 @@ export interface PrintDocumentOptions {
   pixelBudget?: PrintPixelBudgetOptions;
   /** Fallback strategy when pixels exceed the budget without `onBudgetExceeded`. */
   budgetOverflowMode?: "downscale" | "cap-pages" | "error";
-  /** Interactive hook letting callers pick downscale, page range, or cancel. */
+  /**
+   * Interactive hook letting callers pick downscale, page range, or cancel.
+   * An explicit screen selection supplies its allowed print-layout indices.
+   * A range decision is restricted to those indices when they are supplied.
+   */
   onBudgetExceeded?: (
     estimate: PrintPixelEstimate,
+    allowedPageIndices?: readonly number[],
   ) => PrintBudgetDecision | Promise<PrintBudgetDecision>;
   /** AbortSignal to cancel print preparation or rendering immediately (#1534). */
   signal?: AbortSignal;

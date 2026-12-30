@@ -13,7 +13,6 @@ import {
   getPrintMessages,
 } from "./print-messages.js";
 import type { PrintPixelBudgetOptions } from "./print-pixel-budget.js";
-import { resolvePrintPageIndices } from "./print-plan.js";
 
 export interface InteractivePrintHost {
   shadowRoot: ShadowRoot | null;
@@ -92,14 +91,11 @@ export async function runInteractivePrint(
       pageIndices: options.pageIndices,
       pixelBudget: options.pixelBudget ?? host.printPixelBudget,
       signal: controller.signal,
-      onBudgetExceeded: (estimate) =>
+      onBudgetExceeded: (estimate, allowedPageIndices) =>
         requestPrintBudgetDecision(root, {
           estimate,
           pages: doc.printPages ?? doc.pages,
-          allowedPageIndices:
-            doc.printPages && options.pageIndices
-              ? resolvePrintPageIndices(doc.pageCount, options.pageIndices, doc.printPages)
-              : undefined,
+          allowedPageIndices,
           rotation: options.rotation ?? engine.getState().rotation,
           locale: host.locale,
           trigger: options.trigger,

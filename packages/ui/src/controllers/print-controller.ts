@@ -221,7 +221,7 @@ async function prepareRenderPlan(
   rotation: Rotation,
   budget: ReturnType<typeof resolvePrintPixelBudget>,
   options?: PrintDocumentOptions,
-  keepRequestedPages = false,
+  restrictRangeToSelection = false,
 ): Promise<{ status: "ok"; plan: RenderPlan } | { status: "cancelled" | "budget-exceeded" }> {
   const estimate = estimatePrintPixelUsage(
     pages,
@@ -237,10 +237,13 @@ async function prepareRenderPlan(
     partialReason: requestedIndices.length < pageCount ? "page-range" : null,
   };
   if (estimate.exceedsBudget) {
-    let decision = options?.onBudgetExceeded ? await options.onBudgetExceeded(estimate) : undefined;
+    const allowedPageIndices = restrictRangeToSelection ? requestedIndices : undefined;
+    let decision = options?.onBudgetExceeded
+      ? await options.onBudgetExceeded(estimate, allowedPageIndices?.slice())
+      : undefined;
     if (options?.signal?.aborted) return { status: "cancelled" };
-    if (keepRequestedPages && decision?.strategy === "range" && decision.pageIndices) {
-      const allowed = new Set(requestedIndices);
+    if (allowedPageIndices && decision?.strategy === "range" && decision.pageIndices) {
+      const allowed = new Set(allowedPageIndices);
       const pageIndices = [...new Set(decision.pageIndices.filter((i) => allowed.has(i)))];
       if (pageIndices.length === 0) return { status: "cancelled" };
       decision = { ...decision, pageIndices };
@@ -303,7 +306,7 @@ export async function printDocumentHighDpi(
     rotation,
     budget,
     options,
-    Boolean(doc.printPages && options?.pageIndices),
+    options?.pageIndices !== undefined,
   );
   if (prepared.status !== "ok") return stop(prepared.status, requestedIndices.length);
 
