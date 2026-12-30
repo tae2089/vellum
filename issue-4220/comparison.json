@@ -1,0 +1,212 @@
+{
+  "chromium": {
+    "webFontFormatBefore": [
+      [
+        "truetype",
+        "font/ttf"
+      ],
+      [
+        "truetype",
+        "font/ttf"
+      ],
+      [
+        "truetype",
+        "font/ttf"
+      ],
+      [
+        "opentype",
+        "font/otf"
+      ]
+    ],
+    "webFontFormatAfter": [
+      [
+        "woff2",
+        "font/woff2"
+      ],
+      [
+        "opentype",
+        "font/otf"
+      ],
+      [
+        "truetype",
+        "font/ttf"
+      ],
+      [
+        "opentype",
+        "font/otf"
+      ]
+    ],
+    "httpRequestsBefore": [
+      "/issue-4220-pdf/fonts.json",
+      "/issue-4220-pdf/open.OTF",
+      "/issue-4220-pdf/override.WOFF2?v=3",
+      "/issue-4220-pdf/true.TTF?v=2",
+      "/issue-4220-pdf/web.WOFF2",
+      "/issue-4220-web/fonts.json",
+      "/issue-4220-web/open.OTF",
+      "/issue-4220-web/override.WOFF2?v=3",
+      "/issue-4220-web/true.TTF?v=2",
+      "/issue-4220-web/web.WOFF2"
+    ],
+    "httpRequestsAfter": [
+      "/issue-4220-pdf/fonts.json",
+      "/issue-4220-pdf/open.OTF",
+      "/issue-4220-pdf/override.WOFF2?v=3",
+      "/issue-4220-pdf/true.TTF?v=2",
+      "/issue-4220-web/fonts.json",
+      "/issue-4220-web/open.OTF",
+      "/issue-4220-web/override.WOFF2?v=3",
+      "/issue-4220-web/true.TTF?v=2",
+      "/issue-4220-web/web.WOFF2"
+    ],
+    "hwpBefore": {
+      "digest": "62b6f5fc93319cca081965df29b7303fd49ab90d6afe73f19519a957c7fd602c",
+      "mimeType": "font/ttf"
+    },
+    "hwpAfter": {
+      "digest": "62b6f5fc93319cca081965df29b7303fd49ab90d6afe73f19519a957c7fd602c",
+      "mimeType": "font/woff"
+    },
+    "sameRenderedHwpPage": true
+  },
+  "firefox": {
+    "webFontFormatBefore": [
+      [
+        "truetype",
+        "font/ttf"
+      ],
+      [
+        "truetype",
+        "font/ttf"
+      ],
+      [
+        "truetype",
+        "font/ttf"
+      ],
+      [
+        "opentype",
+        "font/otf"
+      ]
+    ],
+    "webFontFormatAfter": [
+      [
+        "woff2",
+        "font/woff2"
+      ],
+      [
+        "opentype",
+        "font/otf"
+      ],
+      [
+        "truetype",
+        "font/ttf"
+      ],
+      [
+        "opentype",
+        "font/otf"
+      ]
+    ],
+    "httpRequestsBefore": [
+      "/issue-4220-pdf/fonts.json",
+      "/issue-4220-pdf/open.OTF",
+      "/issue-4220-pdf/override.WOFF2?v=3",
+      "/issue-4220-pdf/true.TTF?v=2",
+      "/issue-4220-pdf/web.WOFF2",
+      "/issue-4220-web/fonts.json",
+      "/issue-4220-web/open.OTF",
+      "/issue-4220-web/override.WOFF2?v=3",
+      "/issue-4220-web/true.TTF?v=2",
+      "/issue-4220-web/web.WOFF2"
+    ],
+    "httpRequestsAfter": [
+      "/issue-4220-pdf/fonts.json",
+      "/issue-4220-pdf/open.OTF",
+      "/issue-4220-pdf/override.WOFF2?v=3",
+      "/issue-4220-pdf/true.TTF?v=2",
+      "/issue-4220-web/fonts.json",
+      "/issue-4220-web/open.OTF",
+      "/issue-4220-web/override.WOFF2?v=3",
+      "/issue-4220-web/true.TTF?v=2",
+      "/issue-4220-web/web.WOFF2"
+    ],
+    "hwpBefore": {
+      "digest": "aa8d8e5e8309ed88ecc74c20f3b15814830571d855c6e7a98f5bbd00be5f64c1",
+      "mimeType": "font/ttf"
+    },
+    "hwpAfter": {
+      "digest": "aa8d8e5e8309ed88ecc74c20f3b15814830571d855c6e7a98f5bbd00be5f64c1",
+      "mimeType": "font/woff"
+    },
+    "sameRenderedHwpPage": true
+  },
+  "webkit": {
+    "webFontFormatBefore": [
+      [
+        "truetype",
+        "font/ttf"
+      ],
+      [
+        "truetype",
+        "font/ttf"
+      ],
+      [
+        "truetype",
+        "font/ttf"
+      ],
+      [
+        "opentype",
+        "font/otf"
+      ]
+    ],
+    "webFontFormatAfter": [
+      [
+        "woff2",
+        "font/woff2"
+      ],
+      [
+        "opentype",
+        "font/otf"
+      ],
+      [
+        "truetype",
+        "font/ttf"
+      ],
+      [
+        "opentype",
+        "font/otf"
+      ]
+    ],
+    "httpRequestsBefore": [
+      "/issue-4220-pdf/fonts.json",
+      "/issue-4220-pdf/open.OTF",
+      "/issue-4220-pdf/override.WOFF2?v=3",
+      "/issue-4220-pdf/true.TTF?v=2",
+      "/issue-4220-pdf/web.WOFF2",
+      "/issue-4220-web/fonts.json",
+      "/issue-4220-web/open.OTF",
+      "/issue-4220-web/override.WOFF2?v=3",
+      "/issue-4220-web/true.TTF?v=2",
+      "/issue-4220-web/web.WOFF2"
+    ],
+    "httpRequestsAfter": [
+      "/issue-4220-pdf/fonts.json",
+      "/issue-4220-pdf/open.OTF",
+      "/issue-4220-pdf/override.WOFF2?v=3",
+      "/issue-4220-pdf/true.TTF?v=2",
+      "/issue-4220-web/fonts.json",
+      "/issue-4220-web/open.OTF",
+      "/issue-4220-web/override.WOFF2?v=3",
+      "/issue-4220-web/true.TTF?v=2",
+      "/issue-4220-web/web.WOFF2"
+    ],
+    "hwpBefore": {
+      "digest": "36af92b7f7d688f8af48a073c396f8bef07c8303cf2f0c8bc1851954e538622e",
+      "mimeType": "font/ttf"
+    },
+    "hwpAfter": {
+      "digest": "36af92b7f7d688f8af48a073c396f8bef07c8303cf2f0c8bc1851954e538622e",
+      "mimeType": "font/woff"
+    },
+    "sameRenderedHwpPage": true
+  }
+}
