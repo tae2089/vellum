@@ -225,3 +225,37 @@ fn imports_measurement_xfdf_without_rect_and_normalizes_pdf_coords() {
     assert!((norm[0].rect.width - (100.0 / 612.0)).abs() < 1e-4);
     assert!((norm[0].rect.height - (20.0 / 792.0)).abs() < 1e-4);
 }
+
+#[test]
+fn issue_4213_converts_css_pixel_font_sizes_to_pdf_points() {
+    let cases = [
+        ("font-size:16px", "", 12.0),
+        ("font-size:20pt; font-size:16pX", "", 12.0),
+        ("font-size:16pt", "", 16.0),
+        ("font-size:16Pt", "", 16.0),
+        ("font-size:16", "", 16.0),
+        ("font:italic 24Px Helvetica", "", 18.0),
+        ("font:700 Helvetica", "", 12.0),
+        ("font-size:9pt; font-size:16em", "", 9.0),
+        ("font-size:9pt; font-size:16 px", "", 9.0),
+        ("font-size:9pt; font-size:16.px", "", 9.0),
+        ("font-size:9pt; font-size:0px", "", 9.0),
+        ("font-size:16px", r#"defaultappearance="/F1 18 Tf""#, 18.0),
+        ("font-size:16px", r#"fontsize="19""#, 19.0),
+    ];
+    for (style, attrs, expected_size) in cases {
+        let xml = format!(
+            r#"<xfdf><annots><freetext page="0" name="size" rect="0.1,0.1,0.4,0.2" defaultstyle="{style}" {attrs}><contents>Text</contents></freetext></annots></xfdf>"#
+        );
+        let annotations = import_xfdf(&xml).expect("import FreeText");
+        assert_eq!(annotations.len(), 1);
+        assert!(
+            matches!(
+                &annotations[0].kind,
+                AnnotationKind::FreeText { font_size, .. } if (*font_size - expected_size).abs() < 1e-4
+            ),
+            "{style} {attrs}: {:?}",
+            annotations[0].kind
+        );
+    }
+}
