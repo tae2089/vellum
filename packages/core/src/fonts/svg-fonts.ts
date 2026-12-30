@@ -1,22 +1,9 @@
 import { SaxesParser, type SaxesTagNS } from "saxes";
+import { parseCssFontFamilies } from "./css-font-family-list.js";
+import { quoteCssString } from "./css-token-syntax.js";
 import type { LoadedFontAsset } from "./font-loader.js";
 import { normalizeFontFamilyName } from "./font-manifest.js";
 import { SVG_NAMESPACE, scanSvgFontDeclarations } from "./svg-font-declarations.js";
-
-const GENERIC_FONT_FAMILIES = new Set([
-  "serif",
-  "sans-serif",
-  "monospace",
-  "cursive",
-  "fantasy",
-  "system-ui",
-  "ui-sans-serif",
-  "ui-serif",
-  "ui-monospace",
-  "inherit",
-  "initial",
-  "unset",
-]);
 
 function encodeBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -28,19 +15,10 @@ function encodeBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function addFamilyCandidates(rawValue: string, target: Set<string>): void {
-  for (const part of rawValue.split(",")) {
-    const cleaned = normalizeFontFamilyName(part);
-    if (cleaned && !GENERIC_FONT_FAMILIES.has(cleaned.toLowerCase())) {
-      target.add(cleaned);
-    }
-  }
-}
-
 export function extractSvgFontFamilies(svg: string): Set<string> {
   const families = new Set<string>();
   for (const { value } of scanSvgFontDeclarations(svg)) {
-    addFamilyCandidates(value, families);
+    for (const family of parseCssFontFamilies(value)) families.add(family);
   }
   return families;
 }
@@ -67,7 +45,8 @@ export function buildSvgFontFaceCss(assets: LoadedFontAsset[]): string {
       continue;
     }
     const b64 = encodeBase64(asset.bytes);
-    const rule = `@font-face{font-family:"${asset.entry.family}";src:url("data:${asset.mimeType};base64,${b64}") format("${asset.format}");font-weight:${weight};font-style:${style};}`;
+    const family = quoteCssString(asset.entry.family, '"');
+    const rule = `@font-face{font-family:${family};src:url("data:${asset.mimeType};base64,${b64}") format("${asset.format}");font-weight:${weight};font-style:${style};}`;
     if (!byKey) {
       byKey = new Map();
       fontFaceCssCache.set(asset.bytes, byKey);
@@ -83,18 +62,15 @@ function buildFontFamilyReplacement(
   lookup: Map<string, string>,
   disableBrowserFallback: boolean,
 ): string | null {
-  let replaced: string | null = null;
-  for (const part of rawList.split(",")) {
-    const cleaned = normalizeFontFamilyName(part);
-    const mapped = lookup.get(cleaned.toLowerCase());
-    if (mapped) {
-      replaced = mapped;
-      break;
-    }
+  for (const family of parseCssFontFamilies(rawList)) {
+    const mapped =
+      lookup.get(family.toLowerCase()) ?? lookup.get(normalizeFontFamilyName(family).toLowerCase());
+    if (!mapped) continue;
+    if (mapped === "sans-serif") return mapped;
+    const css = quoteCssString(mapped, "'");
+    return disableBrowserFallback ? css : `${css}, sans-serif`;
   }
-  if (!replaced) return null;
-  if (replaced === "sans-serif") return replaced;
-  return disableBrowserFallback ? `'${replaced}'` : `'${replaced}', sans-serif`;
+  return null;
 }
 
 function insertSvgFontStyle(svg: string, css: string): string {
@@ -115,7 +91,7 @@ function insertSvgFontStyle(svg: string, css: string): string {
   const { tag, openEnd } = root;
   if (tag.uri && tag.uri !== SVG_NAMESPACE) return svg;
   const style = tag.prefix ? `${tag.prefix}:style` : "style";
-  const styleTag = `<${style} type="text/css"><![CDATA[${css}]]></${style}>`;
+  const styleTag = `<${style} type="text/css"><![CDATA[${css.replaceAll("]]>", "]]]]><![CDATA[>")}]]></${style}>`;
   const before = tag.isSelfClosing ? `${svg.slice(0, openEnd - 2)}>` : svg.slice(0, openEnd);
   const after = tag.isSelfClosing ? `</${tag.name}>${svg.slice(openEnd)}` : svg.slice(openEnd);
   return `${before}${styleTag}${after}`;
@@ -130,7 +106,9 @@ export function rewriteSvgWithWebFonts(
   if (!loadedAssets.length && !familyMap.size) return svg;
   const lookup = new Map<string, string>();
   for (const [source, target] of familyMap.entries()) {
-    lookup.set(normalizeFontFamilyName(source).toLowerCase(), target);
+    const normalized = normalizeFontFamilyName(source).toLowerCase();
+    if (!lookup.has(normalized)) lookup.set(normalized, target);
+    lookup.set(source.toLowerCase(), target);
   }
 
   const parts: string[] = [];
