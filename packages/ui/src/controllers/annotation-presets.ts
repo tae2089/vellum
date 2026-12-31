@@ -31,6 +31,14 @@ export function parseHexColor(hex: string): AnnotationColor {
   };
 }
 
+export function colorToHex(color: AnnotationColor): string {
+  const part = (n: number) =>
+    Math.max(0, Math.min(255, Math.round(n)))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${part(color.r)}${part(color.g)}${part(color.b)}`;
+}
+
 export const STAMP_PRESETS: readonly StampPreset[] = [
   "APPROVED",
   "CONFIDENTIAL",
@@ -124,12 +132,13 @@ export function createWatermarkAnnotation(
   opacity = 0.18,
   rotationDeg = -35,
   author: string | null = null,
+  color: AnnotationColor = { r: 100, g: 116, b: 139, a: 255 },
 ): Annotation {
   return {
     id,
     pageIndex,
     rect: { x: 0, y: 0, width: 1, height: 1 },
-    color: { r: 100, g: 116, b: 139, a: 255 },
+    color,
     author,
     createdAt: new Date().toISOString(),
     kind: { type: "watermark", text: text.trim() || "CONFIDENTIAL", opacity, rotationDeg },
