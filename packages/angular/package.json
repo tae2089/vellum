@@ -1,6 +1,6 @@
 {
   "name": "@vellum-sdk/angular",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Standalone Angular wrapper components for the Vellum web document viewer SDK.",
   "keywords": [
     "vellum",

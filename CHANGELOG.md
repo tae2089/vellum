@@ -4,6 +4,23 @@ All notable changes to **Vellum** will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-31
+
+### Added
+
+- **Save failure notice (`#4626`)**: when saving fails, the viewer shows a notice with a button to save again. It stays until it is dismissed or a save succeeds.
+- **Watermark color and rotation (`#4620`)**: the watermark dialog can set the color and the rotation angle.
+
+### Changed
+
+- **PDF signature libraries (`#4622`)**: updated the Rust crates behind signature verification together. The accepted RSA key sizes stay the same.
+
+### Fixed
+
+- **Saving PDFs with line and polygon annotations (`#4624`)**: a PDF that contains these annotations, such as arrows, can be saved again. Shapes from other programs that were not edited stay as they are.
+- **Saving with a new password (`#4624`)**: annotations are no longer dropped.
+- **Draft recovery prompt (`#4628`)**: the prompt now has its intended layout and buttons, on phones and in the dark theme too.
+
 ## [0.4.0] - 2026-12-31
 
 ### Breaking changes
