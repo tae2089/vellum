@@ -11,6 +11,8 @@ export interface HwpCharFormat {
 export interface HwpParaFormat {
   align?: "left" | "center" | "right" | "justify";
   lineSpacing?: number;
+  spacingBeforePt?: number;
+  spacingAfterPt?: number;
 }
 
 export type HwpEditOperation =
@@ -158,6 +160,10 @@ export interface HwpParagraphBox {
   height: number;
   /** Estimated font size divided by page height for scale-invariant inline editing. */
   fontSizeRatio?: number;
+  /** Paragraph spacing before in points (from HWP `spacingBeforeRaw / 200`). */
+  spacingBeforePt?: number;
+  /** Paragraph spacing after in points (from HWP `spacingAfterRaw / 200`). */
+  spacingAfterPt?: number;
 }
 
 export interface HwpDocumentEditSnapshot {
@@ -181,6 +187,7 @@ export interface RhwpEditableDocument {
   clearRenderCaches?(): void;
   getControls?(): string;
   getParagraphLength?(sectionIndex: number, paraIndex: number): number;
+  getParaPropertiesAt?(sectionIndex: number, paraIndex: number): string;
   getTextRange?(sectionIndex: number, paraIndex: number, charOffset: number, count: number): string;
   insertParagraph?(sectionIndex: number, paraIndex: number): unknown;
   insertText?(sectionIndex: number, paraIndex: number, charOffset: number, text: string): unknown;

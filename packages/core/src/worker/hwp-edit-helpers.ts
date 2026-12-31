@@ -50,12 +50,21 @@ export function mapHwpCharFormat(format: HwpCharFormat): Record<string, unknown>
   return out;
 }
 
-/** Maps public `HwpParaFormat` fields (`align` -> `alignment`) for `@rhwp/core` (#1114). */
+/** `@rhwp/core` stores paragraph spacing in 1/200 pt (HWPUNIT) units (`2000` -> `10pt`). */
+export const HWP_PARA_SPACING_PER_PT = 200;
+
+/** Maps public `HwpParaFormat` fields (`align` -> `alignment`, `*Pt` -> HWPUNIT) for `@rhwp/core` (#1114). */
 export function mapHwpParaFormat(format: HwpParaFormat): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (format.align !== undefined) out.alignment = format.align;
   if (format.lineSpacing !== undefined && Number.isFinite(format.lineSpacing)) {
     out.lineSpacing = format.lineSpacing;
+  }
+  if (format.spacingBeforePt !== undefined && Number.isFinite(format.spacingBeforePt)) {
+    out.spacingBefore = Math.max(0, Math.round(format.spacingBeforePt * HWP_PARA_SPACING_PER_PT));
+  }
+  if (format.spacingAfterPt !== undefined && Number.isFinite(format.spacingAfterPt)) {
+    out.spacingAfter = Math.max(0, Math.round(format.spacingAfterPt * HWP_PARA_SPACING_PER_PT));
   }
   return out;
 }

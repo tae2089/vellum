@@ -1,3 +1,4 @@
+import { HWP_PARA_SPACING_PER_PT } from "./hwp-edit-helpers.js";
 import type { HwpParagraphBox, RhwpEditableDocument } from "./hwp-edit-types.js";
 
 interface RawPageInfo {
@@ -143,6 +144,33 @@ function makeFallbackBox(
   };
 }
 
+function roundSpacingPt(raw: unknown): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.round((raw / HWP_PARA_SPACING_PER_PT) * 10) / 10;
+}
+
+function readParaSpacingPt(
+  doc: RhwpEditableDocument,
+  sectionIndex: number,
+  paraIndex: number,
+): { spacingBeforePt: number; spacingAfterPt: number } {
+  if (typeof doc.getParaPropertiesAt !== "function") {
+    return { spacingBeforePt: 0, spacingAfterPt: 0 };
+  }
+  try {
+    const parsed = JSON.parse(doc.getParaPropertiesAt(sectionIndex, paraIndex)) as {
+      spacingBeforeRaw?: unknown;
+      spacingAfterRaw?: unknown;
+    };
+    return {
+      spacingBeforePt: roundSpacingPt(parsed.spacingBeforeRaw),
+      spacingAfterPt: roundSpacingPt(parsed.spacingAfterRaw),
+    };
+  } catch {
+    return { spacingBeforePt: 0, spacingAfterPt: 0 };
+  }
+}
+
 /**
  * Computes normalized `[0..1]` editable paragraph boxes from `@rhwp/core` layout runs.
  * Empty paragraphs without runs receive a deterministic fallback slot directly below
@@ -177,9 +205,13 @@ export function readParagraphBoxes(
   let prev: HwpParagraphBox | null = null;
   for (let i = 0; i < limit; i++) {
     const acc = byPara.get(i);
-    const box: HwpParagraphBox = acc
-      ? toNormalizedBox(acc, sectionIndex, i)
-      : makeFallbackBox(prev, firstGeom, sectionIndex, i);
+    const spacing = readParaSpacingPt(doc, sectionIndex, i);
+    const box: HwpParagraphBox = {
+      ...(acc
+        ? toNormalizedBox(acc, sectionIndex, i)
+        : makeFallbackBox(prev, firstGeom, sectionIndex, i)),
+      ...spacing,
+    };
     boxes.push(box);
     prev = box;
   }
