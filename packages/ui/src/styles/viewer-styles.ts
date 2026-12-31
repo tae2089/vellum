@@ -171,6 +171,7 @@ export const viewerStyles = css`
   }
 
   .viewport {
+    position: relative;
     flex: 1;
     min-width: 0;
     overflow: auto;
