@@ -31,7 +31,7 @@ export type AnnotationKind =
   | { type: "note"; contents: string }
   | { type: "redact"; overlayText: string | null; applied: boolean }
   | { type: "signature"; imageDataUrl: string | null }
-  | { type: "stamp"; label: string; imageDataUrl?: string | null }
+  | { type: "stamp"; label: string; imageDataUrl?: string | null; rotationDeg?: number }
   | { type: "watermark"; text: string; opacity: number; rotationDeg: number }
   | {
       type: "arrow";

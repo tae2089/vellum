@@ -87,6 +87,7 @@ fn roundtrips_review_metadata_stamps_watermarks_and_extended_shapes() {
             AnnotationKind::Stamp {
                 label: "APPROVED".to_string(),
                 image_data_url: None,
+                rotation_deg: None,
             },
         ),
         Annotation::new(

@@ -254,6 +254,27 @@ export function renderToolOptions(props: ToolOptionsProps): TemplateResult | typ
           @input=${(e: Event) =>
             props.onCustomStampChange?.({ colorHex: (e.target as HTMLInputElement).value })}
         />
+        <label class="stamp-rotation-field" title="Stamp rotation angle">
+          <input
+            type="number"
+            class="stamp-rotation-input"
+            data-stamp-rotation
+            min="-180"
+            max="180"
+            step="5"
+            aria-label="Stamp rotation degrees"
+            ?disabled=${!annotationsSupported}
+            .value=${live(String(custom.rotationDeg ?? -6))}
+            @change=${(e: Event) => {
+              const deg = Math.max(
+                -180,
+                Math.min(180, Number((e.target as HTMLInputElement).value) || 0),
+              );
+              props.onCustomStampChange?.({ rotationDeg: deg });
+            }}
+          />
+          <span>°</span>
+        </label>
         <label class="stamp-option stamp-upload-btn" title="Upload stamp image (PNG/JPG/WebP)">
           <span>Image</span>
           <input

@@ -18,7 +18,7 @@ type RustAnnotationKind =
   | { type: "note"; contents: string }
   | { type: "redact"; overlay_text: string | null; applied: boolean }
   | { type: "signature"; image_data_url: string | null }
-  | { type: "stamp"; label: string; image_data_url?: string | null }
+  | { type: "stamp"; label: string; image_data_url?: string | null; rotation_deg?: number }
   | { type: "watermark"; text: string; opacity: number; rotation_deg: number }
   | {
       type: "arrow";
@@ -63,6 +63,7 @@ function toRustKind(kind: AnnotationKind): RustAnnotationKind {
         type: "stamp",
         label: kind.label,
         ...(kind.imageDataUrl !== undefined ? { image_data_url: kind.imageDataUrl } : {}),
+        ...(kind.rotationDeg !== undefined ? { rotation_deg: kind.rotationDeg } : {}),
       };
     case "watermark":
       return {
@@ -114,6 +115,7 @@ function fromRustKind(kind: RustAnnotationKind): AnnotationKind {
         type: "stamp",
         label: kind.label,
         ...(kind.image_data_url !== undefined ? { imageDataUrl: kind.image_data_url } : {}),
+        ...(kind.rotation_deg !== undefined ? { rotationDeg: kind.rotation_deg } : {}),
       };
     case "watermark":
       return {

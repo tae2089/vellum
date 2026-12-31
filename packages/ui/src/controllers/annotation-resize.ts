@@ -54,3 +54,21 @@ export function resizeAnnotation(
     rect: unrotateRect({ x: orig.x, y: orig.y, width: nextW, height: nextH }, rotation),
   };
 }
+
+/** Normalizes a rotation angle into `[-180, 180]`, optionally snapping to 15° steps. */
+export function normalizeStampAngle(deg: number, snap15 = false): number {
+  if (!Number.isFinite(deg)) return 0;
+  let norm = ((((deg + 180) % 360) + 360) % 360) - 180;
+  if (snap15) norm = Math.round(norm / 15) * 15;
+  else norm = Math.round(norm);
+  return norm === -180 ? 180 : norm;
+}
+
+/** Returns a stamp annotation updated with a normalized `rotationDeg`. */
+export function rotateStampAnnotation(mark: Annotation, rotationDeg: number): Annotation {
+  if (mark.kind.type !== "stamp") return mark;
+  return {
+    ...mark,
+    kind: { ...mark.kind, rotationDeg: normalizeStampAngle(rotationDeg) },
+  };
+}

@@ -192,6 +192,7 @@ fn image(id: usize, length: usize) -> Annotation {
         AnnotationKind::Stamp {
             label: "Test".into(),
             image_data_url,
+            rotation_deg: None,
         }
     } else {
         AnnotationKind::Signature { image_data_url }

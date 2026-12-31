@@ -103,6 +103,8 @@ pub enum AnnotationKind {
         label: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         image_data_url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation_deg: Option<f32>,
     },
     Watermark {
         text: String,

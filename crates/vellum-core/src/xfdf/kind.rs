@@ -61,6 +61,7 @@ fn build_stamp_kind(
         AnnotationKind::Stamp {
             label: label.to_string(),
             image_data_url: safe_image,
+            rotation_deg: None,
         }
     } else {
         AnnotationKind::Signature {

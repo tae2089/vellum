@@ -1,7 +1,12 @@
 import type { Annotation } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
 import { createStampAnnotation, parseHexColor } from "../src/controllers/annotation-presets.js";
-import { isResizableAnnotation, resizeAnnotation } from "../src/controllers/annotation-resize.js";
+import {
+  isResizableAnnotation,
+  normalizeStampAngle,
+  resizeAnnotation,
+  rotateStampAnnotation,
+} from "../src/controllers/annotation-resize.js";
 
 const SAMPLE_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -86,5 +91,34 @@ describe("resizeAnnotation", () => {
       expect(next.rect.x + next.rect.width).toBeLessThanOrEqual(1.0001);
       expect(next.rect.y + next.rect.height).toBeLessThanOrEqual(1.0001);
     }
+  });
+});
+
+describe("stamp rotation", () => {
+  it("normalizes angles into [-180, 180] and snaps to 15° steps when requested", () => {
+    expect(normalizeStampAngle(370)).toBe(10);
+    expect(normalizeStampAngle(-190)).toBe(170);
+    expect(normalizeStampAngle(23, true)).toBe(30);
+    expect(normalizeStampAngle(-8, true)).toBe(-15);
+  });
+
+  it("rotates stamp annotations and carries custom rotationDeg from creation", () => {
+    const created = createStampAnnotation(
+      "sr1",
+      0,
+      { x: 0.5, y: 0.5 },
+      "APPROVED",
+      undefined,
+      null,
+      {
+        text: "URGENT",
+        colorHex: "#dc2626",
+        imageDataUrl: null,
+        rotationDeg: -20,
+      },
+    );
+    expect(created.kind.type === "stamp" && created.kind.rotationDeg).toBe(-20);
+    const rotated = rotateStampAnnotation(created, 45);
+    expect(rotated.kind.type === "stamp" && rotated.kind.rotationDeg).toBe(45);
   });
 });

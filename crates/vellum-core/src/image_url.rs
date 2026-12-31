@@ -145,13 +145,15 @@ mod tests {
             AnnotationKind::Stamp {
                 label: "APPROVED".to_string(),
                 image_data_url: Some("/same-origin/action".to_string()),
+                rotation_deg: None,
             },
         ));
         assert_eq!(
             store.list()[1].kind,
             AnnotationKind::Stamp {
                 label: "APPROVED".to_string(),
-                image_data_url: None
+                image_data_url: None,
+                rotation_deg: None,
             }
         );
 
