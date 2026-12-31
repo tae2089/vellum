@@ -4,6 +4,7 @@ import { verifyRedactionIntegrity } from "../src/redaction-verify.js";
 import { loadPdfBytesHandle, savePdfDocument } from "../src/worker/pdfium-page-ops.js";
 import { applyPdfRedactions } from "../src/worker/pdfium-redaction.js";
 import type { PdfiumModule } from "../src/worker/pdfium-types.js";
+import { maskPdfFileId } from "./helpers/pdf-file-id.js";
 import { HAS_WASM, loadWasm } from "./xlsx-cell/pdf-annot-helpers.js";
 
 function buildPdf(objs: string[]): Uint8Array {
@@ -115,7 +116,7 @@ describe.skipIf(!HAS_WASM)("#3955 single-pass multi-page Type 3 batch redaction"
       expect(extractPageText(pdfium, saved, i)).not.toContain("S");
     }
     expect(extractPageText(pdfium, saved, 4)).toContain("KM");
-    expect(verifyRedactionIntegrity(saved, ["0053", "/g2"]).leakedTerms).toEqual([]);
+    expect(verifyRedactionIntegrity(maskPdfFileId(saved), ["0053", "/g2"]).leakedTerms).toEqual([]);
     pdfium._FPDF_CloseDocument(docHandle);
     pdfium._free(dataPtr);
   });

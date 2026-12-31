@@ -16,6 +16,7 @@ import { applyPdfRedactions } from "../src/worker/pdfium-redaction.js";
 import type { PdfiumRuntime } from "../src/worker/pdfium-runtime.js";
 import type { PdfiumModule } from "../src/worker/pdfium-types.js";
 import { executeWorkerRedactionsAtomic } from "../src/worker/worker-redaction-exec.js";
+import { hasSwiftPdfKit, warmUpSwiftPdfKit } from "./helpers/swift-pdfkit.js";
 import { HAS_WASM, loadWasm } from "./xlsx-cell/pdf-annot-helpers.js";
 
 const HAS_CHROMIUM = (() => {
@@ -25,18 +26,6 @@ const HAS_CHROMIUM = (() => {
     return false;
   }
 })();
-
-let swiftPdfKitCache: boolean | undefined;
-function hasSwiftPdfKit(): boolean {
-  if (swiftPdfKitCache !== undefined) return swiftPdfKitCache;
-  try {
-    execFileSync("swift", ["-e", 'import PDFKit; print("ok")'], { stdio: "ignore" });
-    swiftPdfKitCache = true;
-  } catch {
-    swiftPdfKitCache = false;
-  }
-  return swiftPdfKitCache;
-}
 
 function buildClassicPdf(objs: string[], infoObjNum = 0): Uint8Array {
   let pdf = "%PDF-1.4\n";
@@ -218,6 +207,8 @@ for path in CommandLine.arguments.dropFirst() {
 function inspectWithSwiftPdfKit(pdfBytes: Uint8Array): string {
   return inspectManyWithSwiftPdfKit([pdfBytes])[0] ?? "";
 }
+
+warmUpSwiftPdfKit();
 
 describe.skipIf(!HAS_WASM)("#3965 unconditional /Info & XMP /Metadata clearing", () => {
   it("clears /Title, /Author, /Subject, /Keywords, custom /Info, and Catalog/Page/Image XMP in Rust WASM & TS while keeping structures", async () => {

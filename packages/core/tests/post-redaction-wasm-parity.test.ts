@@ -9,16 +9,8 @@ import { encodePdfUnicodeString } from "../src/pdf-dict-strip.js";
 import { zlibDeflateSync } from "../src/pdf-flate.js";
 import { decodeRawLatin1, encodeRawLatin1 } from "../src/pdf-raw-latin1.js";
 import { scrubAndVerifyPostRedaction } from "../src/worker/pdf-redact-post-wasm-bridge.js";
+import { hasSwiftPdfKit, warmUpSwiftPdfKit } from "./helpers/swift-pdfkit.js";
 import { HAS_WASM, loadWasm } from "./xlsx-cell/pdf-annot-helpers.js";
-
-function hasSwiftPdfKit(): boolean {
-  try {
-    execFileSync("swift", ["-e", 'import PDFKit; print("ok")'], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function buildClassicPdf(objs: string[], infoObjNum = 0): Uint8Array {
   let pdf = "%PDF-1.4\n";
@@ -150,6 +142,8 @@ function buildLargeTaggedPdf(pageCount: number): Uint8Array {
   objs[4] = `<< /Type /StructTreeRoot /K [${structRefs.join(" ")}] /ParentTree ${parentTreeId} 0 R >>`;
   return buildClassicPdf(objs, 6);
 }
+
+warmUpSwiftPdfKit();
 
 describe.skipIf(!HAS_WASM)("#3968 single-pass Rust WASM post-redaction parity & benchmark", () => {
   it("matches TS on compressed /ObjStm scrub and corrupt fail-closed error (#3959)", async () => {

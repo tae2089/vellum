@@ -12,6 +12,7 @@ import { loadPdfBytesHandle, savePdfDocument } from "../src/worker/pdfium-page-o
 import { applyPdfRedactions } from "../src/worker/pdfium-redaction.js";
 import { scrubRedactedSideCopies } from "../src/worker/pdfium-redaction-metadata.js";
 import type { PdfiumModule } from "../src/worker/pdfium-types.js";
+import { hasSwiftPdfKit, warmUpSwiftPdfKit } from "./helpers/swift-pdfkit.js";
 import { HAS_WASM, loadWasm } from "./xlsx-cell/pdf-annot-helpers.js";
 
 const HAS_CHROMIUM = (() => {
@@ -21,15 +22,6 @@ const HAS_CHROMIUM = (() => {
     return false;
   }
 })();
-
-function hasSwiftPdfKit(): boolean {
-  try {
-    execFileSync("swift", ["-e", 'import PDFKit; print("ok")'], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function buildPdf(objs: string[]): Uint8Array {
   let pdf = "%PDF-1.4\n";
@@ -106,6 +98,8 @@ function findRectForTerm(
     height: Math.min(1, (maxT - minB + 2) / pageHeight),
   };
 }
+
+warmUpSwiftPdfKit();
 
 describe("#3958 tagged PDF /StructElem /OBJR and /ParentTree cleanup", () => {
   it("purges inline and indirect /OBJR + /ParentTree entries for a redacted link while preserving sibling link", () => {
