@@ -65,11 +65,11 @@ export const annotationEditStyles = css`
   .annotation-layer .annotation-move:focus-visible {outline:2px solid var(--vellum-accent);outline-offset:2px}
   .annotation-layer .annotation-resize {
     position:absolute;
-    width:14px;
-    height:14px;
+    width:10px;
+    height:10px;
     padding:0;
-    border:2px solid var(--vellum-accent);
-    border-radius:3px;
+    border:1.5px solid var(--vellum-accent);
+    border-radius:999px;
     background:var(--vellum-surface);
     box-shadow:0 1px 3px rgb(0 0 0/.2);
     pointer-events:auto;
