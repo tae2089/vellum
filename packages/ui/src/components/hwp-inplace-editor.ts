@@ -113,7 +113,7 @@ function renderActiveEditor(
           "font-weight": state.bold ? "700" : "400",
           "font-style": state.italic ? "italic" : "normal",
           "text-decoration": state.underline ? "underline" : "none",
-          color: state.color,
+          "--hwp-inplace-color": state.color,
           "text-align": state.align,
         })}
         .value=${live(state.draftText)}

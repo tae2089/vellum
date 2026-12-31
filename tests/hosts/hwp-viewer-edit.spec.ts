@@ -138,6 +138,9 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
   await viewer.locator('[data-hwp-format="bold"]').click();
   await expect(viewer.locator('[data-hwp-format="bold"]')).toHaveAttribute("aria-pressed", "true");
   await expect(viewer.locator("[data-hwp-inplace-editor]")).not.toHaveAttribute("data-focused");
+  await expect
+    .poll(() => inplaceInput.evaluate((el) => getComputedStyle(el).color))
+    .toBe("rgba(0, 0, 0, 0)");
 
   // Switch to Paragraph tool, verify line-spacing select wrapper/label align with buttons, insert a paragraph.
   await viewer.locator('[data-hwp-tool="paragraph"]').click();
