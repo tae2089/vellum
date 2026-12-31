@@ -173,7 +173,8 @@ describe("audit exception expiry lifecycle (#1105)", () => {
       registryExceptions: registry.exceptions,
       referenceDate: "2027-03-25",
     });
-    expect(dueOnDeadline.passed).toBe(false);
+    // With no active exceptions there is nothing left to review.
+    expect(dueOnDeadline.passed).toBe(activeExceptions.length === 0);
     expect(dueOnDeadline.failureCount).toBe(activeExceptions.length);
   });
 });

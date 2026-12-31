@@ -39,7 +39,7 @@ fn rdn_cn(cn: &str) -> Vec<u8> {
 }
 
 fn p256_spki(sk: &SigningKey) -> Vec<u8> {
-    let point = sk.verifying_key().to_encoded_point(false);
+    let point = sk.verifying_key().to_sec1_point(false);
     let mut alg = tlv(0x06, OID_EC_PUBLIC_KEY);
     alg.extend_from_slice(&tlv(0x06, OID_SECP256R1));
     let mut bs = vec![0x00];

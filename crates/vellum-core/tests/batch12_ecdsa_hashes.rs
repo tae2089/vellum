@@ -128,7 +128,7 @@ fn verifies_all_four_ecdsa_curve_and_hash_combinations_549() {
         let md = hash_bytes(digest_oid, p1, p2);
         let cert256 = build_cert(
             OID_P256,
-            p256.verifying_key().to_encoded_point(false).as_bytes(),
+            p256.verifying_key().to_sec1_point(false).as_bytes(),
             sig_oid,
         );
         let cms256 = build_cms(&cert256, digest_oid, sig_oid, &md, |data| {
@@ -143,7 +143,7 @@ fn verifies_all_four_ecdsa_curve_and_hash_combinations_549() {
 
         let cert384 = build_cert(
             OID_P384,
-            p384.verifying_key().to_encoded_point(false).as_bytes(),
+            p384.verifying_key().to_sec1_point(false).as_bytes(),
             sig_oid,
         );
         let cms384 = build_cms(&cert384, digest_oid, sig_oid, &md, |data| {
@@ -161,7 +161,7 @@ fn verifies_all_four_ecdsa_curve_and_hash_combinations_549() {
     let md = hash_bytes(OID_SHA256, p1, p2);
     let cert256 = build_cert(
         OID_P256,
-        p256.verifying_key().to_encoded_point(false).as_bytes(),
+        p256.verifying_key().to_sec1_point(false).as_bytes(),
         OID_ECDSA_SHA256,
     );
     let bad_alg_cms = build_cms(&cert256, OID_SHA256, &[0x2A, 0x03, 0x04, 0x05], &md, |_| {

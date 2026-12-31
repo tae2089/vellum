@@ -5,7 +5,7 @@ use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
 use rsa::pkcs1v15::{Signature as RsaSig, SigningKey as RsaSigningKey};
 use rsa::traits::PublicKeyParts;
-use rsa::{RsaPrivateKey, RsaPublicKey};
+use rsa::{PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey};
 use sha2::{Digest, Sha256};
 use signature::{SignatureEncoding, Signer};
 use vellum_core::{CmsVerifyOutcome, verify_cms_signature, verify_pdf_signatures};
@@ -195,7 +195,7 @@ fn embed_signed_pdf(
 }
 
 fn p256_spki(sk: &P256SigningKey) -> Vec<u8> {
-    let point = sk.verifying_key().to_encoded_point(false);
+    let point = sk.verifying_key().to_sec1_point(false);
     der_seq(&[
         der_seq(&[der_oid(OID_EC_PUBLIC_KEY), der_oid(OID_SECP256R1)]),
         der_bit_string(point.as_bytes()),
@@ -283,8 +283,8 @@ fn verifies_real_rsa_cms_signature() {
     let priv_key = RsaPrivateKey::new(&mut rng, 1024).expect("rsa key");
     let pub_key = RsaPublicKey::from(&priv_key);
     let rsa_pub_seq = der_seq(&[
-        der_int_be(&pub_key.n().to_bytes_be()),
-        der_int_be(&pub_key.e().to_bytes_be()),
+        der_int_be(&pub_key.n_bytes()),
+        der_int_be(&pub_key.e_bytes()),
     ]);
     let spki = der_seq(&[
         der_seq(&[der_oid(OID_RSA_ENC), der_tlv(0x05, &[])]),
@@ -326,7 +326,7 @@ fn verifies_real_rsa_cms_signature() {
 
 #[test]
 fn verifies_rsassa_pss_cms_signature_and_rejects_bad_params() {
-    use rsa::pss::BlindedSigningKey;
+    use rsa::pss::SigningKey as PssSigningKey;
     use signature::RandomizedSigner;
     const OID_MGF1: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x08];
     const OID_RSASSA_PSS: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0A];
@@ -337,12 +337,12 @@ fn verifies_rsassa_pss_cms_signature_and_rejects_bad_params() {
     let spki = der_seq(&[
         der_seq(&[der_oid(OID_RSA_ENC), der_tlv(0x05, &[])]),
         der_bit_string(&der_seq(&[
-            der_int_be(&pk.n().to_bytes_be()),
-            der_int_be(&pk.e().to_bytes_be()),
+            der_int_be(&pk.n_bytes()),
+            der_int_be(&pk.e_bytes()),
         ])),
     ]);
     let cert = build_x509_cert(&[0x33], "Vellum PSS Signer", spki, OID_RSA_SHA256);
-    let pss_key = BlindedSigningKey::<Sha256>::new(priv_key);
+    let pss_key = PssSigningKey::<Sha256>::new(priv_key);
     let digest = Sha256::new()
         .chain_update(b"part1")
         .chain_update(b"part2")

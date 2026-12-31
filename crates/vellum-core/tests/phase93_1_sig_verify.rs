@@ -69,7 +69,7 @@ fn der_name_cn(cn: &str) -> Vec<u8> {
 }
 
 fn p256_spki(sk: &P256SigningKey) -> Vec<u8> {
-    let point = sk.verifying_key().to_encoded_point(false);
+    let point = sk.verifying_key().to_sec1_point(false);
     let mut bs = vec![0x00];
     bs.extend_from_slice(point.as_bytes());
     der_seq(&[
