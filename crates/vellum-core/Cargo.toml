@@ -6,7 +6,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-p256 = { version = "0.13", default-features = false, features = ["ecdsa", "alloc"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc"] }
 p384 = { version = "0.13", default-features = false, features = ["ecdsa", "alloc"] }
 rsa = { version = "0.9", default-features = false, features = ["sha2"] }
 serde.workspace = true
