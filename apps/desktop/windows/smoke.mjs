@@ -2,8 +2,8 @@
 //   node apps/desktop/windows/smoke.mjs <smoke build .exe> <folder for the screenshot>
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -98,6 +98,9 @@ try {
   assert.deepEqual(readFileSync(path.join(folder, "saved.pdf")), readFileSync(sample));
   console.log("Windows app: opened, cancelled and saved.");
 } catch (error) {
+  // Where the dialog saves when it did not take the typed folder.
+  const documents = path.join(homedir(), "Documents");
+  if (existsSync(documents)) console.error("Documents:", readdirSync(documents));
   await captureDesktop(path.join(shots, "failure.png")).catch(console.error);
   throw error;
 } finally {

@@ -18,7 +18,8 @@ public static class Win {
   [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
   [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder name, int size);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr w, string l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr w, StringBuilder l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
   [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
 
   static string ClassOf(IntPtr window) {
@@ -57,8 +58,16 @@ public static class Win {
     return all.ToArray();
   }
 
-  public static void SetText(IntPtr control, string text) {
-    SendMessageW(control, 0x000C /* WM_SETTEXT */, IntPtr.Zero, text);
+  public static string Text(IntPtr control) {
+    var text = new StringBuilder(1024);
+    SendMessageW(control, 0x000D /* WM_GETTEXT */, (IntPtr)text.Capacity, text);
+    return text.ToString();
+  }
+
+  // Replaces the text one character at a time, as the keyboard does.
+  public static void Type(IntPtr control, string text) {
+    SendMessageW(control, 0x00B1 /* EM_SETSEL */, IntPtr.Zero, (IntPtr)(-1));
+    foreach (var letter in text) SendMessageW(control, 0x0102 /* WM_CHAR */, (IntPtr)letter, (IntPtr)1);
   }
 
   // What a dialog receives when its button is pressed.
@@ -85,9 +94,15 @@ $none = [IntPtr]::Zero
 $id = if ($SaveAs) { 1 } else { 2 } # IDOK, IDCANCEL
 Wait-For 'the save dialog to open' { [Win]::Dialog($AppId) -ne $none }
 $dialog = [Win]::Dialog($AppId)
-# The dialog fills in its controls after it opens.
 Wait-For 'the file name field' { [Win]::Control($dialog, 'Edit', 1001) -ne $none }
 Wait-For 'the dialog button' { [Win]::Control($dialog, 'Button', $id) -ne $none }
-if ($SaveAs) { [Win]::SetText([Win]::Control($dialog, 'Edit', 1001), $SaveAs) }
+if ($SaveAs) {
+  $name = [Win]::Control($dialog, 'Edit', 1001)
+  # The dialog fills in the suggested name after it opens, which would replace a name typed earlier.
+  Wait-For 'the suggested name' { [Win]::Text($name) }
+  [Win]::Type($name, $SaveAs)
+  $typed = [Win]::Text($name)
+  if ($typed -ne $SaveAs) { throw "The file name field holds '$typed' instead of '$SaveAs'" }
+}
 [Win]::Press($dialog, $id, [Win]::Control($dialog, 'Button', $id))
 Wait-For 'the save dialog to close' { [Win]::Dialog($AppId) -eq $none }
