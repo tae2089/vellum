@@ -1,17 +1,22 @@
 import { type Annotation, getMessages } from "@vellum-sdk/core";
 import { nothing, type TemplateResult } from "lit";
 import { describe, expect, it, vi } from "vitest";
+import type { AnnotationLayerProps } from "../src/components/annotation-layer.js";
+import { moveHandle } from "../src/components/annotation-movement.js";
 import { buildCloudSvgPath, renderExtendedShape } from "../src/components/annotation-shapes.js";
 import { renderToolOptions } from "../src/components/annotation-toolbar.js";
+import type { AnnotationEdits } from "../src/controllers/annotation-edits.js";
 import { createStampAnnotation, parseHexColor } from "../src/controllers/annotation-presets.js";
 import {
   isResizableAnnotation,
   isRotatableAnnotation,
   normalizeStampAngle,
   resizeAnnotation,
+  resolveResizeHandle,
   rotateAnnotation,
   rotateStampAnnotation,
 } from "../src/controllers/annotation-resize.js";
+import { createShapeAnnotation } from "../src/controllers/annotation-shape-presets.js";
 
 const SAMPLE_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -253,5 +258,165 @@ describe("stamp image frame and rotation input", () => {
     onCustomStampChange.mockClear();
     onChange({ target: { value: "" } } as unknown as Event);
     expect(onCustomStampChange).toHaveBeenCalledWith({ rotationDeg: 0 });
+  });
+});
+
+describe("rotated handle attachment and shape move handle hiding", () => {
+  const mkBase = (
+    kind: Annotation["kind"],
+    rect = { x: 0.2, y: 0.3, width: 0.2, height: 0.1 },
+  ): Annotation => ({
+    id: "h1",
+    pageIndex: 0,
+    rect,
+    color: { r: 37, g: 99, b: 235, a: 255 },
+    author: null,
+    createdAt: "2026-01-01T00:00:00Z",
+    kind,
+  });
+
+  function collectText(value: unknown): string {
+    if (typeof value === "string") return value;
+    if (!value || typeof value !== "object") return "";
+    if (Array.isArray(value)) return value.map(collectText).join("");
+    const tpl = value as Partial<TemplateResult>;
+    if (Array.isArray(tpl.strings) && Array.isArray(tpl.values)) {
+      return tpl.strings.join("") + tpl.values.map(collectText).join("");
+    }
+    return Object.values(value).map(collectText).join("");
+  }
+
+  function makeLayerProps(mark: Annotation): AnnotationLayerProps {
+    return {
+      pageIndex: 0,
+      pageWidth: 600,
+      pageHeight: 800,
+      annotations: [mark],
+      selectedId: mark.id,
+      tool: "select",
+      rotation: 0,
+      zoom: 1,
+      draft: null,
+      messages: getMessages("en").ui,
+      onSelectAnnotation: () => {},
+      onPointerStart: () => undefined,
+      onPointerMove: () => {},
+      onPointerEnd: () => {},
+      edits: {
+        selected: () => mark,
+        movable: () => true,
+        editable: () => false,
+        deletable: () => true,
+        move: () => Promise.resolve(true),
+        resize: () => Promise.resolve(true),
+        rotate: () => Promise.resolve(true),
+      } as unknown as AnnotationEdits,
+    };
+  }
+
+  it("attaches stamp resize handle to the rotated corner with matching cursor", () => {
+    const stamp90 = mkBase({ type: "stamp", label: "OK", rotationDeg: 90 });
+    const h = resolveResizeHandle(stamp90, 0, 600, 600);
+    // center (0.3, 0.35), half (0.1, 0.05) rotated +90° => (-0.05, 0.1)
+    expect(h.x).toBeCloseTo(0.25, 3);
+    expect(h.y).toBeCloseTo(0.45, 3);
+    expect(h.cursor).toBe("nesw-resize");
+    expect(h.anchor).toEqual({ x: -1, y: 1 });
+  });
+
+  it("attaches resize handle to polygon vertices, diamond right tip, and arrow end", () => {
+    const rect = mkBase(
+      { type: "rectangle", strokeWidth: 0.004, fill: null },
+      { x: 0.4, y: 0.4, width: 0.2, height: 0.2 },
+    );
+    const rot45 = rotateAnnotation(rect, 45, 45);
+    const hRect = resolveResizeHandle(rot45, 0, 600, 600);
+    if (rot45.kind.type !== "polygon") throw new Error("expected polygon");
+    expect(hRect.x).toBeCloseTo(rot45.kind.vertices[2]?.x ?? -1, 4);
+    expect(hRect.y).toBeCloseTo(rot45.kind.vertices[2]?.y ?? -1, 4);
+    expect(hRect.cursor).toBe("ns-resize");
+
+    const tri = createShapeAnnotation(
+      "t1",
+      0,
+      { x: 0.2, y: 0.2 },
+      { x: 0.4, y: 0.4 },
+      { x: 0.2, y: 0.2, width: 0.2, height: 0.2 },
+      "triangle",
+      { r: 0, g: 0, b: 0, a: 255 },
+    );
+    const hTri = resolveResizeHandle(tri, 0, 600, 600);
+    if (tri.kind.type !== "polygon") throw new Error("expected polygon");
+    expect(hTri.x).toBeCloseTo(tri.kind.vertices[1]?.x ?? -1, 4);
+    expect(hTri.y).toBeCloseTo(tri.kind.vertices[1]?.y ?? -1, 4);
+
+    const diamond = createShapeAnnotation(
+      "d1",
+      0,
+      { x: 0.2, y: 0.2 },
+      { x: 0.4, y: 0.4 },
+      { x: 0.2, y: 0.2, width: 0.2, height: 0.2 },
+      "diamond",
+      { r: 0, g: 0, b: 0, a: 255 },
+    );
+    const hDiamond = resolveResizeHandle(diamond, 0, 600, 600);
+    if (diamond.kind.type !== "polygon") throw new Error("expected polygon");
+    expect(hDiamond.x).toBeCloseTo(0.4, 4);
+    expect(hDiamond.y).toBeCloseTo(0.3, 4);
+    expect(hDiamond.cursor).toBe("ew-resize");
+
+    const arrow = createShapeAnnotation(
+      "a1",
+      0,
+      { x: 0.2, y: 0.2 },
+      { x: 0.5, y: 0.2 },
+      { x: 0.2, y: 0.2, width: 0.3, height: 0.01 },
+      "arrow",
+      { r: 0, g: 0, b: 0, a: 255 },
+    );
+    const hArrow = resolveResizeHandle(arrow, 0, 600, 600);
+    expect(hArrow.x).toBeCloseTo(0.5, 4);
+    expect(hArrow.y).toBeCloseTo(0.2, 4);
+  });
+
+  it("anchors right edge when resizing with negative x anchor", () => {
+    const base = mkBase({ type: "rectangle", strokeWidth: 0.004, fill: null });
+    const resized = resizeAnnotation(base, { x: -0.1, y: 0.05 }, 0, false, { x: -1, y: 1 });
+    expect(resized.rect.x).toBeCloseTo(0.1, 4);
+    expect(resized.rect.x + resized.rect.width).toBeCloseTo(0.4, 4);
+    expect(resized.rect.height).toBeCloseTo(0.15, 4);
+  });
+
+  it("hides .annotation-move on stamps and shapes while keeping it on freeText and note", () => {
+    for (const kind of [
+      { type: "stamp", label: "OK" },
+      { type: "rectangle", strokeWidth: 0.004, fill: null },
+      { type: "cloud", strokeWidth: 0.004 },
+      {
+        type: "polygon",
+        strokeWidth: 0.004,
+        vertices: [
+          { x: 0.2, y: 0.2 },
+          { x: 0.4, y: 0.4 },
+          { x: 0.2, y: 0.4 },
+        ],
+      },
+      { type: "arrow", strokeWidth: 0.004, start: { x: 0.2, y: 0.2 }, end: { x: 0.4, y: 0.4 } },
+    ] as Annotation["kind"][]) {
+      const rendered = collectText(moveHandle(makeLayerProps(mkBase(kind))));
+      expect(rendered).not.toContain("annotation-move");
+    }
+
+    for (const kind of [
+      { type: "freeText", contents: "Hi", fontSize: 12 },
+      { type: "note", contents: "Memo" },
+    ] as Annotation["kind"][]) {
+      const rendered = collectText(moveHandle(makeLayerProps(mkBase(kind))));
+      expect(rendered).toContain("annotation-move");
+    }
+
+    const stamp90 = mkBase({ type: "stamp", label: "OK", rotationDeg: 90 });
+    const renderedStamp = collectText(moveHandle(makeLayerProps(stamp90)));
+    expect(renderedStamp).toContain("nesw-resize");
   });
 });

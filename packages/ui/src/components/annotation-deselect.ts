@@ -31,7 +31,8 @@ export function deselectClick(
     const start = presses.get(view);
     presses.delete(view);
     if (!start || event.detail === 0 || start.id !== annotations.selectedId) return;
-    if ((event.target as Element).closest(".annotation-move")) return;
+    if ((event.target as Element).closest(".annotation-move,.annotation-resize,.annotation-rotate"))
+      return;
     // Shift and a click extend selected text, and dragging the mouse selects it. A finger
     // may slip a little: the browser sends no click once it scrolls.
     if (event.shiftKey) return;

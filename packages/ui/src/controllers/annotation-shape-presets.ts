@@ -74,10 +74,10 @@ export function createShapeAnnotation(
           type: "polygon",
           strokeWidth: SHAPE_STROKE_WIDTH,
           vertices: [
+            { x: rect.x, y: rect.y + rect.height / 2 },
             { x: rect.x + rect.width / 2, y: rect.y },
             { x: rect.x + rect.width, y: rect.y + rect.height / 2 },
             { x: rect.x + rect.width / 2, y: rect.y + rect.height },
-            { x: rect.x, y: rect.y + rect.height / 2 },
           ],
         },
       };

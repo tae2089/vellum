@@ -3,9 +3,22 @@ import {
   boundingRectFromPoints,
   clamp01,
   rectFromPoints,
+  toDisplayPoint,
   toDisplayRect,
   toUnrotatedPoint,
 } from "./annotation-geometry.js";
+
+export interface ResizeAnchor {
+  x: -1 | 1;
+  y: -1 | 1;
+}
+
+export interface ResizeHandle {
+  x: number;
+  y: number;
+  cursor: string;
+  anchor: ResizeAnchor;
+}
 
 const RESIZABLE_TYPES = new Set([
   "stamp",
@@ -55,6 +68,95 @@ function remapPoint(
   };
 }
 
+function cursorForVector(dxPx: number, dyPx: number): string {
+  const raw = (Math.atan2(dyPx, dxPx) * 180) / Math.PI;
+  const deg = ((raw % 180) + 180) % 180;
+  if (deg < 22.5 || deg >= 157.5) return "ew-resize";
+  if (deg < 67.5) return "nwse-resize";
+  if (deg < 112.5) return "ns-resize";
+  return "nesw-resize";
+}
+
+function pickPolygonVertexIndex(len: number): number {
+  if (len === 3) return 1;
+  if (len === 4) return 2;
+  if (len === 32) return 4;
+  return Math.min(len - 1, Math.max(1, Math.round(len / 8)));
+}
+
+function displayedPageSize(rotation: Rotation, pageWidth: number, pageHeight: number) {
+  return rotation % 180 === 0
+    ? { dispW: pageWidth, dispH: pageHeight }
+    : { dispW: pageHeight, dispH: pageWidth };
+}
+
+/**
+ * Computes the normalized display coordinates, CSS resize cursor, and anchor sign
+ * for an annotation's resize handle so it stays attached to rotated corners/vertices.
+ */
+export function resolveResizeHandle(
+  mark: Annotation,
+  rotation: Rotation,
+  pageWidth = 600,
+  pageHeight = 800,
+): ResizeHandle {
+  const box = toDisplayRect(mark.rect, rotation);
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  const { dispW, dispH } = displayedPageSize(rotation, pageWidth, pageHeight);
+  let hx = box.x + box.width;
+  let hy = box.y + box.height;
+
+  if (mark.kind.type === "stamp") {
+    const hwPx = (mark.rect.width * pageWidth) / 2;
+    const hhPx = (mark.rect.height * pageHeight) / 2;
+    const rad = ((rotation + (mark.kind.rotationDeg ?? -6)) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    hx = cx + (hwPx * cos - hhPx * sin) / dispW;
+    hy = cy + (hwPx * sin + hhPx * cos) / dispH;
+  } else if (mark.kind.type === "polygon" && mark.kind.vertices.length >= 2) {
+    const pt = toDisplayPoint(
+      mark.kind.vertices[pickPolygonVertexIndex(mark.kind.vertices.length)] ??
+        mark.kind.vertices[0],
+      rotation,
+    );
+    hx = pt.x;
+    hy = pt.y;
+  } else if (mark.kind.type === "arrow") {
+    const pt = toDisplayPoint(mark.kind.end, rotation);
+    hx = pt.x;
+    hy = pt.y;
+  }
+
+  return {
+    x: hx,
+    y: hy,
+    cursor: cursorForVector((hx - cx) * dispW, (hy - cy) * dispH),
+    anchor: { x: hx >= cx ? 1 : -1, y: hy >= cy ? 1 : -1 },
+  };
+}
+
+/** Projects a displayed drag delta onto a rotated stamp's local axes. */
+export function projectStampResizeDelta(
+  mark: Annotation,
+  displayDelta: AnnotationPoint,
+  rotation: Rotation,
+  pageWidth = 600,
+  pageHeight = 800,
+): AnnotationPoint {
+  if (mark.kind.type !== "stamp") return displayDelta;
+  const { dispW, dispH } = displayedPageSize(rotation, pageWidth, pageHeight);
+  const dxPx = displayDelta.x * dispW;
+  const dyPx = displayDelta.y * dispH;
+  const rad = ((rotation + (mark.kind.rotationDeg ?? -6)) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const localX = dxPx * cos + dyPx * sin;
+  const localY = -dxPx * sin + dyPx * cos;
+  return { x: localX / dispW, y: localY / dispH };
+}
+
 /**
  * Resizes a box-based or vector annotation by a normalized delta in displayed page coordinates,
  * clamping to page bounds `[0, 1]` and optionally preserving its aspect ratio.
@@ -64,12 +166,21 @@ export function resizeAnnotation(
   displayDelta: AnnotationPoint,
   rotation: Rotation,
   keepAspect: boolean,
+  anchor: ResizeAnchor = { x: 1, y: 1 },
 ): Annotation {
   const orig = toDisplayRect(mark.rect, rotation);
-  const maxW = Math.max(MIN_RESIZE_WIDTH, 1 - orig.x);
-  const maxH = Math.max(MIN_RESIZE_HEIGHT, 1 - orig.y);
-  let nextW = Math.max(MIN_RESIZE_WIDTH, Math.min(maxW, orig.width + displayDelta.x));
-  let nextH = Math.max(MIN_RESIZE_HEIGHT, Math.min(maxH, orig.height + displayDelta.y));
+  const origRight = orig.x + orig.width;
+  const origBottom = orig.y + orig.height;
+  const maxW = Math.max(MIN_RESIZE_WIDTH, anchor.x >= 0 ? 1 - orig.x : origRight);
+  const maxH = Math.max(MIN_RESIZE_HEIGHT, anchor.y >= 0 ? 1 - orig.y : origBottom);
+  let nextW = Math.max(
+    MIN_RESIZE_WIDTH,
+    Math.min(maxW, orig.width + (anchor.x >= 0 ? displayDelta.x : -displayDelta.x)),
+  );
+  let nextH = Math.max(
+    MIN_RESIZE_HEIGHT,
+    Math.min(maxH, orig.height + (anchor.y >= 0 ? displayDelta.y : -displayDelta.y)),
+  );
 
   if (keepAspect && orig.width > 0 && orig.height > 0) {
     const aspect = orig.width / orig.height;
@@ -84,7 +195,9 @@ export function resizeAnnotation(
     nextH = nextW / aspect;
   }
 
-  const nextRect = unrotateRect({ x: orig.x, y: orig.y, width: nextW, height: nextH }, rotation);
+  const nextX = anchor.x >= 0 ? orig.x : origRight - nextW;
+  const nextY = anchor.y >= 0 ? orig.y : origBottom - nextH;
+  const nextRect = unrotateRect({ x: nextX, y: nextY, width: nextW, height: nextH }, rotation);
   if (mark.kind.type === "polygon") {
     return {
       ...mark,

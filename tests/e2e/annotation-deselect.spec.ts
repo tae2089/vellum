@@ -123,7 +123,7 @@ test("moving the mark and pressing its buttons keep the selection", async ({ pag
   await expect.poll(rect).toBeGreaterThan(before);
   await expect(selected(viewer)).toHaveCount(1);
 
-  await viewer.locator(".annotation-move").click();
+  await viewer.locator(".annotation-resize").click();
   await expect(selected(viewer)).toHaveCount(1);
   // The gap around the buttons belongs to them.
   const bar = await boxOf(actions(viewer));

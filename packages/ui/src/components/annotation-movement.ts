@@ -7,7 +7,9 @@ import {
   isResizableAnnotation,
   isRotatableAnnotation,
   normalizeStampAngle,
+  projectStampResizeDelta,
   resizeAnnotation,
+  resolveResizeHandle,
 } from "../controllers/annotation-resize.js";
 import { computeAnnotationSnap, type SnapGuide } from "../controllers/annotation-snap.js";
 import { translateAnnotation } from "../controllers/annotation-translation.js";
@@ -182,6 +184,8 @@ function updateGhost(layer: HTMLElement, next: Annotation, rotation: Rotation) {
     layer.ownerDocument.createElement("div");
   ghost.className = "annotation-ghost";
   Object.assign(ghost.style, rectStyle(toDisplayRect(next.rect, rotation)));
+  ghost.style.transform =
+    next.kind.type === "stamp" ? `rotate(${rotation + (next.kind.rotationDeg ?? -6)}deg)` : "";
   if (!ghost.isConnected) layer.append(ghost);
 }
 
@@ -198,11 +202,18 @@ function trackResize(
     event.shiftKey ||
     mark.kind.type === "signature" ||
     (mark.kind.type === "stamp" && Boolean(mark.kind.imageDataUrl));
+  const isStamp = mark.kind.type === "stamp";
+  const nextDelta = isStamp
+    ? projectStampResizeDelta(mark, delta, rotation, props.pageWidth, props.pageHeight)
+    : delta;
+  const anchor = isStamp
+    ? ({ x: 1, y: 1 } as const)
+    : resolveResizeHandle(mark, rotation, props.pageWidth, props.pageHeight).anchor;
   if (ending) {
-    void props.edits?.resize(mark, delta, rotation, keepAspect);
+    void props.edits?.resize(mark, nextDelta, rotation, keepAspect, anchor);
     return;
   }
-  updateGhost(layer, resizeAnnotation(mark, delta, rotation, keepAspect), rotation);
+  updateGhost(layer, resizeAnnotation(mark, nextDelta, rotation, keepAspect, anchor), rotation);
   clearSnapGuides(layer);
 }
 
@@ -270,6 +281,8 @@ export function trackMove(event: PointerEvent, props: AnnotationLayerProps) {
   renderSnapGuides(layer, snap.guides);
 }
 
+const HIDE_MOVE_HANDLE_TYPES = new Set(["stamp", "rectangle", "cloud", "polygon", "arrow"]);
+
 export function moveHandle(props: AnnotationLayerProps) {
   const { edits, messages, rotation, pageIndex } = props;
   const mark = edits?.selected();
@@ -280,9 +293,12 @@ export function moveHandle(props: AnnotationLayerProps) {
     y = box.y;
   const centerX = box.x + box.width / 2;
   const bottom = box.y + box.height;
-  const isStamp = mark.kind.type === "stamp";
+  const hideMove = HIDE_MOVE_HANDLE_TYPES.has(mark.kind.type);
+  const handle = isResizableAnnotation(mark)
+    ? resolveResizeHandle(mark, rotation, props.pageWidth, props.pageHeight)
+    : null;
   return html`${
-    isStamp
+    hideMove
       ? nothing
       : html`<button class="annotation-move" type="button" data-move-id=${mark.id}
    aria-label=${messages.moveAnnotation} title=${messages.moveAnnotationHint}
@@ -302,10 +318,10 @@ export function moveHandle(props: AnnotationLayerProps) {
        </button>`
       : nothing
   }${
-    isResizableAnnotation(mark)
+    handle
       ? html`<button class="annotation-resize" type="button" data-resize-id=${mark.id}
          aria-label="Resize annotation" title="Drag to resize (Shift keeps aspect ratio)"
-         ${elementStyle({ left: `calc(${x * 100}% - 5px)`, top: `calc(${bottom * 100}% - 5px)` })}></button>`
+         ${elementStyle({ left: `calc(${handle.x * 100}% - 5px)`, top: `calc(${handle.y * 100}% - 5px)`, cursor: handle.cursor })}></button>`
       : nothing
   }`;
 }
