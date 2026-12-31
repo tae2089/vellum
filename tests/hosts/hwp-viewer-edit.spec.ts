@@ -153,9 +153,25 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
   await inlineInput.fill("두 번째 문단 동기화 테스트");
   await viewer.locator("[data-hwp-inline-editor] .primary-btn").click();
   await expect(viewer.locator("[data-hwp-banners] .hwp-banner.success")).toBeVisible();
+  await expect
+    .poll(() =>
+      viewer.evaluate(
+        (el: VellumViewerElement) =>
+          el.shadowRoot?.querySelector<HTMLElement>(".viewport")?.scrollTop ?? -1,
+      ),
+    )
+    .toBe(0);
   await expect(viewer.locator('[data-action="hwp-undo"]')).toBeEnabled();
   await viewer.locator('[data-action="hwp-undo"]').click();
   await expect(inlineInput).toHaveValue("");
+  await expect
+    .poll(() =>
+      viewer.evaluate(
+        (el: VellumViewerElement) =>
+          el.shadowRoot?.querySelector<HTMLElement>(".viewport")?.scrollTop ?? -1,
+      ),
+    )
+    .toBe(0);
   await paraSelect.selectOption("0");
   await expect(inlineInput).toHaveValue(updatedText);
 
