@@ -20,7 +20,7 @@ export function renderRecoveryBanner(props: RecoveryBannerProps): TemplateResult
       <div class="recovery-banner-actions">
         <button
           type="button"
-          class="recovery-restore-btn"
+          class="primary-btn recovery-restore-btn"
           data-action="restore-draft"
           @click=${() => props.onRestore?.()}
         >
