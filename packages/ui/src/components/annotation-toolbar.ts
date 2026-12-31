@@ -100,6 +100,14 @@ function iconButton(
 }
 
 /** The tools beside the page in annotate mode, each with its name. */
+function parseStampRotationInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed === "-") return null;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.max(-180, Math.min(180, parsed));
+}
+
 export function renderAnnotationToolbar(props: AnnotationToolbarProps): TemplateResult {
   const { tool, history, annotationsSupported = true, canEditAll = true, messages } = props;
   const locked = !annotationsSupported || !canEditAll;
@@ -265,6 +273,10 @@ export function renderToolOptions(props: ToolOptionsProps): TemplateResult | typ
             aria-label="Stamp rotation degrees"
             ?disabled=${!annotationsSupported}
             .value=${live(String(custom.rotationDeg ?? -6))}
+            @input=${(e: Event) => {
+              const deg = parseStampRotationInput((e.target as HTMLInputElement).value);
+              if (deg !== null) props.onCustomStampChange?.({ rotationDeg: deg });
+            }}
             @change=${(e: Event) => {
               const deg = Math.max(
                 -180,

@@ -76,9 +76,10 @@ export function renderExtendedShape(
     case "stamp": {
       const display = toDisplayRect(annot.rect, rotation);
       const color = toRgba(annot.color);
+      const hasImage = isSafeAnnotationImageDataUrl(annot.kind.imageDataUrl);
       return html`
         <div
-          class="annot-item annot-stamp ${selectedClass}"
+          class="annot-item annot-stamp ${hasImage ? "annot-stamp-image" : ""} ${selectedClass}"
           data-annot-id=${annot.id}
           data-annot-type="stamp"
           data-stamp-label=${annot.kind.label}
@@ -90,7 +91,7 @@ export function renderExtendedShape(
           @click=${selectClick}
         >
           ${
-            isSafeAnnotationImageDataUrl(annot.kind.imageDataUrl)
+            hasImage
               ? html`<img class="annot-signature-img" src=${annot.kind.imageDataUrl} alt=${annot.kind.label} draggable="false" />`
               : annot.kind.label
           }
