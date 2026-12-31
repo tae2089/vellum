@@ -26,13 +26,16 @@ const HAS_CHROMIUM = (() => {
   }
 })();
 
+let swiftPdfKitCache: boolean | undefined;
 function hasSwiftPdfKit(): boolean {
+  if (swiftPdfKitCache !== undefined) return swiftPdfKitCache;
   try {
     execFileSync("swift", ["-e", 'import PDFKit; print("ok")'], { stdio: "ignore" });
-    return true;
+    swiftPdfKitCache = true;
   } catch {
-    return false;
+    swiftPdfKitCache = false;
   }
+  return swiftPdfKitCache;
 }
 
 function buildClassicPdf(objs: string[], infoObjNum = 0): Uint8Array {
@@ -175,36 +178,52 @@ function buildRichMetadataPdf(): Uint8Array {
   );
 }
 
-function inspectWithSwiftPdfKit(pdfBytes: Uint8Array): string {
+const SWIFT_PDF_SEP = "---VELLUM-PDF-SEP---";
+
+function inspectManyWithSwiftPdfKit(pdfs: ReadonlyArray<Uint8Array>): string[] {
+  if (pdfs.length === 0) return [];
   const dir = mkdtempSync(join(tmpdir(), "vellum-3965-"));
-  const pdfPath = join(dir, "out.pdf");
-  writeFileSync(pdfPath, pdfBytes);
+  const paths = pdfs.map((bytes, i) => {
+    const pdfPath = join(dir, `out-${i}.pdf`);
+    writeFileSync(pdfPath, bytes);
+    return pdfPath;
+  });
   try {
-    return execFileSync(
+    const raw = execFileSync(
       "swift",
       [
         "-e",
         `import Foundation; import PDFKit
-let doc = PDFDocument(url: URL(fileURLWithPath: "${pdfPath}"))!
-let a = doc.documentAttributes ?? [:]
-print("TITLE:\\(a[PDFDocumentAttribute.titleAttribute] ?? "")")
-print("AUTHOR:\\(a[PDFDocumentAttribute.authorAttribute] ?? "")")
-print("SUBJECT:\\(a[PDFDocumentAttribute.subjectAttribute] ?? "")")
-print("KEYWORDS:\\(a[PDFDocumentAttribute.keywordsAttribute] ?? "")")
-print("OUTLINE:\\(doc.outlineRoot?.child(at: 0)?.label ?? "")")
-print("TEXT:\\(doc.page(at: 0)?.string ?? "")")`,
+for path in CommandLine.arguments.dropFirst() {
+  let doc = PDFDocument(url: URL(fileURLWithPath: path))!
+  let a = doc.documentAttributes ?? [:]
+  print("TITLE:\\(a[PDFDocumentAttribute.titleAttribute] ?? "")")
+  print("AUTHOR:\\(a[PDFDocumentAttribute.authorAttribute] ?? "")")
+  print("SUBJECT:\\(a[PDFDocumentAttribute.subjectAttribute] ?? "")")
+  print("KEYWORDS:\\(a[PDFDocumentAttribute.keywordsAttribute] ?? "")")
+  print("OUTLINE:\\(doc.outlineRoot?.child(at: 0)?.label ?? "")")
+  print("TEXT:\\(doc.page(at: 0)?.string ?? "")")
+  print("${SWIFT_PDF_SEP}")
+}`,
+        ...paths,
       ],
       { encoding: "utf8" },
     );
+    return raw.split(`${SWIFT_PDF_SEP}\n`).slice(0, pdfs.length);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+function inspectWithSwiftPdfKit(pdfBytes: Uint8Array): string {
+  return inspectManyWithSwiftPdfKit([pdfBytes])[0] ?? "";
 }
 
 describe.skipIf(!HAS_WASM)("#3965 unconditional /Info & XMP /Metadata clearing", () => {
   it("clears /Title, /Author, /Subject, /Keywords, custom /Info, and Catalog/Page/Image XMP in Rust WASM & TS while keeping structures", async () => {
     const { core } = await loadWasm();
     const pdf = buildRichMetadataPdf();
+    const rsOutputs: Uint8Array[] = [];
     for (const tokens of [
       ["홍길동"],
       ["이름: 홍길동"],
@@ -216,6 +235,7 @@ describe.skipIf(!HAS_WASM)("#3965 unconditional /Info & XMP /Metadata clearing",
         { scrubSideCopies: true, redactedTokens: tokens },
         core,
       );
+      rsOutputs.push(rs.bytes);
       const ts = scrubAndVerifyPostRedaction(pdf, {
         scrubSideCopies: true,
         redactedTokens: tokens,
@@ -239,8 +259,9 @@ describe.skipIf(!HAS_WASM)("#3965 unconditional /Info & XMP /Metadata clearing",
           out.warnings.every((w) => !w.includes("홍길동") && !w.includes("gildong@example.com")),
         ).toBe(true);
       }
-      if (hasSwiftPdfKit()) {
-        const report = inspectWithSwiftPdfKit(rs.bytes);
+    }
+    if (hasSwiftPdfKit()) {
+      for (const report of inspectManyWithSwiftPdfKit(rsOutputs)) {
         expect(report).toContain("TITLE:\n");
         expect(report).toContain("AUTHOR:\n");
         expect(report).toContain("SUBJECT:\n");
