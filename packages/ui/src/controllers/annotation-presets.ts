@@ -1,7 +1,34 @@
-import type { Annotation, AnnotationColor, AnnotationPoint } from "@vellum-sdk/core";
+import {
+  type Annotation,
+  type AnnotationColor,
+  type AnnotationPoint,
+  isSafeAnnotationImageDataUrl,
+} from "@vellum-sdk/core";
 import { clamp01 } from "./annotation-geometry.js";
 
 export type StampPreset = "APPROVED" | "CONFIDENTIAL" | "DRAFT" | "REVIEWED";
+
+export interface CustomStampConfig {
+  text: string;
+  colorHex: string;
+  imageDataUrl: string | null;
+  imageAspect?: number;
+}
+
+export function createDefaultCustomStamp(): CustomStampConfig {
+  return { text: "", colorHex: "#dc2626", imageDataUrl: null };
+}
+
+export function parseHexColor(hex: string): AnnotationColor {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+  if (!m) return { r: 220, g: 38, b: 38, a: 255 };
+  return {
+    r: Number.parseInt(m[1] ?? "dc", 16),
+    g: Number.parseInt(m[2] ?? "26", 16),
+    b: Number.parseInt(m[3] ?? "26", 16),
+    a: 255,
+  };
+}
 
 export const STAMP_PRESETS: readonly StampPreset[] = [
   "APPROVED",
@@ -26,9 +53,29 @@ export function createStampAnnotation(
   preset: StampPreset,
   label?: string,
   author: string | null = null,
+  custom?: CustomStampConfig,
 ): Annotation {
-  const width = 0.2;
-  const height = 0.06;
+  const customImage =
+    custom?.imageDataUrl && isSafeAnnotationImageDataUrl(custom.imageDataUrl)
+      ? custom.imageDataUrl
+      : null;
+  const customText = custom?.text.trim() ?? "";
+  let width = 0.2;
+  let height = 0.06;
+  let color = STAMP_COLORS[preset];
+  let stampLabel = label || preset;
+
+  if (customImage) {
+    const aspect = custom?.imageAspect && custom.imageAspect > 0 ? custom.imageAspect : 1;
+    height = Math.max(0.04, Math.min(0.22, width / aspect));
+    color = parseHexColor(custom?.colorHex ?? "#dc2626");
+    stampLabel = customText || "STAMP";
+  } else if (customText) {
+    width = Math.max(0.16, Math.min(0.36, 0.08 + customText.length * 0.014));
+    color = parseHexColor(custom?.colorHex ?? "#dc2626");
+    stampLabel = customText;
+  }
+
   return {
     id,
     pageIndex,
@@ -38,11 +85,23 @@ export function createStampAnnotation(
       width,
       height,
     },
-    color: STAMP_COLORS[preset],
+    color,
     author,
     createdAt: new Date().toISOString(),
-    kind: { type: "stamp", label: label || preset },
+    kind: customImage
+      ? { type: "stamp", label: stampLabel, imageDataUrl: customImage }
+      : { type: "stamp", label: stampLabel },
   };
+}
+
+export function createDraftStamp(
+  id: string,
+  pageIndex: number,
+  point: AnnotationPoint,
+  preset: StampPreset,
+  custom: CustomStampConfig,
+): Annotation {
+  return createStampAnnotation(id, pageIndex, point, preset, undefined, null, custom);
 }
 
 export function createWatermarkAnnotation(

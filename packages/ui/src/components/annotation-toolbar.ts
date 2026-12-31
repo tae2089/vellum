@@ -1,4 +1,8 @@
-import type { AnnotationHistoryState, VellumUiMessages } from "@vellum-sdk/core";
+import {
+  type AnnotationHistoryState,
+  isSafeAnnotationImageDataUrl,
+  type VellumUiMessages,
+} from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import {
@@ -7,7 +11,12 @@ import {
   canEditAllAnnotations,
 } from "../controllers/annotation-access.js";
 import type { AnnotationController, AnnotationTool } from "../controllers/annotation-controller.js";
-import { STAMP_PRESETS, type StampPreset } from "../controllers/annotation-presets.js";
+import {
+  type CustomStampConfig,
+  createDefaultCustomStamp,
+  STAMP_PRESETS,
+  type StampPreset,
+} from "../controllers/annotation-presets.js";
 import { byKeyboard, focusForTool, focusPage } from "./annotation-keyboard.js";
 import { icon } from "./icons.js";
 
@@ -29,9 +38,11 @@ export interface ToolOptionsProps {
   tool: AnnotationTool;
   noteText: string;
   stampPreset: StampPreset;
+  customStamp?: CustomStampConfig;
   annotationsSupported?: boolean;
   messages: VellumUiMessages;
   onStampPresetChange: (preset: StampPreset) => void;
+  onCustomStampChange?: (patch: Partial<CustomStampConfig>) => void;
   onNoteTextChange: (text: string) => void;
 }
 
@@ -51,6 +62,7 @@ export function annotationToolbarState(controller: AnnotationController) {
     tool: controller.tool,
     noteText: controller.noteText,
     stampPreset: controller.stampPreset,
+    customStamp: controller.customStamp,
     history: controller.history,
     commentsOpen: controller.commentsOpen,
     hasSelection: canDeleteSelected(controller),
@@ -117,22 +129,97 @@ export function renderAnnotationToolbar(props: AnnotationToolbarProps): Template
   `;
 }
 
+function readCustomStampImage(
+  file: File,
+  onLoaded: (patch: Partial<CustomStampConfig>) => void,
+): void {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const dataUrl = typeof reader.result === "string" ? reader.result : null;
+    if (!dataUrl || !isSafeAnnotationImageDataUrl(dataUrl)) return;
+    if (typeof Image === "undefined") {
+      onLoaded({ imageDataUrl: dataUrl, imageAspect: 1 });
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      const aspect = img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 1;
+      onLoaded({ imageDataUrl: dataUrl, imageAspect: aspect });
+    };
+    img.onerror = () => onLoaded({ imageDataUrl: dataUrl, imageAspect: 1 });
+    img.src = dataUrl;
+  };
+  reader.readAsDataURL(file);
+}
+
 /** What the chosen tool still needs before it is used on the page. */
 export function renderToolOptions(props: ToolOptionsProps): TemplateResult | typeof nothing {
   const { tool, messages, annotationsSupported = true } = props;
   if (tool === "stamp") {
+    const custom = props.customStamp ?? createDefaultCustomStamp();
+    const hasCustom = Boolean(custom.text.trim() || custom.imageDataUrl);
     return html`
       <div class="tool-options" role="group" aria-label=${messages.stamp}>
         ${STAMP_PRESETS.map(
           (preset) => html`<button type="button" class="stamp-option" data-stamp=${preset}
-            aria-pressed=${props.stampPreset === preset ? "true" : "false"}
+            aria-pressed=${!hasCustom && props.stampPreset === preset ? "true" : "false"}
             ?disabled=${!annotationsSupported}
             @click=${(event: MouseEvent) => {
               const root = byKeyboard(event);
+              props.onCustomStampChange?.({ text: "", imageDataUrl: null });
               props.onStampPresetChange(preset);
               if (root) void focusPage(root);
             }}>${stampLabel(preset, messages)}</button>`,
         )}
+        <input
+          type="text"
+          class="stamp-custom-input"
+          data-stamp-custom-text
+          ?disabled=${!annotationsSupported}
+          placeholder="Custom text..."
+          aria-label="Custom stamp text"
+          .value=${live(custom.text)}
+          @input=${(e: Event) =>
+            props.onCustomStampChange?.({
+              text: (e.target as HTMLInputElement).value,
+              imageDataUrl: null,
+            })}
+        />
+        <input
+          type="color"
+          class="stamp-custom-color"
+          data-stamp-custom-color
+          ?disabled=${!annotationsSupported}
+          aria-label="Custom stamp color"
+          .value=${custom.colorHex}
+          @input=${(e: Event) =>
+            props.onCustomStampChange?.({ colorHex: (e.target as HTMLInputElement).value })}
+        />
+        <label class="stamp-option stamp-upload-btn" title="Upload stamp image (PNG/JPG/WebP)">
+          <span>Image</span>
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            data-stamp-image-input
+            ?disabled=${!annotationsSupported}
+            hidden
+            @change=${(e: Event) => {
+              const input = e.target as HTMLInputElement;
+              const file = input.files?.[0];
+              if (file) {
+                readCustomStampImage(file, (patch) => props.onCustomStampChange?.(patch));
+              }
+              input.value = "";
+            }}
+          />
+        </label>
+        ${
+          custom.imageDataUrl
+            ? html`<button type="button" class="stamp-option" data-stamp-image-clear
+                aria-label="Clear custom stamp image"
+                @click=${() => props.onCustomStampChange?.({ imageDataUrl: null })}>×</button>`
+            : nothing
+        }
       </div>
     `;
   }

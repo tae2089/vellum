@@ -8,6 +8,7 @@ import {
   type VellumEngine,
 } from "@vellum-sdk/core";
 import type { AnnotationController } from "./annotation-controller.js";
+import { isResizableAnnotation, resizeAnnotation } from "./annotation-resize.js";
 import { translateAnnotation } from "./annotation-translation.js";
 
 interface EditHost {
@@ -132,6 +133,15 @@ export function annotationEdits({ annotations, engine, emitMutation }: EditHost)
       return submit(mark, (current) =>
         movable(current) && engine.getState().rotation === rotation
           ? translateAnnotation(current, delta, rotation)
+          : current,
+      );
+    },
+    resize(mark: Annotation, delta: AnnotationPoint, rotation: Rotation, keepAspect: boolean) {
+      return submit(mark, (current) =>
+        movable(current) &&
+        isResizableAnnotation(current) &&
+        engine.getState().rotation === rotation
+          ? resizeAnnotation(current, delta, rotation, keepAspect)
           : current,
       );
     },

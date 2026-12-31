@@ -117,6 +117,10 @@ export function annotationChrome(props: ViewerShellProps) {
       ? renderToolOptions({
           ...common,
           onStampPresetChange: props.onStampPresetChange,
+          onCustomStampChange: (patch) => {
+            Object.assign(annotations.customStamp, patch);
+            props.onStampPresetChange(annotations.stampPreset);
+          },
           onNoteTextChange: props.onNoteTextChange,
         })
       : nothing,

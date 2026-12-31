@@ -1,0 +1,90 @@
+import type { Annotation } from "@vellum-sdk/core";
+import { describe, expect, it } from "vitest";
+import { createStampAnnotation, parseHexColor } from "../src/controllers/annotation-presets.js";
+import { isResizableAnnotation, resizeAnnotation } from "../src/controllers/annotation-resize.js";
+
+const SAMPLE_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+describe("custom stamps", () => {
+  it("parses valid hex colors and falls back safely on invalid input", () => {
+    expect(parseHexColor("#1d4ed8")).toEqual({ r: 29, g: 78, b: 216, a: 255 });
+    expect(parseHexColor("bad")).toEqual({ r: 220, g: 38, b: 38, a: 255 });
+  });
+
+  it("creates custom text stamp with dynamic width and custom color", () => {
+    const stamp = createStampAnnotation("s1", 0, { x: 0.5, y: 0.5 }, "APPROVED", undefined, null, {
+      text: "CONFIRMED 2026",
+      colorHex: "#2563eb",
+      imageDataUrl: null,
+    });
+    expect(stamp.kind).toEqual({ type: "stamp", label: "CONFIRMED 2026" });
+    expect(stamp.color).toEqual({ r: 37, g: 99, b: 235, a: 255 });
+    expect(stamp.rect.width).toBeGreaterThan(0.2);
+  });
+
+  it("creates safe image stamp preserving image aspect ratio", () => {
+    const stamp = createStampAnnotation("s2", 0, { x: 0.5, y: 0.5 }, "APPROVED", undefined, null, {
+      text: "SEAL",
+      colorHex: "#dc2626",
+      imageDataUrl: SAMPLE_PNG,
+      imageAspect: 2,
+    });
+    expect(stamp.kind).toEqual({ type: "stamp", label: "SEAL", imageDataUrl: SAMPLE_PNG });
+    expect(stamp.rect.width).toBeCloseTo(0.2, 4);
+    expect(stamp.rect.height).toBeCloseTo(0.1, 4);
+  });
+
+  it("rejects unsafe image data URLs and falls back to preset", () => {
+    const stamp = createStampAnnotation("s3", 0, { x: 0.5, y: 0.5 }, "DRAFT", undefined, null, {
+      text: "",
+      colorHex: "#111111",
+      imageDataUrl: "javascript:alert(1)",
+    });
+    expect(stamp.kind).toEqual({ type: "stamp", label: "DRAFT" });
+  });
+});
+
+describe("resizeAnnotation", () => {
+  const baseStamp: Annotation = {
+    id: "st1",
+    pageIndex: 0,
+    rect: { x: 0.2, y: 0.3, width: 0.2, height: 0.1 },
+    color: { r: 22, g: 163, b: 74, a: 255 },
+    author: null,
+    createdAt: "2026-01-01T00:00:00Z",
+    kind: { type: "stamp", label: "APPROVED" },
+  };
+
+  it("marks box annotations as resizable", () => {
+    expect(isResizableAnnotation(baseStamp)).toBe(true);
+    expect(isResizableAnnotation({ ...baseStamp, kind: { type: "note", contents: "hi" } })).toBe(
+      false,
+    );
+  });
+
+  it("resizes freely and clamps to page bounds when rotation is 0", () => {
+    const grown = resizeAnnotation(baseStamp, { x: 0.1, y: 0.05 }, 0, false);
+    expect(grown.rect.width).toBeCloseTo(0.3, 4);
+    expect(grown.rect.height).toBeCloseTo(0.15, 4);
+
+    const clamped = resizeAnnotation(baseStamp, { x: 5, y: 5 }, 0, false);
+    expect(clamped.rect.width).toBeCloseTo(0.8, 4);
+    expect(clamped.rect.height).toBeCloseTo(0.7, 4);
+  });
+
+  it("preserves aspect ratio when keepAspect=true", () => {
+    const scaled = resizeAnnotation(baseStamp, { x: 0.1, y: 0.01 }, 0, true);
+    expect(scaled.rect.width / scaled.rect.height).toBeCloseTo(2, 3);
+  });
+
+  it("handles 90, 180, and 270 degree rotations consistently", () => {
+    for (const rot of [90, 180, 270] as const) {
+      const next = resizeAnnotation(baseStamp, { x: 0.05, y: 0.04 }, rot, false);
+      expect(next.rect.x).toBeGreaterThanOrEqual(0);
+      expect(next.rect.y).toBeGreaterThanOrEqual(0);
+      expect(next.rect.x + next.rect.width).toBeLessThanOrEqual(1.0001);
+      expect(next.rect.y + next.rect.height).toBeLessThanOrEqual(1.0001);
+    }
+  });
+});
