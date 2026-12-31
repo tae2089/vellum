@@ -245,29 +245,40 @@ function rotatePointAround(
   cx: number,
   cy: number,
   rad: number,
+  pageWidth = 1,
+  pageHeight = 1,
 ): AnnotationPoint {
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
-  const dx = pt.x - cx;
-  const dy = pt.y - cy;
+  const dx = (pt.x - cx) * pageWidth;
+  const dy = (pt.y - cy) * pageHeight;
   return {
-    x: clamp01(cx + dx * cos - dy * sin),
-    y: clamp01(cy + dx * sin + dy * cos),
+    x: clamp01(cx + (dx * cos - dy * sin) / pageWidth),
+    y: clamp01(cy + (dx * sin + dy * cos) / pageHeight),
   };
 }
 
 /**
  * Rotates a stamp (`rotationDeg`) or vector/box shape (`polygon`, `arrow`, `rectangle`)
- * by `deltaDeg` around its center. Rectangles convert into a rotated 4-vertex polygon
- * so PDF save and XFDF export remain intact without schema changes.
+ * by `deltaDeg` around its center in physical page coordinates (`pageWidth × pageHeight`).
+ * Rectangles convert into a rotated 4-vertex polygon so PDF save and XFDF export remain
+ * intact without schema changes.
  */
-export function rotateAnnotation(mark: Annotation, angleDeg: number, deltaDeg = 0): Annotation {
+export function rotateAnnotation(
+  mark: Annotation,
+  angleDeg: number,
+  deltaDeg = 0,
+  pageWidth = 1,
+  pageHeight = 1,
+): Annotation {
   if (mark.kind.type === "stamp") return rotateStampAnnotation(mark, angleDeg);
   const cx = mark.rect.x + mark.rect.width / 2;
   const cy = mark.rect.y + mark.rect.height / 2;
   const rad = (deltaDeg * Math.PI) / 180;
   if (mark.kind.type === "polygon") {
-    const vertices = mark.kind.vertices.map((v) => rotatePointAround(v, cx, cy, rad));
+    const vertices = mark.kind.vertices.map((v) =>
+      rotatePointAround(v, cx, cy, rad, pageWidth, pageHeight),
+    );
     return {
       ...mark,
       rect: boundingRectFromPoints(vertices),
@@ -275,8 +286,8 @@ export function rotateAnnotation(mark: Annotation, angleDeg: number, deltaDeg = 
     };
   }
   if (mark.kind.type === "arrow") {
-    const start = rotatePointAround(mark.kind.start, cx, cy, rad);
-    const end = rotatePointAround(mark.kind.end, cx, cy, rad);
+    const start = rotatePointAround(mark.kind.start, cx, cy, rad, pageWidth, pageHeight);
+    const end = rotatePointAround(mark.kind.end, cx, cy, rad, pageWidth, pageHeight);
     return {
       ...mark,
       rect: boundingRectFromPoints([start, end]),
@@ -291,7 +302,7 @@ export function rotateAnnotation(mark: Annotation, angleDeg: number, deltaDeg = 
       { x: x + width, y: y + height },
       { x, y: y + height },
     ];
-    const vertices = corners.map((c) => rotatePointAround(c, cx, cy, rad));
+    const vertices = corners.map((c) => rotatePointAround(c, cx, cy, rad, pageWidth, pageHeight));
     return {
       ...mark,
       rect: boundingRectFromPoints(vertices),
