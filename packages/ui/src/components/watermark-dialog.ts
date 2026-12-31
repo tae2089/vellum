@@ -2,6 +2,7 @@ import type { Annotation, VellumUiMessages } from "@vellum-sdk/core";
 import { html, nothing } from "lit";
 import { keyed } from "lit/directives/keyed.js";
 import type { AnnotationEdits } from "../controllers/annotation-edits.js";
+import { colorToHex, parseHexColor } from "../controllers/annotation-presets.js";
 import {
   type AddWatermark,
   DEFAULT_WATERMARK,
@@ -14,7 +15,7 @@ interface DialogOptions {
   name: "add" | "edit";
   heading: string;
   submitLabel: string | undefined;
-  initial: { text: string; opacity: number };
+  initial: { text: string; opacity: number; colorHex: string; rotationDeg: number };
   /** Number of pages to offer; omitted when an existing watermark is edited. */
   pageCount?: number;
   messages: VellumUiMessages;
@@ -31,7 +32,7 @@ function openDialog(event: Event) {
 function showDialog(dialog: HTMLDialogElement) {
   if (dialog.open) return;
   dialog.querySelector("form")?.reset();
-  updateOpacity(dialog);
+  updateOutputs(dialog);
   showError(dialog, "");
   dialog.showModal();
   dialog.querySelector<HTMLInputElement>('input[type="text"]')?.select();
@@ -41,10 +42,13 @@ function closeDialog(event: Event) {
   (event.currentTarget as HTMLElement).closest("dialog")?.close();
 }
 
-function updateOpacity(root: ParentNode) {
-  const range = root.querySelector<HTMLInputElement>('input[type="range"]');
-  const output = root.querySelector("output");
-  if (range && output) output.value = `${range.value}%`;
+function updateOutputs(root: ParentNode) {
+  const opacity = root.querySelector<HTMLInputElement>('input[name="opacity"]');
+  const opacityOut = root.querySelector<HTMLOutputElement>('output[data-output="opacity"]');
+  if (opacity && opacityOut) opacityOut.value = `${opacity.value}%`;
+  const rotation = root.querySelector<HTMLInputElement>('input[name="rotation"]');
+  const rotationOut = root.querySelector<HTMLOutputElement>('output[data-output="rotation"]');
+  if (rotation && rotationOut) rotationOut.value = `${rotation.value}°`;
 }
 
 function showError(root: ParentNode, text: string) {
@@ -73,9 +77,21 @@ async function submitDialog(event: SubmitEvent, { initial, messages, apply }: Di
   const value = Number(data.get("opacity"));
   // Keep an imported value such as 0.333 when the slider did not move.
   const opacity = value === percent(initial.opacity) ? initial.opacity : value / 100;
+  const colorHex = String(data.get("color") ?? initial.colorHex);
+  const rawRotation = Number(data.get("rotation") ?? initial.rotationDeg);
+  const rotationDeg =
+    rawRotation === Math.round(initial.rotationDeg) ? initial.rotationDeg : rawRotation;
   button.disabled = true;
   try {
-    if (await apply({ text, opacity, allPages: data.get("pages") === "all" }))
+    if (
+      await apply({
+        text,
+        opacity,
+        colorHex,
+        rotationDeg,
+        allPages: data.get("pages") === "all",
+      })
+    )
       form.closest("dialog")?.close();
     else showError(form, messages.annotationEditFailed);
   } catch {
@@ -94,16 +110,23 @@ function renderDialog(options: DialogOptions) {
     <form novalidate @submit=${(event: SubmitEvent) => submitDialog(event, options)}
       @input=${(event: Event) => {
         const form = event.currentTarget as HTMLFormElement;
-        updateOpacity(form);
+        updateOutputs(form);
         showError(form, "");
       }}>
       <h2 id=${headingId}>${heading}</h2>
       <label>${messages.watermarkText}
         <input type="text" name="text" required autocomplete="off" .defaultValue=${initial.text} />
       </label>
-      <label class="range-label">${messages.watermarkOpacity} <output .value=${`${percent(initial.opacity)}%`}></output>
+      <label class="color-row">${messages.watermarkColor ?? "Color"}
+        <input type="color" name="color" aria-label=${messages.watermarkColor ?? "Color"} .defaultValue=${initial.colorHex} />
+      </label>
+      <label class="range-label">${messages.watermarkOpacity} <output data-output="opacity" .value=${`${percent(initial.opacity)}%`}></output>
         <input type="range" name="opacity" min=${Math.min(5, percent(initial.opacity))} max="100" aria-label=${messages.watermarkOpacity ?? nothing}
           .defaultValue=${String(percent(initial.opacity))} />
+      </label>
+      <label class="range-label">${messages.watermarkRotation ?? "Rotation"} <output data-output="rotation" .value=${`${Math.round(initial.rotationDeg)}°`}></output>
+        <input type="range" name="rotation" min="-180" max="180" step="5" aria-label=${messages.watermarkRotation ?? "Rotation"}
+          .defaultValue=${String(Math.round(initial.rotationDeg))} />
       </label>
       ${
         pageCount === undefined
@@ -169,11 +192,29 @@ export function renderEditWatermark(
                   name: "edit",
                   heading: messages.watermark,
                   submitLabel: messages.saveAnnotationEdit,
-                  initial: kind,
+                  initial: {
+                    text: kind.text,
+                    opacity: kind.opacity,
+                    colorHex: colorToHex(mark.color),
+                    rotationDeg: kind.rotationDeg,
+                  },
                   messages,
-                  apply: async ({ text, opacity }) =>
-                    (text === kind.text && opacity === kind.opacity) ||
-                    edits.setWatermark(mark, text, opacity),
+                  apply: async ({ text, opacity, colorHex, rotationDeg }) => {
+                    const nextColor = colorHex ? parseHexColor(colorHex) : mark.color;
+                    const sameColor =
+                      nextColor.r === mark.color.r &&
+                      nextColor.g === mark.color.g &&
+                      nextColor.b === mark.color.b &&
+                      nextColor.a === mark.color.a;
+                    const nextRot = rotationDeg ?? kind.rotationDeg;
+                    return (
+                      (text === kind.text &&
+                        opacity === kind.opacity &&
+                        nextRot === kind.rotationDeg &&
+                        sameColor) ||
+                      edits.setWatermark(mark, text, opacity, nextRot, nextColor)
+                    );
+                  },
                 }),
               ),
             )

@@ -7,15 +7,27 @@ import {
 import type { AnnotationController } from "./annotation-controller.js";
 import { queueAnnotationChange } from "./annotation-edits.js";
 import { createAnnotationId } from "./annotation-filter.js";
-import { createWatermarkAnnotation } from "./annotation-presets.js";
+import { createWatermarkAnnotation, parseHexColor } from "./annotation-presets.js";
 
-export const DEFAULT_WATERMARK = { text: "CONFIDENTIAL", opacity: 0.18 };
+export const DEFAULT_WATERMARK = {
+  text: "CONFIDENTIAL",
+  opacity: 0.18,
+  colorHex: "#64748b",
+  rotationDeg: -35,
+};
 
 export interface WatermarkInput {
   text: string;
   /** 0 to 1. */
   opacity: number;
+  colorHex?: string;
+  rotationDeg?: number;
   allPages: boolean;
+}
+
+export function clampWatermarkRotation(deg?: number): number {
+  if (deg === undefined || !Number.isFinite(deg)) return DEFAULT_WATERMARK.rotationDeg;
+  return Math.max(-180, Math.min(180, Math.round(deg)));
 }
 
 /** Resolves to false when nothing was added. */
@@ -50,18 +62,21 @@ function watermarkXfdf(pages: readonly PageInfo[], marks: readonly Annotation[])
 export function insertWatermark(
   annotations: AnnotationController,
   engine: VellumEngine,
-  { text, opacity, allPages }: WatermarkInput,
+  { text, opacity, colorHex, rotationDeg, allPages }: WatermarkInput,
 ): Promise<boolean> {
   const { document, currentPage } = engine.getState();
   const label = text.trim();
+  const color = colorHex ? parseHexColor(colorHex) : undefined;
+  const rotation = clampWatermarkRotation(rotationDeg);
   const create = (pageIndex: number) =>
     createWatermarkAnnotation(
       createAnnotationId("wm"),
       pageIndex,
       label,
       opacity,
-      undefined,
+      rotation,
       annotations.permissions.currentUser ?? null,
+      color,
     );
   return queueAnnotationChange(annotations, engine, async () => {
     if (!document || !label || !canCreateAnnotation(annotations.permissions)) return false;

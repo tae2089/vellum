@@ -17,6 +17,8 @@ export const annotationEditStyles = css`
   .annotation-dialog legend {padding:0;font-weight:600}
   .annotation-dialog fieldset label {display:flex;align-items:center;gap:7px;margin-top:8px;font-weight:400}
   .annotation-dialog .range-label {margin-top:16px}
+  .annotation-dialog .color-row {display:flex;align-items:center;justify-content:space-between;margin-top:14px}
+  .annotation-dialog input[type="color"] {width:40px;height:28px;padding:2px;border:1px solid var(--vellum-border);border-radius:6px;background:var(--vellum-surface);cursor:pointer}
   .annotation-dialog input[type="range"] {display:block;width:100%;margin:7px 0 0;accent-color:var(--vellum-accent)}
   .annotation-dialog input[type="radio"] {margin:0;accent-color:var(--vellum-accent)}
   .annotation-dialog :is(textarea,input[type="text"]) {

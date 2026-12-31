@@ -1,5 +1,6 @@
 import {
   type Annotation,
+  type AnnotationColor,
   type AnnotationPoint,
   canEditAnnotation,
   layoutFreeText,
@@ -49,12 +50,38 @@ function withText(mark: Annotation, text: string, page?: PageInfo) {
   return mark;
 }
 
-function withWatermark(mark: Annotation, text: string, opacity: number): Annotation {
+function withWatermark(
+  mark: Annotation,
+  text: string,
+  opacity: number,
+  rotationDeg?: number,
+  color?: AnnotationColor,
+): Annotation {
   const { kind } = mark;
   const next = text.trim();
   if (kind.type !== "watermark" || !next) return mark;
-  if (next === kind.text && opacity === kind.opacity) return mark;
-  return { ...mark, kind: { ...kind, text: next, opacity } };
+  const nextRotation =
+    rotationDeg !== undefined && Number.isFinite(rotationDeg)
+      ? Math.max(-180, Math.min(180, Math.round(rotationDeg)))
+      : kind.rotationDeg;
+  const nextColor = color ?? mark.color;
+  const sameColor =
+    nextColor.r === mark.color.r &&
+    nextColor.g === mark.color.g &&
+    nextColor.b === mark.color.b &&
+    nextColor.a === mark.color.a;
+  if (
+    next === kind.text &&
+    opacity === kind.opacity &&
+    nextRotation === kind.rotationDeg &&
+    sameColor
+  )
+    return mark;
+  return {
+    ...mark,
+    color: nextColor,
+    kind: { ...kind, text: next, opacity, rotationDeg: nextRotation },
+  };
 }
 
 const pending = new WeakMap<AnnotationController, Promise<boolean>>();
@@ -132,8 +159,14 @@ export function annotationEdits({ annotations, engine, emitMutation }: EditHost)
           : current,
       );
     },
-    setWatermark(mark: Annotation, text: string, opacity: number) {
-      return submit(mark, (current) => withWatermark(current, text, opacity));
+    setWatermark(
+      mark: Annotation,
+      text: string,
+      opacity: number,
+      rotationDeg?: number,
+      color?: AnnotationColor,
+    ) {
+      return submit(mark, (current) => withWatermark(current, text, opacity, rotationDeg, color));
     },
     move(mark: Annotation, delta: AnnotationPoint, rotation: Rotation) {
       return submit(mark, (current) =>

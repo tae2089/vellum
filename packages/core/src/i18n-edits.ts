@@ -7,6 +7,8 @@ export interface EditUiMessages {
   watermarkCurrentPage?: string;
   watermarkAllPages?: string;
   watermarkAdd?: string;
+  watermarkColor?: string;
+  watermarkRotation?: string;
   remainingRedactionsTitle?: string;
   remainingRedactionsDescription?: string;
   remainingRedactionKindNote?: string;
@@ -42,6 +44,8 @@ export const editsKoUi: EditUiMessages = {
   watermarkCurrentPage: "현재 페이지",
   watermarkAllPages: "전체 페이지",
   watermarkAdd: "워터마크 추가",
+  watermarkColor: "색상",
+  watermarkRotation: "회전 각도",
   remainingRedactionsTitle: "삭제한 정보가 남아 있을 수 있습니다",
   remainingRedactionsDescription:
     "표시하지 않은 다음 항목에 삭제한 정보가 남아 있을 수 있습니다. 보안상 실제 문구는 표시하지 않습니다.",
@@ -81,6 +85,8 @@ export const editsEnUi: EditUiMessages = {
   watermarkCurrentPage: "Current page",
   watermarkAllPages: "All pages",
   watermarkAdd: "Add watermark",
+  watermarkColor: "Color",
+  watermarkRotation: "Rotation",
   remainingRedactionsTitle: "Redacted information may remain",
   remainingRedactionsDescription:
     "The following unredacted items may still contain redacted information. Redacted text is never shown for privacy.",
