@@ -172,6 +172,29 @@ jobs:
       - name: Verify package files
         run: node scripts/verify-package-files.mjs
 
+      # Before npm, which cannot be undone. GitHub's generated notes list every commit and can pass
+      # its limit of 125000 characters.
+      - name: Write release notes from the changelog
+        env:
+          WINDOWS_NOTE: |
+            **Windows:** the app is not signed, so Windows warns on the first start. It needs the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which Windows 11 includes.
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          notes="$RUNNER_TEMP/release-notes.md"
+          changes=$(awk -v heading="## [$version]" '
+            index($0, "## [") == 1 { found = index($0, heading) == 1; next }
+            found' CHANGELOG.md)
+          if ! grep -q '[^[:space:]]' <<< "$changes"; then
+            echo "::error::CHANGELOG.md has no changes under [$version]"
+            exit 1
+          fi
+          printf '%s\n%s\n' "$WINDOWS_NOTE" "$changes" > "$notes"
+          size=$(node -p 'require("node:fs").readFileSync(process.argv[1], "utf8").length' "$notes")
+          if [ "$size" -gt 125000 ]; then
+            echo "::error::The release notes have $size characters; GitHub allows 125000"
+            exit 1
+          fi
+
       - name: Publish packages to npm
         env:
           IS_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
@@ -188,14 +211,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTES: |
-            **Windows:** the app is not signed, so Windows warns on the first start. It needs the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which Windows 11 includes.
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            --draft --notes "$NOTES" \
+            --draft --verify-tag --title "Vellum $GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
             "$RUNNER_TEMP/release-artifacts/sbom.json" \
-            "$RUNNER_TEMP/release-artifacts/asset-manifest.json" \
-            --generate-notes
+            "$RUNNER_TEMP/release-artifacts/asset-manifest.json"
 
   attach-desktop:
     if: startsWith(github.ref, 'refs/tags/v')
