@@ -94,6 +94,14 @@ export function createStampAnnotation(
   };
 }
 
+export {
+  createShapeAnnotation,
+  finishBoxDraft,
+  isValidShapeRect,
+  SHAPE_PRESETS,
+  type ShapePreset,
+} from "./annotation-shape-presets.js";
+
 export function createDraftStamp(
   id: string,
   pageIndex: number,
