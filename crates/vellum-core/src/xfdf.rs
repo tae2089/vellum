@@ -280,6 +280,7 @@ fn write_annotation_body(
         AnnotationKind::Stamp {
             label,
             image_data_url,
+            ..
         } => write_stamp_body(out, tag, label, image_data_url.as_deref()),
         AnnotationKind::Signature {
             image_data_url: Some(url),

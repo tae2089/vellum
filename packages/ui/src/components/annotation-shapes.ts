@@ -24,14 +24,15 @@ function stampBox(
   rotation: Rotation,
   zoom: number,
   page: { width: number; height: number } | undefined,
+  stampAngle = -6,
 ): Record<string, string> {
-  if (!page) return { ...rectStyle(display), transform: `rotate(${rotation - 6}deg)` };
+  if (!page) return { ...rectStyle(display), transform: `rotate(${rotation + stampAngle}deg)` };
   return {
     left: `${(display.x + display.width / 2) * 100}%`,
     top: `${(display.y + display.height / 2) * 100}%`,
     width: `${rect.width * page.width * zoom}px`,
     height: `${rect.height * page.height * zoom}px`,
-    transform: `translate(-50%, -50%) rotate(${rotation - 6}deg)`,
+    transform: `translate(-50%, -50%) rotate(${rotation + stampAngle}deg)`,
   };
 }
 
@@ -54,7 +55,7 @@ export function renderExtendedShape(
           data-annot-type="stamp"
           data-stamp-label=${annot.kind.label}
           ${elementStyle({
-            ...stampBox(annot.rect, display, rotation, zoom, page),
+            ...stampBox(annot.rect, display, rotation, zoom, page, annot.kind.rotationDeg ?? -6),
             "border-color": color,
             color,
           })}

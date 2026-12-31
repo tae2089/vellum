@@ -13,10 +13,11 @@ export interface CustomStampConfig {
   colorHex: string;
   imageDataUrl: string | null;
   imageAspect?: number;
+  rotationDeg?: number;
 }
 
 export function createDefaultCustomStamp(): CustomStampConfig {
-  return { text: "", colorHex: "#dc2626", imageDataUrl: null };
+  return { text: "", colorHex: "#dc2626", imageDataUrl: null, rotationDeg: -6 };
 }
 
 export function parseHexColor(hex: string): AnnotationColor {
@@ -76,6 +77,10 @@ export function createStampAnnotation(
     stampLabel = customText;
   }
 
+  const rotationField =
+    custom?.rotationDeg !== undefined && custom.rotationDeg !== -6
+      ? { rotationDeg: Math.max(-180, Math.min(180, Math.round(custom.rotationDeg))) }
+      : {};
   return {
     id,
     pageIndex,
@@ -89,8 +94,8 @@ export function createStampAnnotation(
     author,
     createdAt: new Date().toISOString(),
     kind: customImage
-      ? { type: "stamp", label: stampLabel, imageDataUrl: customImage }
-      : { type: "stamp", label: stampLabel },
+      ? { type: "stamp", label: stampLabel, imageDataUrl: customImage, ...rotationField }
+      : { type: "stamp", label: stampLabel, ...rotationField },
   };
 }
 

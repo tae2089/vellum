@@ -193,7 +193,8 @@ fn rejects_unsafe_imagedata_urls_on_xfdf_import() {
         imported[1].kind,
         AnnotationKind::Stamp {
             label: "APPROVED".to_string(),
-            image_data_url: None
+            image_data_url: None,
+            rotation_deg: None,
         }
     );
 }

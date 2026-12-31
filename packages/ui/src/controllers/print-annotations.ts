@@ -83,22 +83,28 @@ async function drawStampAnnotation(
   const y = r.y * h;
   const rw = r.width * w;
   const rh = r.height * h;
+  const angleDeg = annot.kind.rotationDeg ?? -6;
+  ctx.save();
+  ctx.translate(x + rw / 2, y + rh / 2);
+  ctx.rotate((angleDeg * Math.PI) / 180);
   if (isSafeAnnotationImageDataUrl(annot.kind.imageDataUrl)) {
     const img = await loadImage(annot.kind.imageDataUrl);
     if (img) {
-      ctx.drawImage(img, x, y, rw, rh);
+      ctx.drawImage(img, -rw / 2, -rh / 2, rw, rh);
+      ctx.restore();
       return;
     }
   }
   ctx.strokeStyle = rgba(annot.color);
   ctx.lineWidth = Math.max(2, h * 0.003);
-  ctx.strokeRect(x, y, rw, rh);
+  ctx.strokeRect(-rw / 2, -rh / 2, rw, rh);
   ctx.fillStyle = rgba(annot.color);
   ctx.font = `bold ${Math.max(10, rh * 0.45).toFixed(1)}px system-ui, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(annot.kind.label, x + rw / 2, y + rh / 2);
+  ctx.fillText(annot.kind.label, 0, 0);
   ctx.textAlign = "start";
+  ctx.restore();
 }
 
 function drawFreeText(

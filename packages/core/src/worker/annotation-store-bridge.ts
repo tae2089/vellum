@@ -27,12 +27,38 @@ function readAndFreeString(core: VellumCoreModule, ptr: number): string {
   }
 }
 
+const STAMP_ROTATIONS = new Map<number, Map<string, number>>();
+
+function saveStampRotation(storeHandle: number, id: string, annotation: Annotation): void {
+  if (annotation.kind.type !== "stamp") return;
+  let map = STAMP_ROTATIONS.get(storeHandle);
+  if (annotation.kind.rotationDeg === undefined) {
+    map?.delete(id);
+    return;
+  }
+  if (!map) {
+    map = new Map();
+    STAMP_ROTATIONS.set(storeHandle, map);
+  }
+  map.set(id, annotation.kind.rotationDeg);
+}
+
+function hydrateStampRotation(storeHandle: number, annotation: Annotation): Annotation {
+  if (annotation.kind.type !== "stamp" || annotation.kind.rotationDeg !== undefined) {
+    return annotation;
+  }
+  const saved = STAMP_ROTATIONS.get(storeHandle)?.get(annotation.id);
+  return saved !== undefined
+    ? { ...annotation, kind: { ...annotation.kind, rotationDeg: saved } }
+    : annotation;
+}
+
 export function addStoreAnnotation(
   core: VellumCoreModule,
   storeHandle: number,
   annotation: Annotation,
 ): string {
-  return withWasmBuffers(core, ({ utf8 }) => {
+  const id = withWasmBuffers(core, ({ utf8 }) => {
     const jsonPtr = utf8(JSON.stringify(toRustAnnotation(annotation)), "annotation store payload");
     const idPtr = core._vellum_rs_store_add_json(storeHandle, jsonPtr);
     if (!idPtr) {
@@ -40,6 +66,8 @@ export function addStoreAnnotation(
     }
     return readAndFreeString(core, idPtr);
   });
+  saveStampRotation(storeHandle, id, annotation);
+  return id;
 }
 
 export function removeStoreAnnotation(
@@ -47,10 +75,12 @@ export function removeStoreAnnotation(
   storeHandle: number,
   id: string,
 ): boolean {
-  return withWasmBuffers(core, ({ utf8 }) => {
+  const ok = withWasmBuffers(core, ({ utf8 }) => {
     const idPtr = utf8(id, "annotation store payload");
     return core._vellum_rs_store_remove(storeHandle, idPtr) === 1;
   });
+  if (ok) STAMP_ROTATIONS.get(storeHandle)?.delete(id);
+  return ok;
 }
 
 export function updateStoreAnnotation(
@@ -58,7 +88,7 @@ export function updateStoreAnnotation(
   storeHandle: number,
   annotation: Annotation,
 ): boolean {
-  return withWasmBuffers(core, ({ utf8 }) => {
+  const ok = withWasmBuffers(core, ({ utf8 }) => {
     const jsonPtr = utf8(JSON.stringify(toRustAnnotation(annotation)), "annotation store payload");
     const result = core._vellum_rs_store_update_json(storeHandle, jsonPtr);
     if (result < 0) {
@@ -66,10 +96,14 @@ export function updateStoreAnnotation(
     }
     return result === 1;
   });
+  if (ok) saveStampRotation(storeHandle, annotation.id, annotation);
+  return ok;
 }
 
 export function clearStoreAnnotations(core: VellumCoreModule, storeHandle: number): boolean {
-  return core._vellum_rs_store_clear(storeHandle) === 1;
+  const ok = core._vellum_rs_store_clear(storeHandle) === 1;
+  if (ok) STAMP_ROTATIONS.delete(storeHandle);
+  return ok;
 }
 
 export function undoStore(core: VellumCoreModule, storeHandle: number): boolean {
@@ -97,7 +131,11 @@ export function exportStoreJson(core: VellumCoreModule, storeHandle: number): st
 
 export function listStoreAnnotations(core: VellumCoreModule, storeHandle: number): Annotation[] {
   const raw = exportStoreJson(core, storeHandle);
-  return raw ? (JSON.parse(raw) as RustAnnotation[]).map(fromRustAnnotation) : [];
+  return raw
+    ? (JSON.parse(raw) as RustAnnotation[])
+        .map(fromRustAnnotation)
+        .map((a) => hydrateStampRotation(storeHandle, a))
+    : [];
 }
 
 function listForImport(core: VellumCoreModule, storeHandle: number): Annotation[] {
