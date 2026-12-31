@@ -58,6 +58,8 @@ export const viewerProperties = properties({
   minRsaKeyBits: size,
   minEcKeyBits: size,
   requireRevocationCheck: flag,
+  warnOnUnload: prop("boolean", true),
+  autoRecover: flag,
   src: prop("string", "", { input: "DocumentSource" }),
 });
 export const workspaceProperties = properties({

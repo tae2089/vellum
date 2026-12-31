@@ -48,6 +48,8 @@ Web Component는 `@vellum-sdk/ui/viewer`에서 `vellum-viewer`를 등록합니�
 | `minRsaKeyBits`                  | `min-rsa-key-bits`                  | `number`                           | `number`                           | `undefined`        |
 | `minEcKeyBits`                   | `min-ec-key-bits`                   | `number`                           | `number`                           | `undefined`        |
 | `requireRevocationCheck`         | `require-revocation-check`          | `boolean`                          | `boolean`                          | `false`            |
+| `warnOnUnload`                   | `warn-on-unload`                    | `boolean`                          | `boolean`                          | `true`             |
+| `autoRecover`                    | `auto-recover`                      | `boolean`                          | `boolean`                          | `false`            |
 | `src`                            | `src`                               | `string`                           | `DocumentSource`                   | `""`               |
 
 ### 메서드

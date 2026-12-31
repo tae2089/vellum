@@ -57,6 +57,8 @@ Shared의 모든 속성과 접근자를 상속한다.
 - property `minRsaKeyBits?: number;`
 - property `minEcKeyBits?: number;`
 - property `requireRevocationCheck: boolean;`
+- property `warnOnUnload: boolean;`
+- property `autoRecover: boolean;`
 - property `src: string;`
 - method `verifySignatures(options?: Parameters<VellumEngine["verifySignatures"]>[0]): Promise<PdfSignatureReport>;`
 - method `clearDocument(): void;`

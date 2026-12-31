@@ -39,6 +39,8 @@ export const surfaces = [
       "minRsaKeyBits",
       "minEcKeyBits",
       "requireRevocationCheck",
+      "warnOnUnload",
+      "autoRecover",
       "src",
     ],
     methods: [

@@ -12,6 +12,7 @@ import {
   type ViewerRenderSnapshot,
 } from "./viewer-host-actions.js";
 import { viewerAccess } from "./viewer-permissions.js";
+import { getViewerRecoveryBannerProps } from "./viewer-recovery.js";
 
 /** Assembles and renders `<vellum-viewer>` shell props to keep `vellum-viewer.ts` concise. */
 export function renderViewerElement(
@@ -49,6 +50,7 @@ export function renderViewerElement(
     ...deps.confirmations.actions(props),
     linkOptions: deps.linkOptions,
     ...viewerAccess(host),
+    ...getViewerRecoveryBannerProps(host),
   });
   return renderViewerShell(shell);
 }

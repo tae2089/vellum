@@ -34,6 +34,7 @@ import {
 } from "./form-layer-options.js";
 import { hwpEditChrome, resolveViewerModeSwitch } from "./hwp-edit-chrome.js";
 import type { LinkLayerOptions } from "./link-layer.js";
+import { renderRecoveryBanner } from "./recovery-banner.js";
 import { renderSearchBar, searchBarState } from "./search-bar.js";
 import { renderSheetTabs } from "./sheet-tabs.js";
 import { documentTools, renderToolsPanel } from "./side-panels.js";
@@ -72,6 +73,9 @@ export interface ViewerShellProps extends ViewerModuleOptions, ViewerToolsState,
   passwordError: string;
   renderInterruption?: string;
   onDismissLoadError?: () => void;
+  recoveryDraftName?: string;
+  onRestoreDraft?: () => void;
+  onDiscardDraft?: () => void;
   replyDrafts?: ReadonlyMap<string, string>;
   onReplyDraftChange?: (parentId: string, value: string) => void;
   maskAuthors?: boolean;
@@ -250,6 +254,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
     }
       ${renderFormMaskNotice(formLayerOpts)}
       ${renderLoadErrorBanner(props)}
+      ${renderRecoveryBanner({ draftName: props.recoveryDraftName, messages, onRestore: props.onRestoreDraft, onDiscard: props.onDiscardDraft })}
       ${renderDocumentWarningsBanner({
         warnings: doc?.warnings,
         expanded: Boolean(props.warningsExpanded),

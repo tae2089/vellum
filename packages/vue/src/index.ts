@@ -109,6 +109,8 @@ const implementation = defineComponent({
       type: Boolean as PropType<Inputs["requireRevocationCheck"]>,
       default: undefined,
     },
+    warnOnUnload: { type: Boolean as PropType<Inputs["warnOnUnload"]>, default: undefined },
+    autoRecover: { type: Boolean as PropType<Inputs["autoRecover"]>, default: undefined },
     src: { type: [String, Object] as PropType<Inputs["src"]>, default: undefined },
   },
   emits: {

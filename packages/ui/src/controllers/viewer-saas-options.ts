@@ -55,6 +55,7 @@ function handleContextMenu(this: EventTarget & Partial<SaasViewerOptions>, event
 }
 
 import { handleViewerSrcChange } from "./viewer-lifecycle.js";
+import { type RecoveryHost, syncViewerRecovery } from "./viewer-recovery.js";
 
 export function runViewerUpdatedHooks(
   host: {
@@ -94,4 +95,5 @@ export function runViewerUpdatedHooks(
     );
   }
   if (changed.has("viewerState")) deps.setupObserver(false);
+  if (changed.has("autoRecover")) syncViewerRecovery(host as unknown as RecoveryHost, changed);
 }
