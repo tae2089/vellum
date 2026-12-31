@@ -1,6 +1,10 @@
 import { type DocxParagraphEdit, getMessages, type VellumLocale } from "@vellum-sdk/core";
 import { css, html, LitElement, type TemplateResult } from "lit";
-import { cloneDocxParagraphs, DocxEditorHistory } from "./docx-editor-history.js";
+import {
+  cloneDocxParagraphs,
+  DocxEditorHistory,
+  normalizeDocxParagraphs,
+} from "./docx-editor-history.js";
 
 export type DocxParagraphAlign = "left" | "center" | "right";
 
@@ -11,6 +15,8 @@ export interface DocxEditorParagraphItem {
   italic?: boolean;
   underline?: boolean;
   align?: DocxParagraphAlign;
+  spacingBeforePt?: number;
+  spacingAfterPt?: number;
 }
 
 export class VellumDocxEditorOverlayElement extends LitElement {
@@ -83,7 +89,8 @@ export class VellumDocxEditorOverlayElement extends LitElement {
       border-radius: 5px;
       box-sizing: border-box;
     }
-    button {
+    .spacing-input { width: 42px; padding: 2px 4px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 11px; text-align: right; }
+  button {
       border: 1px solid #cbd5e1;
       background: #ffffff;
       color: #0f172a;
@@ -190,6 +197,21 @@ export class VellumDocxEditorOverlayElement extends LitElement {
     this.commitSnapshot(this._paragraphs.map((p) => (p.index === index ? { ...p, align } : p)));
   }
 
+  setParagraphSpacing(
+    index: number,
+    field: "spacingBeforePt" | "spacingAfterPt",
+    raw: string,
+  ): void {
+    const val = Math.max(0, Math.min(200, Math.round((Number(raw) || 0) * 10) / 10));
+    this.commitSnapshot(
+      this._paragraphs.map((p) => (p.index === index ? { ...p, [field]: val } : p)),
+    );
+  }
+
+  autoTidyParagraphs(): void {
+    this.commitSnapshot(normalizeDocxParagraphs(this._paragraphs));
+  }
+
   addParagraph(text = ""): void {
     const maxCurrent = this._paragraphs.reduce((max, p) => Math.max(max, p.index), -1);
     const maxInitial = this.initialParagraphs.reduce((max, p) => Math.max(max, p.index), -1);
@@ -210,7 +232,9 @@ export class VellumDocxEditorOverlayElement extends LitElement {
       p.bold === orig.bold &&
       p.italic === orig.italic &&
       p.underline === orig.underline &&
-      p.align === orig.align
+      p.align === orig.align &&
+      p.spacingBeforePt === orig.spacingBeforePt &&
+      p.spacingAfterPt === orig.spacingAfterPt
     );
   }
 
@@ -226,6 +250,8 @@ export class VellumDocxEditorOverlayElement extends LitElement {
         ...(p.italic !== undefined ? { italic: p.italic } : {}),
         ...(p.underline !== undefined ? { underline: p.underline } : {}),
         ...(p.align !== undefined ? { align: p.align } : {}),
+        ...(p.spacingBeforePt !== undefined ? { spacingBeforePt: p.spacingBeforePt } : {}),
+        ...(p.spacingAfterPt !== undefined ? { spacingAfterPt: p.spacingAfterPt } : {}),
       };
       if (!orig) return { ...base, action: "add" };
       if (this.isParagraphUnchanged(p, orig)) return { ...base, unchanged: true };
@@ -297,6 +323,8 @@ export class VellumDocxEditorOverlayElement extends LitElement {
                 >${a === "left" ? "L" : a === "center" ? "C" : "R"}</button>
               `,
             )}
+            <input type="number" class="spacing-input" data-space-before=${p.index} min="0" max="200" step="2" aria-label="Before (pt)" .value=${String(p.spacingBeforePt ?? 0)} @change=${(e: Event) => this.setParagraphSpacing(p.index, "spacingBeforePt", (e.target as HTMLInputElement).value)} />
+            <input type="number" class="spacing-input" data-space-after=${p.index} min="0" max="200" step="2" aria-label="After (pt)" .value=${String(p.spacingAfterPt ?? 0)} @change=${(e: Event) => this.setParagraphSpacing(p.index, "spacingAfterPt", (e.target as HTMLInputElement).value)} />
             <button
               type="button"
               class="danger"
@@ -334,6 +362,7 @@ export class VellumDocxEditorOverlayElement extends LitElement {
             ?disabled=${!this.canRedo}
             @click=${() => this.redo()}
           >${ui.redo}</button>
+          <button type="button" data-action="docx-auto-tidy" @click=${() => this.autoTidyParagraphs()}>${this.locale === "ko" ? "자동 보정" : "Auto-tidy"}</button>
           <button
             type="button"
             data-action="docx-add-paragraph"
