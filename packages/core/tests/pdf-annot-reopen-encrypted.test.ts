@@ -15,7 +15,7 @@ import { listStoreAnnotations } from "../src/worker/annotation-store-bridge.js";
 import { bakeAnnotationsAndSave } from "../src/worker/pdfium-annot-export.js";
 import { parseFreeTextAppearance, parsePdfDateToIso } from "../src/worker/pdfium-annot-import.js";
 import { linkReplyAnnotationsDetailed } from "../src/worker/pdfium-annot-metadata.js";
-import { finalizeSavedReplyLinks } from "../src/worker/pdfium-annot-reply-save.js";
+import { finalizeSavedAnnotations } from "../src/worker/pdfium-annot-save-finalize.js";
 import {
   clearImportedPdfAnnotations,
   getImportedPdfAnnotations,
@@ -215,11 +215,12 @@ describe("PDF annotation reopen & encrypted reply link preservation (#1625, #156
 
     // Owner password cannot silently strip/overwrite the user password.
     expect(() =>
-      finalizeSavedReplyLinks(
+      finalizeSavedAnnotations(
         mockPdfium,
         1,
         enc,
         [parent, reply],
+        new Map(),
         { includeAnnotations: true },
         "owner-pw",
       ),
@@ -232,11 +233,12 @@ describe("PDF annotation reopen & encrypted reply link preservation (#1625, #156
       _FPDF_SaveAsCopy: (_doc: number, _st: number, _flags: number) => 1,
     } as unknown as PdfiumModule;
     expect(() =>
-      finalizeSavedReplyLinks(
+      finalizeSavedAnnotations(
         stillEncPdfium,
         1,
         enc,
         [parent, reply],
+        new Map(),
         { includeAnnotations: true },
         "user-pw",
       ),

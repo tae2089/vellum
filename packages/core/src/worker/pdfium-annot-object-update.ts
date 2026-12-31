@@ -115,7 +115,8 @@ export function rewriteWithPatchedObjects(
   }
   const objNums = [...byNum.keys()].sort((a, b) => a - b);
   const maxObjNum = objNums.at(-1) ?? 0;
-  const header = encodeRawLatin1("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+  const version = /^%PDF-(\d\.\d)/.exec(decodeRawLatin1(pdfBytes.subarray(0, 8)))?.[1] ?? "1.4";
+  const header = encodeRawLatin1(`%PDF-${version}\n%\xE2\xE3\xCF\xD3\n`);
   const chunks: Uint8Array[] = [header];
   const offsets = new Map<number, number>();
   const generations = new Map<number, number>();

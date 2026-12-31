@@ -5,6 +5,7 @@ import { detectPdfEncryptionState, isPdfEncryptedOrUnknown } from "../pdf-object
 import type { SaveDocumentOptions } from "../types.js";
 import { resolveScrubReEncryptOptions } from "./pdf-worker-save.js";
 import { linkReplyAnnotationsDetailed } from "./pdfium-annot-metadata.js";
+import { type PendingShapes, writePendingShapes } from "./pdfium-annot-shape-save.js";
 import { FPDF_REMOVE_SECURITY, savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 
@@ -13,15 +14,16 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 /**
- * Links `/IRT` reply annotations in saved PDF bytes, decrypting and re-encrypting
- * password-protected documents while preserving original encryption settings (#1561).
- * Throws `VellumError` whenever reply relationships or encryption cannot be preserved.
+ * Writes what PDFium's API cannot: the entries of line and polygon shapes (#4623) and the `/IRT`
+ * links of replies. Password-protected documents are decrypted for it and encrypted again with
+ * their original settings (#1561). Throws `VellumError` whenever any of it cannot be preserved.
  */
-export function finalizeSavedReplyLinks(
+export function finalizeSavedAnnotations(
   pdfium: PdfiumModule,
   tempDoc: number,
   savedBytes: Uint8Array,
   annotations: Annotation[],
+  shapes: PendingShapes,
   options: SaveDocumentOptions,
   password?: string,
 ): ArrayBuffer {
@@ -29,11 +31,13 @@ export function finalizeSavedReplyLinks(
   if (encState === "unknown") {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
-      "Cannot preserve annotation reply links (/IRT): PDF encryption status could not be determined.",
+      "Cannot write shapes and reply links (/IRT): PDF encryption status could not be determined.",
     );
   }
   if (encState === "unencrypted") {
-    return toArrayBuffer(linkReplyAnnotationsDetailed(savedBytes, annotations).bytes);
+    return toArrayBuffer(
+      linkReplyAnnotationsDetailed(writePendingShapes(savedBytes, shapes), annotations).bytes,
+    );
   }
   const reEncryptOpts = options.removeSecurity
     ? null
@@ -42,10 +46,10 @@ export function finalizeSavedReplyLinks(
   if (isPdfEncryptedOrUnknown(plainBytes)) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
-      "Could not decrypt PDF to preserve annotation reply links (/IRT).",
+      "Could not decrypt PDF to write shapes and reply links (/IRT).",
     );
   }
-  const linked = linkReplyAnnotationsDetailed(plainBytes, annotations, {
+  const linked = linkReplyAnnotationsDetailed(writePendingShapes(plainBytes, shapes), annotations, {
     rewriteSingleObjects: Boolean(reEncryptOpts),
   });
   if (linked.unlinkedReplyIds.length > 0) {
@@ -61,7 +65,7 @@ export function finalizeSavedReplyLinks(
   } catch (cause) {
     throw new VellumError(
       "PAGE_OPERATION_FAILED",
-      "Could not preserve encryption while saving annotation reply links (/IRT).",
+      "Could not preserve encryption while saving shapes and reply links (/IRT).",
       { cause },
     );
   }

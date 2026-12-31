@@ -186,12 +186,13 @@ export function createAnnotationKindFromPdf(
         colorOverride: null,
       };
     case 7:
+    case 8:
       return {
         kind: {
           type: "polygon",
           vertices: readAnnotVertices(pdfium, page, annot, pageInfo),
           strokeWidth: readAnnotStrokeWidth(pdfium, annot),
-          closed: true,
+          closed: subtype === 7,
         },
         colorOverride: null,
       };

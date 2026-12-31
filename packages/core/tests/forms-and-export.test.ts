@@ -290,6 +290,21 @@ describe("pdfium-forms & pdfium-annot-export", () => {
         createdAt: null,
         kind: { type: "watermark", text: "DRAFT", opacity: 0.5, rotationDeg: 45 },
       },
+    ];
+
+    bakeAnnotationsAndSave(
+      mod,
+      1,
+      [{ pageIndex: 0, width: 500, height: 800, rotation: 0 }],
+      annots,
+      { includeAnnotations: true, flatten: false },
+    );
+    expect(calls).toContain("AppendAttachmentPoints");
+    expect(calls).toContain("AppendObject");
+  });
+
+  it("throws instead of saving a stand-in when a line or polygon cannot be written (#4623)", () => {
+    const shapes: Annotation[] = [
       {
         id: "ar1",
         pageIndex: 0,
@@ -317,16 +332,20 @@ describe("pdfium-forms & pdfium-annot-export", () => {
         },
       },
     ];
-
-    bakeAnnotationsAndSave(
-      mod,
-      1,
-      [{ pageIndex: 0, width: 500, height: 800, rotation: 0 }],
-      annots,
-      { includeAnnotations: true, flatten: false },
-    );
-    expect(calls).toContain("AppendAttachmentPoints");
-    expect(calls).toContain("AppendObject");
+    for (const shape of shapes) {
+      // The bytes this mock saves are not a PDF, so there is no annotation to turn into a shape.
+      const { mod, calls } = createMockPdfium();
+      expect(() =>
+        bakeAnnotationsAndSave(
+          mod,
+          1,
+          [{ pageIndex: 0, width: 500, height: 800, rotation: 0 }],
+          [shape],
+          { includeAnnotations: true, flatten: false },
+        ),
+      ).toThrowError(expect.objectContaining({ code: "PAGE_OPERATION_FAILED" }));
+      expect(calls).toContain("AppendObject");
+    }
   });
 
   it("throws explicit errors when temp doc load fails or annotation type is unsupported (#173, #199)", () => {
