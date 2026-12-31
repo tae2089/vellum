@@ -1,6 +1,6 @@
 {
   "name": "@vellum-sdk/ui",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Shadow DOM Web Component (<vellum-viewer> and <vellum-workspace>) UI for the Vellum document viewer SDK.",
   "keywords": [
     "vellum",

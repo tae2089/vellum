@@ -51,13 +51,13 @@ node scripts/generate-sbom.mjs --verify --out sbom.json
 
 # 2) 버전 교차 검증 (일치/불일치/확인 불가 판정)
 node scripts/verify-release-versions.mjs \
-  --expected 0.4.0 \
+  --expected 0.4.1 \
   --manifest asset-manifest.json \
   --sbom sbom.json
 
 # JSON 형식 출력
 node scripts/verify-release-versions.mjs \
-  --expected 0.4.0 \
+  --expected 0.4.1 \
   --manifest asset-manifest.json \
   --sbom sbom.json \
   --json
