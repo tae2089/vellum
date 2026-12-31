@@ -15,6 +15,7 @@ import { loadPdfBytesHandle, savePdfDocument } from "../src/worker/pdfium-page-o
 import { applyPdfRedactions } from "../src/worker/pdfium-redaction.js";
 import { scrubRedactedSideCopies } from "../src/worker/pdfium-redaction-metadata.js";
 import type { PdfiumModule } from "../src/worker/pdfium-types.js";
+import { hasSwiftPdfKit, warmUpSwiftPdfKit } from "./helpers/swift-pdfkit.js";
 import { HAS_WASM, loadWasm } from "./xlsx-cell/pdf-annot-helpers.js";
 
 const HAS_CHROMIUM = (() => {
@@ -24,15 +25,6 @@ const HAS_CHROMIUM = (() => {
     return false;
   }
 })();
-
-function hasSwiftPdfKit(): boolean {
-  try {
-    execFileSync("swift", ["-e", 'import PDFKit; print("ok")'], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function buildPdf(objs: string[], infoObjNum = 0): Uint8Array {
   let pdf = "%PDF-1.4\n";
@@ -111,6 +103,8 @@ function encodeAscii85(input: string): string {
   }
   return `${out}~>`;
 }
+
+warmUpSwiftPdfKit();
 
 describe("#3957 /Info, XMP /Metadata, and /Outlines redaction scrubbing", () => {
   it("decodes PDFDocEncoding, UTF-16BE/LE, UTF-8, and hex strings accurately", () => {

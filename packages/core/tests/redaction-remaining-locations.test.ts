@@ -20,18 +20,10 @@ import { loadPdfBytesHandle, savePdfDocument } from "../src/worker/pdfium-page-o
 import type { PdfiumRuntime } from "../src/worker/pdfium-runtime.js";
 import type { PdfiumModule, VellumCoreModule } from "../src/worker/pdfium-types.js";
 import { executeWorkerRedactionsAtomic } from "../src/worker/worker-redaction-exec.js";
+import { hasSwiftPdfKit, warmUpSwiftPdfKit } from "./helpers/swift-pdfkit.js";
 import { HAS_WASM, loadWasm } from "./xlsx-cell/pdf-annot-helpers.js";
 
 const SECRETS = ["홍길동", "hong@example.com", "010-1234-5678"] as const;
-
-function hasSwiftPdfKit(): boolean {
-  try {
-    execFileSync("swift", ["-e", 'import PDFKit; print("ok")'], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function buildClassicPdf(objs: string[]): Uint8Array {
   let pdf = "%PDF-1.4\n";
@@ -209,6 +201,8 @@ function verifySavedWithSwift(saved: Uint8Array, expectKeep: boolean): void {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+warmUpSwiftPdfKit();
 
 describe.skipIf(!HAS_WASM)("#3966 remaining non-body redaction locations", () => {
   const fonts = ["regular", "type3"] as const;

@@ -15,16 +15,9 @@ import { loadPdfBytesHandle, savePdfDocument } from "../src/worker/pdfium-page-o
 import { applyPdfRedactions } from "../src/worker/pdfium-redaction.js";
 import { scrubRedactedSideCopies } from "../src/worker/pdfium-redaction-metadata.js";
 import type { PdfiumModule } from "../src/worker/pdfium-types.js";
+import { maskPdfFileId } from "./helpers/pdf-file-id.js";
+import { hasSwiftPdfKit } from "./helpers/swift-pdfkit.js";
 import { HAS_WASM, loadWasm } from "./xlsx-cell/pdf-annot-helpers.js";
-
-function hasSwiftPdfKit(): boolean {
-  try {
-    execFileSync("swift", ["-e", 'import PDFKit; print("ok")'], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function buildPdf(objs: string[]): Uint8Array {
   let pdf = "%PDF-1.4\n";
@@ -234,9 +227,9 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
       expect(extracted).toContain("KE");
       expect(extracted).not.toContain("S");
       expect(extracted).not.toContain("X");
-      expect(verifyRedactionIntegrity(saved, ["0053", "0058", "/g3", "/g4"]).leakedTerms).toEqual(
-        [],
-      );
+      expect(
+        verifyRedactionIntegrity(maskPdfFileId(saved), ["0053", "0058", "/g3", "/g4"]).leakedTerms,
+      ).toEqual([]);
       pdfium._FPDF_CloseDocument(docHandle);
       pdfium._free(dataPtr);
     }
@@ -281,7 +274,7 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
     expect(extractPageText(pdfium, saved, 0)).toContain("K");
     expect(extractPageText(pdfium, saved, 0)).not.toContain("S");
     expect(extractPageText(pdfium, saved, 1)).toContain("KM");
-    expect(verifyRedactionIntegrity(saved, ["0053", "/g2"]).leakedTerms).toEqual([]);
+    expect(verifyRedactionIntegrity(maskPdfFileId(saved), ["0053", "/g2"]).leakedTerms).toEqual([]);
     pdfium._FPDF_CloseDocument(docHandle);
     pdfium._free(dataPtr);
   });
@@ -369,7 +362,7 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
     const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
     expect(extractPageText(pdfium, saved)).toContain("A");
     expect(extractPageText(pdfium, saved)).not.toContain("S");
-    expect(verifyRedactionIntegrity(saved, ["0053", "/g2"]).leakedTerms).toEqual([]);
+    expect(verifyRedactionIntegrity(maskPdfFileId(saved), ["0053", "/g2"]).leakedTerms).toEqual([]);
     pdfium._FPDF_CloseDocument(docHandle);
     pdfium._free(dataPtr);
   });
@@ -425,7 +418,7 @@ describe.skipIf(!HAS_WASM)("#3946 direct Type 3 content-stream redaction", () =>
     const saved = new Uint8Array(savePdfDocument(pdfium, docHandle));
     expect(extractPageText(pdfium, saved)).toContain("K");
     expect(extractPageText(pdfium, saved)).not.toContain("X");
-    expect(verifyRedactionIntegrity(saved, ["0058"]).leakedTerms).toEqual([]);
+    expect(verifyRedactionIntegrity(maskPdfFileId(saved), ["0058"]).leakedTerms).toEqual([]);
     const rawSaved = decodeRawLatin1(saved);
     expect(rawSaved).not.toContain("/Im1");
     expect(rawSaved).not.toMatch(/\/Subtype\s*\/Image\b/);
