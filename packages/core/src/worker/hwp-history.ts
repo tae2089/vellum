@@ -12,6 +12,7 @@ import type {
   HwpPictureSummary,
   HwpTableSummary,
 } from "./hwp-edit-types.js";
+import { readParagraphBoxes } from "./hwp-paragraph-boxes.js";
 
 const HWPUNIT_PER_PX = 75;
 
@@ -105,10 +106,12 @@ export function readHwpEditSnapshot(
       paraIndex: typeof m.paraIndex === "number" ? m.paraIndex : 0,
     }));
   const paragraphTexts = readParagraphTexts(doc, safeSection, paragraphCount);
+  const paragraphBoxes = readParagraphBoxes(doc, safeSection, paragraphCount);
   return {
     sectionCount,
     paragraphCount,
     paragraphTexts,
+    paragraphBoxes,
     canUndo,
     canRedo,
     tables,

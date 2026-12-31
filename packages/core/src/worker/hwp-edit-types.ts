@@ -147,10 +147,24 @@ export interface HwpMemoSummary {
   paraIndex: number;
 }
 
+export interface HwpParagraphBox {
+  pageIndex: number;
+  sectionIndex: number;
+  paraIndex: number;
+  /** Normalized `[0..1]` box coordinates relative to unrotated page dimensions. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Estimated font size divided by page height for scale-invariant inline editing. */
+  fontSizeRatio?: number;
+}
+
 export interface HwpDocumentEditSnapshot {
   sectionCount: number;
   paragraphCount: number;
   paragraphTexts?: string[];
+  paragraphBoxes?: HwpParagraphBox[];
   canUndo: boolean;
   canRedo: boolean;
   tables: HwpTableSummary[];
@@ -163,6 +177,7 @@ export interface RhwpEditableDocument {
   getPageInfo(pageNum: number): string;
   renderPageSvg(pageNum: number): string;
   getPageText(pageIndex: number): string;
+  getPageTextLayout?(pageNum: number): string;
   clearRenderCaches?(): void;
   getControls?(): string;
   getParagraphLength?(sectionIndex: number, paraIndex: number): number;

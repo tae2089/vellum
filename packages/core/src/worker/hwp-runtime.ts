@@ -115,20 +115,39 @@ function pageLimitAfterEdit(doc: RhwpDocumentInstance, error: unknown): VellumEr
   }
 }
 
+function toNonNegative(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 function readPageInfos(doc: RhwpDocumentInstance): PageInfo[] {
   const count = checkedHwpPageCount(doc.pageCount());
   const pages: PageInfo[] = [];
   for (let i = 0; i < count; i++) {
     let width = DEFAULT_PAGE_WIDTH;
     let height = DEFAULT_PAGE_HEIGHT;
+    let margins: PageInfo["margins"];
     try {
-      const info = JSON.parse(doc.getPageInfo(i)) as { width?: number; height?: number };
+      const info = JSON.parse(doc.getPageInfo(i)) as {
+        width?: number;
+        height?: number;
+        marginTop?: number;
+        marginRight?: number;
+        marginBottom?: number;
+        marginLeft?: number;
+      };
       width = toPositive(info.width, DEFAULT_PAGE_WIDTH);
       height = toPositive(info.height, DEFAULT_PAGE_HEIGHT);
+      const top = toNonNegative(info.marginTop);
+      const right = toNonNegative(info.marginRight);
+      const bottom = toNonNegative(info.marginBottom);
+      const left = toNonNegative(info.marginLeft);
+      if (top !== null && right !== null && bottom !== null && left !== null) {
+        margins = { top, right, bottom, left };
+      }
     } catch {
       // Fallback to A4 default dimensions
     }
-    pages.push({ pageIndex: i, width, height, rotation: 0 });
+    pages.push({ pageIndex: i, width, height, rotation: 0, ...(margins ? { margins } : {}) });
   }
   return pages;
 }

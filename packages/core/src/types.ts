@@ -28,11 +28,20 @@ export type * from "./signature-types.js";
 
 export type Rotation = 0 | 90 | 180 | 270;
 
+export interface PageMargins {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
 export interface PageInfo {
   pageIndex: number;
   width: number;
   height: number;
   rotation: Rotation;
+  /** Unrotated page margins in page units (pt for DOCX, px for HWP) when available. */
+  margins?: PageMargins;
   /** Unrotated PDF `/CropBox` `[x0, y0, x1, y1]` in user-space points when available (#1029). */
   cropBox?: readonly [number, number, number, number];
   /** The page's `/UserUnit`, when it is not 1. `width` and `height` of a loaded document include it. */

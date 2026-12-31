@@ -9,6 +9,11 @@ export interface HwpEncryptionUiMessages {
   hwpInsertParagraph?: string;
   hwpApplyText?: string;
   hwpTextApplied?: string;
+  hwpSynced?: string;
+  hwpSyncing?: string;
+  hwpDirectEditTag?: string;
+  hwpRulerToggle?: string;
+  hwpRulerLabel?: string;
   hwpUnsavedTextWarning?: string;
   hwpParagraphEditorLabel?: string;
   hwpExportHwp?: string;
@@ -120,6 +125,11 @@ export const hwpEncryptionKoUi: HwpEncryptionUiMessages = {
   hwpMemoContent: "메모 내용",
   hwpMemoAdded: "메모를 추가했습니다.",
   hwpTextApplied: "텍스트를 적용했습니다.",
+  hwpSynced: "자동 반영됨",
+  hwpSyncing: "반영 중…",
+  hwpDirectEditTag: "직접 입력",
+  hwpRulerToggle: "눈금자",
+  hwpRulerLabel: "문서 가로 눈금자",
   hwpMemoEmptyError: "메모 내용을 입력해 주세요.",
   hwpMemoOverlapError: "이 문단에는 이미 메모가 있습니다.",
   hwpEditFailed: "편집을 적용하지 못했습니다.",
@@ -184,6 +194,11 @@ export const hwpEncryptionEnUi: HwpEncryptionUiMessages = {
   hwpMemoContent: "Memo text",
   hwpMemoAdded: "Memo added.",
   hwpTextApplied: "Text applied.",
+  hwpSynced: "Synced",
+  hwpSyncing: "Syncing…",
+  hwpDirectEditTag: "Direct edit",
+  hwpRulerToggle: "Ruler",
+  hwpRulerLabel: "Document horizontal ruler",
   hwpMemoEmptyError: "Enter memo text before adding.",
   hwpMemoOverlapError: "A memo already exists on this paragraph.",
   hwpEditFailed: "Could not apply edit.",
