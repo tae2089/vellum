@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { hwpEditChrome } from "../src/components/hwp-edit-chrome.js";
 import type { ViewerShellProps } from "../src/components/viewer-shell.js";
 import {
+  applyHwpCharFormatChange,
   formatHwpEditError,
   getHwpEditState,
   isHwpMimeType,
@@ -119,6 +120,46 @@ describe("Option D hwpEditChrome", () => {
     expect(state.draftText).toBe("수정 초안");
     expect(koMessages.ui.modeEdit).toBe("편집");
     expect(enMessages.ui.modeEdit).toBe("Edit");
+  });
+
+  it("applies char formatting only to the selected text range and falls back to full paragraph", async () => {
+    const calls: unknown[] = [];
+    const viewer = {
+      readOnly: false,
+      requestUpdate: () => {},
+      refreshAfterDocumentChange: () => {},
+      getEngine: () => ({
+        applyHwpEdit: async (cmd: unknown) => {
+          calls.push(cmd);
+          return { applied: true, pageCount: 1, op: "applyCharFormat" };
+        },
+      }),
+    } as unknown as Parameters<typeof applyHwpCharFormatChange>[0];
+    const state = getHwpEditState({}, makeProps("application/x-hwp").viewerState.document);
+    state.committedText = "Vellum 한글 테스트";
+    state.draftText = "Vellum 한글 테스트";
+    state.selectionStart = 7;
+    state.selectionEnd = 9;
+    state.inputFocused = true;
+
+    await applyHwpCharFormatChange(viewer, state, { color: "#dc2626" });
+    expect(state.inputFocused).toBe(false);
+    expect(calls[0]).toMatchObject({
+      op: "applyCharFormat",
+      start: 7,
+      end: 9,
+      format: { color: "#dc2626" },
+    });
+
+    state.selectionStart = 0;
+    state.selectionEnd = 0;
+    await applyHwpCharFormatChange(viewer, state, { bold: true });
+    expect(calls[1]).toMatchObject({
+      op: "applyCharFormat",
+      start: 0,
+      end: "Vellum 한글 테스트".length,
+      format: { bold: true },
+    });
   });
 
   it("derives clean export names and enforces HWP/HWPX encryption guards", () => {
