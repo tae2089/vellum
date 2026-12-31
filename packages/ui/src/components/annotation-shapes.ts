@@ -14,6 +14,34 @@ function toRgba(color: AnnotationColor, alphaOverride?: number): string {
   return `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha.toFixed(2)})`;
 }
 
+/** Builds a scalloped revision-cloud SVG path around `(x, y, w, h)`. */
+export function buildCloudSvgPath(x: number, y: number, w: number, h: number): string {
+  const edges: Array<{ x1: number; y1: number; x2: number; y2: number; nx: number; ny: number }> = [
+    { x1: x, y1: y, x2: x + w, y2: y, nx: 0, ny: -1 },
+    { x1: x + w, y1: y, x2: x + w, y2: y + h, nx: 1, ny: 0 },
+    { x1: x + w, y1: y + h, x2: x, y2: y + h, nx: 0, ny: 1 },
+    { x1: x, y1: y + h, x2: x, y2: y, nx: -1, ny: 0 },
+  ];
+  const segs: string[] = [`M${x.toFixed(2)},${y.toFixed(2)}`];
+  for (const edge of edges) {
+    const len = Math.hypot(edge.x2 - edge.x1, edge.y2 - edge.y1);
+    const count = Math.max(2, Math.round(len / 5));
+    const step = len / count;
+    const bulge = Math.min(3.5, Math.max(1.2, step * 0.6));
+    for (let i = 0; i < count; i++) {
+      const tMid = (i + 0.5) / count;
+      const tEnd = (i + 1) / count;
+      const cx = edge.x1 + (edge.x2 - edge.x1) * tMid + edge.nx * bulge;
+      const cy = edge.y1 + (edge.y2 - edge.y1) * tMid + edge.ny * bulge;
+      const ex = edge.x1 + (edge.x2 - edge.x1) * tEnd;
+      const ey = edge.y1 + (edge.y2 - edge.y1) * tEnd;
+      segs.push(`Q${cx.toFixed(2)},${cy.toFixed(2)} ${ex.toFixed(2)},${ey.toFixed(2)}`);
+    }
+  }
+  segs.push("Z");
+  return segs.join(" ");
+}
+
 /**
  * The stamp keeps the box it has on the unturned page and turns about its centre. Turning the
  * already turned box would lay the border across its own label (#2568).
@@ -120,16 +148,22 @@ export function renderExtendedShape(
     }
     case "cloud": {
       const display = toDisplayRect(annot.rect, rotation);
+      const stroke = toRgba(annot.color);
       const pageW = Math.max(1, page?.width ?? 600);
-      const borderWidth = Math.max(1.5, resolveStrokeWidthPt(annot.kind.strokeWidth, pageW) * zoom);
+      const sw = Math.max(
+        0.4,
+        (resolveStrokeWidthPt(annot.kind.strokeWidth, pageW) / pageW) * 100,
+      ).toFixed(2);
+      const d = buildCloudSvgPath(
+        display.x * 100,
+        display.y * 100,
+        display.width * 100,
+        display.height * 100,
+      );
       return html`
-        <div
-          class="annot-item annot-cloud ${selectedClass}"
-          data-annot-id=${annot.id}
-          data-annot-type="cloud"
-          ${elementStyle({ ...rectStyle(display), "border-color": toRgba(annot.color), "border-width": `${borderWidth.toFixed(1)}px` })}
-          @click=${selectClick}
-        ></div>
+        <svg class="annot-svg ${selectedClass}" viewBox="0 0 100 100" preserveAspectRatio="none" data-annot-id=${annot.id} data-annot-type="cloud">
+          ${svg`<path d=${d} fill="none" stroke=${stroke} stroke-width=${sw} stroke-linejoin="round" @click=${selectClick} />`}
+        </svg>
       `;
     }
     case "polygon": {

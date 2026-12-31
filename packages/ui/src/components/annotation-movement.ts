@@ -5,6 +5,7 @@ import { directive, type ElementPart } from "lit/directive.js";
 import { toDisplayRect } from "../controllers/annotation-geometry.js";
 import {
   isResizableAnnotation,
+  isRotatableAnnotation,
   normalizeStampAngle,
   resizeAnnotation,
 } from "../controllers/annotation-resize.js";
@@ -80,6 +81,7 @@ interface Drag {
   rotation: Rotation;
   mark: Annotation;
   mode: "move" | "resize" | "rotate";
+  startAngle?: number;
 }
 
 const active = new WeakMap<HTMLElement, Drag>();
@@ -146,12 +148,20 @@ export function startMove(event: PointerEvent, props: AnnotationLayerProps) {
   const mode = dragMode(event);
   if (!mark || !props.edits?.movable(mark)) return;
   if (mode === "resize" && !isResizableAnnotation(mark)) return;
-  if (mode === "rotate" && mark.kind.type !== "stamp") return;
-  const { width, height } = layer.getBoundingClientRect();
+  if (mode === "rotate" && !isRotatableAnnotation(mark)) return;
+  const layerRect = layer.getBoundingClientRect();
+  const { width, height } = layerRect;
   if (!width || !height) return;
   event.preventDefault();
   props.onSelectAnnotation(mark.id);
   layer.focus({ preventScroll: true });
+  let startAngle: number | undefined;
+  if (mode === "rotate") {
+    const box = toDisplayRect(mark.rect, props.rotation);
+    const cx = layerRect.left + (box.x + box.width / 2) * width;
+    const cy = layerRect.top + (box.y + box.height / 2) * height;
+    startAngle = (Math.atan2(event.clientY - cy, event.clientX - cx) * 180) / Math.PI - 90;
+  }
   active.set(layer, {
     pointer: event.pointerId,
     startX: event.clientX,
@@ -161,6 +171,7 @@ export function startMove(event: PointerEvent, props: AnnotationLayerProps) {
     rotation: props.rotation,
     mark,
     mode,
+    ...(startAngle !== undefined ? { startAngle } : {}),
   });
   if (event.isTrusted) (event.target as Element).setPointerCapture?.(event.pointerId);
 }
@@ -203,20 +214,23 @@ function trackRotate(
   ending: boolean,
 ) {
   const { mark, rotation } = drag;
-  if (mark.kind.type !== "stamp") return;
+  if (!isRotatableAnnotation(mark)) return;
   const layerRect = layer.getBoundingClientRect();
   const box = toDisplayRect(mark.rect, rotation);
   const cx = layerRect.left + (box.x + box.width / 2) * drag.width;
   const cy = layerRect.top + (box.y + box.height / 2) * drag.height;
   const rawAngle = (Math.atan2(event.clientY - cy, event.clientX - cx) * 180) / Math.PI - 90;
-  const angle = normalizeStampAngle(rawAngle - rotation, event.shiftKey);
+  const isStamp = mark.kind.type === "stamp";
+  const angle = isStamp
+    ? normalizeStampAngle(rawAngle - rotation, event.shiftKey)
+    : normalizeStampAngle(rawAngle - (drag.startAngle ?? rawAngle), event.shiftKey);
   if (ending) {
-    void props.edits?.rotate(mark, angle);
+    void props.edits?.rotate(mark, angle, isStamp ? 0 : angle);
     return;
   }
   updateGhost(layer, mark, rotation);
   const ghost = layer.querySelector<HTMLElement>(".annotation-ghost");
-  if (ghost) ghost.style.transform = `rotate(${rotation + angle}deg)`;
+  if (ghost) ghost.style.transform = `rotate(${isStamp ? rotation + angle : angle}deg)`;
   clearSnapGuides(layer);
 }
 
@@ -278,9 +292,9 @@ export function moveHandle(props: AnnotationLayerProps) {
      </svg>
  </button>`
   }${
-    isStamp
+    isRotatableAnnotation(mark)
       ? html`<button class="annotation-rotate" type="button" data-rotate-id=${mark.id}
-         aria-label="Rotate stamp" title="Drag to rotate (Shift snaps 15°)"
+         aria-label="Rotate annotation" title="Drag to rotate (Shift snaps 15°)"
          ${elementStyle({ left: `calc(${centerX * 100}% - 10px)`, top: `clamp(0px, ${bottom * 100}% + 10px, 100% - 22px)` })}>
          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
            <path d="M16 10a6 6 0 1 1-1.7-4.2M16 3.5V7h-3.5"/>
