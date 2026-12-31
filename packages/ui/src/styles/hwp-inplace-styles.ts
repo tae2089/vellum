@@ -53,7 +53,7 @@ export const hwpInplaceStyles = css`
   }
   .hwp-direct-tag {
     position: absolute;
-    left: -2px;
+    right: -2px;
     bottom: calc(100% + 4px);
     display: inline-flex;
     align-items: center;
@@ -72,7 +72,7 @@ export const hwpInplaceStyles = css`
     box-sizing: border-box;
     display: block;
     width: 100%;
-    height: 100%;
+    height: auto;
     min-height: 1.4em;
     margin: 0;
     padding: 0 2px;
