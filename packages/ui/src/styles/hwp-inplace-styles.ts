@@ -226,4 +226,15 @@ export const hwpInplaceStyles = css`
     font-size: 11px;
     color: var(--vellum-text-muted);
   }
+  .hwp-align-btn {
+    width: 30px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .hwp-align-btn svg {
+    width: 15px;
+    height: 15px;
+  }
 `;

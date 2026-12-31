@@ -22,6 +22,7 @@ import {
 import { renderHwpMemoStrip } from "./hwp-edit-memo-strip.js";
 import { hwpToolLabel, renderHwpRail, renderParagraphSelect } from "./hwp-edit-rail.js";
 import { HWP_PARA_DRAG_MIME, setHwpParaDragging } from "./hwp-inplace-drop.js";
+import { type IconName, icon } from "./icons.js";
 import { renderStyledSelect } from "./styled-select.js";
 import type { ViewerShellProps } from "./viewer-shell.js";
 
@@ -47,6 +48,19 @@ function alignLabel(
       return messages.hwpAlignRight ?? "Right";
     case "justify":
       return messages.hwpAlignJustify ?? "Justify";
+  }
+}
+
+function alignIcon(align: NonNullable<HwpParaFormat["align"]>): IconName {
+  switch (align) {
+    case "left":
+      return "alignLeft";
+    case "center":
+      return "alignCenter";
+    case "right":
+      return "alignRight";
+    case "justify":
+      return "alignJustify";
   }
 }
 
@@ -120,15 +134,17 @@ function renderParagraphOptions(state: HwpEditState, messages: VellumUiMessages)
     <div class="tool-options hwp-options" role="group" aria-label=${hwpToolLabel("paragraph", messages)}>
       ${renderParagraphSelect(state, messages)}
       <span class="hwp-divider" aria-hidden="true"></span>
-      ${ALIGNS.map(
-        (align) => html`
-          <button type="button" class="stamp-option hwp-opt-btn" data-hwp-align=${align}
+      ${ALIGNS.map((align) => {
+        const label = alignLabel(align, messages);
+        return html`
+          <button type="button" class="stamp-option hwp-opt-btn hwp-align-btn" data-hwp-align=${align}
+            aria-label=${label} title=${label}
             aria-pressed=${state.align === align ? "true" : "false"}
             @click=${(e: Event) => void applyHwpParaFormatChange(resolveViewerFromNode(e.currentTarget), state, { align }, messages)}>
-            ${alignLabel(align, messages)}
+            ${icon(alignIcon(align))}
           </button>
-        `,
-      )}
+        `;
+      })}
       ${renderStyledSelect({
         displayLabel: `${state.lineSpacing}%`,
         value: String(state.lineSpacing),
