@@ -4,7 +4,7 @@ import { renderViewerShell } from "../components/viewer-shell.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { createViewerAliasBinding } from "./author-alias.js";
 import type { EncryptNotice, ViewerShellActions } from "./viewer-actions.js";
-import { rememberShellProps } from "./viewer-commands.js";
+import { rememberShellProps, saveFailureNotice } from "./viewer-commands.js";
 import type { ViewerConfirmations } from "./viewer-confirmations.js";
 import {
   buildHostShellProps,
@@ -51,6 +51,7 @@ export function renderViewerElement(
     linkOptions: deps.linkOptions,
     ...viewerAccess(host),
     ...getViewerRecoveryBannerProps(host),
+    saveFailure: saveFailureNotice(host),
   });
   return renderViewerShell(shell);
 }

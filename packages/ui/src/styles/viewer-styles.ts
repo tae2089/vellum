@@ -350,6 +350,13 @@ export const viewerStyles = css`
     border-bottom: 1px solid var(--vellum-border); font-size: var(--vellum-text-md);
   }
   .load-error-banner span { overflow-wrap: anywhere; }
+  .save-failure-banner .save-again {
+    height: auto; margin-left: auto; padding: 4px 10px;
+    border-color: var(--vellum-danger-text); color: var(--vellum-danger-text);
+  }
+  .save-failure-banner [data-action="dismiss-save-failure"] {
+    border-color: transparent; background: transparent; color: inherit;
+  }
 
   .custom-panel {
     width: 260px; flex-shrink: 0; border-left: 1px solid var(--vellum-border);

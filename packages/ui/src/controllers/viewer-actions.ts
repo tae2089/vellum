@@ -18,6 +18,7 @@ import type { DraftHandlers } from "./annotation-pointer.js";
 import { dispatchXfdfExport, pickViewerFile, runPdfSave } from "./document-io.js";
 import { isAllowBreakingSignaturesError } from "./load-failure.js";
 import { confirmSignedSave } from "./redaction-security-review.js";
+import { startSave } from "./save-failure.js";
 import type { SearchController } from "./search-controller.js";
 import { focusThumbnail } from "./thumbnail-navigation.js";
 import { viewerPermissions } from "./viewer-permissions.js";
@@ -180,7 +181,7 @@ export function createViewerShellActions(ctx: ViewerActionContext): ViewerShellA
       ctx,
       () => saveWithSignaturePrompt(ctx, opts),
       opts?.flatten ? "flattened" : "edited",
-      ctx.emitError,
+      startSave(ctx.host, opts?.flatten ? "flatten" : "save", ctx.emitError),
       generic,
     );
   // Every change publishes a new array. A later failure must skip rejected optimistic states.

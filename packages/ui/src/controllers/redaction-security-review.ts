@@ -15,6 +15,7 @@ import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { runPdfSave } from "./document-io.js";
 import { dispatchOperationError, isAllowBreakingSignaturesError } from "./load-failure.js";
+import { startSave } from "./save-failure.js";
 
 export type SecurityExportDecision =
   | { kind: "none" }
@@ -189,7 +190,7 @@ export async function runExportWithSecurityDecision(args: {
     ctx,
     () => saveWithSigConfirm(host, messages, engine, saveOpts),
     copy,
-    onError,
+    startSave(host, action, onError),
     generic,
   );
 }

@@ -22,6 +22,7 @@ import {
   resolveRedactionSecurityExport,
   runExportWithSecurityDecision,
 } from "./redaction-security-review.js";
+import { type SaveKind, trackSave } from "./save-failure.js";
 import { viewerPermissions } from "./viewer-permissions.js";
 
 export type ExportActions = Pick<
@@ -72,6 +73,7 @@ export class ViewerExports implements ReactiveController {
       send: (include: boolean, generic: boolean) => void,
       skipSecurityPrompt = false,
       extractPageIndex?: number,
+      failed?: (error: unknown) => void,
     ) => {
       const generic =
         action === "print" ? this.host.genericPrintTitle : this.host.genericDownloadNames;
@@ -82,10 +84,16 @@ export class ViewerExports implements ReactiveController {
         (include) => send(include, generic),
         skipSecurityPrompt,
         extractPageIndex,
-      ).catch((error) => dispatchOperationError(this.host, error));
+      ).catch((error) => {
+        failed?.(error);
+        dispatchOperationError(this.host, error);
+      });
     };
+    const runSave = (kind: SaveKind, trigger: HTMLButtonElement, send: Parameters<typeof run>[2]) =>
+      run(kind, trigger, send, false, undefined, trackSave(this.host, kind));
     return {
-      onSavePdf: (b) => run("save", b, (include, generic) => props.onSavePdf(b, include, generic)),
+      onSavePdf: (b) =>
+        runSave("save", b, (include, generic) => props.onSavePdf(b, include, generic)),
       onEncryptSave: (opts, b) => {
         // Report invalid input synchronously, before offering irreversible changes.
         if (!opts.userPassword && !opts.ownerPassword) return props.onEncryptSave?.(opts, b);
@@ -96,7 +104,7 @@ export class ViewerExports implements ReactiveController {
           true,
         );
       },
-      onFlattenPdf: (b) => run("flatten", b, (_, generic) => props.onFlattenPdf(b, generic)),
+      onFlattenPdf: (b) => runSave("flatten", b, (_, generic) => props.onFlattenPdf(b, generic)),
       onPrint: (b) =>
         run("print", b, (_, generic) => {
           const useGeneric = generic || this.host.genericPrintTitle;

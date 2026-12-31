@@ -1,10 +1,12 @@
 import type { ReactiveController } from "lit";
+import type { SaveFailureNotice } from "../components/save-failure-banner.js";
 import { documentTools } from "../components/side-panels.js";
 import type { ToolsHubTab, VellumToolsHubElement } from "../components/tools-hub-panel.js";
 import type { ViewerShellProps } from "../components/viewer-shell.js";
 import type { ViewMode } from "../components/viewer-toolbar.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { AnnotationTool } from "./annotation-tool.js";
+import { clearSaveFailure, getSaveFailure } from "./save-failure.js";
 import { shellAccess, viewerAccess } from "./viewer-permissions.js";
 import { narrow, observeViewerWidth } from "./workspace-layout.js";
 
@@ -97,6 +99,26 @@ function saveTrigger(host: VellumViewerElement): HTMLButtonElement {
       target?.focus(options);
     },
   } as unknown as HTMLButtonElement;
+}
+
+/** The notice of a save that failed. Trying again repeats that save from its first question. */
+export function saveFailureNotice(host: VellumViewerElement): SaveFailureNotice | undefined {
+  const kind = getSaveFailure(host);
+  if (!kind) return;
+  // The pressed button goes away with the notice, so keep the keyboard in the document.
+  const leave = () => host.shadowRoot?.querySelector<HTMLElement>(".viewport")?.focus();
+  return {
+    onRetry: () => {
+      const props = latestProps.get(host);
+      leave();
+      if (kind === "flatten") props?.onFlattenPdf(saveTrigger(host));
+      else props?.onSavePdf(saveTrigger(host));
+    },
+    onDismiss: () => {
+      leave();
+      clearSaveFailure(host);
+    },
+  };
 }
 
 type PanelPlace = "sidebar" | "comments" | "tool";
