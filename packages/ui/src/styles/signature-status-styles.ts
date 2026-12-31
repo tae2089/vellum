@@ -8,6 +8,7 @@ import { hwpInplaceStyles } from "./hwp-inplace-styles.js";
 import { panelStyles } from "./panel-styles.js";
 import { permissionStatusStyles } from "./permission-status-styles.js";
 import { printBudgetStyles } from "./print-budget-styles.js";
+import { recoveryBannerStyles } from "./recovery-banner-styles.js";
 import { responsiveStyles } from "./responsive-styles.js";
 import { smallViewStyles } from "./small-view-styles.js";
 import { toolPanelTheme } from "./tool-panel-theme.js";
@@ -21,6 +22,7 @@ export const vellumViewerStyles = [
   viewerSizeStyles,
   viewerStyles,
   viewerBarStyles,
+  recoveryBannerStyles,
   annotationStyles,
   annotationChromeStyles,
   hwpInplaceStyles,
@@ -170,40 +172,5 @@ export const signatureStatusStyles = css`
   .sig-digest code {
     font-size: 11px;
     word-break: break-all;
-  }
-  .recovery-banner {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 8px 14px;
-    border-bottom: 1px solid var(--vellum-accent);
-    background: color-mix(in srgb, var(--vellum-accent) 10%, var(--vellum-surface));
-    color: var(--vellum-text);
-    font-size: 13px;
-  }
-  .recovery-banner-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-  .recovery-banner button {
-    height: 28px;
-    padding: 0 12px;
-    border-radius: 6px;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .recovery-restore-btn {
-    border: 1px solid var(--vellum-accent);
-    background: var(--vellum-accent);
-    color: var(--vellum-surface);
-  }
-  .recovery-discard-btn {
-    border: 1px solid var(--vellum-border);
-    background: var(--vellum-surface);
-    color: var(--vellum-text);
   }
 `;
