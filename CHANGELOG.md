@@ -4,6 +4,8 @@ All notable changes to **Vellum** will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
 ### Breaking changes
 
 - **XLSX Rust WASM-only cutover (`#3875`)**: XLSX parsing now runs exclusively in Rust WASM (`VXW1` binary protocol inside the dedicated Office Worker across Chromium, Safari/WebKit, Firefox, and Node `worker_threads`). The legacy TypeScript XLSX parser (`xlsx-parser.ts`, `xlsx-charts.ts`, `xlsx-rows.ts`), the 64 KiB routing threshold, and the legacy streaming exports (`parseXlsxSharedStringsWithWasm`, `parseXlsxSheetWithWasm`, `WasmXlsxStreamCell`, `WasmXlsxStreamSheet`, `_vellum_rs_parse_xlsx_shared_strings_xml`, `_vellum_rs_parse_xlsx_sheet_xml`) have been removed. Deploy `vellum_core.wasm` and `vellum_core.mjs` under `assetsPath` (default `/vellum-assets`); missing WASM assets fail explicitly with `VellumError("WASM_LOAD_FAILED")`. See [docs/MIGRATION.md](docs/MIGRATION.md#xlsx-rust-wasm-only-cutover-3875).
@@ -12,6 +14,13 @@ All notable changes to **Vellum** will be documented in this file.
 
 ### Added
 
+- **Mac and Windows apps (`#4602`)**: a desktop viewer built from this SDK is attached to each GitHub release. The Mac app is signed and notarized; the Windows app is not signed.
+- **HWP editing (`#4547`–`#4549`, `#4576`–`#4578`, `#4590`, `#4595`, `#4597`, `#4598`, `#4603`, `#4604`)**: edit text in place, format characters and paragraphs, insert tables, images and memos, move paragraphs, undo and redo, and export. The engine exposes the same edit and export API.
+- **PDF shapes and stamps (`#4608`–`#4610`, `#4613`, `#4615`)**: ellipse, triangle, diamond, arrow and cloud shapes, custom stamps, and handles to resize and rotate them.
+- **Keyboard annotations (`#4185`)**: annotations can be placed without a pointer.
+- **Zoom and alignment (`#4605`, `#4596`)**: mouse wheel zoom, snap guides for PDF annotations, and a horizontal ruler for DOCX and HWP.
+- **Office layout helpers (`#4606`, `#4607`)**: DOCX paragraph spacing and tidy-up, XLSX column auto-fit, and PPTX overflow shrink.
+- **Unsaved work (`#4617`)**: the browser warns before leaving with unsaved changes, and drafts can be recovered from IndexedDB when the host opts in.
 - **Your own controls instead of the default bars (`#4024`)**: `hideBars` shows only the document. `runCommand()` drives fit, view mode, rotation, search, annotation tools, panels and saving under the same limits and questions as the default buttons, and `getControlState()` with the `control-state-change` event tells the app what to draw. The React demo has an example at `?own-bar=1`. The default screen is unchanged.
 
 ### Changed
