@@ -57,6 +57,8 @@ export function bind(host: HTMLElement, props: Record<string, unknown>) {
     "minRsaKeyBits",
     "minEcKeyBits",
     "requireRevocationCheck",
+    "warnOnUnload",
+    "autoRecover",
     "src",
   ])
     if (key in props) Reflect.set(host, key, props[key]);

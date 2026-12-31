@@ -42,6 +42,8 @@ export interface Inputs {
   minRsaKeyBits?: VellumViewerElement["minRsaKeyBits"];
   minEcKeyBits?: VellumViewerElement["minEcKeyBits"];
   requireRevocationCheck?: VellumViewerElement["requireRevocationCheck"];
+  warnOnUnload?: VellumViewerElement["warnOnUnload"];
+  autoRecover?: VellumViewerElement["autoRecover"];
   src?: DocumentSource;
 }
 export interface Callbacks {
@@ -260,6 +262,15 @@ const setters: Partial<Record<keyof Inputs, (el: VellumViewerElement, next: Inpu
     el.toggleAttribute("require-revocation-check", next.requireRevocationCheck ?? false);
     if (el.requireRevocationCheck !== (next.requireRevocationCheck ?? false))
       el.requireRevocationCheck = next.requireRevocationCheck ?? false;
+  },
+  warnOnUnload: (el, next) => {
+    el.toggleAttribute("warn-on-unload", next.warnOnUnload ?? true);
+    if (el.warnOnUnload !== (next.warnOnUnload ?? true))
+      el.warnOnUnload = next.warnOnUnload ?? true;
+  },
+  autoRecover: (el, next) => {
+    el.toggleAttribute("auto-recover", next.autoRecover ?? false);
+    if (el.autoRecover !== (next.autoRecover ?? false)) el.autoRecover = next.autoRecover ?? false;
   },
 };
 function applyInputs(el: VellumViewerElement, previous: Inputs, next: Inputs) {

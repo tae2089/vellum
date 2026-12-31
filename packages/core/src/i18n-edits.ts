@@ -28,6 +28,9 @@ export interface EditUiMessages {
   redactionSecurityDialogLoadError?: string;
   extractSecurityRemovedTitle?: string;
   extractSecurityRemovedMessage?: string;
+  draftRecoveryPrompt?: string;
+  draftRecoveryRestore?: string;
+  draftRecoveryDiscard?: string;
 }
 
 export const editsKoUi: EditUiMessages = {
@@ -64,6 +67,9 @@ export const editsKoUi: EditUiMessages = {
   extractSecurityRemovedTitle: "추출한 파일에 기존 보안 설정이 유지되지 않습니다",
   extractSecurityRemovedMessage:
     "이 문서의 원래 암호를 모두 확인할 수 없어 추출한 파일에는 기존 보안 설정이 포함되지 않습니다. 암호나 인쇄·편집 제한이 필요하면 새로 설정해 주세요.",
+  draftRecoveryPrompt: "저장하지 않은 임시 작업(“{name}”)이 있습니다. 복구할까요?",
+  draftRecoveryRestore: "복구",
+  draftRecoveryDiscard: "버리기",
 };
 
 export const editsEnUi: EditUiMessages = {
@@ -100,4 +106,7 @@ export const editsEnUi: EditUiMessages = {
   extractSecurityRemovedTitle: "Existing security settings will not be kept",
   extractSecurityRemovedMessage:
     "Because the document's original passwords cannot all be verified, the extracted file will not keep the existing security settings. Set a new password if you need password protection or restrictions.",
+  draftRecoveryPrompt: "Unsaved draft found for “{name}”. Restore it?",
+  draftRecoveryRestore: "Restore",
+  draftRecoveryDiscard: "Discard",
 };

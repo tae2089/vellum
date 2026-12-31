@@ -65,6 +65,8 @@ export class VellumViewer implements OnChanges, OnDestroy, AfterViewInit {
   @Input() minRsaKeyBits?: Inputs["minRsaKeyBits"];
   @Input() minEcKeyBits?: Inputs["minEcKeyBits"];
   @Input() requireRevocationCheck?: Inputs["requireRevocationCheck"];
+  @Input() warnOnUnload?: Inputs["warnOnUnload"];
+  @Input() autoRecover?: Inputs["autoRecover"];
   @Input() src?: Inputs["src"];
   @Output() readonly error: EventEmitter<ViewerEvents["viewer-error"]> = new EventEmitter<
     ViewerEvents["viewer-error"]
@@ -218,6 +220,8 @@ export class VellumViewer implements OnChanges, OnDestroy, AfterViewInit {
       minRsaKeyBits: this.minRsaKeyBits,
       minEcKeyBits: this.minEcKeyBits,
       requireRevocationCheck: this.requireRevocationCheck,
+      warnOnUnload: this.warnOnUnload,
+      autoRecover: this.autoRecover,
       src: this.src,
     };
     applyInputs(el, this.previous, next);

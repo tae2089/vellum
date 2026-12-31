@@ -13,6 +13,7 @@ import {
   restoreReconnect,
   scheduleViewerDisconnectDispose,
 } from "./viewer-reconnect.js";
+import { attachViewerRecovery, detachViewerRecovery } from "./viewer-recovery.js";
 import type { ViewportInterruption } from "./viewport-interruption.js";
 
 export interface ViewerMountHost extends HTMLElement {
@@ -190,6 +191,7 @@ function openConnectedSource(host: ViewerMountHost, rt: ViewerMountRuntime): voi
 
 export function handleViewerConnected(host: ViewerMountHost, rt: ViewerMountRuntime): void {
   bindViewerHostListeners(host, rt.onActivate, rt.onKeyDown);
+  attachViewerRecovery(host, rt);
   if (rt.pendingDisconnectDispose) {
     rt.pendingDisconnectDispose = false;
     if (host.src !== rt.detachedSrc) openConnectedSource(host, rt);
@@ -223,6 +225,7 @@ export function handleViewerConnected(host: ViewerMountHost, rt: ViewerMountRunt
 
 export function handleViewerDisconnected(host: ViewerMountHost, rt: ViewerMountRuntime): void {
   unbindViewerHostListeners(host, rt.onActivate, rt.onKeyDown);
+  detachViewerRecovery(host);
   rt.detachAll();
   stopFollowingWindow(host.shadowRoot);
   const src = rt.lastLoaded?.boundSrc ?? host.src;

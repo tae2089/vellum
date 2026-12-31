@@ -99,6 +99,10 @@ export abstract class ViewerProperties extends ViewerOptionsElement {
   @property({ attribute: "min-ec-key-bits", reflect: false, type: Number }) minEcKeyBits?: number;
   @property({ attribute: "require-revocation-check", reflect: false, type: Boolean })
   requireRevocationCheck: boolean = false;
+  @property({ attribute: "warn-on-unload", reflect: false, type: Boolean }) warnOnUnload: boolean =
+    true;
+  @property({ attribute: "auto-recover", reflect: false, type: Boolean }) autoRecover: boolean =
+    false;
   @property({ attribute: "src", reflect: false, type: String }) src: string = "";
 }
 export abstract class WorkspaceProperties extends ViewerOptionsElement {
