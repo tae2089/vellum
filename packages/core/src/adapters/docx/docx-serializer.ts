@@ -9,6 +9,7 @@ import {
   findBalancedTagRange,
   findTopLevelTagRanges,
 } from "./docx-paragraph-scan.js";
+import { applyParagraphSpacing } from "./docx-paragraph-spacing.js";
 import { decodeXml, encodeTextWithTabsAndBreaks } from "./docx-xml-utils.js";
 
 const utf8Encoder = new TextEncoder();
@@ -20,6 +21,8 @@ export interface DocxParagraphEdit {
   italic?: boolean;
   underline?: boolean;
   align?: "left" | "center" | "right";
+  spacingBeforePt?: number;
+  spacingAfterPt?: number;
   action?: "update" | "add" | "delete";
   unchanged?: boolean;
 }
@@ -130,7 +133,9 @@ function hasStyleEdit(edit: DocxParagraphEdit): boolean {
     edit.bold !== undefined ||
     edit.italic !== undefined ||
     edit.underline !== undefined ||
-    edit.align !== undefined
+    edit.align !== undefined ||
+    edit.spacingBeforePt !== undefined ||
+    edit.spacingAfterPt !== undefined
   );
 }
 
@@ -149,7 +154,11 @@ function rewriteParagraphMatch(
   }
   const currentText = inner !== undefined ? extractParagraphPlainText(inner) : "";
   if (edit.text === currentText && !hasStyleEdit(edit)) return full;
-  const pPr = applyParagraphAlign(rawPPr, edit.align);
+  const pPr = applyParagraphSpacing(
+    applyParagraphAlign(rawPPr, edit.align),
+    edit.spacingBeforePt,
+    edit.spacingAfterPt,
+  );
   const bodyAfterPPr =
     inner === undefined
       ? ""
@@ -233,7 +242,14 @@ export function applyDocxParagraphEdits(documentXml: string, edits: DocxParagrap
   }
   if (added.length === 0) return replaced;
   const addedXml = added
-    .map((e) => `<w:p>${applyParagraphAlign("", e.align)}${buildRunXml(e)}</w:p>`)
+    .map((e) => {
+      const pPr = applyParagraphSpacing(
+        applyParagraphAlign("", e.align),
+        e.spacingBeforePt,
+        e.spacingAfterPt,
+      );
+      return `<w:p>${pPr}${buildRunXml(e)}</w:p>`;
+    })
     .join("");
   return insertAddedParagraphs(replaced, addedXml);
 }

@@ -12,6 +12,30 @@ export function cloneDocxParagraphs(
   return items.map((p) => ({ ...p }));
 }
 
+/**
+ * Auto-tidies DOCX paragraphs by trimming trailing whitespace, collapsing consecutive
+ * duplicate empty paragraphs, and normalizing paragraph after-spacing to `6pt`.
+ */
+export function normalizeDocxParagraphs(
+  items: readonly DocxEditorParagraphItem[],
+  defaultAfterPt = 6,
+): DocxEditorParagraphItem[] {
+  const result: DocxEditorParagraphItem[] = [];
+  let prevEmpty = false;
+  for (const item of items) {
+    const trimmed = item.text.replace(/[ \t]+$/gm, "").trimEnd();
+    const isEmpty = trimmed.length === 0;
+    if (isEmpty && prevEmpty) continue;
+    prevEmpty = isEmpty;
+    result.push({
+      ...item,
+      text: trimmed,
+      spacingAfterPt: isEmpty ? 0 : defaultAfterPt,
+    });
+  }
+  return result;
+}
+
 function applyText(
   items: readonly DocxEditorParagraphItem[],
   index: number,
