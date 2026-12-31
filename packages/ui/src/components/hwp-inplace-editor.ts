@@ -14,6 +14,13 @@ import {
   syncHwpDraftFromSnapshot,
 } from "../controllers/hwp-edit-controller.js";
 import { elementStyle } from "../styles/element-style.js";
+import {
+  handleHwpLayerDragLeave,
+  handleHwpLayerDragOver,
+  handleHwpLayerDrop,
+  isHwpParaDragging,
+} from "./hwp-inplace-drop.js";
+import { renderHwpInsertionZones } from "./hwp-inplace-zones.js";
 
 function autoSizeTextarea(el: HTMLTextAreaElement): void {
   el.style.height = "auto";
@@ -199,7 +206,13 @@ export function renderHwpInplaceLayer(input: {
   );
   if (boxes.length === 0) return nothing;
   return html`
-    <div class="hwp-inplace-layer" data-hwp-inplace-layer>
+    <div
+      class="hwp-inplace-layer"
+      data-hwp-inplace-layer
+      ?data-drag-active=${isHwpParaDragging(state)}
+      @dragover=${(e: DragEvent) => handleHwpLayerDragOver(e, boxes, state, input.page)}
+      @dragleave=${(e: DragEvent) => handleHwpLayerDragLeave(e, state)}
+      @drop=${(e: DragEvent) => handleHwpLayerDrop(e, boxes, state, input.page, input.messages)}>
       ${boxes.map((box) =>
         box.paraIndex === state.paraIndex
           ? renderActiveEditor(box, state, input.page, input.zoom, input.messages)
@@ -220,6 +233,7 @@ export function renderHwpInplaceLayer(input: {
               ></button>
             `,
       )}
+      ${renderHwpInsertionZones(boxes, state, input.page, input.zoom, input.messages)}
     </div>
   `;
 }

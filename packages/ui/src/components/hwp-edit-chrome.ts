@@ -1,5 +1,6 @@
 import type { HwpParaFormat, VellumUiMessages } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
 import {
   applyHwpCharFormatChange,
   applyHwpParaFormatChange,
@@ -20,6 +21,7 @@ import {
 } from "./hwp-edit-insert-export.js";
 import { renderHwpMemoStrip } from "./hwp-edit-memo-strip.js";
 import { hwpToolLabel, renderHwpRail, renderParagraphSelect } from "./hwp-edit-rail.js";
+import { HWP_PARA_DRAG_MIME, setHwpParaDragging } from "./hwp-inplace-drop.js";
 import { renderStyledSelect } from "./styled-select.js";
 import type { ViewerShellProps } from "./viewer-shell.js";
 
@@ -104,7 +106,16 @@ function renderTextOptions(state: HwpEditState, messages: VellumUiMessages): Tem
   `;
 }
 
+function clampSpacingPt(raw: string): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 0;
+  return Math.max(0, Math.min(200, Math.round(num * 10) / 10));
+}
+
 function renderParagraphOptions(state: HwpEditState, messages: VellumUiMessages): TemplateResult {
+  const beforeLabel = messages.hwpSpaceBefore ?? "Before";
+  const afterLabel = messages.hwpSpaceAfter ?? "After";
+  const dropHint = messages.hwpDropParagraphHint ?? "Drag onto page to drop a paragraph";
   return html`
     <div class="tool-options hwp-options" role="group" aria-label=${hwpToolLabel("paragraph", messages)}>
       ${renderParagraphSelect(state, messages)}
@@ -134,7 +145,52 @@ function renderParagraphOptions(state: HwpEditState, messages: VellumUiMessages)
         },
       })}
       <span class="hwp-divider" aria-hidden="true"></span>
-      <button type="button" class="text-btn" data-action="hwp-insert-para"
+      <label class="hwp-spacing-field" title=${beforeLabel}>
+        <span>${beforeLabel}</span>
+        <input type="number" class="hwp-spacing-input" data-hwp-space-before
+          min="0" max="200" step="2"
+          aria-label=${`${beforeLabel} (pt)`}
+          .value=${live(String(state.spacingBeforePt))}
+          @change=${(e: Event) => {
+            const spacingBeforePt = clampSpacingPt((e.target as HTMLInputElement).value);
+            void applyHwpParaFormatChange(
+              resolveViewerFromNode(e.currentTarget),
+              state,
+              { spacingBeforePt },
+              messages,
+            );
+          }} />
+        <span class="hwp-spacing-unit">pt</span>
+      </label>
+      <label class="hwp-spacing-field" title=${afterLabel}>
+        <span>${afterLabel}</span>
+        <input type="number" class="hwp-spacing-input" data-hwp-space-after
+          min="0" max="200" step="2"
+          aria-label=${`${afterLabel} (pt)`}
+          .value=${live(String(state.spacingAfterPt))}
+          @change=${(e: Event) => {
+            const spacingAfterPt = clampSpacingPt((e.target as HTMLInputElement).value);
+            void applyHwpParaFormatChange(
+              resolveViewerFromNode(e.currentTarget),
+              state,
+              { spacingAfterPt },
+              messages,
+            );
+          }} />
+        <span class="hwp-spacing-unit">pt</span>
+      </label>
+      <span class="hwp-divider" aria-hidden="true"></span>
+      <button type="button" class="text-btn hwp-drag-para-btn" data-action="hwp-insert-para"
+        draggable="true"
+        title=${dropHint}
+        @dragstart=${(e: DragEvent) => {
+          e.dataTransfer?.setData(HWP_PARA_DRAG_MIME, "1");
+          if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
+          setHwpParaDragging(resolveViewerFromNode(e.currentTarget), state, true);
+        }}
+        @dragend=${(e: DragEvent) => {
+          setHwpParaDragging(resolveViewerFromNode(e.currentTarget), state, false);
+        }}
         @click=${(e: Event) => {
           const viewer = resolveViewerFromNode(e.currentTarget);
           void runHwpEditCommand(

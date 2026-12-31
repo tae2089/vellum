@@ -49,6 +49,11 @@ export interface HwpEncryptionUiMessages {
   hwpFontSize?: string;
   hwpTextColor?: string;
   hwpLineSpacing?: string;
+  hwpSpaceBefore?: string;
+  hwpSpaceAfter?: string;
+  hwpInsertHere?: string;
+  hwpDropParagraphHint?: string;
+  hwpDragSpacingHint?: string;
   hwpTableRows?: string;
   hwpTableCols?: string;
   hwpDeleteRow?: string;
@@ -112,6 +117,11 @@ export const hwpEncryptionKoUi: HwpEncryptionUiMessages = {
   hwpFontSize: "글자 크기",
   hwpTextColor: "글자 색",
   hwpLineSpacing: "줄 간격",
+  hwpSpaceBefore: "위 간격",
+  hwpSpaceAfter: "아래 간격",
+  hwpInsertHere: "여기에 문단 추가",
+  hwpDropParagraphHint: "문서 위로 끌어다 놓아 문단 추가",
+  hwpDragSpacingHint: "위아래로 끌어 문단 간격 조절",
   hwpTableRows: "행",
   hwpTableCols: "열",
   hwpDeleteRow: "행 삭제",
@@ -181,6 +191,11 @@ export const hwpEncryptionEnUi: HwpEncryptionUiMessages = {
   hwpFontSize: "Font size",
   hwpTextColor: "Text color",
   hwpLineSpacing: "Line spacing",
+  hwpSpaceBefore: "Before",
+  hwpSpaceAfter: "After",
+  hwpInsertHere: "Add paragraph here",
+  hwpDropParagraphHint: "Drag onto page to drop a paragraph",
+  hwpDragSpacingHint: "Drag up/down to adjust paragraph spacing",
   hwpTableRows: "Rows",
   hwpTableCols: "Cols",
   hwpDeleteRow: "Delete Row",

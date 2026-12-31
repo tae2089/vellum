@@ -40,6 +40,8 @@ export interface HwpEditState {
   underline: boolean;
   align: NonNullable<HwpParaFormat["align"]>;
   lineSpacing: number;
+  spacingBeforePt: number;
+  spacingAfterPt: number;
   tableRows: number;
   tableCols: number;
   tableIndex: number;
@@ -119,6 +121,8 @@ export function createInitialHwpEditState(doc: DocumentInfo | null): HwpEditStat
     underline: false,
     align: "left",
     lineSpacing: 160,
+    spacingBeforePt: 0,
+    spacingAfterPt: 0,
     tableRows: 3,
     tableCols: 3,
     tableIndex: 0,
@@ -207,6 +211,11 @@ export function syncHwpDraftFromPageText(state: HwpEditState, pageText: string):
 
 export function syncHwpDraftFromSnapshot(state: HwpEditState, force = false): void {
   if (state.composing && !force) return;
+  const activeBox = state.snapshot?.paragraphBoxes?.find((b) => b.paraIndex === state.paraIndex);
+  if (activeBox) {
+    state.spacingBeforePt = activeBox.spacingBeforePt ?? 0;
+    state.spacingAfterPt = activeBox.spacingAfterPt ?? 0;
+  }
   const text = state.snapshot?.paragraphTexts?.[state.paraIndex];
   if (text === undefined || (!force && state.dirty)) return;
   state.committedText = text;
@@ -361,7 +370,7 @@ export function applyHwpParaFormatChange(
       op: "applyParaFormat",
       sectionIndex: state.sectionIndex,
       paraIndex: state.paraIndex,
-      format: { align: state.align, lineSpacing: state.lineSpacing },
+      format: { ...patch },
     },
     undefined,
     messages,
