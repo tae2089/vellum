@@ -285,3 +285,79 @@ it.each(["success", "failure"])("releases local abort listeners on read %s", asy
   expect(add).toHaveBeenCalledTimes(1);
   expect(remove).toHaveBeenCalledWith("abort", add.mock.calls[0][1]);
 });
+
+describe("cancelling after the adapter has started opening a local file (#4581)", () => {
+  const info = (title: string) => ({
+    title,
+    mimeType: fileType.type,
+    pageCount: 1,
+    pages: [{ pageIndex: 0, width: 600, height: 800, rotation: 0 as const }],
+    outline: [],
+  });
+
+  /** An adapter that reads the rest of the file itself, as the PDF Worker does. */
+  function streamingEngine() {
+    const started = gate();
+    const release = gate();
+    const load = vi.fn<DocumentAdapter["load"]>(async ({ fileName, bytes, randomAccess }) => {
+      if (!randomAccess || bytes.byteLength === randomAccess.size) return info(fileName);
+      started.open();
+      await release.ready;
+      return info(fileName);
+    });
+    const adapter: DocumentAdapter = {
+      id: "streaming-test",
+      supportsRandomAccess: true,
+      canHandle: () => true,
+      load,
+      renderPage: async () => {},
+      dispose: () => {},
+    };
+    const engine = new VellumEngine({ adapters: [adapter], allowedAdapters: [adapter.id] });
+    return { engine, load, started: started.ready, release: release.open };
+  }
+  const largeFile = () => new File([large], "large.pdf", fileType);
+
+  it("discards the document that finishes opening late", async () => {
+    const { engine, started, release } = streamingEngine();
+    const controller = new AbortController();
+    const pending = engine.load(largeFile(), { signal: controller.signal });
+    await started;
+    controller.abort();
+    release();
+    await expectCancelled(pending);
+    expect(engine.getState()).toMatchObject({
+      loading: false,
+      loaded: false,
+      document: null,
+      errorCode: "DOCUMENT_OPEN_FAILED",
+    });
+  });
+
+  it("keeps the document that was already open", async () => {
+    const { engine, started, release } = streamingEngine();
+    await engine.load(new File(["first"], "first.pdf", fileType));
+    const controller = new AbortController();
+    const pending = engine.load(largeFile(), { signal: controller.signal });
+    await started;
+    controller.abort();
+    release();
+    await expectCancelled(pending);
+    expect(engine.getState()).toMatchObject({
+      loading: false,
+      loaded: true,
+      document: { title: "first.pdf" },
+    });
+  });
+
+  it("reports the cancellation when opening also fails", async () => {
+    const { engine, load } = streamingEngine();
+    const controller = new AbortController();
+    const reason = new VellumError("DOCUMENT_OPEN_FAILED", "Host cancelled");
+    load.mockImplementationOnce(async () => {
+      controller.abort(reason);
+      throw new VellumError("STREAMING_MEMORY_LIMIT_EXCEEDED", "Too large");
+    });
+    await expect(engine.load(largeFile(), { signal: controller.signal })).rejects.toBe(reason);
+  });
+});
