@@ -5,6 +5,11 @@ on:
     - cron: "30 16 * * *"
   workflow_dispatch:
   workflow_call:
+    inputs:
+      wasm_only:
+        description: "Only build the WASM assets that the caller needs"
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
     branches: [main]
@@ -19,6 +24,7 @@ concurrency:
 jobs:
   verify:
     needs: wasm-build
+    if: ${{ !inputs.wasm_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -165,6 +171,7 @@ jobs:
 
   verify-consumers:
     needs: wasm-build
+    if: ${{ !inputs.wasm_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -199,6 +206,7 @@ jobs:
 
   screen-tests:
     needs: wasm-build
+    if: ${{ !inputs.wasm_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -264,6 +272,7 @@ jobs:
 
   browser-journeys-release:
     needs: wasm-build
+    if: ${{ !inputs.wasm_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:

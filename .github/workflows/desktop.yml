@@ -2,6 +2,7 @@ name: Desktop app
 
 # release.yml calls this to build the apps for a release or a manual trial run.
 # A pull request that touches the app runs the Windows part, without the signing secrets.
+# It builds only the WASM assets first; ci.yml runs the full checks on main and on release tags.
 on:
   workflow_call:
     inputs:
@@ -19,13 +20,15 @@ permissions:
 
 jobs:
   # Do not add a concurrency group to this file: ci.yml would share it and wait for itself.
-  ci:
+  wasm:
     if: github.event_name == 'pull_request'
     uses: ./.github/workflows/ci.yml
+    with:
+      wasm_only: true
 
   windows:
-    if: ${{ !cancelled() && needs.ci.result != 'failure' }}
-    needs: ci
+    if: ${{ !cancelled() && needs.wasm.result != 'failure' }}
+    needs: wasm
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -129,8 +132,8 @@ jobs:
           retention-days: 14
 
   macos:
-    if: ${{ !cancelled() && needs.ci.result != 'failure' && github.event_name != 'pull_request' }}
-    needs: ci
+    if: ${{ !cancelled() && needs.wasm.result != 'failure' && github.event_name != 'pull_request' }}
+    needs: wasm
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
