@@ -64,10 +64,19 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
   });
   await expect(viewer.locator(".page-slot canvas").first()).toBeVisible();
 
-  // View mode hides the left edit rail and options strip.
+  // View mode hides the left edit rail and options strip, and shows the horizontal document ruler.
   await expect(viewer.locator(".mode-switch")).toBeVisible();
   await expect(viewer.locator(".hwp-rail")).toHaveCount(0);
   await expect(viewer.locator(".hwp-options")).toHaveCount(0);
+  const rulerToggle = viewer.locator('[data-action="toggle-ruler"]');
+  await expect(rulerToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(viewer.locator("[data-doc-ruler]")).toBeVisible();
+  await expect(viewer.locator('[data-ruler-margin="left"]')).toBeVisible();
+  await expect(viewer.locator('[data-ruler-margin="right"]')).toBeVisible();
+  await rulerToggle.click();
+  await expect(viewer.locator("[data-doc-ruler]")).toHaveCount(0);
+  await rulerToggle.click();
+  await expect(viewer.locator("[data-doc-ruler]")).toBeVisible();
 
   // Switch to Edit mode: merged Text+Format bar + direct in-place editor on the A4 sheet.
   await viewer.locator('.mode-switch button[data-mode="annotate"]').click();
