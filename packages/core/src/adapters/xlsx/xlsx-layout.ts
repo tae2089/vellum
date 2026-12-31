@@ -1,3 +1,4 @@
+import { applyAutoFitColumnWidths } from "./xlsx-autofit.js";
 import { consumeXlsxLayoutWork, mergeColHiddenRanges, type XlsxLayoutBudget } from "./xlsx-caps.js";
 import { computeMaxAnchorRow, filterAnchorsForSheetBounds } from "./xlsx-drawings.js";
 import type {
@@ -199,10 +200,12 @@ function sweepColumns(
  * ranges and a linear monotonic cursor instead of rescanning ranges per column (#1688).
  */
 export function computeXlsxColumnLayout(
-  sheet: XlsxSheet,
-  defaultColW = sheet.defaultColWidth ?? DEFAULT_COL_W,
+  rawSheet: XlsxSheet,
+  defaultColW = rawSheet.defaultColWidth ?? DEFAULT_COL_W,
   budget?: XlsxLayoutBudget,
+  autoFitColumns = false,
 ): XlsxColumnLayout {
+  const sheet = autoFitColumns ? applyAutoFitColumnWidths(rawSheet, defaultColW) : rawSheet;
   const showHeaders = sheet.showRowColHeaders !== false;
   const rowHeaderW = showHeaders ? ROW_HEADER_W : 0;
   const colHeaderH = showHeaders ? COL_HEADER_H : 0;
