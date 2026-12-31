@@ -3,7 +3,7 @@ import {
   isSafeAnnotationImageDataUrl,
   type VellumUiMessages,
 } from "@vellum-sdk/core";
-import { html, nothing, type TemplateResult } from "lit";
+import { html, nothing, svg, type TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import {
   canApplyRedactions,
@@ -14,6 +14,8 @@ import type { AnnotationController, AnnotationTool } from "../controllers/annota
 import {
   type CustomStampConfig,
   createDefaultCustomStamp,
+  SHAPE_PRESETS,
+  type ShapePreset,
   STAMP_PRESETS,
   type StampPreset,
 } from "../controllers/annotation-presets.js";
@@ -37,10 +39,12 @@ export interface AnnotationToolbarProps {
 export interface ToolOptionsProps {
   tool: AnnotationTool;
   noteText: string;
+  shapePreset?: ShapePreset;
   stampPreset: StampPreset;
   customStamp?: CustomStampConfig;
   annotationsSupported?: boolean;
   messages: VellumUiMessages;
+  onShapePresetChange?: (preset: ShapePreset) => void;
   onStampPresetChange: (preset: StampPreset) => void;
   onCustomStampChange?: (patch: Partial<CustomStampConfig>) => void;
   onNoteTextChange: (text: string) => void;
@@ -61,6 +65,7 @@ export function annotationToolbarState(controller: AnnotationController) {
   return {
     tool: controller.tool,
     noteText: controller.noteText,
+    shapePreset: controller.shapePreset,
     stampPreset: controller.stampPreset,
     customStamp: controller.customStamp,
     history: controller.history,
@@ -152,9 +157,63 @@ function readCustomStampImage(
   reader.readAsDataURL(file);
 }
 
+function shapeLabel(preset: ShapePreset, messages: VellumUiMessages): string {
+  switch (preset) {
+    case "rectangle":
+      return messages.rectangle;
+    case "arrow":
+      return messages.arrow;
+    case "cloud":
+      return messages.cloud;
+    case "ellipse":
+      return messages.rectangle === "사각형" ? "원" : "Ellipse";
+    case "triangle":
+      return messages.rectangle === "사각형" ? "삼각형" : "Triangle";
+    case "diamond":
+      return messages.rectangle === "사각형" ? "마름모" : "Diamond";
+  }
+}
+
+function shapeIcon(preset: ShapePreset) {
+  switch (preset) {
+    case "rectangle":
+      return svg`<rect x="3" y="5" width="14" height="10" rx="1"/>`;
+    case "ellipse":
+      return svg`<ellipse cx="10" cy="10" rx="7" ry="5"/>`;
+    case "triangle":
+      return svg`<polygon points="10,3 17,16 3,16"/>`;
+    case "diamond":
+      return svg`<polygon points="10,2.5 17.5,10 10,17.5 2.5,10"/>`;
+    case "arrow":
+      return svg`<path d="M3 16 16 4M11 4h5v5"/>`;
+    case "cloud":
+      return svg`<path d="M6 15h8.5a3 3 0 0 0 .3-6 4 4 0 0 0-7.7-1A3.2 3.2 0 0 0 6 15Z"/>`;
+  }
+}
+
 /** What the chosen tool still needs before it is used on the page. */
 export function renderToolOptions(props: ToolOptionsProps): TemplateResult | typeof nothing {
   const { tool, messages, annotationsSupported = true } = props;
+  if (tool === "rectangle") {
+    const active = props.shapePreset ?? "rectangle";
+    return html`
+      <div class="tool-options" role="group" aria-label=${messages.rectangle}>
+        ${SHAPE_PRESETS.map(
+          (preset) => html`<button type="button" class="stamp-option" data-shape=${preset}
+            aria-pressed=${active === preset ? "true" : "false"}
+            ?disabled=${!annotationsSupported}
+            @click=${(event: MouseEvent) => {
+              const root = byKeyboard(event);
+              props.onShapePresetChange?.(preset);
+              if (root) void focusPage(root);
+            }}>
+              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">${shapeIcon(preset)}</svg>
+              <span>${shapeLabel(preset, messages)}</span>
+            </button>`,
+        )}
+      </div>
+    `;
+  }
   if (tool === "stamp") {
     const custom = props.customStamp ?? createDefaultCustomStamp();
     const hasCustom = Boolean(custom.text.trim() || custom.imageDataUrl);

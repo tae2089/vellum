@@ -42,6 +42,8 @@ import {
   createDefaultCustomStamp,
   createDraftStamp,
   createWatermarkAnnotation,
+  finishBoxDraft,
+  type ShapePreset,
   type StampPreset,
 } from "./annotation-presets.js";
 import type { AnnotationTool, DraftAnnotation } from "./annotation-tool.js";
@@ -59,6 +61,7 @@ export class AnnotationController {
   selectedId: string | null = null;
   history: AnnotationHistoryState = { canUndo: false, canRedo: false };
   noteText = "";
+  shapePreset: ShapePreset = "rectangle";
   stampPreset: StampPreset = "APPROVED";
   customStamp: CustomStampConfig = createDefaultCustomStamp();
   pendingSignatureDataUrl: string | null = null;
@@ -230,29 +233,20 @@ export class AnnotationController {
         kind: { type: active.tool, quads: [normalized] },
       };
     }
-    if (rect.width < MIN_RECT_SIZE || rect.height < MIN_RECT_SIZE) return null;
-
-    if (active.tool === "redact") {
-      return {
-        id: createAnnotationId("redact"),
-        pageIndex: active.pageIndex,
-        rect,
-        color: DEFAULT_COLORS.redact,
-        author: null,
-        createdAt: now,
-        kind: { type: "redact", overlayText: null, applied: false },
-      };
-    }
-
-    return {
-      id: createAnnotationId("rect"),
+    const isRedact = active.tool === "redact";
+    const id = createAnnotationId(isRedact ? "redact" : this.shapePreset);
+    return finishBoxDraft({
+      id,
       pageIndex: active.pageIndex,
+      start: active.start,
+      end: active.current,
       rect,
-      color: DEFAULT_COLORS.rectangle,
-      author: null,
-      createdAt: now,
-      kind: { type: "rectangle", strokeWidth: 0.004, fill: null },
-    };
+      isRedact,
+      shape: this.shapePreset,
+      minSize: MIN_RECT_SIZE,
+      redactColor: DEFAULT_COLORS.redact,
+      shapeColor: DEFAULT_COLORS.rectangle,
+    });
   }
 
   getPendingRedactions(): Annotation[] {
