@@ -20,6 +20,7 @@ import {
 } from "./pdfium-annot-shape-save.js";
 import { mapSubtype } from "./pdfium-annot-subtype.js";
 import { removeTrackedAnnotationsFromPage } from "./pdfium-annot-sync.js";
+import { hasReplacedOnPage, splitUntouchedShapes } from "./pdfium-annot-untouched.js";
 import {
   clearRedrawnTextAppearances,
   drawFlattenFields,
@@ -206,18 +207,6 @@ function writeAnnotationOnPage(
   }
 }
 
-function hasReplacedOnPage(
-  tracker: ImportedPdfAnnotationTracker | null | undefined,
-  pageIndex: number,
-): boolean {
-  if (!tracker || tracker.entries.size === 0) return false;
-  if (tracker.pagesChanged) return true;
-  for (const entry of tracker.entries.values()) {
-    if (entry.pageIndex === pageIndex) return true;
-  }
-  return false;
-}
-
 function requireExportPage(page: number) {
   if (!page) throw new VellumError("PAGE_OPERATION_FAILED", "Cannot load export page.");
 }
@@ -242,15 +231,28 @@ function applyPageExport(
   requireExportPage(page);
   try {
     clearRedrawnTextAppearances(pdfium, page, fields);
+    const { written, replaced } = splitUntouchedShapes(
+      pdfium,
+      page,
+      exportableAnnots,
+      replacedAnnotations,
+      flatten,
+    );
     const removed = shouldRemoveReplaced
-      ? removeTrackedAnnotationsFromPage(pdfium, page, pageInfo.pageIndex, replacedAnnotations)
+      ? removeTrackedAnnotationsFromPage(
+          pdfium,
+          page,
+          pageInfo.pageIndex,
+          replacedAnnotations,
+          replaced,
+        )
       : 0;
     if (exportableAnnots.length === 0 && !flatten && removed === 0) return;
     if (flatten) {
       page = reloadFlattenedPage(pdfium, tempDoc, page, pageInfo.pageIndex);
       requireExportPage(page);
       drawFlattenFields(pdfium, tempDoc, page, pageInfo, fields);
-      for (const annot of exportableAnnots) {
+      for (const annot of written) {
         mapSubtype(annot.kind.type);
         for (const obj of createTrackedAnnotationObjects(
           pdfium,
@@ -266,7 +268,7 @@ function applyPageExport(
         }
       }
     } else {
-      for (const annot of exportableAnnots) {
+      for (const annot of written) {
         writeAnnotationOnPage(
           pdfium,
           tempDoc,

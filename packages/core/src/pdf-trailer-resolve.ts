@@ -8,6 +8,7 @@ export interface PdfTrailerRefs {
   infoRef?: string;
   infoObjNum?: number;
   idRaw?: string;
+  encryptRaw?: string;
   encrypted: boolean;
   startXref?: number;
 }
@@ -79,6 +80,7 @@ function readTrailerFromDict(dict: string, startXref: number | undefined): PdfTr
     infoRef: infoRef && /^\d+\s+\d+\s+R$/.test(infoRef) ? infoRef : undefined,
     infoObjNum: parseRefNum(infoRef),
     idRaw,
+    encryptRaw: encryptRaw && encryptRaw !== "null" ? encryptRaw : undefined,
     encrypted: Boolean(encryptRaw && encryptRaw !== "null"),
     startXref,
   };

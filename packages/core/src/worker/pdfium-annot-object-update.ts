@@ -26,6 +26,7 @@ export function parseTrailerFields(
   rootRef: string | null;
   infoRef: string | null;
   idArray: string | null;
+  encrypt: string | null;
   prevStartXref: number | null;
 } {
   const resolved = resolveLatestPdfTrailer(pdfBytes);
@@ -41,6 +42,7 @@ export function parseTrailerFields(
     rootRef: resolved?.rootRef ?? null,
     infoRef: resolved?.infoRef ?? null,
     idArray: resolved?.idRaw ?? null,
+    encrypt: resolved?.encryptRaw ?? null,
     prevStartXref: resolved?.startXref ?? null,
   };
 }
@@ -134,8 +136,9 @@ export function rewriteWithPatchedObjects(
   const xrefOffset = cursor;
   const infoPart = trailer.infoRef ? ` /Info ${trailer.infoRef}` : "";
   const idPart = trailer.idArray ? ` /ID ${trailer.idArray}` : "";
+  const encryptPart = trailer.encrypt ? ` /Encrypt ${trailer.encrypt}` : "";
   const tail = encodeRawLatin1(
-    `${formatClassicXref(offsets, generations)}trailer\n<< /Size ${Math.max(trailer.size, maxObjNum + 1)} /Root ${trailer.rootRef}${infoPart}${idPart} >>\nstartxref\n${xrefOffset}\n%%EOF\n`,
+    `${formatClassicXref(offsets, generations)}trailer\n<< /Size ${Math.max(trailer.size, maxObjNum + 1)} /Root ${trailer.rootRef}${infoPart}${idPart}${encryptPart} >>\nstartxref\n${xrefOffset}\n%%EOF\n`,
   );
   chunks.push(tail);
   const totalLen = chunks.reduce((sum, c) => sum + c.byteLength, 0);

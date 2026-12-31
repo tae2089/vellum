@@ -15,8 +15,8 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 
 /**
  * Writes what PDFium's API cannot: the entries of line and polygon shapes (#4623) and the `/IRT`
- * links of replies. Password-protected documents are decrypted for it and encrypted again with
- * their original settings (#1561). Throws `VellumError` whenever any of it cannot be preserved.
+ * links of replies. The links need decrypted names, so password-protected documents that have
+ * replies are decrypted for it and encrypted again with their original settings (#1561). Throws `VellumError` whenever any of it cannot be preserved.
  */
 export function finalizeSavedAnnotations(
   pdfium: PdfiumModule,
@@ -39,9 +39,14 @@ export function finalizeSavedAnnotations(
       linkReplyAnnotationsDetailed(writePendingShapes(savedBytes, shapes), annotations).bytes,
     );
   }
-  const reEncryptOpts = options.removeSecurity
-    ? null
-    : resolveScrubReEncryptOptions(savedBytes, password, options);
+  if (options.flatten || !annotations.some((a) => a.inReplyTo)) {
+    return toArrayBuffer(writePendingShapes(savedBytes, shapes));
+  }
+  // The caller applies new passwords itself, and could not open these bytes with the old one.
+  const reEncryptOpts =
+    options.removeSecurity || options.encryption
+      ? null
+      : resolveScrubReEncryptOptions(savedBytes, password, options);
   const plainBytes = new Uint8Array(savePdfDocument(pdfium, tempDoc, FPDF_REMOVE_SECURITY));
   if (isPdfEncryptedOrUnknown(plainBytes)) {
     throw new VellumError(

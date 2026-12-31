@@ -2,7 +2,7 @@ import { resolveLineEndings } from "../annotation-line-endings.js";
 import { resolveStrokeWidthPt } from "../annotation-stroke.js";
 import type { Annotation } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
-import { decodePdfStringBytes, scanPdfDictEntries } from "../pdf-dict-strip.js";
+import { scanPdfDictEntries } from "../pdf-dict-strip.js";
 import { escapePdfNameToken } from "../pdf-name-token.js";
 import { findDictionaryEnd, hasPdfByteToken } from "../pdf-object-parser.js";
 import { parseAllPdfObjects } from "../pdf-objstm.js";
@@ -21,13 +21,14 @@ import type { PdfBox } from "./pdfium-redaction.js";
 
 /**
  * PDFium's `FPDFPage_CreateAnnot` refuses Line, Polygon and PolyLine. They are created as a Stamp,
- * a subtype that `FPDFAnnot_AppendObject` stores a drawing for, with this private key, and get
- * their own entries in the saved bytes (#4623).
+ * a subtype that `FPDFAnnot_AppendObject` stores a drawing for, with a private key of their own, and
+ * get their own entries in the saved bytes (#4623). The key tells them apart, not its value: names
+ * stay readable in an encrypted file.
  */
-const MARKER_KEY = "VellumShape";
+const MARKER_PREFIX = "VellumShape-";
 const PLACEHOLDER_SUBTYPE = "/Stamp";
 
-/** Shapes of one save that still have to be written, by the marker of their placeholder. */
+/** Shapes of one save that still have to be written, by the private key of their placeholder. */
 export type PendingShapes = Map<string, { id: string; subtype: string; entries: string }>;
 
 function failure(ids: string[]): VellumError {
@@ -97,19 +98,23 @@ export function recordPendingShape(
   } else {
     subtype = kind.closed === false ? "/PolyLine" : "/Polygon";
   }
-  const marker = `${crypto.randomUUID()}-${pending.size}`;
-  setAnnotString(pdfium, annot, MARKER_KEY, marker);
-  pending.set(marker, { id, subtype, entries });
+  const marker = `${MARKER_PREFIX}${crypto.randomUUID()}`;
+  setAnnotString(pdfium, annot, marker, "1");
+  pending.set(`/${marker}`, { id, subtype, entries });
 }
 
-function shapeBody(body: string, shape: { subtype: string; entries: string }): string | null {
+function shapeBody(
+  body: string,
+  marker: string,
+  shape: { subtype: string; entries: string },
+): string | null {
   const close = findDictionaryEnd(encodeRawLatin1(body), 0) - 2;
   if (close < 0) return null;
   let out = "";
   let at = 0;
   let replaced = false;
   for (const entry of scanPdfDictEntries(body)) {
-    if (entry.decodedKey === `/${MARKER_KEY}`) {
+    if (entry.decodedKey === marker) {
       out += body.slice(at, entry.keyStart);
     } else if (entry.decodedKey === "/Subtype") {
       if (body.slice(entry.valueStart, entry.valueEnd).trim() !== PLACEHOLDER_SUBTYPE) return null;
@@ -121,19 +126,20 @@ function shapeBody(body: string, shape: { subtype: string; entries: string }): s
   return replaced ? `${out}${body.slice(at, close)} ${shape.entries} ${body.slice(close)}` : null;
 }
 
-/** Turns the placeholders in unencrypted saved bytes into the shapes they stand for. */
+/**
+ * Turns the placeholders in saved bytes into the shapes they stand for. Only names and numbers are
+ * written, which PDF encryption leaves as they are, so encrypted bytes work too and stay encrypted.
+ */
 export function writePendingShapes(pdfBytes: Uint8Array, pending: PendingShapes): Uint8Array {
   if (!pending.size) return pdfBytes;
   const missing = new Map(pending);
   const updates: IncrementalObjUpdate[] = [];
   for (const object of parseAllPdfObjects(pdfBytes)) {
-    if (!hasPdfByteToken(object.bodyBytes, `/${MARKER_KEY}`)) continue;
+    if (!hasPdfByteToken(object.bodyBytes, `/${MARKER_PREFIX}`)) continue;
     const body = decodeRawLatin1(object.bodyBytes);
-    const entry = scanPdfDictEntries(body).find((e) => e.decodedKey === `/${MARKER_KEY}`);
-    if (!entry) continue;
-    const marker = decodePdfStringBytes(body.slice(entry.valueStart, entry.valueEnd));
-    const shape = missing.get(marker);
-    const patchedBody = shape && shapeBody(body, shape);
+    const marker = scanPdfDictEntries(body).find((e) => missing.has(e.decodedKey))?.decodedKey;
+    const shape = marker && missing.get(marker);
+    const patchedBody = shape && shapeBody(body, marker, shape);
     if (!patchedBody) continue;
     missing.delete(marker);
     const { objectNumber: objNum, generationNumber: gen } = object;
