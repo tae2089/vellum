@@ -27,8 +27,9 @@ export interface ZoomAnchorPoint {
 }
 
 /**
- * Tracks two-finger pinch-to-zoom gestures on a viewport scroll container and
- * invokes `onZoomChange` with clamped zoom values `[0.25, 4]` and focal anchor (#422).
+ * Tracks two-finger pinch-to-zoom and Ctrl/Cmd+wheel zoom gestures on a viewport
+ * scroll container and invokes `onZoomChange` with clamped zoom values `[0.25, 4]`
+ * and focal anchor (#422).
  */
 export class TouchGestureController {
   private viewport: HTMLElement | null = null;
@@ -76,6 +77,30 @@ export class TouchGestureController {
     if (e.touches.length < 2) this.startDistance = 0;
   };
 
+  private readonly onWheel = (e: WheelEvent) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    const dy = Math.max(-240, Math.min(240, e.deltaY * scale));
+    if (dy === 0) return;
+    const current = this.getZoom();
+    const nextZoom = Math.min(
+      4,
+      Math.max(0.25, Math.round(current * Math.exp(-dy * 0.0025) * 100) / 100),
+    );
+    if (Math.abs(nextZoom - current) < 0.01) return;
+    this.onPinch?.();
+    const rect =
+      typeof this.viewport?.getBoundingClientRect === "function"
+        ? this.viewport.getBoundingClientRect()
+        : null;
+    if (rect) {
+      this.onZoomChange?.(nextZoom, { x: e.clientX - rect.left, y: e.clientY - rect.top });
+    } else {
+      this.onZoomChange?.(nextZoom);
+    }
+  };
+
   attach(
     viewport: HTMLElement | null,
     getZoom: () => number,
@@ -96,6 +121,7 @@ export class TouchGestureController {
     viewport.addEventListener("touchmove", this.onTouchMove, { passive: false });
     viewport.addEventListener("touchend", this.onTouchEnd, { passive: true });
     viewport.addEventListener("touchcancel", this.onTouchEnd, { passive: true });
+    viewport.addEventListener("wheel", this.onWheel, { passive: false });
   }
 
   detach(): void {
@@ -112,5 +138,6 @@ export class TouchGestureController {
     this.viewport.removeEventListener("touchmove", this.onTouchMove);
     this.viewport.removeEventListener("touchend", this.onTouchEnd);
     this.viewport.removeEventListener("touchcancel", this.onTouchEnd);
+    this.viewport.removeEventListener("wheel", this.onWheel);
   }
 }

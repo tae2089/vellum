@@ -70,6 +70,23 @@ export const annotationEditStyles = css`
     border:2px dashed var(--vellum-accent);
     background:color-mix(in srgb, var(--vellum-accent) 10%,transparent);
   }
+  .annotation-layer .annotation-snap-guide {
+    position:absolute;
+    pointer-events:none;
+    z-index:9;
+    background:var(--vellum-accent);
+    opacity:0.85;
+  }
+  .annotation-layer .annotation-snap-guide[data-snap-guide="x"] {
+    top:0;
+    bottom:0;
+    width:1px;
+  }
+  .annotation-layer .annotation-snap-guide[data-snap-guide="y"] {
+    left:0;
+    right:0;
+    height:1px;
+  }
   .annotation-cursor {
     position:absolute;
     width:24px;

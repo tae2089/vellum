@@ -3,6 +3,7 @@ import { html, noChange, nothing } from "lit";
 import { AsyncDirective } from "lit/async-directive.js";
 import { directive, type ElementPart } from "lit/directive.js";
 import { toDisplayRect } from "../controllers/annotation-geometry.js";
+import { computeAnnotationSnap, type SnapGuide } from "../controllers/annotation-snap.js";
 import { translateAnnotation } from "../controllers/annotation-translation.js";
 import { elementStyle, rectStyle } from "../styles/element-style.js";
 import { openAnnotationEditor } from "./annotation-editor.js";
@@ -63,9 +64,26 @@ interface Drag {
 
 const active = new WeakMap<HTMLElement, Drag>();
 
+function clearSnapGuides(layer: HTMLElement) {
+  for (const el of layer.querySelectorAll(".annotation-snap-guide")) el.remove();
+}
+
+function renderSnapGuides(layer: HTMLElement, guides: readonly SnapGuide[]) {
+  clearSnapGuides(layer);
+  for (const guide of guides) {
+    const el = layer.ownerDocument.createElement("div");
+    el.className = "annotation-snap-guide";
+    el.dataset.snapGuide = guide.axis;
+    if (guide.axis === "x") el.style.left = `${guide.pos * 100}%`;
+    else el.style.top = `${guide.pos * 100}%`;
+    layer.append(el);
+  }
+}
+
 function clear(layer: HTMLElement) {
   active.delete(layer);
   layer.querySelector(".annotation-ghost")?.remove();
+  clearSnapGuides(layer);
 }
 
 function isCurrent(drag: Drag, props: AnnotationLayerProps) {
@@ -137,20 +155,30 @@ export function trackMove(event: PointerEvent, props: AnnotationLayerProps) {
     y = event.clientY - drag.startY;
   if (Math.hypot(x, y) < 3) {
     layer.querySelector(".annotation-ghost")?.remove();
+    clearSnapGuides(layer);
     return;
   }
   const delta = { x: x / width, y: y / height };
+  const rawNext = translateAnnotation(mark, delta, rotation);
+  const siblings = props.annotations
+    .filter((a) => a.id !== mark.id && !a.inReplyTo)
+    .map((a) => toDisplayRect(a.rect, rotation));
+  const snap = event.altKey
+    ? { dx: 0, dy: 0, guides: [] }
+    : computeAnnotationSnap(toDisplayRect(rawNext.rect, rotation), siblings);
+  const finalDelta = { x: delta.x + snap.dx, y: delta.y + snap.dy };
   if (ending) {
-    void edits.move(mark, delta, rotation);
+    void edits.move(mark, finalDelta, rotation);
     return;
   }
-  const next = translateAnnotation(mark, delta, rotation);
+  const next = translateAnnotation(mark, finalDelta, rotation);
   const ghost =
     layer.querySelector<HTMLElement>(".annotation-ghost") ??
     layer.ownerDocument.createElement("div");
   ghost.className = "annotation-ghost";
   Object.assign(ghost.style, rectStyle(toDisplayRect(next.rect, rotation)));
   if (!ghost.isConnected) layer.append(ghost);
+  renderSnapGuides(layer, snap.guides);
 }
 
 export function moveHandle(props: AnnotationLayerProps) {
