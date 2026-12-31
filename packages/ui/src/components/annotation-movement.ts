@@ -266,27 +266,32 @@ export function moveHandle(props: AnnotationLayerProps) {
     y = box.y;
   const centerX = box.x + box.width / 2;
   const bottom = box.y + box.height;
-  return html`<button class="annotation-move" type="button" data-move-id=${mark.id}
+  const isStamp = mark.kind.type === "stamp";
+  return html`${
+    isStamp
+      ? nothing
+      : html`<button class="annotation-move" type="button" data-move-id=${mark.id}
    aria-label=${messages.moveAnnotation} title=${messages.moveAnnotationHint}
    ${elementStyle({ left: `clamp(0px, ${x * 100}% + 5px, 100% - 24px)`, top: `clamp(0px, ${y * 100}% - 26px, 100% - 24px)` })}>
      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
        <path d="M10 2v16M2 10h16M7 5l3-3 3 3M7 15l3 3 3-3M5 7l-3 3 3 3m10-6 3 3-3 3"/>
      </svg>
- </button>${
-   mark.kind.type === "stamp"
-     ? html`<button class="annotation-rotate" type="button" data-rotate-id=${mark.id}
+ </button>`
+  }${
+    isStamp
+      ? html`<button class="annotation-rotate" type="button" data-rotate-id=${mark.id}
          aria-label="Rotate stamp" title="Drag to rotate (Shift snaps 15°)"
          ${elementStyle({ left: `calc(${centerX * 100}% - 10px)`, top: `clamp(0px, ${bottom * 100}% + 10px, 100% - 22px)` })}>
          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
            <path d="M16 10a6 6 0 1 1-1.7-4.2M16 3.5V7h-3.5"/>
          </svg>
        </button>`
-     : nothing
- }${
-   isResizableAnnotation(mark)
-     ? html`<button class="annotation-resize" type="button" data-resize-id=${mark.id}
+      : nothing
+  }${
+    isResizableAnnotation(mark)
+      ? html`<button class="annotation-resize" type="button" data-resize-id=${mark.id}
          aria-label="Resize annotation" title="Drag to resize (Shift keeps aspect ratio)"
          ${elementStyle({ left: `calc(${x * 100}% - 5px)`, top: `calc(${bottom * 100}% - 5px)` })}></button>`
-     : nothing
- }`;
+      : nothing
+  }`;
 }
