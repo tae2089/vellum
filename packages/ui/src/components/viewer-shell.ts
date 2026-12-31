@@ -25,6 +25,7 @@ import { annotationChrome } from "./annotation-chrome.js";
 import { deselectClick, deselectPress } from "./annotation-deselect.js";
 import { renderCursorStatus } from "./annotation-keyboard.js";
 import { buildShellReviewPanelProps } from "./annotation-review-panel.js";
+import { documentRulerChrome, syncRulerScrollLeft } from "./document-ruler.js";
 import type { FormFieldChangeHandler } from "./form-layer.js";
 import {
   renderFormMaskNotice,
@@ -177,6 +178,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
   const { readOnly, redactDisabled } = shellAccess(props);
   const chrome = annotationChrome(props);
   const hwpChrome = hwpEditChrome(props);
+  const rulerChrome = documentRulerChrome(props);
   const modeSwitch = resolveViewerModeSwitch(chrome, hwpChrome, messages);
   const isPdf = doc?.mimeType === "application/pdf";
 
@@ -202,6 +204,7 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
         theme,
         hideTitle: props.hideTitle,
         mode: modeSwitch,
+        ruler: rulerChrome.toggle,
         annotationMenu: chrome.menu,
         tools: documentTools(props),
         readOnly,
@@ -312,8 +315,9 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       ${bar(props, chrome.options)}
       ${bar(props, hwpChrome.options)}
       ${bar(props, hwpChrome.banners)}
-      ${bar(props, hwpChrome.inlineEditor)}
+      ${bar(props, hwpChrome.inlineEditor)}${bar(props, rulerChrome.bar)}
       <main class="viewport view-${props.viewMode}" part="viewport" tabindex="-1"
+        @scroll=${(e: Event) => syncRulerScrollLeft(props.annotations, e.currentTarget as HTMLElement)}
         @pointerdown=${deselectPress(props.annotations)}
         @click=${deselectClick(props.annotations, props.onSelectAnnotation)}
         @copy=${(event: ClipboardEvent) => copyPageSelection(event, props)}>
@@ -372,23 +376,13 @@ export function renderViewerShell(props: ViewerShellProps): TemplateResult {
       }
     </div>
     ${bar(props, chrome.phoneBar)}
-    ${
-      props.signatureModalOpen
-        ? viewerModule("signature", props, renderViewerSignature(props), props.onSignatureClose)
-        : nothing
-    }
+    ${props.signatureModalOpen ? viewerModule("signature", props, renderViewerSignature(props), props.onSignatureClose) : nothing}
     ${
       props.passwordModalOpen
         ? viewerModule(
             "password",
             props,
-            html`<vellum-password-modal
-              .messages=${messages}
-              .errorMessage=${props.passwordError}
-              @password-submit=${(e: CustomEvent<{ password: string }>) =>
-                props.onPasswordSubmit(e.detail.password)}
-              @password-cancel=${props.onPasswordCancel}
-            ></vellum-password-modal>`,
+            html`<vellum-password-modal .messages=${messages} .errorMessage=${props.passwordError} @password-submit=${(e: CustomEvent<{ password: string }>) => props.onPasswordSubmit(e.detail.password)} @password-cancel=${props.onPasswordCancel}></vellum-password-modal>`,
             props.onPasswordCancel,
           )
         : nothing
