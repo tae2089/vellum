@@ -208,7 +208,7 @@ function trackRotate(
   const box = toDisplayRect(mark.rect, rotation);
   const cx = layerRect.left + (box.x + box.width / 2) * drag.width;
   const cy = layerRect.top + (box.y + box.height / 2) * drag.height;
-  const rawAngle = (Math.atan2(event.clientY - cy, event.clientX - cx) * 180) / Math.PI + 90;
+  const rawAngle = (Math.atan2(event.clientY - cy, event.clientX - cx) * 180) / Math.PI - 90;
   const angle = normalizeStampAngle(rawAngle - rotation, event.shiftKey);
   if (ending) {
     void props.edits?.rotate(mark, angle);
@@ -276,7 +276,7 @@ export function moveHandle(props: AnnotationLayerProps) {
    mark.kind.type === "stamp"
      ? html`<button class="annotation-rotate" type="button" data-rotate-id=${mark.id}
          aria-label="Rotate stamp" title="Drag to rotate (Shift snaps 15°)"
-         ${elementStyle({ left: `calc(${centerX * 100}% - 10px)`, top: `clamp(0px, ${y * 100}% - 26px, 100% - 22px)` })}>
+         ${elementStyle({ left: `calc(${centerX * 100}% - 10px)`, top: `clamp(0px, ${bottom * 100}% + 10px, 100% - 22px)` })}>
          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
            <path d="M16 10a6 6 0 1 1-1.7-4.2M16 3.5V7h-3.5"/>
          </svg>
@@ -286,7 +286,7 @@ export function moveHandle(props: AnnotationLayerProps) {
    isResizableAnnotation(mark)
      ? html`<button class="annotation-resize" type="button" data-resize-id=${mark.id}
          aria-label="Resize annotation" title="Drag to resize (Shift keeps aspect ratio)"
-         ${elementStyle({ left: `calc(${x * 100}% - 7px)`, top: `calc(${bottom * 100}% - 7px)` })}></button>`
+         ${elementStyle({ left: `calc(${x * 100}% - 5px)`, top: `calc(${bottom * 100}% - 5px)` })}></button>`
      : nothing
  }`;
 }
