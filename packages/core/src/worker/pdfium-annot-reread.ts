@@ -5,6 +5,7 @@ import { type ApplyBorderStyle, borderStyleReader } from "./pdfium-annot-border.
 import { hasUnreadColor } from "./pdfium-annot-import.js";
 import { readAnnotInteriorColor, readAnnotStrokeWidth } from "./pdfium-annot-read.js";
 import { getImportedPdfAnnotations } from "./pdfium-annot-sync.js";
+import { refreshOriginalShapes, uneditedShapes } from "./pdfium-annot-untouched.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 
 interface Loaded {
@@ -49,6 +50,7 @@ export function rereadImportedMarks(
   if (!tracker?.entries.size) return;
   const apply = borderStyleReader(pdfium, docHandle, () => bytes);
   const marks = new Map(listStoreAnnotations(core, storeHandle).map((mark) => [mark.id, mark]));
+  const unedited = uneditedShapes(marks.values(), tracker);
   for (const entry of tracker.entries.values()) {
     const mark = marks.get(entry.id);
     const info = pages.find((page) => page.pageIndex === entry.pageIndex);
@@ -67,6 +69,7 @@ export function rereadImportedMarks(
       pdfium._FPDF_ClosePage(page);
     }
   }
+  refreshOriginalShapes(core, storeHandle, tracker, unedited);
 }
 
 /** `rereadImportedMarks` for the runtime that just loaded the whole file. */

@@ -1,4 +1,6 @@
+import { isArrowEnding, resolveLineEndings } from "../annotation-line-endings.js";
 import type { Annotation } from "../annotation-types.js";
+import { arrowWings, MIN_STROKE_WIDTH_PT } from "./pdfium-annot-stroke-extent.js";
 import type { PdfBox } from "./pdfium-redaction.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import {
@@ -139,13 +141,14 @@ export function createImageObjFromRgba(
 
 export { resolveStrokeWidthPt } from "../annotation-stroke.js";
 
-/** Builds a stroked arrow shaft and geometric arrowhead wings at `end`. */
+/** Builds a stroked shaft with an arrow head at each end whose `/LE` name asks for one. */
 export function buildArrowObjects(
   pdfium: AppearancePdfiumModule,
   start: { x: number; y: number },
   end: { x: number; y: number },
   color: Annotation["color"],
   strokeWidth: number,
+  endings = resolveLineEndings({}),
 ): number[] {
   if (
     typeof pdfium._FPDFPageObj_CreateNewPath !== "function" ||
@@ -153,24 +156,20 @@ export function buildArrowObjects(
   ) {
     return [];
   }
-  const width = Math.max(0.5, strokeWidth);
+  const width = Math.max(MIN_STROKE_WIDTH_PT, strokeWidth);
   const shaft = pdfium._FPDFPageObj_CreateNewPath(start.x, start.y);
   if (!shaft) return [];
   pdfium._FPDFPath_LineTo(shaft, end.x, end.y);
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  const len = Math.hypot(dx, dy);
-  if (len > 1 && typeof pdfium._FPDFPath_MoveTo === "function") {
-    const angle = Math.atan2(dy, dx);
-    const headLen = Math.min(len * 0.4, Math.max(8, width * 4));
-    const spread = Math.PI / 6;
-    const x1 = end.x - headLen * Math.cos(angle - spread);
-    const y1 = end.y - headLen * Math.sin(angle - spread);
-    const x2 = end.x - headLen * Math.cos(angle + spread);
-    const y2 = end.y - headLen * Math.sin(angle + spread);
-    pdfium._FPDFPath_MoveTo(shaft, x1, y1);
-    pdfium._FPDFPath_LineTo(shaft, end.x, end.y);
-    pdfium._FPDFPath_LineTo(shaft, x2, y2);
+  for (const [name, from, tip] of [
+    [endings.head, end, start],
+    [endings.tail, start, end],
+  ] as const) {
+    const wings = isArrowEnding(name) ? arrowWings(from, tip, width) : null;
+    if (!wings || typeof pdfium._FPDFPath_MoveTo !== "function") continue;
+    pdfium._FPDFPath_MoveTo(shaft, wings[0].x, wings[0].y);
+    pdfium._FPDFPath_LineTo(shaft, tip.x, tip.y);
+    pdfium._FPDFPath_LineTo(shaft, wings[1].x, wings[1].y);
+    if (name === "ClosedArrow") pdfium._FPDFPath_Close?.(shaft);
   }
   pdfium._FPDFPageObj_SetStrokeColor?.(shaft, color.r, color.g, color.b, color.a);
   pdfium._FPDFPageObj_SetStrokeWidth?.(shaft, width);

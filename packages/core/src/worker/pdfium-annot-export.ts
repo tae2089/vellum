@@ -12,15 +12,22 @@ import {
   toPdfBox,
   toPdfPoint,
 } from "./pdfium-annot-objects.js";
-import { finalizeSavedReplyLinks } from "./pdfium-annot-reply-save.js";
+import { finalizeSavedAnnotations } from "./pdfium-annot-save-finalize.js";
+import {
+  annotationBounds,
+  type PendingShapes,
+  recordPendingShape,
+} from "./pdfium-annot-shape-save.js";
+import { mapSubtype } from "./pdfium-annot-subtype.js";
 import { removeTrackedAnnotationsFromPage } from "./pdfium-annot-sync.js";
+import { hasReplacedOnPage, splitUntouchedShapes } from "./pdfium-annot-untouched.js";
 import {
   clearRedrawnTextAppearances,
   drawFlattenFields,
   readFlattenFields,
   reloadFlattenedPage,
 } from "./pdfium-flatten-fields.js";
-import { hasInkDot, inkBounds, inkError } from "./pdfium-ink.js";
+import { hasInkDot, inkError } from "./pdfium-ink.js";
 import { savePdfDocument } from "./pdfium-page-ops.js";
 import type { PdfiumModule } from "./pdfium-types.js";
 import {
@@ -36,35 +43,6 @@ import { saveUnbakedPdf } from "./workspace-appearance.js";
 
 const FPDFANNOT_COLORTYPE_COLOR = 0;
 const FPDFANNOT_COLORTYPE_INTERIOR_COLOR = 1;
-
-const SUBTYPE_MAP: Partial<Record<Annotation["kind"]["type"], number>> = {
-  note: 1,
-  freeText: 3,
-  callout: 3,
-  arrow: 4,
-  rectangle: 5,
-  cloud: 5,
-  polygon: 7,
-  highlight: 9,
-  underline: 10,
-  strikeOut: 12,
-  stamp: 13,
-  watermark: 13,
-  signature: 13,
-  ink: 15,
-};
-
-function mapSubtype(kindType: Annotation["kind"]["type"]): number {
-  const subtype = SUBTYPE_MAP[kindType];
-  if (subtype === undefined) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      `Unsupported annotation type for PDF export: ${kindType}`,
-      { details: { kindType } },
-    );
-  }
-  return subtype;
-}
 
 function appendQuadPoints(
   pdfium: ExtendedAnnotPdfiumModule,
@@ -155,6 +133,7 @@ function writeAnnotationOnPage(
   page: number,
   pageInfo: PageInfo,
   annotation: Annotation,
+  pendingShapes: PendingShapes,
   decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
   fallbackOut?: ImageFallbackContext,
 ): void {
@@ -169,8 +148,7 @@ function writeAnnotationOnPage(
   try {
     withWasmBuffers(pdfium, ({ malloc }) => {
       const rectPtr = malloc(16, "annot rect");
-      const bounds = toPdfBox(pdfium, page, annotation.rect, pageInfo);
-      const box = inkBounds(pdfium, page, pageInfo, annotation, bounds);
+      const box = annotationBounds(pdfium, page, pageInfo, annotation);
       pdfium.HEAPF32.set([box.left, box.top, box.right, box.bottom], rectPtr >> 2);
       if (!pdfium._FPDFAnnot_SetRect(annot, rectPtr) && hasInkDot(annotation)) throw inkError();
     });
@@ -195,6 +173,7 @@ function writeAnnotationOnPage(
 
     const contents = getAnnotationContents(annotation);
     writeAnnotationMetadata(pdfium, annot, annotation);
+    recordPendingShape(pdfium, page, annot, pageInfo, annotation, pendingShapes);
     if (contents !== null) {
       setAnnotString(pdfium, annot, "Contents", contents);
     } else if (
@@ -228,18 +207,6 @@ function writeAnnotationOnPage(
   }
 }
 
-function hasReplacedOnPage(
-  tracker: ImportedPdfAnnotationTracker | null | undefined,
-  pageIndex: number,
-): boolean {
-  if (!tracker || tracker.entries.size === 0) return false;
-  if (tracker.pagesChanged) return true;
-  for (const entry of tracker.entries.values()) {
-    if (entry.pageIndex === pageIndex) return true;
-  }
-  return false;
-}
-
 function requireExportPage(page: number) {
   if (!page) throw new VellumError("PAGE_OPERATION_FAILED", "Cannot load export page.");
 }
@@ -250,6 +217,7 @@ function applyPageExport(
   pageAnnots: Annotation[],
   baseBytes: Uint8Array,
   flatten: boolean,
+  pendingShapes: PendingShapes,
   decodedImages?: ReadonlyMap<string, DecodedRasterImage>,
   replacedAnnotations?: ImportedPdfAnnotationTracker | null,
   fallbackOut?: ImageFallbackContext,
@@ -263,15 +231,28 @@ function applyPageExport(
   requireExportPage(page);
   try {
     clearRedrawnTextAppearances(pdfium, page, fields);
+    const { written, replaced } = splitUntouchedShapes(
+      pdfium,
+      page,
+      exportableAnnots,
+      replacedAnnotations,
+      flatten,
+    );
     const removed = shouldRemoveReplaced
-      ? removeTrackedAnnotationsFromPage(pdfium, page, pageInfo.pageIndex, replacedAnnotations)
+      ? removeTrackedAnnotationsFromPage(
+          pdfium,
+          page,
+          pageInfo.pageIndex,
+          replacedAnnotations,
+          replaced,
+        )
       : 0;
     if (exportableAnnots.length === 0 && !flatten && removed === 0) return;
     if (flatten) {
       page = reloadFlattenedPage(pdfium, tempDoc, page, pageInfo.pageIndex);
       requireExportPage(page);
       drawFlattenFields(pdfium, tempDoc, page, pageInfo, fields);
-      for (const annot of exportableAnnots) {
+      for (const annot of written) {
         mapSubtype(annot.kind.type);
         for (const obj of createTrackedAnnotationObjects(
           pdfium,
@@ -287,8 +268,17 @@ function applyPageExport(
         }
       }
     } else {
-      for (const annot of exportableAnnots) {
-        writeAnnotationOnPage(pdfium, tempDoc, page, pageInfo, annot, decodedImages, fallbackOut);
+      for (const annot of written) {
+        writeAnnotationOnPage(
+          pdfium,
+          tempDoc,
+          page,
+          pageInfo,
+          annot,
+          pendingShapes,
+          decodedImages,
+          fallbackOut,
+        );
       }
     }
     if (!pdfium._FPDFPage_GenerateContent(page)) {
@@ -323,6 +313,7 @@ export function bakeAnnotationsAndSaveWithReport(
     entries: [],
     preDecode: indexPreDecodeFallbacks(decodedImages),
   };
+  const pendingShapes: PendingShapes = new Map();
   const baseBytes = new Uint8Array(savePdfDocument(pdfium, docHandle));
   const rawSaved = withWasmBuffers(pdfium, ({ bytes, utf8 }) => {
     const bufPtr = bytes(baseBytes, "temp export PDF");
@@ -346,18 +337,21 @@ export function bakeAnnotationsAndSaveWithReport(
           pageAnnots,
           baseBytes,
           Boolean(options.flatten),
+          pendingShapes,
           decodedImages,
           replacedAnnotations,
           fallbackOut,
         );
       }
       const saved = savePdfDocument(pdfium, tempDoc);
-      if (!options.flatten && options.includeAnnotations && annotations.some((a) => a.inReplyTo)) {
-        return finalizeSavedReplyLinks(
+      const hasReplies = !options.flatten && annotations.some((a) => a.inReplyTo);
+      if (options.includeAnnotations && (hasReplies || pendingShapes.size)) {
+        return finalizeSavedAnnotations(
           pdfium,
           tempDoc,
           new Uint8Array(saved),
           annotations,
+          pendingShapes,
           options,
           password,
         );

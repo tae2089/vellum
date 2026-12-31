@@ -1,4 +1,5 @@
 import type { AnnotationColor, AnnotationKind } from "../annotation-types.js";
+import { decodePdfNameToken } from "../form-pdf-radio.js";
 import { scanPdfDictEntries, skipPdfValue } from "../pdf-dict-strip.js";
 import { hasPdfByteToken, parseIndirectObjects, splitObjectStream } from "../pdf-object-parser.js";
 import { parseAllPdfObjects } from "../pdf-objstm.js";
@@ -16,6 +17,8 @@ interface BorderStyle {
   emptyFill?: boolean;
   /** `/Subtype`, `/C` and `/CA` of an annotation that has an appearance stream. */
   color?: string;
+  /** `/LE` of a `/Line`: its two names as JSON, "None" being what a missing entry means. */
+  lineEndings?: string;
 }
 
 /** Subtypes whose `/C` is the colour of the mark itself; that of a FreeText is its background. */
@@ -64,7 +67,22 @@ function markColor(color: string | undefined, opacity: string | undefined) {
   return { r, g, b, a } satisfies AnnotationColor;
 }
 
-/** `/BS /W`, `/IC` and `/C` of one dictionary with a `/Rect`; a `/BS` without `/W` means 1pt. */
+/** The two decoded names of `/LE` as JSON (ISO 32000-1 table 175). */
+function lineEndings(value: string | undefined): string {
+  const names = value?.startsWith("[")
+    ? value
+        .slice(1, -1)
+        .trim()
+        .split(/\s*\/|\s+/)
+    : [];
+  const [head = "None", tail = "None"] = names.filter(Boolean).map(decodePdfNameToken);
+  return JSON.stringify([head, tail]);
+}
+
+/** Start of a stored line ending: the coordinates of its line, which PDFium reports as floats. */
+const lineKey = (points: number[]) => `${points.map(Math.fround).join(" ")} `;
+
+/** `/BS /W`, `/IC`, `/LE` and `/C` of one dictionary with a `/Rect`; a `/BS` without `/W` means 1pt. */
 function borderStyle(
   dict: Map<string, string>,
   objectText: (number: number) => string,
@@ -83,6 +101,10 @@ function borderStyle(
     found.width = width === undefined ? 1 : Number(width);
   }
   if (fill !== undefined) found.emptyFill = /^\[\s*\]$/.test(fill);
+  if (dict.get("/Subtype") === "/Line") {
+    const points = numbers(resolve(dict.get("/L")) ?? "");
+    found.lineEndings = lineKey(points) + lineEndings(resolve(dict.get("/LE")));
+  }
   // Without an appearance stream PDFium reports the colour itself.
   const color = dict.has("/AP") && markColor(resolve(dict.get("/C")), resolve(dict.get("/CA")));
   if (color) found.color = `${dict.get("/Subtype")} ${JSON.stringify(color)}`;
@@ -121,7 +143,7 @@ function fileObjects(bytes: Uint8Array) {
   }
 }
 
-/** Every `/BS`, `/IC` and appearance-backed `/C` of the objects in a file. */
+/** Every `/BS`, `/IC`, `/LE` and appearance-backed `/C` of the objects in a file. */
 function readStyles(bytes: Uint8Array): BorderStyle[] {
   const bodies = new Map<number, Uint8Array>();
   // A later revision of an object replaces the earlier one.
@@ -135,7 +157,7 @@ function readStyles(bytes: Uint8Array): BorderStyle[] {
   const found: BorderStyle[] = [];
   for (const [number, body] of bodies) {
     // Most objects have nothing to say, so they are not even decoded.
-    if (["/BS", "/IC", "/AP"].some((token) => hasPdfByteToken(body, token)))
+    if (["/BS", "/IC", "/AP", "/Line"].some((token) => hasPdfByteToken(body, token)))
       collectStyles(objectText(number), objectText, found);
   }
   return found;
@@ -149,7 +171,16 @@ function annotRect(pdfium: PdfiumModule, annot: number): number[] | null {
   });
 }
 
-type Key = "width" | "emptyFill" | "color";
+/** The `lineKey` of an open annotation, or nothing where PDFium cannot tell. */
+function linePoints(pdfium: PdfiumModule, annot: number): string {
+  return withWasmBuffers(pdfium, ({ malloc }) => {
+    const ptr = malloc(16, "annot border line");
+    if (!pdfium._FPDFAnnot_GetLine?.(annot, ptr, ptr + 8)) return "";
+    return lineKey(Array.from(pdfium.HEAPF32.slice(ptr >> 2, (ptr >> 2) + 4)));
+  });
+}
+
+type Key = "width" | "emptyFill" | "color" | "lineEndings";
 
 /** What the dictionaries at this `/Rect` say for `key`; one answer, or they disagree. */
 const valuesAt = (styles: readonly BorderStyle[], rect: readonly number[], key: Key, of = "") =>
@@ -207,9 +238,15 @@ export function borderStyleReader(
     }
     return values.size === 1 ? [...values][0] : undefined;
   };
-  const apply = (kind: AnnotationKind, rect: number[], pageWidth: number) => {
+  const apply = (annot: number, kind: AnnotationKind, rect: number[], pageWidth: number) => {
     if (kind.type === "rectangle" && mayBeEmptyFill(kind) && lookUp(rect, "emptyFill") === true)
       kind.fill = null;
+    if (kind.type === "arrow") {
+      // Lines that cross can share a `/Rect`, so their points are compared as well.
+      const endings = lookUp(rect, "lineEndings", linePoints(pdfium, annot));
+      if (typeof endings === "string")
+        [kind.head, kind.tail] = JSON.parse(endings.slice(endings.indexOf("[")));
+    }
     if (!("strokeWidth" in kind)) return;
     const width = lookUp(rect, "width");
     if (typeof width !== "number" || !(width > 0)) return;
@@ -231,10 +268,11 @@ export function borderStyleReader(
     const hasStyle = withWasmBuffers(pdfium, ({ utf8 }) =>
       Boolean(pdfium._FPDFAnnot_HasKey?.(annot, utf8("BS", "annot border style"))),
     );
-    const rect = hasStyle || mayBeEmptyFill(kind) ? annotRect(pdfium, annot) : null;
+    const rect =
+      hasStyle || kind.type === "arrow" || mayBeEmptyFill(kind) ? annotRect(pdfium, annot) : null;
     if (!rect) return;
     try {
-      apply(kind, rect, pageWidth);
+      apply(annot, kind, rect, pageWidth);
     } catch {
       // The annotation is still imported, as PDFium reports it.
     }

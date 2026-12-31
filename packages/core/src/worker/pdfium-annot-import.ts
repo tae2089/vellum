@@ -137,6 +137,8 @@ export type ImportedPdfAnnotationEntry = {
   annotIndex: number;
   /** The original square used dictionary colors without an appearance stream. */
   squareWithoutAppearance?: boolean;
+  /** The imported line or polygon as JSON; equal as long as nobody edited it. */
+  original?: string;
 };
 
 export type ImportedPdfAnnotationTracker = {
@@ -186,15 +188,20 @@ export function createAnnotationKindFromPdf(
         colorOverride: null,
       };
     case 7:
+    case 8: {
+      const vertices = readAnnotVertices(pdfium, page, annot, pageInfo);
+      // Without `/Vertices` (PDF 2.0 also has `/Path`) the shape is unknown and stays in the file.
+      if (!vertices.length) return null;
       return {
         kind: {
           type: "polygon",
-          vertices: readAnnotVertices(pdfium, page, annot, pageInfo),
+          vertices,
           strokeWidth: readAnnotStrokeWidth(pdfium, annot),
-          closed: true,
+          closed: subtype === 7,
         },
         colorOverride: null,
       };
+    }
     case 9:
       return {
         kind: { type: "highlight", quads: readAnnotQuads(pdfium, page, annot, pageInfo, rect) },

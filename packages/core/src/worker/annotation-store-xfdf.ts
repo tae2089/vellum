@@ -1,3 +1,4 @@
+import { resolveLineEndings } from "../annotation-line-endings.js";
 import type {
   Annotation,
   AnnotationPoint,
@@ -108,12 +109,6 @@ function escapeXml(value: string): string {
     .replaceAll("'", "&apos;");
 }
 
-function normalizeLineEnding(raw: string | null | undefined): string {
-  const trimmed = raw?.trim();
-  if (!trimmed || trimmed.toLowerCase() === "none") return "None";
-  return trimmed;
-}
-
 function formatDefaultAppearance(color: Annotation["color"], fontSize: number): string {
   const r = (Math.max(0, Math.min(255, color.r)) / 255).toFixed(4);
   const g = (Math.max(0, Math.min(255, color.g)) / 255).toFixed(4);
@@ -205,9 +200,7 @@ function serializeArrow(
 ): string {
   const s = denormPoint(kind.start, geom);
   const e = denormPoint(kind.end, geom);
-  const hasExplicit = kind.head != null || kind.tail != null;
-  const head = hasExplicit ? normalizeLineEnding(kind.head) : "None";
-  const tail = hasExplicit ? normalizeLineEnding(kind.tail) : "OpenArrow";
+  const { head, tail } = resolveLineEndings(kind);
   return ` start="${s.x.toFixed(4)},${s.y.toFixed(4)}" end="${e.x.toFixed(4)},${e.y.toFixed(4)}" head="${escapeXml(head)}" tail="${escapeXml(tail)}" width="${widthToPdfPt(kind.strokeWidth, geom.visualW).toFixed(4)}" />\n`;
 }
 

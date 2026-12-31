@@ -1,3 +1,4 @@
+import { resolveLineEndings } from "../annotation-line-endings.js";
 import type { Annotation, AnnotationPoint, AnnotationRect } from "../annotation-types.js";
 import { VellumError } from "../errors.js";
 import type { PageInfo } from "../types.js";
@@ -236,6 +237,7 @@ function createShapeAnnotationObjects(
       toPdfPoint(pdfium, page, kind.end, pageInfo),
       color,
       resolveStrokeWidthPt(kind.strokeWidth, pageInfo.width),
+      resolveLineEndings(kind),
     );
   }
   if (kind.type === "polygon" && kind.vertices.length >= 2) {

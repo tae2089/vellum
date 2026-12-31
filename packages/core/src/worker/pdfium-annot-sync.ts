@@ -15,6 +15,7 @@ import {
   readAnnotString,
   resolveAnnotColor,
 } from "./pdfium-annot-import.js";
+import { refreshOriginalShapes } from "./pdfium-annot-untouched.js";
 import type { PdfiumModule, VellumCoreModule } from "./pdfium-types.js";
 import { withWasmBuffers } from "./wasm-memory.js";
 
@@ -220,16 +221,13 @@ export function importPdfAnnotationsIntoStore(
       pdfium._FPDF_ClosePage(page);
     }
   }
+  refreshOriginalShapes(core, storeHandle, tracker);
   if (tracker.entries.size > 0) TRACKERS.set(storeHandle, tracker);
   seedStoreHistoryBase(storeHandle, importedAnnotations);
   return imported;
 }
 
-export function getImportedPdfAnnotations(
-  storeHandle: number,
-): ImportedPdfAnnotationTracker | null {
-  return TRACKERS.get(storeHandle) ?? null;
-}
+export const getImportedPdfAnnotations = (storeHandle: number) => TRACKERS.get(storeHandle) ?? null;
 
 export function clearImportedPdfAnnotations(storeHandle: number): void {
   TRACKERS.delete(storeHandle);
