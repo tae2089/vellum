@@ -11,6 +11,7 @@ import type { AnnotationController } from "./annotation-controller.js";
 import {
   isResizableAnnotation,
   isRotatableAnnotation,
+  type ResizeAnchor,
   resizeAnnotation,
   rotateAnnotation,
 } from "./annotation-resize.js";
@@ -141,12 +142,18 @@ export function annotationEdits({ annotations, engine, emitMutation }: EditHost)
           : current,
       );
     },
-    resize(mark: Annotation, delta: AnnotationPoint, rotation: Rotation, keepAspect: boolean) {
+    resize(
+      mark: Annotation,
+      delta: AnnotationPoint,
+      rotation: Rotation,
+      keepAspect: boolean,
+      anchor?: ResizeAnchor,
+    ) {
       return submit(mark, (current) =>
         movable(current) &&
         isResizableAnnotation(current) &&
         engine.getState().rotation === rotation
-          ? resizeAnnotation(current, delta, rotation, keepAspect)
+          ? resizeAnnotation(current, delta, rotation, keepAspect, anchor)
           : current,
       );
     },
