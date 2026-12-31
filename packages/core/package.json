@@ -1,6 +1,6 @@
 {
   "name": "@vellum-sdk/core",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Headless multi-framework web document viewer SDK powered by Dual-WASM (PDFium + Rust) in a Dedicated Web Worker.",
   "keywords": [
     "vellum",

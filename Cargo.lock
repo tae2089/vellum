@@ -652,7 +652,7 @@ dependencies = [
 
 [[package]]
 name = "vellum-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "p256",
  "p384",
@@ -672,7 +672,7 @@ dependencies = [
 
 [[package]]
 name = "vellum-wasm"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde_json",
  "vellum-core",
