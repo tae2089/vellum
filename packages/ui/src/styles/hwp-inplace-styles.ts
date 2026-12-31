@@ -91,7 +91,7 @@ export const hwpInplaceStyles = css`
     resize: none;
     overflow: hidden;
     background: #ffffff;
-    color: #16211d;
+    color: var(--hwp-inplace-color, #16211d);
     font-family: "Noto Serif KR", "Batang", "Malgun Gothic", system-ui, serif;
     line-height: 1.35;
   }
