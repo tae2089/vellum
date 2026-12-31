@@ -17,6 +17,7 @@ export interface RenderHost extends EventTarget {
 /** One failed Worker can interrupt many visible slots and thumbnails at once. */
 export class ViewportInterruption {
   private readonly reported = new WeakSet<VellumError>();
+  private readonly hwpStopReported = new WeakSet<DocumentInfo>();
   private failure?: { doc: DocumentInfo; code: VellumErrorCode };
 
   constructor(private readonly host?: RenderHost) {}
@@ -53,8 +54,13 @@ export class ViewportInterruption {
     }
     // Search also reports through its own status region. All requests stopped
     // together receive the same error, even if callbacks run in different turns.
-    if (!this.reported.has(error)) {
+    // A stopped HWP Worker then rejects every later request with a new error, so
+    // the redraw after a failed search only adds the banner.
+    const repeated = showBanner && code === "HWP_REOPEN_REQUIRED" && this.hwpStopReported.has(doc);
+    if (!this.reported.has(error) && !repeated) {
       this.reported.add(error);
+      if (code === "HWP_REOPEN_REQUIRED" || code === "HWP_REQUEST_TIMEOUT")
+        this.hwpStopReported.add(doc);
       dispatchViewerError(
         this.host,
         this.host.locale,
