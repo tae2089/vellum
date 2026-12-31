@@ -1,6 +1,8 @@
-import type { Annotation } from "@vellum-sdk/core";
-import { describe, expect, it } from "vitest";
-import { buildCloudSvgPath } from "../src/components/annotation-shapes.js";
+import { type Annotation, getMessages } from "@vellum-sdk/core";
+import { nothing, type TemplateResult } from "lit";
+import { describe, expect, it, vi } from "vitest";
+import { buildCloudSvgPath, renderExtendedShape } from "../src/components/annotation-shapes.js";
+import { renderToolOptions } from "../src/components/annotation-toolbar.js";
 import { createStampAnnotation, parseHexColor } from "../src/controllers/annotation-presets.js";
 import {
   isResizableAnnotation,
@@ -185,5 +187,71 @@ describe("cloud SVG path and shape resize/rotate", () => {
     expect(rotatedRect.kind.type).toBe("polygon");
     if (rotatedRect.kind.type === "polygon") expect(rotatedRect.kind.vertices).toHaveLength(4);
     expect(rotatedRect.rect.height).toBeCloseTo(0.2, 3);
+  });
+});
+
+describe("stamp image frame and rotation input", () => {
+  it("adds annot-stamp-image class only when stamp has a safe imageDataUrl", () => {
+    const base: Annotation = {
+      id: "si1",
+      pageIndex: 0,
+      rect: { x: 0.2, y: 0.3, width: 0.2, height: 0.1 },
+      color: { r: 37, g: 99, b: 235, a: 255 },
+      author: null,
+      createdAt: "2026-01-01T00:00:00Z",
+      kind: { type: "stamp", label: "SEAL", imageDataUrl: SAMPLE_PNG },
+    };
+    const imgTpl = renderExtendedShape(base, "", 0, () => {}) as TemplateResult;
+    expect(imgTpl).not.toBe(nothing);
+    expect(imgTpl.values).toContain("annot-stamp-image");
+
+    const textTpl = renderExtendedShape(
+      { ...base, kind: { type: "stamp", label: "APPROVED" } },
+      "",
+      0,
+      () => {},
+    ) as TemplateResult;
+    expect(textTpl).not.toBe(nothing);
+    expect(textTpl.values).not.toContain("annot-stamp-image");
+  });
+
+  it("commits valid stamp rotation on input and ignores incomplete values until change", () => {
+    const onCustomStampChange = vi.fn();
+    const tpl = renderToolOptions({
+      tool: "stamp",
+      noteText: "",
+      stampPreset: "APPROVED",
+      customStamp: { text: "", colorHex: "#2563eb", imageDataUrl: null, rotationDeg: -6 },
+      annotationsSupported: true,
+      messages: getMessages("en").ui,
+      onStampPresetChange: () => {},
+      onCustomStampChange,
+      onNoteTextChange: () => {},
+    }) as TemplateResult;
+
+    const rotMarker = tpl.strings.findIndex((s) => s.includes("data-stamp-rotation"));
+    expect(rotMarker).toBeGreaterThanOrEqual(0);
+    const inputIdx = tpl.strings.findIndex((s, i) => i >= rotMarker && s.includes("@input="));
+    const changeIdx = tpl.strings.findIndex((s, i) => i >= rotMarker && s.includes("@change="));
+    expect(inputIdx).toBeGreaterThanOrEqual(0);
+    expect(changeIdx).toBeGreaterThanOrEqual(0);
+
+    const onInput = tpl.values[inputIdx] as (e: Event) => void;
+    const onChange = tpl.values[changeIdx] as (e: Event) => void;
+
+    onInput({ target: { value: "10" } } as unknown as Event);
+    expect(onCustomStampChange).toHaveBeenCalledWith({ rotationDeg: 10 });
+
+    onCustomStampChange.mockClear();
+    onInput({ target: { value: "-" } } as unknown as Event);
+    onInput({ target: { value: "" } } as unknown as Event);
+    expect(onCustomStampChange).not.toHaveBeenCalled();
+
+    onInput({ target: { value: "250" } } as unknown as Event);
+    expect(onCustomStampChange).toHaveBeenCalledWith({ rotationDeg: 180 });
+
+    onCustomStampChange.mockClear();
+    onChange({ target: { value: "" } } as unknown as Event);
+    expect(onCustomStampChange).toHaveBeenCalledWith({ rotationDeg: 0 });
   });
 });

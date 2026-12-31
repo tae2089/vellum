@@ -162,6 +162,11 @@ export const annotationStyles = css`
     background: rgba(255, 255, 255, 0.72);
   }
 
+  .annot-stamp.annot-stamp-image {
+    border: none;
+    background: transparent;
+  }
+
   .annot-watermark {
     container-type: size;
     overflow: hidden;
