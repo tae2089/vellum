@@ -1,10 +1,13 @@
 import type { Annotation } from "@vellum-sdk/core";
 import { describe, expect, it } from "vitest";
+import { buildCloudSvgPath } from "../src/components/annotation-shapes.js";
 import { createStampAnnotation, parseHexColor } from "../src/controllers/annotation-presets.js";
 import {
   isResizableAnnotation,
+  isRotatableAnnotation,
   normalizeStampAngle,
   resizeAnnotation,
+  rotateAnnotation,
   rotateStampAnnotation,
 } from "../src/controllers/annotation-resize.js";
 
@@ -120,5 +123,67 @@ describe("stamp rotation", () => {
     expect(created.kind.type === "stamp" && created.kind.rotationDeg).toBe(-20);
     const rotated = rotateStampAnnotation(created, 45);
     expect(rotated.kind.type === "stamp" && rotated.kind.rotationDeg).toBe(45);
+  });
+});
+
+describe("cloud SVG path and shape resize/rotate", () => {
+  it("builds a closed scalloped SVG path for clouds", () => {
+    const path = buildCloudSvgPath(10, 20, 40, 20);
+    expect(path.startsWith("M10.00,20.00 ")).toBe(true);
+    expect(path).toContain("Q");
+    expect(path.endsWith("Z")).toBe(true);
+  });
+
+  it("resizes polygon vertices and arrow endpoints linearly", () => {
+    const poly: Annotation = {
+      id: "p1",
+      pageIndex: 0,
+      rect: { x: 0.2, y: 0.2, width: 0.2, height: 0.2 },
+      color: { r: 220, g: 38, b: 38, a: 255 },
+      author: null,
+      createdAt: "2026-01-01T00:00:00Z",
+      kind: {
+        type: "polygon",
+        strokeWidth: 0.004,
+        vertices: [
+          { x: 0.3, y: 0.2 },
+          { x: 0.4, y: 0.4 },
+          { x: 0.2, y: 0.4 },
+        ],
+      },
+    };
+    const grownPoly = resizeAnnotation(poly, { x: 0.2, y: 0.2 }, 0, false);
+    expect(grownPoly.rect.width).toBeCloseTo(0.4, 4);
+    expect(grownPoly.kind.type === "polygon" && grownPoly.kind.vertices[0]?.x).toBeCloseTo(0.4, 4);
+
+    const arrow: Annotation = {
+      ...poly,
+      id: "a1",
+      kind: {
+        type: "arrow",
+        strokeWidth: 0.004,
+        start: { x: 0.2, y: 0.2 },
+        end: { x: 0.4, y: 0.4 },
+      },
+    };
+    const grownArrow = resizeAnnotation(arrow, { x: 0.2, y: 0.2 }, 0, false);
+    expect(grownArrow.kind.type === "arrow" && grownArrow.kind.end.x).toBeCloseTo(0.6, 4);
+  });
+
+  it("rotates polygons, arrows, and converts rotated rectangles to 4-vertex polygons", () => {
+    const rect: Annotation = {
+      id: "r1",
+      pageIndex: 0,
+      rect: { x: 0.2, y: 0.3, width: 0.2, height: 0.1 },
+      color: { r: 220, g: 38, b: 38, a: 255 },
+      author: null,
+      createdAt: "2026-01-01T00:00:00Z",
+      kind: { type: "rectangle", strokeWidth: 0.004, fill: null },
+    };
+    expect(isRotatableAnnotation(rect)).toBe(true);
+    const rotatedRect = rotateAnnotation(rect, 90, 90);
+    expect(rotatedRect.kind.type).toBe("polygon");
+    if (rotatedRect.kind.type === "polygon") expect(rotatedRect.kind.vertices).toHaveLength(4);
+    expect(rotatedRect.rect.height).toBeCloseTo(0.2, 3);
   });
 });

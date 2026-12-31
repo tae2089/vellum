@@ -1,14 +1,36 @@
 import type { Annotation, AnnotationPoint, AnnotationRect, Rotation } from "@vellum-sdk/core";
-import { rectFromPoints, toDisplayRect, toUnrotatedPoint } from "./annotation-geometry.js";
+import {
+  boundingRectFromPoints,
+  clamp01,
+  rectFromPoints,
+  toDisplayRect,
+  toUnrotatedPoint,
+} from "./annotation-geometry.js";
 
-const RESIZABLE_TYPES = new Set(["stamp", "signature", "rectangle", "cloud", "freeText", "redact"]);
+const RESIZABLE_TYPES = new Set([
+  "stamp",
+  "signature",
+  "rectangle",
+  "cloud",
+  "polygon",
+  "arrow",
+  "freeText",
+  "redact",
+]);
+
+const ROTATABLE_TYPES = new Set(["stamp", "polygon", "arrow", "rectangle"]);
 
 const MIN_RESIZE_WIDTH = 0.04;
 const MIN_RESIZE_HEIGHT = 0.025;
 
-/** Returns true for box-based annotations that support bottom-right corner resizing. */
+/** Returns true for box-based and vector annotations that support corner resizing. */
 export function isResizableAnnotation(mark: Annotation): boolean {
   return RESIZABLE_TYPES.has(mark.kind.type);
+}
+
+/** Returns true for annotations that display the bottom-center rotation handle. */
+export function isRotatableAnnotation(mark: Annotation): boolean {
+  return ROTATABLE_TYPES.has(mark.kind.type);
 }
 
 function unrotateRect(display: AnnotationRect, rotation: Rotation): AnnotationRect {
@@ -20,8 +42,21 @@ function unrotateRect(display: AnnotationRect, rotation: Rotation): AnnotationRe
   return rectFromPoints(a, b);
 }
 
+function remapPoint(
+  pt: AnnotationPoint,
+  from: AnnotationRect,
+  to: AnnotationRect,
+): AnnotationPoint {
+  const rx = from.width > 0 ? (pt.x - from.x) / from.width : 0.5;
+  const ry = from.height > 0 ? (pt.y - from.y) / from.height : 0.5;
+  return {
+    x: clamp01(to.x + rx * to.width),
+    y: clamp01(to.y + ry * to.height),
+  };
+}
+
 /**
- * Resizes a box-based annotation by a normalized delta in displayed page coordinates,
+ * Resizes a box-based or vector annotation by a normalized delta in displayed page coordinates,
  * clamping to page bounds `[0, 1]` and optionally preserving its aspect ratio.
  */
 export function resizeAnnotation(
@@ -49,10 +84,29 @@ export function resizeAnnotation(
     nextH = nextW / aspect;
   }
 
-  return {
-    ...mark,
-    rect: unrotateRect({ x: orig.x, y: orig.y, width: nextW, height: nextH }, rotation),
-  };
+  const nextRect = unrotateRect({ x: orig.x, y: orig.y, width: nextW, height: nextH }, rotation);
+  if (mark.kind.type === "polygon") {
+    return {
+      ...mark,
+      rect: nextRect,
+      kind: {
+        ...mark.kind,
+        vertices: mark.kind.vertices.map((v) => remapPoint(v, mark.rect, nextRect)),
+      },
+    };
+  }
+  if (mark.kind.type === "arrow") {
+    return {
+      ...mark,
+      rect: nextRect,
+      kind: {
+        ...mark.kind,
+        start: remapPoint(mark.kind.start, mark.rect, nextRect),
+        end: remapPoint(mark.kind.end, mark.rect, nextRect),
+      },
+    };
+  }
+  return { ...mark, rect: nextRect };
 }
 
 /** Normalizes a rotation angle into `[-180, 180]`, optionally snapping to 15° steps. */
@@ -71,4 +125,65 @@ export function rotateStampAnnotation(mark: Annotation, rotationDeg: number): An
     ...mark,
     kind: { ...mark.kind, rotationDeg: normalizeStampAngle(rotationDeg) },
   };
+}
+
+function rotatePointAround(
+  pt: AnnotationPoint,
+  cx: number,
+  cy: number,
+  rad: number,
+): AnnotationPoint {
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = pt.x - cx;
+  const dy = pt.y - cy;
+  return {
+    x: clamp01(cx + dx * cos - dy * sin),
+    y: clamp01(cy + dx * sin + dy * cos),
+  };
+}
+
+/**
+ * Rotates a stamp (`rotationDeg`) or vector/box shape (`polygon`, `arrow`, `rectangle`)
+ * by `deltaDeg` around its center. Rectangles convert into a rotated 4-vertex polygon
+ * so PDF save and XFDF export remain intact without schema changes.
+ */
+export function rotateAnnotation(mark: Annotation, angleDeg: number, deltaDeg = 0): Annotation {
+  if (mark.kind.type === "stamp") return rotateStampAnnotation(mark, angleDeg);
+  const cx = mark.rect.x + mark.rect.width / 2;
+  const cy = mark.rect.y + mark.rect.height / 2;
+  const rad = (deltaDeg * Math.PI) / 180;
+  if (mark.kind.type === "polygon") {
+    const vertices = mark.kind.vertices.map((v) => rotatePointAround(v, cx, cy, rad));
+    return {
+      ...mark,
+      rect: boundingRectFromPoints(vertices),
+      kind: { ...mark.kind, vertices },
+    };
+  }
+  if (mark.kind.type === "arrow") {
+    const start = rotatePointAround(mark.kind.start, cx, cy, rad);
+    const end = rotatePointAround(mark.kind.end, cx, cy, rad);
+    return {
+      ...mark,
+      rect: boundingRectFromPoints([start, end]),
+      kind: { ...mark.kind, start, end },
+    };
+  }
+  if (mark.kind.type === "rectangle") {
+    const { x, y, width, height } = mark.rect;
+    const corners: AnnotationPoint[] = [
+      { x, y },
+      { x: x + width, y },
+      { x: x + width, y: y + height },
+      { x, y: y + height },
+    ];
+    const vertices = corners.map((c) => rotatePointAround(c, cx, cy, rad));
+    return {
+      ...mark,
+      rect: boundingRectFromPoints(vertices),
+      kind: { type: "polygon", vertices, strokeWidth: mark.kind.strokeWidth },
+    };
+  }
+  return mark;
 }

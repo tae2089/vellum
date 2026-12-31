@@ -10,8 +10,9 @@ import {
 import type { AnnotationController } from "./annotation-controller.js";
 import {
   isResizableAnnotation,
+  isRotatableAnnotation,
   resizeAnnotation,
-  rotateStampAnnotation,
+  rotateAnnotation,
 } from "./annotation-resize.js";
 import { translateAnnotation } from "./annotation-translation.js";
 
@@ -149,10 +150,10 @@ export function annotationEdits({ annotations, engine, emitMutation }: EditHost)
           : current,
       );
     },
-    rotate(mark: Annotation, rotationDeg: number) {
+    rotate(mark: Annotation, rotationDeg: number, deltaDeg = 0) {
       return submit(mark, (current) =>
-        movable(current) && current.kind.type === "stamp"
-          ? rotateStampAnnotation(current, rotationDeg)
+        movable(current) && isRotatableAnnotation(current)
+          ? rotateAnnotation(current, rotationDeg, deltaDeg)
           : current,
       );
     },
