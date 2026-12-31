@@ -190,6 +190,33 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
   await paraSelect.selectOption("0");
   await expect(inplaceInput).toHaveValue(updatedText);
 
+  // Verify Shift+Enter inserts a soft newline and auto-grows textarea height.
+  await viewer.locator('[data-hwp-para-hit="1"]').click();
+  await expect(inplaceInput).toHaveValue("");
+  const singleLineHeight = await inplaceInput.evaluate((el) => el.getBoundingClientRect().height);
+  await inplaceInput.click();
+  await page.keyboard.type("첫줄");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("둘째줄");
+  await expect(inplaceInput).toHaveValue("첫줄\n둘째줄");
+  const twoLineHeight = await inplaceInput.evaluate((el) => el.getBoundingClientRect().height);
+  expect(twoLineHeight).toBeGreaterThan(singleLineHeight);
+  await expect
+    .poll(async () =>
+      viewer.evaluate(async (el: VellumViewerElement) => {
+        return (await el.getEngine().getPageText(0)).fullText;
+      }),
+    )
+    .toContain("둘째줄");
+
+  // Verify plain Enter creates a new paragraph and moves the in-place editor to paraIndex 2.
+  await page.keyboard.press("Enter");
+  await expect(viewer.locator("[data-hwp-inplace-editor]")).toHaveAttribute("data-para-index", "2");
+  await viewer.locator('[data-action="hwp-undo"]').click();
+  await viewer.locator('[data-action="hwp-undo"]').click();
+  await paraSelect.selectOption("0");
+  await expect(inplaceInput).toHaveValue(updatedText);
+
   // Switch to Table tool, insert a 2x2 table, verify target selector + row/col add/delete.
   await viewer.locator('[data-hwp-tool="table"]').click();
   await viewer.locator("[data-hwp-table-rows]").fill("2");

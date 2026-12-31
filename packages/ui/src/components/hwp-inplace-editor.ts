@@ -9,10 +9,49 @@ import {
   type HwpEditState,
   isHwpMimeType,
   resolveViewerFromNode,
+  runHwpEditCommand,
   scheduleHwpDraftCommit,
   syncHwpDraftFromSnapshot,
 } from "../controllers/hwp-edit-controller.js";
 import { elementStyle } from "../styles/element-style.js";
+
+function autoSizeTextarea(el: HTMLTextAreaElement): void {
+  el.style.height = "auto";
+  el.style.height = `${el.scrollHeight}px`;
+}
+
+function handleEnterSplit(
+  event: KeyboardEvent,
+  state: HwpEditState,
+  messages: VellumUiMessages,
+): void {
+  event.preventDefault();
+  const el = event.currentTarget as HTMLTextAreaElement;
+  const viewer = resolveViewerFromNode(el);
+  const start = el.selectionStart ?? el.value.length;
+  const end = el.selectionEnd ?? start;
+  const before = el.value.slice(0, start);
+  const after = el.value.slice(end);
+  state.draftText = before;
+  state.dirty = before !== state.committedText;
+  void flushHwpDraftCommit(viewer, state, messages);
+  const nextPara = state.paraIndex + 1;
+  void runHwpEditCommand(
+    viewer,
+    state,
+    {
+      op: "insertParagraph",
+      sectionIndex: state.sectionIndex,
+      paraIndex: nextPara,
+      text: after,
+    },
+    () => {
+      state.paraIndex = nextPara;
+      state.pendingFocusPara = nextPara;
+    },
+    messages,
+  );
+}
 
 function selectParagraph(
   event: Event,
@@ -73,12 +112,15 @@ function renderActiveEditor(
         })}
         .value=${live(state.draftText)}
         ${ref((el) => {
-          if (el instanceof HTMLTextAreaElement && state.pendingFocusPara === box.paraIndex) {
+          if (!(el instanceof HTMLTextAreaElement)) return;
+          autoSizeTextarea(el);
+          if (state.pendingFocusPara === box.paraIndex) {
             state.pendingFocusPara = null;
             queueMicrotask(() => {
               el.focus();
               const end = el.value.length;
               el.setSelectionRange(end, end);
+              autoSizeTextarea(el);
             });
           }
         })}
@@ -87,15 +129,18 @@ function renderActiveEditor(
           cancelHwpDraftTimer(state);
         }}
         @compositionend=${(e: Event) => {
+          const el = e.target as HTMLTextAreaElement;
           state.composing = false;
-          state.draftText = (e.target as HTMLTextAreaElement).value;
+          state.draftText = el.value;
           state.dirty = state.draftText !== state.committedText;
+          autoSizeTextarea(el);
           scheduleHwpDraftCommit(resolveViewerFromNode(e.currentTarget), state, messages);
         }}
         @input=${(e: Event) => {
           const el = e.target as HTMLTextAreaElement;
           state.draftText = el.value;
           state.dirty = state.draftText !== state.committedText;
+          autoSizeTextarea(el);
           if (!state.composing) {
             scheduleHwpDraftCommit(resolveViewerFromNode(e.currentTarget), state, messages);
           }
@@ -111,6 +156,8 @@ function renderActiveEditor(
             const target = e.currentTarget as HTMLTextAreaElement;
             void flushHwpDraftCommit(resolveViewerFromNode(target), state, messages);
             target.blur();
+          } else if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !state.composing) {
+            handleEnterSplit(e, state, messages);
           }
         }}></textarea>
     </div>
