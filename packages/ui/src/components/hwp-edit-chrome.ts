@@ -1,6 +1,5 @@
 import type { HwpParaFormat, VellumUiMessages } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
-import { live } from "lit/directives/live.js";
 import {
   applyHwpCharFormatChange,
   applyHwpParaFormatChange,
@@ -49,63 +48,19 @@ function alignLabel(
   }
 }
 
-function rerender(event: Event): void {
-  resolveViewerFromNode(event.currentTarget)?.requestUpdate();
+function renderSyncPill(state: HwpEditState, messages: VellumUiMessages): TemplateResult {
+  const syncing = state.syncStatus === "typing" || state.syncStatus === "saving";
+  const label = syncing ? (messages.hwpSyncing ?? "Syncing…") : (messages.hwpSynced ?? "Synced");
+  return html`
+    <span class="hwp-sync-pill" data-hwp-sync-status=${state.syncStatus} role="status">${label}</span>
+  `;
 }
 
 function renderTextOptions(state: HwpEditState, messages: VellumUiMessages): TemplateResult {
   return html`
-    <div class="tool-options hwp-options" role="group" data-hwp-inline-editor
-      aria-label=${hwpToolLabel("text", messages)}>
+    <div class="tool-options hwp-options" role="group" aria-label=${hwpToolLabel("text", messages)}>
       ${renderParagraphSelect(state, messages)}
-      ${
-        state.dirty
-          ? html`<span class="hwp-badge-warn" role="status">${messages.hwpUnsavedBadge ?? "Unsaved changes"}</span>`
-          : nothing
-      }
-      <input type="text" class="note-input hwp-inline-input"
-        aria-label=${messages.hwpParagraphEditorLabel ?? "Paragraph text"}
-        .value=${live(state.draftText)}
-        @input=${(e: Event) => {
-          state.draftText = (e.target as HTMLInputElement).value;
-          state.dirty = state.draftText !== state.committedText;
-          rerender(e);
-        }} />
-      <button type="button" class="text-btn" data-action="hwp-cancel-text" ?disabled=${!state.dirty}
-        @click=${(e: Event) => {
-          state.draftText = state.committedText;
-          state.dirty = false;
-          rerender(e);
-        }}>${messages.cancel}</button>
-      <button type="button" class="text-btn primary-btn" data-action="hwp-apply-text"
-        @click=${(e: Event) => {
-          const viewer = resolveViewerFromNode(e.currentTarget);
-          void runHwpEditCommand(
-            viewer,
-            state,
-            {
-              op: "replaceParagraphText",
-              sectionIndex: state.sectionIndex,
-              paraIndex: state.paraIndex,
-              text: state.draftText,
-            },
-            () => {
-              state.committedText = state.draftText;
-              state.dirty = false;
-              state.banners = [
-                { kind: "success", message: messages.hwpTextApplied ?? "Text applied." },
-              ];
-            },
-            messages,
-          );
-        }}>${messages.hwpApplyText ?? "Apply Text"}</button>
-    </div>
-  `;
-}
-
-function renderFormatOptions(state: HwpEditState, messages: VellumUiMessages): TemplateResult {
-  return html`
-    <div class="tool-options hwp-options" role="group" aria-label=${hwpToolLabel("format", messages)}>
+      <span class="hwp-divider" aria-hidden="true"></span>
       ${renderStyledSelect({
         displayLabel: `${state.fontSizePt}pt`,
         value: String(state.fontSizePt),
@@ -144,6 +99,7 @@ function renderFormatOptions(state: HwpEditState, messages: VellumUiMessages): T
       <button type="button" class="stamp-option" data-hwp-format="underline" aria-label=${messages.hwpUnderline ?? "Underline"}
         aria-pressed=${state.underline ? "true" : "false"}
         @click=${(e: Event) => void applyHwpCharFormatChange(resolveViewerFromNode(e.currentTarget), state, { underline: !state.underline }, messages)}><u>U</u></button>
+      ${renderSyncPill(state, messages)}
     </div>
   `;
 }
@@ -209,50 +165,7 @@ function renderParagraphOptions(state: HwpEditState, messages: VellumUiMessages)
             messages,
           );
         }}>${messages.hwpDeleteParagraph ?? "Delete Para"}</button>
-    </div>
-  `;
-}
-
-function renderInlineEditor(state: HwpEditState, messages: VellumUiMessages): TemplateResult {
-  return html`
-    <div class="hwp-inline-editor" data-hwp-inline-editor>
-      ${renderParagraphSelect(state, messages)}
-      <input type="text" class="note-input hwp-inline-input"
-        aria-label=${messages.hwpParagraphEditorLabel ?? "Paragraph text"}
-        .value=${live(state.draftText)}
-        @input=${(e: Event) => {
-          state.draftText = (e.target as HTMLInputElement).value;
-          state.dirty = state.draftText !== state.committedText;
-          rerender(e);
-        }} />
-      <button type="button" class="text-btn" ?disabled=${!state.dirty}
-        @click=${(e: Event) => {
-          state.draftText = state.committedText;
-          state.dirty = false;
-          rerender(e);
-        }}>${messages.cancel}</button>
-      <button type="button" class="text-btn primary-btn"
-        @click=${(e: Event) => {
-          const viewer = resolveViewerFromNode(e.currentTarget);
-          void runHwpEditCommand(
-            viewer,
-            state,
-            {
-              op: "replaceParagraphText",
-              sectionIndex: state.sectionIndex,
-              paraIndex: state.paraIndex,
-              text: state.draftText,
-            },
-            () => {
-              state.committedText = state.draftText;
-              state.dirty = false;
-              state.banners = [
-                { kind: "success", message: messages.hwpTextApplied ?? "Text applied." },
-              ];
-            },
-            messages,
-          );
-        }}>${messages.hwpApplyText ?? "Apply Text"}</button>
+      ${renderSyncPill(state, messages)}
     </div>
   `;
 }
@@ -264,8 +177,6 @@ function renderOptions(
   switch (state.tool) {
     case "text":
       return renderTextOptions(state, messages);
-    case "format":
-      return renderFormatOptions(state, messages);
     case "paragraph":
       return renderParagraphOptions(state, messages);
     case "table":
@@ -299,12 +210,8 @@ export function hwpEditChrome(props: ViewerShellProps) {
   const pageIndex = Math.max(0, (props.viewerState?.currentPage ?? 1) - 1);
   syncHwpDraftFromPageText(state, props.pageTexts?.get(pageIndex)?.fullText ?? "");
   const active = state.editing;
-  const showInline = active && (state.tool === "format" || state.tool === "paragraph");
-  const inlineEditor = showInline
-    ? renderInlineEditor(state, props.messages)
-    : active && state.tool === "memo"
-      ? renderHwpMemoStrip(state, props.messages)
-      : nothing;
+  const inlineEditor =
+    active && state.tool === "memo" ? renderHwpMemoStrip(state, props.messages) : nothing;
   const setActive = (editing: boolean) => {
     state.editing = editing;
     props.onSelectTool(props.annotations.tool);

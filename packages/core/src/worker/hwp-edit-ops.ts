@@ -22,6 +22,7 @@ export type {
   HwpEditResult,
   HwpMemoSummary,
   HwpParaFormat,
+  HwpParagraphBox,
   HwpPictureSummary,
   HwpTableSummary,
   RhwpBlankFactory,

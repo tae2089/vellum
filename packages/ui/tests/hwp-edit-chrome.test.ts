@@ -45,7 +45,7 @@ describe("Option D hwpEditChrome", () => {
     expect(hwpEditChrome(makeProps("application/pdf", false)).available).toBe(false);
   });
 
-  it("exposes rail, options, and inline editor only after switching to edit mode", () => {
+  it("exposes rail and unified Text options only after switching to edit mode", () => {
     const owner = {};
     const props = makeProps("application/x-hwp", false, owner);
     const viewMode = hwpEditChrome(props);
@@ -58,13 +58,13 @@ describe("Option D hwpEditChrome", () => {
     expect(editMode.active).toBe(true);
     expect(editMode.rail).not.toBeTypeOf("symbol");
     expect(editMode.options).not.toBeTypeOf("symbol");
-    // Text mode renders a single unified bar inside options instead of duplicating inlineEditor.
+    // Option D v2 edits directly on the A4 sheet rather than rendering a top inline bar.
     expect(editMode.inlineEditor).toBeTypeOf("symbol");
     const state = getHwpEditState(props.annotations, props.viewerState.document);
     expect(state.draftText).toBe("원본 문장");
 
-    state.tool = "format";
-    expect(hwpEditChrome(props).inlineEditor).not.toBeTypeOf("symbol");
+    state.tool = "paragraph";
+    expect(hwpEditChrome(props).inlineEditor).toBeTypeOf("symbol");
   });
 
   it("formats raw and normalized memo_overlap errors into localized text", () => {

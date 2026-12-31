@@ -2,6 +2,7 @@ import type { VellumUiMessages } from "@vellum-sdk/core";
 import { html, nothing, type TemplateResult } from "lit";
 import { ref } from "lit/directives/ref.js";
 import {
+  cancelHwpDraftTimer,
   type HwpEditState,
   type HwpEditTool,
   inspectHwpDocument,
@@ -13,10 +14,7 @@ import { type IconName, icon } from "./icons.js";
 import { renderStyledSelect } from "./styled-select.js";
 
 const RAIL_GROUPS: ReadonlyArray<ReadonlyArray<{ tool: HwpEditTool; iconName: IconName }>> = [
-  [
-    { tool: "text", iconName: "freeText" },
-    { tool: "format", iconName: "underline" },
-  ],
+  [{ tool: "text", iconName: "freeText" }],
   [
     { tool: "paragraph", iconName: "continuous" },
     { tool: "table", iconName: "rectangle" },
@@ -30,8 +28,6 @@ export function hwpToolLabel(tool: HwpEditTool, messages: VellumUiMessages): str
   switch (tool) {
     case "text":
       return messages.hwpToolText ?? "Text";
-    case "format":
-      return messages.hwpToolFormat ?? "Format";
     case "paragraph":
       return messages.hwpToolParagraph ?? "Paragraph";
     case "table":
@@ -63,7 +59,9 @@ export function renderParagraphSelect(
     wrapClass: "hwp-para-select-wrap",
     dataFilter: "hwp-para",
     onChange: (e: Event) => {
+      cancelHwpDraftTimer(state);
       state.paraIndex = Number((e.target as HTMLSelectElement).value) || 0;
+      state.pendingFocusPara = state.paraIndex;
       syncHwpDraftFromSnapshot(state, true);
       resolveViewerFromNode(e.currentTarget)?.requestUpdate();
     },
@@ -75,7 +73,12 @@ export function renderHwpRail(state: HwpEditState, messages: VellumUiMessages): 
     <div class="annotation-toolbar hwp-rail" part="hwp-toolbar" role="toolbar" aria-orientation="vertical"
       aria-label=${messages.hwpEditTools ?? "HWP edit tools"}
       ${ref((el) => {
-        if (el && !state.inspected) void inspectHwpDocument(resolveViewerFromNode(el), state);
+        if (!el || state.inspected) return;
+        queueMicrotask(() => {
+          if (!state.inspected && el.isConnected) {
+            void inspectHwpDocument(resolveViewerFromNode(el), state);
+          }
+        });
       })}>
       ${RAIL_GROUPS.map(
         (group, idx) => html`

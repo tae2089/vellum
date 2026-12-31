@@ -9,7 +9,8 @@ import type {
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import { dispatchOperationError } from "./load-failure.js";
 
-export type HwpEditTool = "text" | "format" | "paragraph" | "table" | "image" | "memo" | "export";
+export type HwpEditTool = "text" | "paragraph" | "table" | "image" | "memo" | "export";
+export type HwpSyncStatus = "idle" | "typing" | "saving" | "synced";
 
 export interface HwpFeedbackBanner {
   kind: "success" | "warning" | "error";
@@ -26,6 +27,9 @@ export interface HwpEditState {
   draftText: string;
   committedText: string;
   dirty: boolean;
+  composing: boolean;
+  syncStatus: HwpSyncStatus;
+  pendingFocusPara: number | null;
   fontSizePt: number;
   color: string;
   bold: boolean;
@@ -60,8 +64,10 @@ const HWP_MIME_TYPES = new Set([
   "application/haansofthml",
 ]);
 
+const AUTO_COMMIT_DEBOUNCE_MS = 280;
 const STATES = new WeakMap<object, HwpEditState>();
 const EDIT_QUEUES = new WeakMap<HwpEditState, Promise<unknown>>();
+const DRAFT_TIMERS = new WeakMap<HwpEditState, ReturnType<typeof setTimeout>>();
 
 export function formatHwpEditError(err: unknown, messages?: VellumUiMessages): string {
   const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
@@ -97,6 +103,9 @@ export function createInitialHwpEditState(doc: DocumentInfo | null): HwpEditStat
     draftText: "",
     committedText: "",
     dirty: false,
+    composing: false,
+    syncStatus: "idle",
+    pendingFocusPara: null,
     fontSizePt: 11,
     color: "#16211d",
     bold: false,
@@ -159,7 +168,6 @@ export function inspectHwpDocument(
 
 export function getHwpEditState(ownerKey: object, doc: DocumentInfo | null): HwpEditState {
   const existing = STATES.get(ownerKey);
-  // Reset only when a different document is opened or closed (not on page-edit DocumentInfo updates).
   const sameDoc =
     existing &&
     (existing.docRef === doc ||
@@ -184,7 +192,7 @@ export function resolveViewerFromNode(node: EventTarget | null): VellumViewerEle
 }
 
 export function syncHwpDraftFromPageText(state: HwpEditState, pageText: string): void {
-  if (state.dirty || state.snapshot?.paragraphTexts) return;
+  if (state.dirty || state.composing || state.snapshot?.paragraphTexts) return;
   if (!state.committedText && pageText) {
     state.committedText = pageText;
     state.draftText = pageText;
@@ -192,11 +200,66 @@ export function syncHwpDraftFromPageText(state: HwpEditState, pageText: string):
 }
 
 export function syncHwpDraftFromSnapshot(state: HwpEditState, force = false): void {
+  if (state.composing && !force) return;
   const text = state.snapshot?.paragraphTexts?.[state.paraIndex];
   if (text === undefined || (!force && state.dirty)) return;
   state.committedText = text;
   state.draftText = text;
   state.dirty = false;
+  if (state.syncStatus !== "idle") state.syncStatus = "synced";
+}
+
+export function cancelHwpDraftTimer(state: HwpEditState): void {
+  const timer = DRAFT_TIMERS.get(state);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    DRAFT_TIMERS.delete(state);
+  }
+}
+
+export function flushHwpDraftCommit(
+  viewer: VellumViewerElement | undefined,
+  state: HwpEditState,
+  messages?: VellumUiMessages,
+): Promise<boolean> {
+  cancelHwpDraftTimer(state);
+  if (!viewer || state.composing || !state.dirty || state.draftText === state.committedText) {
+    if (!state.dirty && state.syncStatus === "typing") state.syncStatus = "synced";
+    return Promise.resolve(false);
+  }
+  const sec = state.sectionIndex;
+  const para = state.paraIndex;
+  const text = state.draftText;
+  state.syncStatus = "saving";
+  viewer.requestUpdate();
+  return runHwpEditCommand(
+    viewer,
+    state,
+    { op: "replaceParagraphText", sectionIndex: sec, paraIndex: para, text },
+    () => {
+      if (state.sectionIndex === sec && state.paraIndex === para) {
+        state.committedText = text;
+        if (state.draftText === text) state.dirty = false;
+      }
+      state.syncStatus = state.dirty ? "typing" : "synced";
+    },
+    messages,
+  );
+}
+
+export function scheduleHwpDraftCommit(
+  viewer: VellumViewerElement | undefined,
+  state: HwpEditState,
+  messages?: VellumUiMessages,
+): void {
+  cancelHwpDraftTimer(state);
+  if (!viewer || state.composing || !state.dirty) return;
+  state.syncStatus = "typing";
+  const timer = setTimeout(() => {
+    DRAFT_TIMERS.delete(state);
+    void flushHwpDraftCommit(viewer, state, messages);
+  }, AUTO_COMMIT_DEBOUNCE_MS);
+  DRAFT_TIMERS.set(state, timer);
 }
 
 export function runHwpEditCommand(
@@ -207,6 +270,10 @@ export function runHwpEditCommand(
   messages?: VellumUiMessages,
 ): Promise<boolean> {
   if (!viewer || viewer.readOnly) return Promise.resolve(false);
+  if (command.op === "undo" || command.op === "redo" || command.op === "deleteParagraph") {
+    cancelHwpDraftTimer(state);
+    state.composing = false;
+  }
   const prev = EDIT_QUEUES.get(state) ?? Promise.resolve();
   const next = prev
     .catch(() => {})
@@ -220,8 +287,7 @@ export function runHwpEditCommand(
           command.op === "undo" ||
           command.op === "redo" ||
           command.op === "insertParagraph" ||
-          command.op === "deleteParagraph" ||
-          command.op === "replaceParagraphText";
+          command.op === "deleteParagraph";
         syncHwpDraftFromSnapshot(state, forceTextSync);
         if (command.op === "inspectDocument") {
           viewer.requestUpdate();
@@ -230,6 +296,7 @@ export function runHwpEditCommand(
         }
         return true;
       } catch (err) {
+        if (state.syncStatus === "saving") state.syncStatus = "idle";
         dispatchOperationError(viewer, err);
         state.banners = [{ kind: "error", message: formatHwpEditError(err, messages) }];
         viewer.requestUpdate();

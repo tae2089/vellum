@@ -6,6 +6,7 @@ import type {
   HwpEditOperation,
   HwpEditResult,
   HwpMemoSummary,
+  HwpParagraphBox,
   HwpPictureSummary,
   HwpTableSummary,
 } from "./worker/hwp-edit-ops.js";
@@ -18,6 +19,7 @@ export type {
   HwpExportOptions,
   HwpExportResult,
   HwpMemoSummary,
+  HwpParagraphBox,
   HwpPictureSummary,
   HwpTableSummary,
 };
