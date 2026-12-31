@@ -2,6 +2,7 @@ import path from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { annotate } from "../more-menu";
 import { loadDemoComponents } from "./load-demo-components";
+import { replaceDocument } from "./replace-document";
 
 const FIXTURE_PDF = path.resolve(process.cwd(), "tests/fixtures/korean-sample.pdf");
 const FIXTURE_PDF_2 = path.resolve(process.cwd(), "tests/fixtures/links-sample.pdf");
@@ -146,8 +147,10 @@ test.describe("Phase 93-4: Signature modal & signer workflow E2E", () => {
     await expect(viewer.locator("[data-annot-id]")).toHaveCount(1);
 
     // 5. Open a new document and verify signature modal opens reset
-    await viewer.locator("#file-picker").setInputFiles(FIXTURE_PDF_2);
+    await replaceDocument(viewer, FIXTURE_PDF_2);
     await expect(viewer.locator('.page-slot[data-page="0"]')).toBeVisible({ timeout: 15_000 });
+    // A newly opened document starts in view mode.
+    await annotate(viewer);
     await verifyReset();
     await closeBtn.click();
 
@@ -246,6 +249,15 @@ test.describe("Phase 93-4: Signature modal & signer workflow E2E", () => {
         name: "corrupt.png",
         mimeType: "image/png",
         buffer: Buffer.from("not-a-valid-png", "utf-8"),
+      });
+      await expect(modal.locator(".signature-error")).toContainText("Unsupported image format");
+      await expect(applyBtn).toBeEnabled();
+
+      // A real PNG signature passes the format check, so this one fails while decoding.
+      await fileInput.setInputFiles({
+        name: "truncated.png",
+        mimeType: "image/png",
+        buffer: Buffer.from(SYNTHETIC_PNG_BASE64, "base64").subarray(0, 16),
       });
       await expect(modal.locator(".signature-error")).toContainText("Unable to decode");
       await expect(applyBtn).toBeEnabled();

@@ -19,6 +19,7 @@ import { workspaceStyles } from "../styles/workspace-styles.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { ViewerOptionsElement } from "./viewer-options.js";
 import {
+  renderSecondaryTabSelect,
   renderWorkspaceNotice,
   reportWorkspaceError,
   type WorkspaceNotice,
@@ -370,19 +371,13 @@ export class VellumWorkspaceElement extends WorkspaceApi {
                 <div class="pane" data-pane-wrap="secondary">
                   <div class="pane-header">
                     <span>${ui.workspaceSecondary}</span>
-                    <select
-                      aria-label=${ui.workspaceSecondaryTabLabel}
-                      .value=${secondaryTab?.id ?? ""}
-                      @change=${(e: Event) => {
-                        const target = e.target as HTMLSelectElement;
-                        this.selectSecondaryTab(target.value);
-                      }}
-                    >
-                      ${this.ws.tabs.map(
-                        (tab) =>
-                          html`<option value=${tab.id} ?selected=${tab.id === secondaryTab?.id}>${this.getDisplayTitle(tab)}</option>`,
-                      )}
-                    </select>
+                    ${renderSecondaryTabSelect(
+                      this.ws.tabs,
+                      secondaryTab,
+                      (tab) => this.getDisplayTitle(tab),
+                      ui.workspaceSecondaryTabLabel,
+                      (tabId) => this.selectSecondaryTab(tabId),
+                    )}
                   </div>
                   ${renderWorkspaceViewer(this, "secondary", secondaryLoad, this.masks)}
                 </div>

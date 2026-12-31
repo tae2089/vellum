@@ -153,3 +153,46 @@ export function resolveHwpPictureMeta(
     description: override.description ?? "image",
   };
 }
+
+/** Parses structured JSON error payloads returned or thrown by `@rhwp/core`. */
+export function parseRhwpErrorPayload(raw: unknown): { code?: string; message: string } | null {
+  const rawStr = typeof raw === "string" ? raw : raw instanceof Error ? raw.message : "";
+  if (!rawStr.trim().startsWith("{")) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawStr);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const rec = parsed as { ok?: boolean; code?: unknown; error?: unknown; message?: unknown };
+  if (rec.ok !== false && !rec.error) return null;
+  const message =
+    typeof rec.error === "string"
+      ? rec.error
+      : typeof rec.message === "string"
+        ? rec.message
+        : rawStr;
+  return typeof rec.code === "string" ? { code: rec.code, message } : { message };
+}
+
+/** Extracts inserted picture coordinates returned by `@rhwp/core` `insertPicture`. */
+export function extractInsertedPictureCoords(
+  raw: unknown,
+): { paraIdx: number; controlIdx: number } | null {
+  if (typeof raw !== "string" || !raw.trim().startsWith("{")) return null;
+  try {
+    const rec = JSON.parse(raw) as { paraIdx?: unknown; controlIdx?: unknown };
+    if (
+      typeof rec.paraIdx === "number" &&
+      Number.isFinite(rec.paraIdx) &&
+      typeof rec.controlIdx === "number" &&
+      Number.isFinite(rec.controlIdx)
+    ) {
+      return { paraIdx: rec.paraIdx, controlIdx: rec.controlIdx };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}

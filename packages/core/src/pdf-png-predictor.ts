@@ -1,16 +1,16 @@
+import { getPdfDictInt, getPdfDictRef, getPdfDictSubdict } from "./pdf-dict-read.js";
 import { DEFAULT_BINARY_WASM_THRESHOLD_BYTES } from "./worker/binary-wasm-bridge.js";
 import { unfilterPngRowsWithWasm } from "./worker/compute-wasm-bridge.js";
 
 /** Parses `/DecodeParms << /Predictor N ... >>`, returning `1` if absent or `null` if unsupported. */
 export function parseImagePredictor(dict: string): number | null {
-  const parms = /\/DecodeParms\s*<<([\s\S]*?)>>/.exec(dict)?.[1];
+  const parms = getPdfDictSubdict(dict, "/DecodeParms");
   if (!parms) {
-    if (/\/DecodeParms\s+\d+\s+\d+\s+R\b/.test(dict)) return null;
+    if (getPdfDictRef(dict, "/DecodeParms") !== undefined) return null;
     return 1;
   }
-  const pred = /\/Predictor\s+(\d+)/.exec(parms)?.[1];
-  if (!pred) return 1;
-  const val = Number.parseInt(pred, 10);
+  const val = getPdfDictInt(parms, "/Predictor");
+  if (val === undefined) return 1;
   if (val === 1 || (val >= 10 && val <= 15)) return val;
   return null;
 }

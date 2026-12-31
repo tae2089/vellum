@@ -1,6 +1,6 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { parseDxfEntities } from "../../packages/core/src/adapters/extension-plugins.js";
+import { parseDxfEntities } from "../../packages/core/src/adapters/dxf-parser.js";
 import {
   formatOmmlToPlainText,
   parseOmmlMath,
@@ -24,16 +24,19 @@ function buildOnePageTiff(): Uint8Array {
     if (type === 3 && count === 1) view.setUint16(off + 8, val, true);
     else view.setUint32(off + 8, val, true);
   };
-  view.setUint16(8, 7, true);
+  view.setUint16(8, 8, true);
   entry(10, 256, 3, 1, 2);
   entry(22, 257, 3, 1, 1);
-  entry(34, 259, 3, 1, 1);
-  entry(46, 262, 3, 1, 2);
-  entry(58, 273, 4, 1, 100);
-  entry(70, 277, 3, 1, 3);
-  entry(82, 279, 4, 1, 6);
-  view.setUint32(94, 0, true);
-  bytes.set([37, 99, 235, 16, 185, 129], 100);
+  // BitsPerSample defaults to 1, so an 8-bit RGB image has to declare it.
+  entry(34, 258, 3, 3, 118);
+  entry(46, 259, 3, 1, 1);
+  entry(58, 262, 3, 1, 2);
+  entry(70, 273, 4, 1, 110);
+  entry(82, 277, 3, 1, 3);
+  entry(94, 279, 4, 1, 6);
+  view.setUint32(106, 0, true);
+  bytes.set([37, 99, 235, 16, 185, 129], 110);
+  for (const offset of [118, 120, 122]) view.setUint16(offset, 8, true);
   return bytes;
 }
 

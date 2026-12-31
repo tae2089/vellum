@@ -1,4 +1,5 @@
 import { css } from "lit";
+import { styledSelectStyles } from "./styled-select-styles.js";
 
 /** What surrounds the page in annotate mode. Sizes come from viewerSizeStyles. */
 export const annotationChromeStyles = css`
@@ -41,7 +42,7 @@ export const annotationChromeStyles = css`
     line-height: 1.2;
     white-space: normal;
   }
-  .annotation-toolbar .tool-btn:hover:not(:disabled) { background: var(--vellum-surface-alt); }
+  .annotation-toolbar .tool-btn:hover:not(:disabled) { border-color: transparent; background: var(--vellum-surface-alt); }
   .annotation-toolbar .tool-btn.active { background: var(--vellum-accent-soft); color: var(--vellum-accent); font-weight: 700; }
   .tool-btn.danger:not(:disabled), .icon-btn.danger:not(:disabled) { color: var(--vellum-danger); }
   .annotation-toolbar .tool-btn.danger.active { background: var(--vellum-danger-soft); color: var(--vellum-danger); }
@@ -152,10 +153,10 @@ export const annotationChromeStyles = css`
   }
 
   .review-panel { display: flex; flex-direction: column; font-size: var(--vellum-text-md); }
-  .review-filters { display: grid; grid-template-columns: 1fr 1fr; gap: var(--vellum-space-2); padding: 0 0 var(--vellum-space-3); }
+  .review-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.25rem, 1fr)); gap: var(--vellum-space-2); padding: 0 0 var(--vellum-space-3); }
   .side-panel .review-filters { padding-inline: var(--vellum-space-4); border-bottom: 1px solid var(--vellum-border); }
   .review-filters > :is(.review-alias-toggle, .review-alias-hint, .review-filter-input) { grid-column: 1 / -1; }
-  .review-select, .review-filter-input, .reply-input {
+  .review-filter-input, .reply-input {
     box-sizing: border-box;
     height: calc(var(--vellum-control-sm) + var(--vellum-space-half));
     min-width: 0;
@@ -201,4 +202,134 @@ export const annotationChromeStyles = css`
   .review-reply-form { display: flex; gap: var(--vellum-space-1); }
   .review-reply-form .reply-input { flex: 1; }
   .review-reply-form .tool-btn { height: calc(var(--vellum-control-sm) + var(--vellum-space-half)); font-size: var(--vellum-text-sm); }
+
+  /* Option D HWP editing strip & inline paragraph bar — strictly reusing --vellum-* tokens. */
+  .hwp-options { align-items: center; gap: var(--vellum-space-2); }
+  .hwp-divider { width: 1px; height: var(--vellum-control-sm); background: var(--vellum-border); flex-shrink: 0; }
+  .hwp-chip {
+    display: inline-flex;
+    align-items: center;
+    height: var(--vellum-control-sm);
+    padding: 0 var(--vellum-space-2);
+    border-radius: var(--vellum-radius-sm);
+    background: var(--vellum-surface);
+    border: 1px solid var(--vellum-border);
+    color: var(--vellum-text-muted);
+    font-size: var(--vellum-text-sm);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .hwp-badge-warn {
+    display: inline-flex;
+    align-items: center;
+    height: var(--vellum-control-sm);
+    padding: 0 var(--vellum-space-2);
+    border-radius: 999px;
+    background: var(--vellum-warn-soft);
+    color: var(--vellum-warn-text);
+    font-size: var(--vellum-text-xs);
+    font-weight: 600;
+  }
+  ${styledSelectStyles}
+  .review-select-wrap {
+    width: 100%;
+    min-width: 0;
+    height: calc(var(--vellum-control-sm) + var(--vellum-space-half));
+    font-weight: 500;
+  }
+  .hwp-num-input {
+    box-sizing: border-box;
+    height: var(--vellum-control-md);
+    width: 3.75rem;
+    padding: 0 0.5rem;
+    border: 1px solid var(--vellum-border);
+    border-radius: var(--vellum-radius-sm);
+    background: var(--vellum-surface);
+    color: var(--vellum-text);
+    font: inherit;
+    font-size: var(--vellum-text-sm);
+  }
+  .hwp-field { display: inline-flex; align-items: center; gap: var(--vellum-space-1); font-size: var(--vellum-text-sm); color: var(--vellum-text-muted); }
+  .hwp-input-sizer {
+    display: inline-grid;
+    align-items: center;
+    max-width: 100%;
+  }
+  .hwp-input-sizer::after,
+  .hwp-input-sizer > .hwp-short-input {
+    grid-area: 1 / 1;
+    box-sizing: border-box;
+    font: inherit;
+    padding: 0 var(--vellum-space-2);
+    border: 1px solid transparent;
+  }
+  .hwp-input-sizer::after {
+    content: attr(data-placeholder) " ";
+    visibility: hidden;
+    white-space: pre;
+    pointer-events: none;
+    height: 0;
+    overflow: hidden;
+  }
+  .hwp-input-sizer > .hwp-short-input {
+    width: 100%;
+    min-width: 12ch;
+    max-width: 100%;
+    border-color: var(--vellum-border);
+  }
+  .hwp-opt-btn { font-size: var(--vellum-text-sm); font-weight: 600; }
+  .hwp-color-wrap {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vellum-space-1);
+    height: var(--vellum-control-md);
+    padding: 0 var(--vellum-space-2);
+    border: 1px solid var(--vellum-border);
+    border-radius: var(--vellum-radius-sm);
+    background: var(--vellum-surface);
+    font-size: var(--vellum-text-sm);
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .hwp-color { width: 18px; height: 18px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  .hwp-inline-editor {
+    display: flex;
+    align-items: center;
+    gap: var(--vellum-space-2);
+    flex-shrink: 0;
+    padding: var(--vellum-space-2) var(--vellum-space-3);
+    border-bottom: 1px solid var(--vellum-border);
+    background: var(--vellum-surface);
+  }
+  .hwp-inline-input { flex: 1 1 auto; width: auto; min-width: 0; }
+  .hwp-banners { display: flex; flex-direction: column; flex-shrink: 0; }
+  .hwp-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--vellum-space-2);
+    padding: var(--vellum-space-2) var(--vellum-space-3);
+    border-bottom: 1px solid var(--vellum-border);
+    font-size: var(--vellum-text-sm);
+    line-height: 1.4;
+  }
+  .hwp-banner.success { background: var(--vellum-accent-soft); color: var(--vellum-accent); }
+  .hwp-banner.warning { background: var(--vellum-warn-soft); color: var(--vellum-warn-text); }
+  .hwp-banner.error { background: var(--vellum-danger-soft); color: var(--vellum-danger-text); }
+  .hwp-memo-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--vellum-space-2);
+    flex-shrink: 0;
+    max-height: 9rem;
+    overflow-y: auto;
+    padding: var(--vellum-space-2) var(--vellum-space-3);
+    border-bottom: 1px solid var(--vellum-border);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+    background: var(--vellum-surface);
+  }
+  .hwp-memo-row { display: flex; align-items: center; gap: 0.5rem; }
+  .hwp-memo-meta { flex-shrink: 0; }
+  .hwp-memo-edit-input { flex: 1 1 auto; width: auto; min-width: 0; }
 `;

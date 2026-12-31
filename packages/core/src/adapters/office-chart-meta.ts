@@ -17,6 +17,7 @@ import { parseUnsignedChartVal } from "./office-chart/series-order.js";
 import { readChart3DSurface } from "./office-chart/style-effects.js";
 import { extractSolidFillHex } from "./office-chart-format.js";
 import type { OoxmlChart, OoxmlChartAxis, OoxmlChartSeries } from "./office-chart-parser.js";
+import { getXmlAttr } from "./office-xml-attributes.js";
 import {
   type BalancedTagMatch,
   extractAllTagBodies,
@@ -92,12 +93,15 @@ function parseAxisCrossing(
 }
 
 function parseCrossBetween(body: string): Pick<OoxmlChartAxis, "crossBetween"> {
-  const crossBetween = /<c:crossBetween\b[^>]*\bval\s*=\s*["'](between|midCat)["']/.exec(body)?.[1];
+  const node = matchBalancedTags(body, ["c:crossBetween"])[0];
+  const crossBetween = node ? getXmlAttr(node.attrs, "val") : null;
   return crossBetween === "midCat" || crossBetween === "between" ? { crossBetween } : {};
 }
 
 function parseTickLabelSkip(body: string): Pick<OoxmlChartAxis, "tickLblSkip"> {
-  const value = Number(/<c:tickLblSkip\b[^>]*\bval\s*=\s*["']([0-9]+)["']/.exec(body)?.[1]);
+  const node = matchBalancedTags(body, ["c:tickLblSkip"])[0];
+  const raw = node ? getXmlAttr(node.attrs, "val") : null;
+  const value = raw && /^\d+$/.test(raw) ? Number(raw) : NaN;
   return value >= 1 && value <= 0xffffffff ? { tickLblSkip: value } : {};
 }
 
@@ -114,10 +118,12 @@ const DISPLAY_UNITS = new Map([
 ]);
 
 function parseValueAxisTicks(body: string): Pick<OoxmlChartAxis, "majorGridlines" | "displayUnit"> {
-  const grid = /<c:majorGridlines\b/.test(body);
+  const grid = matchBalancedTags(body, ["c:majorGridlines"]).length > 0;
   const units = matchBalancedTags(body, ["c:dispUnits"])[0]?.body ?? "";
-  const builtIn = /<c:builtInUnit\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(units)?.[1] ?? "";
-  const custom = Number(/<c:custUnit\b[^>]*\bval\s*=\s*["']([^"']+)["']/.exec(units)?.[1]);
+  const builtInNode = matchBalancedTags(units, ["c:builtInUnit"])[0];
+  const builtIn = builtInNode ? (getXmlAttr(builtInNode.attrs, "val") ?? "") : "";
+  const customNode = matchBalancedTags(units, ["c:custUnit"])[0];
+  const custom = Number(customNode ? getXmlAttr(customNode.attrs, "val") : NaN);
   const divisor = DISPLAY_UNITS.get(builtIn) ?? custom;
   return {
     ...(grid ? { majorGridlines: true } : {}),
@@ -127,8 +133,9 @@ function parseValueAxisTicks(body: string): Pick<OoxmlChartAxis, "majorGridlines
 
 function parseTickLabelRotation(body: string): Pick<OoxmlChartAxis, "tickLabelRotation"> {
   const textProps = matchBalancedTags(body, ["c:txPr"])[0]?.body ?? "";
-  const raw = /<a:bodyPr\b[^>]*\brot\s*=\s*["']([+-]?\d+)["']/.exec(textProps)?.[1];
-  const rotation = Number(raw);
+  const bodyPr = matchBalancedTags(textProps, ["a:bodyPr"])[0];
+  const raw = bodyPr ? getXmlAttr(bodyPr.attrs, "rot") : null;
+  const rotation = raw && /^[+-]?\d+$/.test(raw) ? Number(raw) : NaN;
   return Math.abs(rotation) <= 5400000
     ? { tickLabelRotation: (rotation * Math.PI) / 10800000 }
     : {};
@@ -136,8 +143,8 @@ function parseTickLabelRotation(body: string): Pick<OoxmlChartAxis, "tickLabelRo
 
 /** Reads a chart number format attribute without interpreting quoted mask characters. */
 export function parseChartNumFmt(body: string, keepGeneral = false): string | undefined {
-  const numFmtAttr = /<c:numFmt\b[^>]*\bformatCode\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(body);
-  const numFmtRaw = numFmtAttr?.[1] ?? numFmtAttr?.[2];
+  const node = matchBalancedTags(body, ["c:numFmt"])[0];
+  const numFmtRaw = node ? getXmlAttr(node.attrs, "formatCode") : null;
   return numFmtRaw && (keepGeneral || numFmtRaw.trim().toLowerCase() !== "general")
     ? decodeXmlEntities(numFmtRaw.trim())
     : undefined;

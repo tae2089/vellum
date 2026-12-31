@@ -342,6 +342,7 @@ export function executeWorkerRedactionsAtomic(
         storeState.oldStoreHandle,
         regions,
         newlyRedactedAnnotNames,
+        result.appliedRegions >= regions.length,
       );
       if (storeScrub.newStoreHandle) {
         swappedStoreHandle = storeScrub.newStoreHandle;

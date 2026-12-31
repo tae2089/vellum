@@ -5,6 +5,12 @@ import {
   readIncrementalSource,
   xrefReference,
 } from "../pdf-classic-xref.js";
+import {
+  getPdfDictArrayInner,
+  getPdfDictName,
+  getPdfDictRef,
+  hasTopLevelPdfDictKey,
+} from "../pdf-dict-read.js";
 import { encodePdfUnicodeString } from "../pdf-dict-strip.js";
 import { editDictionary, updateDictionary } from "../pdf-edit-array.js";
 import { joinPdfEdit } from "../pdf-edit-budget.js";
@@ -113,15 +119,12 @@ export function buildChoiceAppearanceStream(label: string, width: number, height
 }
 
 function parseRectDimensions(dict: string): { width: number; height: number } {
-  const m =
-    /\/Rect\s*\[\s*([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)\s*\]/.exec(
-      dict,
-    );
-  if (!m) return { width: 120, height: 20 };
-  const x1 = Number(m[1]);
-  const y1 = Number(m[2]);
-  const x2 = Number(m[3]);
-  const y2 = Number(m[4]);
+  const rectInner = getPdfDictArrayInner(dict, "/Rect");
+  const nums = rectInner?.trim().split(/\s+/).map(Number) ?? [];
+  if (nums.length < 4 || nums.slice(0, 4).some((n) => !Number.isFinite(n))) {
+    return { width: 120, height: 20 };
+  }
+  const [x1 = 0, y1 = 0, x2 = 0, y2 = 0] = nums;
   return {
     width: Math.max(1, Math.abs(x2 - x1)),
     height: Math.max(1, Math.abs(y2 - y1)),
@@ -129,11 +132,10 @@ function parseRectDimensions(dict: string): { width: number; height: number } {
 }
 
 function readPageAnnotRefs(pageBody: string, objMap: ReadonlyMap<number, string>): number[] {
-  const direct = /\/Annots\s*\[([\s\S]*?)\]/.exec(pageBody);
-  let body = direct?.[1];
+  let body = getPdfDictArrayInner(pageBody, "/Annots");
   if (body === undefined) {
-    const indirect = /\/Annots\s+(\d+)\s+\d+\s+R\b/.exec(pageBody);
-    const refObj = indirect?.[1] ? objMap.get(Number.parseInt(indirect[1], 10)) : undefined;
+    const ind = getPdfDictRef(pageBody, "/Annots");
+    const refObj = ind !== undefined ? objMap.get(ind) : undefined;
     const arrMatch = refObj ? /\[([\s\S]*?)\]/.exec(refObj) : null;
     body = arrMatch?.[1];
   }
@@ -142,11 +144,11 @@ function readPageAnnotRefs(pageBody: string, objMap: ReadonlyMap<number, string>
 }
 
 function isChoiceWidgetDict(widgetBody: string, objMap: ReadonlyMap<number, string>): boolean {
-  if (/\/FT\s*\/Ch\b/.test(widgetBody)) return true;
-  const parent = /\/Parent\s+(\d+)\s+\d+\s+R\b/.exec(widgetBody);
-  if (!parent?.[1]) return false;
-  const parentBody = objMap.get(Number.parseInt(parent[1], 10));
-  return Boolean(parentBody && /\/FT\s*\/Ch\b/.test(parentBody));
+  if (getPdfDictName(widgetBody, "/FT") === "/Ch") return true;
+  const parent = getPdfDictRef(widgetBody, "/Parent");
+  if (parent === undefined) return false;
+  const parentBody = objMap.get(parent);
+  return Boolean(parentBody && getPdfDictName(parentBody, "/FT") === "/Ch");
 }
 
 function locateChoiceWidgetObjNum(
@@ -180,10 +182,13 @@ function findOrCreateHelvFont(
   if (drHelv !== undefined) return drHelv;
   for (const objNum of drFonts.values()) {
     const body = objMap.get(objNum);
-    if (body && /\/BaseFont\s*\/Helvetica\b/.test(body)) return objNum;
+    if (body && getPdfDictName(body, "/BaseFont") === "/Helvetica") return objNum;
   }
   for (const [objNum, body] of objMap) {
-    if (/\/Type\s*\/Font\b/.test(body) && /\/BaseFont\s*\/Helvetica\b/.test(body)) {
+    if (
+      getPdfDictName(body, "/Type") === "/Font" &&
+      getPdfDictName(body, "/BaseFont") === "/Helvetica"
+    ) {
       return objNum;
     }
   }
@@ -194,9 +199,9 @@ function findOrCreateHelvFont(
 
 function matchesCjkFont(body: string, spec: ScriptFontSpec): boolean {
   return (
-    /\/Subtype\s*\/Type0\b/.test(body) &&
-    body.includes(spec.encoding) &&
-    /\/DescendantFonts\b/.test(body)
+    getPdfDictName(body, "/Subtype") === "/Type0" &&
+    getPdfDictName(body, "/Encoding") === spec.encoding &&
+    hasTopLevelPdfDictKey(body, "/DescendantFonts")
   );
 }
 
@@ -308,7 +313,7 @@ export function repairChoiceAppearanceInPdf(
   if (target.exportValues && target.exportValues.length > 1) {
     const encoded = target.exportValues.map((v) => encodePdfUnicodeString(v)).join(" ");
     updates.set("V", `[${encoded}]`);
-  } else if (target.exportValue !== undefined && !/\/Parent\b/.test(widgetBody)) {
+  } else if (target.exportValue !== undefined && !hasTopLevelPdfDictKey(widgetBody, "/Parent")) {
     updates.set("V", encodePdfUnicodeString(target.exportValue));
   }
   pushObj(widgetObjNum, updateDictionary(editDictionary(widgetBody), updates));

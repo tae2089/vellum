@@ -1,3 +1,5 @@
+import { getPdfDictArrayInner, getPdfDictInt, getPdfDictRefString } from "./pdf-dict-read.js";
+
 export type PdfBoxTuple = readonly [number, number, number, number];
 
 export interface TrailerMeta {
@@ -130,11 +132,9 @@ export function generateFreshPdfIdHex(): string {
 
 /** Parses `/ID [<first> <second>]` or `/ID [(first) (second)]` first value as hex (#927). */
 export function extractFirstTrailerIdHex(trailerSlice: string): string | null {
-  const idKey = /\/ID\s*\[/.exec(trailerSlice);
-  if (!idKey) return null;
-  const arr = extractBalancedArrayInner(trailerSlice, idKey.index + idKey[0].length - 1);
-  if (!arr) return null;
-  const inner = stripPdfComments(arr.inner).trim();
+  const arrInner = getPdfDictArrayInner(trailerSlice, "/ID");
+  if (arrInner === undefined) return null;
+  const inner = stripPdfComments(arrInner).trim();
   const hexMatch = /^<([0-9A-Fa-f]+)>/.exec(inner);
   if (hexMatch?.[1]) return hexMatch[1].toUpperCase();
   const litMatch = /^\(([^)]*)\)/.exec(inner);
@@ -226,15 +226,15 @@ export function resolveArrayInner(
 export function mergeTrailerMeta(target: TrailerMeta, dictText: string): void {
   const clean = stripPdfComments(dictText);
   if (target.size === undefined) {
-    const s = /\/Size\s+(\d+)/.exec(clean)?.[1];
-    if (s) target.size = Number.parseInt(s, 10);
+    const s = getPdfDictInt(clean, "/Size");
+    if (s !== undefined) target.size = s;
   }
   if (!target.rootRef) {
-    const r = /\/Root\s+(\d+\s+\d+\s+R)/.exec(clean)?.[1];
+    const r = getPdfDictRefString(clean, "/Root");
     if (r) target.rootRef = r;
   }
   if (!target.infoRef) {
-    const info = /\/Info\s+(\d+\s+\d+\s+R)/.exec(clean)?.[1];
+    const info = getPdfDictRefString(clean, "/Info");
     if (info) target.infoRef = info;
   }
   if (!target.idFirstHex) {

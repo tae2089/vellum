@@ -276,7 +276,8 @@ test("PDF edits preserve Title, Author and the explicit Info generation in the l
           operation,
         );
         expect(output.untouched).toBe(true);
-        expect(output.appended).toBe(true);
+        // Searchable export rewrites a file with object streams, so forms and bookmarks survive (#1420).
+        if (operation !== "exportSearchablePdf") expect(output.appended).toBe(true);
         expectCompressed(output);
         if (operation === "appendAcroFormFieldsToPdf") {
           expect(output.document.fields).toEqual([{ name: "reviewOwner", value: "Alex" }]);

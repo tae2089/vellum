@@ -10,6 +10,12 @@ import {
   xrefReference,
 } from "./pdf-classic-xref.js";
 import { concatBytes } from "./pdf-crypto.js";
+import {
+  getPdfDictArrayInner,
+  getPdfDictInt,
+  getPdfDictRef,
+  replaceTopLevelPdfDictEntry,
+} from "./pdf-dict-read.js";
 import { stripBalancedPdfDictEntry } from "./pdf-dict-strip.js";
 import { type ParsedIndirectObject, splitObjectStream } from "./pdf-object-parser.js";
 import { assertUnencryptedPdf } from "./pdf-page-tree.js";
@@ -130,10 +136,7 @@ function stripXfaAndAppendPages(
   let cursor = PDF_HEADER.byteLength;
   let maxId = objects.reduce((max, obj) => Math.max(max, obj.objectNumber), rootObjNum);
 
-  const pagesObjNum = Number.parseInt(
-    /\/Pages\s+(\d+)\s+\d+\s+R/.exec(objMap.get(rootObjNum) ?? "")?.[1] ?? "0",
-    10,
-  );
+  const pagesObjNum = getPdfDictRef(objMap.get(rootObjNum) ?? "", "/Pages") ?? 0;
   const newPageIds: number[] = [];
   if (extraPages > 0 && pagesObjNum > 0) {
     assertPdfObjectNumber(maxId + extraPages);
@@ -170,14 +173,19 @@ function stripXfaAndAppendPages(
 
 function appendKidsToPagesDict(pagesDict: string, newPageIds: readonly number[]): string {
   const refs = newPageIds.map((id) => `${id} 0 R`).join(" ");
-  let next = pagesDict.replace(/\/Kids\s*\[([\s\S]*?)\]/, (_m, inner: string) => {
-    const prev = inner.trim();
-    return `/Kids [${prev ? `${prev} ` : ""}${refs}]`;
-  });
-  const countMatch = /\/Count\s+(\d+)/.exec(next);
-  if (countMatch?.[1]) {
-    const total = Number.parseInt(countMatch[1], 10) + newPageIds.length;
-    next = next.replace(/\/Count\s+\d+/, `/Count ${total}`);
+  const prevKids = getPdfDictArrayInner(pagesDict, "/Kids");
+  let next = pagesDict;
+  if (prevKids !== undefined) {
+    const prev = prevKids.trim();
+    next = replaceTopLevelPdfDictEntry(
+      next,
+      "/Kids",
+      `/Kids [${prev ? `${prev} ` : ""}${refs}]`,
+    ).text;
+  }
+  const count = getPdfDictInt(next, "/Count");
+  if (count !== undefined) {
+    next = replaceTopLevelPdfDictEntry(next, "/Count", `/Count ${count + newPageIds.length}`).text;
   }
   return next;
 }

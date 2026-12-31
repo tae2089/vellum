@@ -1,24 +1,21 @@
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import {
-  DEFAULT_LOCAL_CHUNK_SIZE,
-  LOCAL_CHUNK_STREAM_THRESHOLD_BYTES,
-} from "../../packages/core/src/local-file-chunk-reader.js";
+import { LOCAL_CHUNK_STREAM_THRESHOLD_BYTES } from "../../packages/core/src/local-file-chunk-reader.js";
+import { RANDOM_ACCESS_HEADER_BYTES } from "../../packages/core/src/random-access-source.js";
 import type { VellumViewerElement } from "../../packages/ui/src/viewer.js";
 import { buildTextPdf } from "../../scripts/perf-bench-fixtures.mjs";
 import { replaceDocument } from "./replace-document";
 
 const sample = path.resolve("tests/fixtures/korean-sample.pdf");
 const pdf = buildTextPdf(1).toString("ascii");
-const chunk = DEFAULT_LOCAL_CHUNK_SIZE;
-const padding = LOCAL_CHUNK_STREAM_THRESHOLD_BYTES;
-const chunks = Math.ceil((padding + pdf.length) / chunk);
+const largePadding = LOCAL_CHUNK_STREAM_THRESHOLD_BYTES;
 
 for (const kind of ["File", "Blob"] as const) {
-  for (const [stage, stopAt] of [
-    ["whole file", 1],
-    ["middle chunk", 2],
-    ["last chunk", chunks],
+  // A large PDF is read in two steps: its header here, then the rest inside the Worker.
+  for (const [stage, padding, heldRead, readSize] of [
+    ["whole file", 0, true, pdf.length],
+    ["large file header", largePadding, true, RANDOM_ACCESS_HEADER_BYTES],
+    ["large file in the Worker", largePadding, false, RANDOM_ACCESS_HEADER_BYTES],
   ] as const) {
     test(`cancelling a pending ${kind} read discards its late result (${stage})`, async ({
       page,
@@ -28,7 +25,7 @@ for (const kind of ["File", "Blob"] as const) {
       await page.goto("/");
       const viewer = page.locator("vellum-viewer");
       const report = await viewer.evaluateHandle(
-        async (el, { kind, pdf, padding, stopAt }) => {
+        async (el, { kind, pdf, padding, heldRead }) => {
           const host = el as VellumViewerElement;
           const controller = new AbortController();
           const { signal } = controller;
@@ -63,7 +60,8 @@ for (const kind of ["File", "Blob"] as const) {
             const read = blob.arrayBuffer.bind(blob);
             blob.arrayBuffer = () => {
               if (signal.aborted) afterAbort.push("read");
-              if (reads.push(blob.size) !== stopAt) return read();
+              reads.push(blob.size);
+              if (!heldRead) return read();
               const bytes = read();
               pending = gate.then(() => bytes);
               started();
@@ -78,6 +76,17 @@ for (const kind of ["File", "Blob"] as const) {
             return part;
           };
 
+          // Cancel once the viewer has handed the whole file to its Worker.
+          const post = Worker.prototype.postMessage;
+          if (!heldRead) {
+            Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
+              Reflect.apply(post, this, args);
+              if (!Object.values(args[0] as object).includes(source)) return;
+              pending = Promise.resolve(new ArrayBuffer(0));
+              started();
+            };
+          }
+
           const load = host.loadDocument(source, {
             signal,
             onProgress: ({ loaded, ratio }) => {
@@ -87,6 +96,7 @@ for (const kind of ["File", "Blob"] as const) {
             },
           });
           await Promise.race([inFlight, load]);
+          Worker.prototype.postMessage = post;
           if (!pending) throw new Error("The document finished before the target read started");
           controller.abort();
           release();
@@ -104,15 +114,14 @@ for (const kind of ["File", "Blob"] as const) {
             errorCode,
           };
         },
-        { kind, pdf, padding: stopAt === 1 ? 0 : padding, stopAt },
+        { kind, pdf, padding, heldRead },
       );
       try {
-        const size = pdf.length + (stopAt === 1 ? 0 : padding);
         const expected = {
           loads: [],
           errors: ["DOCUMENT_OPEN_FAILED"],
-          reads: Array.from({ length: stopAt }, (_, i) => Math.min(chunk, size - i * chunk)),
-          progress: Array.from({ length: stopAt - 1 }, (_, i) => (i + 1) * chunk),
+          reads: [readSize],
+          progress: [],
           afterAbort: [],
           loading: false,
           loaded: false,

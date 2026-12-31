@@ -1,3 +1,9 @@
+import {
+  getPdfDictName,
+  getPdfDictRef,
+  getPdfDictValue,
+  hasTopLevelPdfDictKey,
+} from "./pdf-dict-read.js";
 import { scanPdfDictEntries } from "./pdf-dict-strip.js";
 import type { ParsedIndirectObject } from "./pdf-object-parser.js";
 import { decodeRawLatin1, decodeTrailerTail } from "./pdf-raw-latin1.js";
@@ -59,12 +65,12 @@ function readTrailerRefs(
   dicts: ReadonlyMap<number, string>,
 ): { rootObjNum: number; infoObjNum: number } {
   const tail = decodeTrailerTail(pdfBytes);
-  let rootObjNum = parseRefNum(/\/Root\s+(\d+\s+\d+\s+R)\b/.exec(tail)?.[1]);
-  let infoObjNum = parseRefNum(/\/Info\s+(\d+\s+\d+\s+R)\b/.exec(tail)?.[1]);
+  let rootObjNum = getPdfDictRef(tail, "/Root") ?? 0;
+  let infoObjNum = getPdfDictRef(tail, "/Info") ?? 0;
   for (const dict of dicts.values()) {
-    if (!/\/Type\s*\/XRef\b/.test(dict)) continue;
-    if (!rootObjNum) rootObjNum = parseRefNum(/\/Root\s+(\d+\s+\d+\s+R)\b/.exec(dict)?.[1]);
-    if (!infoObjNum) infoObjNum = parseRefNum(/\/Info\s+(\d+\s+\d+\s+R)\b/.exec(dict)?.[1]);
+    if (getPdfDictName(dict, "/Type") !== "/XRef") continue;
+    if (!rootObjNum) rootObjNum = getPdfDictRef(dict, "/Root") ?? 0;
+    if (!infoObjNum) infoObjNum = getPdfDictRef(dict, "/Info") ?? 0;
   }
   return { rootObjNum, infoObjNum };
 }
@@ -97,17 +103,27 @@ const ANNOT_SUBTYPES = new Set([
 ]);
 
 function classifyFallbackLocation(dict: string): string | null {
-  if (/\/Type\s*\/Metadata\b/.test(dict) && /\/Subtype\s*\/XML\b/.test(dict)) {
-    return "XMP /Metadata";
-  }
-  if (/\/Type\s*\/(?:StructTreeRoot|StructElem|OBJR|ParentTree)\b/.test(dict)) {
+  const type = getPdfDictName(dict, "/Type");
+  const sub = getPdfDictName(dict, "/Subtype");
+  if (type === "/Metadata" && sub === "/XML") return "XMP /Metadata";
+  if (
+    type === "/StructTreeRoot" ||
+    type === "/StructElem" ||
+    type === "/OBJR" ||
+    type === "/ParentTree"
+  ) {
     return "structure tree (/StructTreeRoot)";
   }
-  if (/\/Type\s*\/Annot\b/.test(dict)) return "annotations (/Annots)";
-  if (/\/Type\s*\/(?:Filespec|EmbeddedFile)\b/.test(dict)) return "embedded files (/Names)";
-  const sub = /\/Subtype\s*(\/[A-Za-z0-9#]+)/.exec(dict)?.[1];
+  if (type === "/Annot") return "annotations (/Annots)";
+  if (type === "/Filespec" || type === "/EmbeddedFile") return "embedded files (/Names)";
   if (sub && ANNOT_SUBTYPES.has(sub)) return "annotations (/Annots)";
-  if (/\/Title\s*[<(]/.test(dict) && /\/(?:Parent|Next|Prev|Dest)\b/.test(dict)) {
+  const title = getPdfDictValue(dict, "/Title");
+  const hasOutlineLink =
+    hasTopLevelPdfDictKey(dict, "/Parent") ||
+    hasTopLevelPdfDictKey(dict, "/Next") ||
+    hasTopLevelPdfDictKey(dict, "/Prev") ||
+    hasTopLevelPdfDictKey(dict, "/Dest");
+  if (title && (title.startsWith("(") || title.startsWith("<")) && hasOutlineLink) {
     return "bookmarks (/Outlines)";
   }
   return null;
@@ -144,7 +160,7 @@ function assignPageAnnots(
 ): void {
   const seeds: number[] = [];
   for (const dict of dicts.values()) {
-    if (!/\/Type\s*\/Page\b/.test(dict)) continue;
+    if (getPdfDictName(dict, "/Type") !== "/Page") continue;
     const entry = scanPdfDictEntries(dict).find((e) => e.decodedKey === "/Annots");
     if (entry) seeds.push(...parseAllRefs(dict.slice(entry.valueStart, entry.valueEnd)));
   }
@@ -165,7 +181,7 @@ function buildLocationMap(
   const locations = new Map<number, string>();
 
   if (infoObjNum > 0) locations.set(infoObjNum, "document /Info");
-  const catMeta = parseRefNum(/\/Metadata\s+(\d+\s+\d+\s+R)\b/.exec(catalog)?.[1]);
+  const catMeta = getPdfDictRef(catalog, "/Metadata") ?? 0;
   if (catMeta > 0) locations.set(catMeta, "XMP /Metadata");
   const specs: Array<[string, string[], string]> = [
     ["/Outlines", ["/First", "/Last", "/Next", "/Prev", "/Kids", "/A"], "bookmarks (/Outlines)"],

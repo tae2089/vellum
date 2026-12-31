@@ -161,27 +161,14 @@ async function checkFailure(page: Page, code: "OFFICE_WORKER_TIMEOUT" | "OFFICE_
 
 test("Office failures affect only the active document and the queued workbook remains searchable (#1536)", async ({
   page,
-  browserName,
 }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.name));
-  if (browserName === "webkit") {
-    const probe = await openViewers(page, false);
-    try {
-      await probe.evaluate((probe) => probe.startSecond());
-      expect(await probe.evaluate((probe) => probe.results())).toEqual([success, success]);
-      expect(await probe.evaluate((probe) => probe.reopen())).toEqual(success);
-      expect(await probe.evaluate(({ sessions }) => sessions)).toEqual([]);
-    } finally {
-      await probe.dispose();
-    }
-  } else {
-    const start = new Date("2026-01-01T00:00:00Z");
-    await page.clock.install({ time: start });
-    await page.clock.pauseAt(new Date(start.getTime() + 60_000));
-    await test.step("Time out an active parse", () => checkFailure(page, "OFFICE_WORKER_TIMEOUT"));
-    await test.step("Reject a failed parse without a main-thread retry", () =>
-      checkFailure(page, "OFFICE_WORKER_FAILED"));
-  }
+  const start = new Date("2026-01-01T00:00:00Z");
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(new Date(start.getTime() + 60_000));
+  await test.step("Time out an active parse", () => checkFailure(page, "OFFICE_WORKER_TIMEOUT"));
+  await test.step("Reject a failed parse without a main-thread retry", () =>
+    checkFailure(page, "OFFICE_WORKER_FAILED"));
   expect(errors).toEqual([]);
 });

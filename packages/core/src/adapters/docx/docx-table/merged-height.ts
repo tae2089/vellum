@@ -20,10 +20,20 @@ function fitOtherCells(
   if (content > 0) row.rowHeight = content + (row.gap ?? 0);
 }
 
+/** Height of the rows the merged cell's text reaches into; a page may end after them (#4536). */
+function textRowsHeight(block: readonly PendingRow[], text: number): number {
+  let height = 0;
+  for (const row of block) {
+    height += row.rowHeight;
+    if (height >= text) break;
+  }
+  return height;
+}
+
 /**
  * Row heights of vertically merged cells (#2853): the restart cell's content may
  * use every merged row, so it only makes the last one taller, by what is missing.
- * Merges taller than a page keep the old layout, where the first row holds it all.
+ * Text whose rows are taller than a page keeps the old layout, where the first row holds it all.
  */
 export function spreadMergedHeights(
   rows: PendingRow[],
@@ -49,7 +59,7 @@ export function spreadMergedHeights(
     const last = rows[end];
     if (missing > 0 && last && !fixed(end)) last.rowHeight += missing;
     const first = rows[r];
-    const height = total + Math.max(0, missing);
+    const height = textRowsHeight(block, cell.height + (first?.gap ?? 0));
     if (first && height <= pageHeight) first.keepHeight = Math.max(first.keepHeight ?? 0, height);
     else if (first) first.rowHeight = Math.max(first.rowHeight, cell.height + (first.gap ?? 0));
   }

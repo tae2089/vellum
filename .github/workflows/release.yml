@@ -1,47 +1,27 @@
 name: Release
 
-# A version tag builds the apps and leaves them in a draft release to publish by hand.
-# A pull request that touches the app runs the same steps without signing or releasing.
 on:
   push:
     tags: ["v*"]
-  pull_request:
-    paths:
-      - "apps/desktop/**"
-      - ".github/workflows/release.yml"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run pnpm publish with --dry-run (skip actual npm publish)"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  version:
+  build-and-verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Check that the tag is the version in package.json
-        if: github.ref_type == 'tag'
-        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
-
-      - name: Check that the Mac signing secrets exist
-        if: github.ref_type == 'tag'
-        run: test "$READY" = true || { echo "Add the secrets listed in docs/DESKTOP_RELEASE.md" >&2; exit 1; }
-        env:
-          READY: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_PASSWORD != '' }}
-
-  # Do not add a concurrency group here: ci.yml would share it and wait for itself.
-  ci:
-    needs: version
-    uses: ./.github/workflows/ci.yml
-
-  windows:
-    needs: ci
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,94 +37,105 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - name: Read pinned WASM toolchain versions
+        id: wasm_toolchain
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const cfg = JSON.parse(fs.readFileSync("native/wasm-toolchain.json", "utf8"));
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              `rust=${cfg.rustVersion}\ntarget=${cfg.rustTarget}\nemsdk=${cfg.emscriptenVersion}\n`,
+            );
+          '
+
+      - name: Setup Rust toolchain (pinned)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # pinned via wasm-toolchain.json
         with:
-          go-version-file: apps/desktop/go.mod
-          cache-dependency-path: apps/desktop/go.sum
+          toolchain: ${{ steps.wasm_toolchain.outputs.rust }}
+          targets: ${{ steps.wasm_toolchain.outputs.target }}
+          components: rustfmt, clippy
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: release-wasm
+
+      - name: Setup Emscripten (pinned)
+        uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
+        with:
+          version: ${{ steps.wasm_toolchain.outputs.emsdk }}
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Download built WASM runtime assets
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: Verify WASM toolchain parity and MSRV compatibility
+        run: |
+          node scripts/check-wasm-toolchain.mjs --require-ci-pin
+          node scripts/check-msrv-compat.mjs
+
+      - name: Build SDK packages
+        run: pnpm build
+
+      - name: Build Dual-WASM artifacts
+        run: bash native/build-wasm.sh
+
+      - name: Verify built Dual-WASM Worker ABI
+        run: node scripts/check-worker-wasm-abi.mjs --require-artifacts
+
+      - name: Sync RHWP WASM assets
+        run: pnpm sync:rhwp
+
+      - name: Run mechanical verification
+        run: pnpm verify
+
+      - name: Verify package files and consumer bundles
+        run: pnpm verify:consumers
+
+      - name: Generate SBOM, asset manifest, and verify release versions
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-artifacts"
+          SBOM="$RUNNER_TEMP/release-artifacts/sbom.json"
+          MANIFEST="$RUNNER_TEMP/release-artifacts/asset-manifest.json"
+          node scripts/generate-sbom.mjs --verify --out "$SBOM"
+          node scripts/generate-asset-manifest.mjs --out "$MANIFEST"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            node scripts/verify-release-versions.mjs --expected "$VERSION" --manifest "$MANIFEST" --sbom "$SBOM"
+          else
+            node scripts/verify-release-versions.mjs --manifest "$MANIFEST" --sbom "$SBOM"
+          fi
+
+      - name: Upload built WASM runtime assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: wasm-assets-${{ github.sha }}
+          name: release-wasm-assets-${{ github.sha }}
           path: packages/core/assets/wasm
-
-      - name: Build the Windows app
-        run: apps/desktop/windows/package.sh
-        env:
-          VELLUM_SMOKE: "1"
-
-      - name: Upload the app
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: app-windows
-          path: apps/desktop/bin/windows/*.exe
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload the test build
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: smoke-windows
-          path: apps/desktop/bin/smoke/*.exe
           if-no-files-found: error
           retention-days: 1
 
-  windows-smoke:
-    needs: windows
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { arch: x64, runner: windows-latest }
-          - { arch: arm64, runner: windows-11-arm }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-
-      - name: Install the test tools
-        run: pnpm install --frozen-lockfile --ignore-scripts --filter .
-
-      - name: Download the test build
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: smoke-windows
-          path: smoke
-
-      - name: Run the Go tests
-        run: ./smoke/tests-${{ matrix.arch }}.exe
-
-      - name: Open, cancel and save in the app
-        run: node apps/desktop/windows/smoke.mjs smoke/vellum-${{ matrix.arch }}.exe smoke
-
-      - name: Upload the screenshot
-        if: always()
+      - name: Upload release metadata artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: screenshot-windows-${{ matrix.arch }}
-          path: smoke/*.png
-          retention-days: 14
+          name: release-metadata-${{ github.sha }}
+          path: ${{ runner.temp }}/release-artifacts
+          if-no-files-found: error
+          retention-days: 7
 
-  macos:
-    if: github.ref_type == 'tag'
-    needs: ci
-    runs-on: macos-latest
-    timeout-minutes: 60
+  desktop:
+    needs: build-and-verify
+    uses: ./.github/workflows/desktop.yml
+    with:
+      wasm_artifact: release-wasm-assets-${{ github.sha }}
+    secrets: inherit
+
+  publish:
+    needs: build-and-verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -158,12 +149,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: apps/desktop/go.mod
-          cache: false
+          cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -171,35 +157,49 @@ jobs:
       - name: Download built WASM runtime assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: wasm-assets-${{ github.sha }}
+          name: release-wasm-assets-${{ github.sha }}
           path: packages/core/assets/wasm
 
-      - name: Load the signing certificate and notary login
-        run: apps/desktop/macos/ci-keychain.sh
-        env:
-          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-
-      - name: Build, sign and notarize the Mac app
-        run: bash apps/desktop/macos/package.sh
-        env:
-          VELLUM_NOTARY_PROFILE: vellum-notary
-          VELLUM_NOTARY_KEYCHAIN: ${{ runner.temp }}/vellum.keychain-db
-
-      - name: Upload the app
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - name: Download release metadata artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: app-macos
-          path: apps/desktop/bin/*.dmg
-          if-no-files-found: error
-          retention-days: 7
+          name: release-metadata-${{ github.sha }}
+          path: ${{ runner.temp }}/release-artifacts
 
-  draft-release:
-    if: github.ref_type == 'tag'
-    needs: [macos, windows, windows-smoke]
+      - name: Build SDK packages
+        run: pnpm build
+
+      - name: Verify package files
+        run: node scripts/verify-package-files.mjs
+
+      - name: Publish packages to npm
+        env:
+          IS_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          for pkg in packages/core packages/ui packages/react packages/vue packages/angular packages/svelte; do
+            if [ "$IS_DRY_RUN" = "true" ]; then
+              pnpm --dir "$pkg" publish --access public --no-git-checks --dry-run
+            else
+              pnpm --dir "$pkg" publish --access public --provenance --no-git-checks
+            fi
+          done
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: |
+            **Windows:** the app is not signed, so Windows warns on the first start. It needs the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which Windows 11 includes.
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --draft --notes "$NOTES" \
+            "$RUNNER_TEMP/release-artifacts/sbom.json" \
+            "$RUNNER_TEMP/release-artifacts/asset-manifest.json" \
+            --generate-notes
+
+  attach-desktop:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [publish, desktop]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -212,13 +212,11 @@ jobs:
           path: files
           merge-multiple: true
 
-      - name: Create a draft release
+      - name: Add the apps to the draft release
         working-directory: files
         run: |
           sha256sum * > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME" --notes "$NOTES" *
+          gh release upload "$GITHUB_REF_NAME" --clobber *
         env:
-          NOTES: |
-            **Windows:** the app is not signed, so Windows warns on the first start. It needs the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which Windows 11 includes.
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

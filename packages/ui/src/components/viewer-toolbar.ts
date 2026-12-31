@@ -60,7 +60,13 @@ export interface ViewerToolbarProps extends ViewerModuleOptions, ViewerToolsStat
   readOnly?: boolean;
   hideTitle?: boolean;
   /** Reading or annotating. Left out when the open document cannot be annotated. */
-  mode?: { annotating: boolean; onChange: (annotating: boolean, barWidth: number) => void };
+  /** Optional document horizontal ruler toggle shown for DOCX/HWP documents. */
+  ruler?: { visible: boolean; label: string; onToggle: (target: EventTarget | null) => void };
+  mode?: {
+    annotating: boolean;
+    activeLabel?: string;
+    onChange: (annotating: boolean, barWidth: number) => void;
+  };
   annotationMenu?: AnnotationMenu;
   tools?: ToolItem[];
   fileAccept?: string;
@@ -137,7 +143,7 @@ function renderModes({ mode, messages }: ViewerToolbarProps) {
   `;
   return html`
     <div class="segmented mode-switch" role="group" aria-label=${messages.modeLabel ?? nothing}>
-      ${button(false, "view", messages.modeView)} ${button(true, "annotate", messages.modeAnnotate)}
+      ${button(false, "view", messages.modeView)} ${button(true, "annotate", mode.activeLabel ?? messages.modeAnnotate)}
     </div>
   `;
 }
@@ -236,6 +242,17 @@ function renderRightGroup(props: ViewerToolbarProps, show: Show) {
   const editDisabled = !isPdf || props.permissions?.canModify === false;
   return html`
     <div class="toolbar-group toolbar-end">
+      ${
+        props.ruler
+          ? html`<button
+              type="button"
+              class="text-btn ruler-toggle-btn"
+              data-action="toggle-ruler"
+              aria-pressed=${props.ruler.visible ? "true" : "false"}
+              @click=${(e: MouseEvent) => props.ruler?.onToggle(e.currentTarget)}
+            >${props.ruler.label}</button>`
+          : nothing
+      }
       ${show("search") ? renderSearchToggle(props) : nothing}
       ${show("print") ? renderPrintButton(props) : nothing}
       ${renderFileActions(props, show, editDisabled)}

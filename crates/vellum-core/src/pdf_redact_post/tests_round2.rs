@@ -1,12 +1,13 @@
 //! Round 2 regression tests for `#4068`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::meta_scrub::scrub_side_copies_in_place;
 use super::meta_side_helpers::scrub_marked_content_stream;
 use super::stream_filters::decode_pdf_stream;
 use super::text_scrub::scrub_redacted_tokens_from_text;
 use super::unpack::{
-    EncryptionState, parse_top_level_objects, read_trailer_refs_from_bytes,
+    EncryptionState, PdfObjEntry, parse_top_level_objects, read_trailer_refs_from_bytes,
     unpack_pdf_for_redaction_scrub,
 };
 use super::verify_integrity::verify_integrity_single_pass;
@@ -68,4 +69,66 @@ fn handles_unspaced_cjk_predictor_alt_runlength_inline_res_and_prev_trailer() {
         &BTreeSet::new(),
     );
     assert_eq!(report.status, "unverified");
+}
+
+/// Runs the side-copy scrub over objects numbered from 1; `None` marks an object without a stream.
+fn side_scrub_warnings(objs: &[(&str, Option<&[u8]>)]) -> Vec<String> {
+    let mut entries: BTreeMap<u32, PdfObjEntry> = (1u32..)
+        .zip(objs)
+        .map(|(obj_num, (dict, stream))| {
+            let entry = PdfObjEntry {
+                obj_num,
+                gen_num: 0,
+                dict: (*dict).to_string(),
+                stream: stream.map(<[u8]>::to_vec),
+            };
+            (obj_num, entry)
+        })
+        .collect();
+    let order: Vec<u32> = entries.keys().copied().collect();
+    let tokens = ["SecretName".to_string()];
+    scrub_side_copies_in_place(&mut entries, &order, 1, 0, &tokens, false).warnings
+}
+
+const BINARY: &[u8] = b"\x00\x01\x00\x00)>>]\xff(\x80<<";
+
+#[test]
+fn font_and_colour_programs_are_not_reviewed_as_page_content() {
+    let warnings = side_scrub_warnings(&[
+        ("<< /Type /Catalog >>", None),
+        ("<< /Type /FontDescriptor /FontFile2 5 0 R >>", None),
+        (
+            "<< /Type /Font /Subtype /CIDFontType2 /CIDToGIDMap 6 0 R >>",
+            None,
+        ),
+        (
+            "<< /ColorSpace << /C0 [/ICCBased 7 0 R] /C1 [/Indexed [/ICCBased 8 0 R] 1 <00>] >> >>",
+            None,
+        ),
+        ("<< /Length1 13 >>", Some(BINARY)),
+        ("<< >>", Some(BINARY)),
+        ("<< /N 3 >>", Some(BINARY)),
+        ("<< /N 4 /Filter /FlateDecode >>", Some(BINARY)),
+        ("[/ICCBased 10 0 R]", None),
+        ("<< /N 1 >>", Some(BINARY)),
+    ]);
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
+fn unreadable_page_content_still_warns() {
+    let page = "<< /Type /Page /Contents 3 0 R >>";
+    let warnings = side_scrub_warnings(&[
+        ("<< /Type /Catalog >>", None),
+        (page, None),
+        ("<< >>", Some(BINARY)),
+    ]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    // A stream that a page also draws is content, whatever else refers to it.
+    let shared = side_scrub_warnings(&[
+        ("<< /Type /FontDescriptor /FontFile2 3 0 R >>", None),
+        (page, None),
+        ("<< >>", Some(BINARY)),
+    ]);
+    assert_eq!(shared.len(), 1, "{shared:?}");
 }

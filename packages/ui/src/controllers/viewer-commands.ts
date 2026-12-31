@@ -6,7 +6,7 @@ import type { ViewMode } from "../components/viewer-toolbar.js";
 import type { VellumViewerElement } from "../vellum-viewer.js";
 import type { AnnotationTool } from "./annotation-tool.js";
 import { shellAccess, viewerAccess } from "./viewer-permissions.js";
-import { narrow } from "./workspace-layout.js";
+import { narrow, observeViewerWidth } from "./workspace-layout.js";
 
 /** A panel that `runCommand()` can open. `comments` are beside the page for a PDF. */
 export type ViewerPanel = "thumbnails" | "outline" | "comments" | ToolsHubTab;
@@ -105,6 +105,7 @@ type PanelPlace = "sidebar" | "comments" | "tool";
 export class ViewerCommands implements ReactiveController {
   private hidden = false;
   private last = "";
+  private widthObserver?: ResizeObserver;
   private readonly openers = new Map<PanelPlace, { element: HTMLElement; opened: boolean }>();
   private readonly refresh = () => this.host.requestUpdate();
 
@@ -115,11 +116,13 @@ export class ViewerCommands implements ReactiveController {
   hostConnected(): void {
     this.host.addEventListener("vellum-tools-tab-change", this.refresh);
     this.host.addEventListener("vellum-tools-close", this.refresh);
+    this.widthObserver = observeViewerWidth(this.host);
   }
 
   hostDisconnected(): void {
     this.host.removeEventListener("vellum-tools-tab-change", this.refresh);
     this.host.removeEventListener("vellum-tools-close", this.refresh);
+    this.widthObserver?.disconnect();
   }
 
   hostUpdate(): void {

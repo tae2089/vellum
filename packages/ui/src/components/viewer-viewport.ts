@@ -19,6 +19,7 @@ import { elementStyle } from "../styles/element-style.js";
 import { type AnnotationActionsProps, renderAnnotationActions } from "./annotation-actions.js";
 import { renderAnnotationLayer } from "./annotation-layer.js";
 import { type FormFieldChangeHandler, renderFormLayer } from "./form-layer.js";
+import { renderHwpInplaceLayer } from "./hwp-inplace-editor.js";
 import { icon } from "./icons.js";
 import { type LinkLayerOptions, renderLinkLayer } from "./link-layer.js";
 import { markupClick, markupPress } from "./markup-selection.js";
@@ -135,6 +136,14 @@ export function renderViewerViewport(
           ${renderTextLayer(pageTexts.get(page.pageIndex), st.zoom, st.rotation, page)}
           ${renderLinkLayer(pageLinks.get(page.pageIndex), st.rotation, onGoToPage, props.linkOptions)}
           ${renderMediaLayer(page, st.rotation, props.locale)}
+          ${renderHwpInplaceLayer({
+            doc,
+            page,
+            zoom: st.zoom,
+            rotation: st.rotation,
+            annotations,
+            messages: getMessages(props.locale).ui,
+          })}
           ${renderFormLayer(
             pageFormFields.get(page.pageIndex),
             st.rotation,

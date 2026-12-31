@@ -1,3 +1,4 @@
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 import {
   evaluateFormCalculations,
@@ -79,6 +80,8 @@ function makeDicomSample(): Uint8Array {
   return out;
 }
 
+const uiUrl = `/@fs/${path.resolve("packages/ui/dist/index.js").replaceAll(path.sep, "/")}`;
+
 test("Phase 29: PDF/A-2b, safe AcroForm JS, rich DOCX editor, and DICOM/DXF adapters", async ({
   page,
   browserName,
@@ -157,6 +160,8 @@ test("Phase 29: PDF/A-2b, safe AcroForm JS, rich DOCX editor, and DICOM/DXF adap
   await page.goto("/");
   await expect(page.locator("vellum-viewer")).toBeVisible();
 
+  // The demo loads only the viewer entry; this overlay ships in the full UI entry.
+  await page.evaluate((url) => import(url), uiUrl);
   await page.evaluate(() => {
     const wrap = document.createElement("div");
     wrap.id = "p29-docx-wrap";

@@ -271,6 +271,14 @@ export async function runEngineDocumentLoad(params: {
     opts.maxDocumentBytes,
     merged,
   );
-  const docInfo = await candidate.load(prepared, opts);
-  return { candidate, docInfo };
+  try {
+    const docInfo = await candidate.load(prepared, opts);
+    checkLocalSource(source, loadOptions?.signal);
+    return { candidate, docInfo };
+  } catch (err) {
+    // Adapters read the rest of a large file themselves and never see the signal,
+    // so a cancelled load can end late with a document or an unrelated error.
+    checkLocalSource(source, loadOptions?.signal);
+    throw err;
+  }
 }

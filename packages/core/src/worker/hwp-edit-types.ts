@@ -82,16 +82,106 @@ export type HwpEditOperation =
       author: string;
       text: string;
     }
-  | { op: "insertMemoReply"; memoId: string; author: string; text: string };
+  | { op: "insertMemoReply"; memoId: string; author: string; text: string }
+  | { op: "inspectDocument"; sectionIndex?: number }
+  | { op: "undo" }
+  | { op: "redo" }
+  | { op: "updateMemo"; memoId: number; text: string }
+  | { op: "deleteMemo"; memoId: number }
+  | {
+      op: "insertTableRow";
+      tableIndex: number;
+      rowIndex: number;
+      below?: boolean;
+      sectionIndex?: number;
+      paraIndex?: number;
+      controlIndex?: number;
+    }
+  | {
+      op: "insertTableColumn";
+      tableIndex: number;
+      colIndex: number;
+      right?: boolean;
+      sectionIndex?: number;
+      paraIndex?: number;
+      controlIndex?: number;
+    }
+  | {
+      op: "resizePicture";
+      pictureIndex: number;
+      width: number;
+      height: number;
+      sectionIndex?: number;
+      paraIndex?: number;
+      controlIndex?: number;
+    }
+  | {
+      op: "deletePicture";
+      pictureIndex: number;
+      sectionIndex?: number;
+      paraIndex?: number;
+      controlIndex?: number;
+    };
+
+export interface HwpTableSummary {
+  index: number;
+  sectionIndex: number;
+  paraIndex: number;
+  controlIndex: number;
+}
+
+export interface HwpPictureSummary {
+  index: number;
+  sectionIndex: number;
+  paraIndex: number;
+  controlIndex: number;
+  widthPx: number;
+  heightPx: number;
+}
+
+export interface HwpMemoSummary {
+  id: number;
+  author: string;
+  text: string;
+  sectionIndex: number;
+  paraIndex: number;
+}
+
+export interface HwpParagraphBox {
+  pageIndex: number;
+  sectionIndex: number;
+  paraIndex: number;
+  /** Normalized `[0..1]` box coordinates relative to unrotated page dimensions. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Estimated font size divided by page height for scale-invariant inline editing. */
+  fontSizeRatio?: number;
+}
+
+export interface HwpDocumentEditSnapshot {
+  sectionCount: number;
+  paragraphCount: number;
+  paragraphTexts?: string[];
+  paragraphBoxes?: HwpParagraphBox[];
+  canUndo: boolean;
+  canRedo: boolean;
+  tables: HwpTableSummary[];
+  pictures: HwpPictureSummary[];
+  memos: HwpMemoSummary[];
+}
 
 export interface RhwpEditableDocument {
   pageCount(): number;
   getPageInfo(pageNum: number): string;
   renderPageSvg(pageNum: number): string;
   getPageText(pageIndex: number): string;
+  getPageTextLayout?(pageNum: number): string;
   clearRenderCaches?(): void;
   getControls?(): string;
   getParagraphLength?(sectionIndex: number, paraIndex: number): number;
+  getTextRange?(sectionIndex: number, paraIndex: number, charOffset: number, count: number): string;
   insertParagraph?(sectionIndex: number, paraIndex: number): unknown;
   insertText?(sectionIndex: number, paraIndex: number, charOffset: number, text: string): unknown;
   deleteParagraph?(sectionIndex: number, paraIndex: number): unknown;
@@ -145,6 +235,45 @@ export interface RhwpEditableDocument {
     paperOffsetXHu?: number | null,
     paperOffsetYHu?: number | null,
   ): unknown;
+  setPictureProperties?(
+    sectionIndex: number,
+    parentParaIndex: number,
+    controlIndex: number,
+    propsJson: string,
+  ): unknown;
+  getPictureProperties?(
+    sectionIndex: number,
+    parentParaIndex: number,
+    controlIndex: number,
+  ): string;
+  deletePictureControl?(
+    sectionIndex: number,
+    parentParaIndex: number,
+    controlIndex: number,
+  ): unknown;
+  insertTableRow?(
+    sectionIndex: number,
+    parentParaIndex: number,
+    controlIndex: number,
+    rowIndex: number,
+    below: boolean,
+  ): unknown;
+  insertTableColumn?(
+    sectionIndex: number,
+    parentParaIndex: number,
+    controlIndex: number,
+    colIndex: number,
+    right: boolean,
+  ): unknown;
+  getSectionCount?(): number;
+  getParagraphCount?(sectionIndex: number): number;
+  getMemoList?(): string;
+  setMemoText?(id: number, text: string): unknown;
+  removeMemo?(id: number): unknown;
+  saveSnapshot?(): number;
+  restoreSnapshot?(id: number): unknown;
+  discardSnapshot?(id: number): void;
+  snapshotCapacity?(): number;
   insertMemo?(
     sectionIndex: number,
     paraIndex: number,
@@ -164,4 +293,5 @@ export interface HwpEditResult {
   pageCount: number;
   op: HwpEditOperation["op"];
   pages?: PageInfo[];
+  snapshot?: HwpDocumentEditSnapshot;
 }

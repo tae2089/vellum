@@ -243,3 +243,51 @@ fn omml_scripts_group_displayed_graphemes_in_stack_items() {
         json!([{"num": ["x_i\u{302}^𝑛∫^n\u{302} x"], "den": ["y"], "bar": true}])
     );
 }
+
+/// The first run color of a shape with a white `fontRef`, in a deck whose default text is black.
+fn styled_run_color(placeholder: &str, list_style: &str, run_props: &str) -> Value {
+    let presentation = r#"<p:presentation><p:sldIdLst><p:sldId id="256" r:id="r1"/></p:sldIdLst><p:sldSz cx="9144000" cy="5143500"/><p:defaultTextStyle><a:lvl1pPr><a:defRPr><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:defRPr></a:lvl1pPr></p:defaultTextStyle></p:presentation>"#;
+    let rels = r#"<Relationships><Relationship Id="r1" Type="x/slide" Target="slides/slide1.xml"/></Relationships>"#;
+    let slide_rels = r#"<Relationships><Relationship Id="r1" Type="x/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>"#;
+    let layout_rels = r#"<Relationships><Relationship Id="r1" Type="x/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>"#;
+    let slide = format!(
+        r#"<p:sld><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr>{placeholder}</p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="2540000"/></a:xfrm></p:spPr><p:style><a:fontRef idx="minor"><a:srgbClr val="FFFFFF"/></a:fontRef></p:style><p:txBody><a:bodyPr/><a:lstStyle>{list_style}</a:lstStyle><a:p><a:r><a:rPr>{run_props}</a:rPr><a:t>x</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#
+    );
+    let zip = build_stored_zip(&[
+        ("ppt/presentation.xml", presentation.as_bytes()),
+        ("ppt/_rels/presentation.xml.rels", rels.as_bytes()),
+        ("ppt/slides/slide1.xml", slide.as_bytes()),
+        ("ppt/slides/_rels/slide1.xml.rels", slide_rels.as_bytes()),
+        ("ppt/slideLayouts/slideLayout1.xml", b"<p:sldLayout/>"),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+            layout_rels.as_bytes(),
+        ),
+        ("ppt/slideMasters/slideMaster1.xml", b"<p:sldMaster/>"),
+    ]);
+    let parsed =
+        parse_pptx_archive(&zip, "style.pptx", &PptxParseOptions::default()).expect("parse");
+    let shape = serde_json::to_value(&parsed.slides[0].text_boxes[0]).expect("json");
+    shape["paragraphs"][0]["runs"][0]["color"].clone()
+}
+
+#[test]
+fn a_shape_style_color_replaces_the_document_default() {
+    assert_eq!(styled_run_color("", "", ""), "#ffffff");
+}
+
+#[test]
+fn list_and_run_colors_replace_the_shape_style_color() {
+    let red = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
+    let list = format!("<a:lvl1pPr><a:defRPr>{red}</a:defRPr></a:lvl1pPr>");
+    assert_eq!(styled_run_color("", &list, ""), "#ff0000");
+    assert_eq!(styled_run_color("", "", red), "#ff0000");
+}
+
+#[test]
+fn a_placeholder_keeps_its_inherited_color_over_the_shape_style() {
+    assert_eq!(
+        styled_run_color(r#"<p:ph type="body" idx="1"/>"#, "", ""),
+        "#000000"
+    );
+}

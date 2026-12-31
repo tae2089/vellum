@@ -16,20 +16,20 @@ function percentTotals(items: readonly IndexedChartSeries[]): number[] {
 
 export function prepareAreaSeries(items: readonly IndexedChartSeries[]): IndexedChartSeries[] {
   const totals = percentTotals(items);
-  const piles = new Map<string, { positive: number[]; negative: number[] }>();
+  const runningTotals = new Map<string, number[]>();
   return items.map((item) => {
     const grouping = item.series.areaGrouping;
     if (!grouping || grouping === "standard") return item;
-    const pile = piles.get(grouping) ?? { positive: [], negative: [] };
-    piles.set(grouping, pile);
+    // Unlike bars, areas are continuous bands: a negative value lowers the same running total.
+    const running = runningTotals.get(grouping) ?? [];
+    runningTotals.set(grouping, running);
     const areaBaseValues: number[] = [];
     const plotValues = item.series.values.map((raw, i) => {
       if (!Number.isFinite(raw)) return NaN;
       const v = grouping === "percentStacked" ? (raw / (totals[i] || 1)) * 100 : raw;
-      const side = v < 0 ? pile.negative : pile.positive;
-      const start = side[i] ?? 0;
+      const start = running[i] ?? 0;
       areaBaseValues[i] = start;
-      side[i] = start + v;
+      running[i] = start + v;
       return start + v;
     });
     return { ...item, plotValues, areaBaseValues };

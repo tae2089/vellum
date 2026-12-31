@@ -11,6 +11,7 @@ import {
   recordJournalReplaceAll,
   recordJournalUndo,
   recordJournalUpdate,
+  restoreMovedMark,
 } from "./annotation-history-scrub.js";
 import {
   addStoreAnnotation,
@@ -217,7 +218,8 @@ function runStoreMutation(
         if (previous) recordJournalUpdate(core, storeHandle, before, previous, request.annotation);
         syncRemovedLiveAnnotations(runtime, storeHandle, new Set([request.annotation.id]));
       }
-      return { id: request.id, ok: true, type: "updateAnnotation", changed };
+      const restored = !previous && restoreMovedMark(core, storeHandle, request.annotation);
+      return { id: request.id, ok: true, type: "updateAnnotation", changed: changed || restored };
     }
     case "clearAnnotations": {
       const before = listStoreAnnotations(core, storeHandle);

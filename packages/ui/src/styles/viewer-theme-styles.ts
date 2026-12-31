@@ -3,6 +3,7 @@ import { css } from "lit";
 /** Colours of the light and dark viewer. The high-contrast set is in a11y-theme-styles. */
 export const viewerThemeStyles = css`
   :host {
+    color-scheme: light;
     --vellum-bg: #e2e8e5;
     --vellum-surface: #ffffff;
     --vellum-surface-alt: #f0f4f2;
@@ -22,6 +23,7 @@ export const viewerThemeStyles = css`
   }
 
   :host([theme="dark"]) {
+    color-scheme: dark;
     --vellum-bg: #0e1412;
     --vellum-surface: #19211e;
     --vellum-surface-alt: #222c28;

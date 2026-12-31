@@ -1,0 +1,186 @@
+name: Desktop app
+
+# release.yml calls this to build the apps for a release or a manual trial run.
+# A pull request that touches the app runs the Windows part, without the signing secrets.
+on:
+  workflow_call:
+    inputs:
+      wasm_artifact:
+        description: "Artifact of the same run that holds the built WASM assets"
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - "apps/desktop/**"
+      - ".github/workflows/desktop.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  # Do not add a concurrency group to this file: ci.yml would share it and wait for itself.
+  ci:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/ci.yml
+
+  windows:
+    if: ${{ !cancelled() && needs.ci.result != 'failure' }}
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/desktop/go.mod
+          cache-dependency-path: apps/desktop/go.sum
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download built WASM runtime assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.wasm_artifact || format('wasm-assets-{0}', github.sha) }}
+          path: packages/core/assets/wasm
+
+      - name: Build the Windows app
+        run: apps/desktop/windows/package.sh
+        env:
+          VELLUM_SMOKE: "1"
+
+      - name: Upload the app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: app-windows
+          path: apps/desktop/bin/windows/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload the test build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: smoke-windows
+          path: apps/desktop/bin/smoke/*.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  windows-smoke:
+    # Stated because a skipped ci job would otherwise skip this one too.
+    if: ${{ !cancelled() && needs.windows.result == 'success' }}
+    needs: windows
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-latest }
+          - { arch: arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install the test tools
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter .
+
+      - name: Download the test build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smoke-windows
+          path: smoke
+
+      - name: Run the Go tests
+        run: ./smoke/tests-${{ matrix.arch }}.exe
+
+      - name: Open, cancel and save in the app
+        run: node apps/desktop/windows/smoke.mjs smoke/vellum-${{ matrix.arch }}.exe smoke
+
+      - name: Upload the screenshot
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: screenshot-windows-${{ matrix.arch }}
+          path: smoke/*.png
+          retention-days: 14
+
+  macos:
+    if: ${{ !cancelled() && needs.ci.result != 'failure' && github.event_name != 'pull_request' }}
+    needs: ci
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/desktop/go.mod
+          cache: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download built WASM runtime assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.wasm_artifact || format('wasm-assets-{0}', github.sha) }}
+          path: packages/core/assets/wasm
+
+      - name: Load the signing certificate and notary login
+        run: apps/desktop/macos/ci-keychain.sh
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+
+      - name: Build, sign and notarize the Mac app
+        run: bash apps/desktop/macos/package.sh
+        env:
+          VELLUM_NOTARY_PROFILE: vellum-notary
+          VELLUM_NOTARY_KEYCHAIN: ${{ runner.temp }}/vellum.keychain-db
+
+      - name: Upload the app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: app-macos
+          path: apps/desktop/bin/*.dmg
+          if-no-files-found: error
+          retention-days: 7

@@ -116,9 +116,17 @@ export function resolveAnnotColor(
   pdfium: PdfiumModule,
   annot: number,
   overrideColor: AnnotationColor | null,
+  dictionaryColor?: (annot: number) => AnnotationColor | null,
 ): AnnotationColor {
   if (overrideColor) return overrideColor;
-  return readAnnotColor(pdfium, annot) ?? { ...DEFAULT_COLOR };
+  return readAnnotColor(pdfium, annot) ?? dictionaryColor?.(annot) ?? { ...DEFAULT_COLOR };
+}
+
+/** Whether a mark still has the colour it gets when none could be read. */
+export function hasUnreadColor(pdfium: PdfiumModule, annot: number, color: AnnotationColor) {
+  const { r, g, b, a } = DEFAULT_COLOR;
+  if (color.r !== r || color.g !== g || color.b !== b || color.a !== a) return false;
+  return readAnnotColor(pdfium, annot) === null;
 }
 
 export type ImportedPdfAnnotationEntry = {

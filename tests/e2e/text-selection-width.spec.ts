@@ -48,5 +48,15 @@ for (const { file, title, word } of [
 
 test("XLSX number selection boxes stay within their cells at 100% (#1716)", async ({ page }) => {
   const viewer = await openTextSample(page, "korean-sample.xlsx");
-  for (const number of ["1200", "800"]) await expectSpanWidth(viewer, number);
+  for (const number of ["1200", "800"]) {
+    // The SDK reports the whole cell for a number, which is drawn right-aligned inside it.
+    const { span, rect, canvas } = await locateTextSpan(viewer, number);
+    const left = canvas.x + rect.left * canvas.width;
+    const right = left + rect.width * canvas.width;
+    const box = await span.boundingBox();
+    if (!box) throw new Error(`Missing selection box for ${number}`);
+    expect(box.width).toBeGreaterThan(0);
+    expect(box.x).toBeGreaterThan((left + right) / 2);
+    expect(box.x + box.width).toBeLessThanOrEqual(right + 1);
+  }
 });

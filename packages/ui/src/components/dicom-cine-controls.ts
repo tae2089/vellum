@@ -1,6 +1,8 @@
 import { getMessages, type VellumLocale } from "@vellum-sdk/core";
 import { css, html, LitElement, type TemplateResult } from "lit";
+import { styledSelectStyles } from "../styles/styled-select-styles.js";
 import { touchTargetStyles } from "../styles/touch-target-styles.js";
+import { renderStyledSelect } from "./styled-select.js";
 
 const FPS_OPTIONS = [5, 10, 15, 24, 30] as const;
 
@@ -18,23 +20,22 @@ export class VellumDicomCineControlsElement extends LitElement {
     :host {
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 8px 12px;
+      gap: 0.625rem;
+      padding: 0.5rem 0.75rem;
       background: #0f172a;
       color: #e2e8f0;
       border: 1px solid #334155;
-      border-radius: 8px;
-      font: 12px/1.3 system-ui, -apple-system, sans-serif;
+      border-radius: 0.5rem;
+      font: 0.75rem/1.3 system-ui, -apple-system, sans-serif;
       box-sizing: border-box;
     }
-    button,
-    select {
+    button {
       background: #1e293b;
       color: #e2e8f0;
       border: 1px solid #475569;
-      border-radius: 6px;
-      padding: 4px 10px;
-      font-size: 12px;
+      border-radius: 0.375rem;
+      padding: 0.25rem 0.625rem;
+      font-size: 0.75rem;
       cursor: pointer;
     }
     button.active {
@@ -45,14 +46,28 @@ export class VellumDicomCineControlsElement extends LitElement {
     input[type="range"] {
       flex: 1;
       accent-color: #38bdf8;
-      min-width: 100px;
+      min-width: 6.25rem;
     }
     .counter {
       font-family: monospace;
       color: #94a3b8;
       white-space: nowrap;
     }
+    .fps-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+    .cine-select-wrap {
+      height: 1.75rem;
+      --vellum-surface: #1e293b;
+      --vellum-text: #e2e8f0;
+      --vellum-border: #475569;
+      --vellum-text-muted: #94a3b8;
+      --vellum-accent: #38bdf8;
+    }
   `,
+    styledSelectStyles,
     touchTargetStyles,
   ];
 
@@ -129,11 +144,16 @@ export class VellumDicomCineControlsElement extends LitElement {
         @input=${this.handleScrub}
       />
       <span class="counter">${ui.cineFrameLabel} ${clampedIdx + 1} / ${total}</span>
-      <label style="display:flex;align-items:center;gap:4px;">
+      <label class="fps-label">
         <span>${ui.cineFps}</span>
-        <select .value=${String(this.fps)} @change=${this.handleFps}>
-          ${fpsOptions.map((f) => html`<option value=${String(f)} ?selected=${f === this.fps}>${f}</option>`)}
-        </select>
+        ${renderStyledSelect({
+          displayLabel: String(this.fps),
+          value: String(this.fps),
+          options: fpsOptions.map((f) => ({ value: String(f), label: String(f) })),
+          ariaLabel: ui.cineFps,
+          wrapClass: "cine-select-wrap",
+          onChange: (e: Event) => this.handleFps(e),
+        })}
       </label>
     `;
   }

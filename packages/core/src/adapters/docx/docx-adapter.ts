@@ -184,6 +184,16 @@ export class DocxDocumentAdapter implements DocumentAdapter {
           width: p.width,
           height: p.height,
           rotation: 0 as const,
+          ...(p.pageSetup
+            ? {
+                margins: {
+                  top: p.pageSetup.marginTop,
+                  right: p.pageSetup.marginRight,
+                  bottom: p.pageSetup.marginBottom,
+                  left: p.pageSetup.marginLeft,
+                },
+              }
+            : {}),
         })),
         "DOCX",
       );

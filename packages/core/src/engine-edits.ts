@@ -121,6 +121,12 @@ export class EngineEdits {
     this.documentDirty = true;
   }
 
+  markSaved(generation: number | undefined, revision: number): void {
+    if (this.active === generation && this.revision === revision) {
+      this.documentDirty = false;
+    }
+  }
+
   async annotation<T extends string | boolean>(request: Promise<T> | undefined): Promise<T> {
     if (!request)
       throw new VellumError("ANNOTATION_FAILED", "Active adapter does not support annotations.");

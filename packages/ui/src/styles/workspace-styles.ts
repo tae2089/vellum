@@ -1,4 +1,5 @@
 import { css } from "lit";
+import { styledSelectStyles } from "./styled-select-styles.js";
 
 export const workspaceStyles = css`
   :host {
@@ -7,7 +8,7 @@ export const workspaceStyles = css`
     flex-direction: column;
     width: 100%;
     height: 100%;
-    min-height: 480px;
+    min-height: 30rem;
     font-family: system-ui, -apple-system, sans-serif;
     background: var(--vellum-workspace-bg, #e2e8e5);
     color: var(--vellum-workspace-fg, #16211d);
@@ -24,8 +25,8 @@ export const workspaceStyles = css`
   .tab-bar {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 6px 8px;
+    gap: var(--vellum-space-1, 0.25rem);
+    padding: 0.375rem 0.5rem;
     background: var(--vellum-tab-bg, #cfd9d4);
     border-bottom: 1px solid var(--vellum-tab-border, #d3dbd7);
     overflow-x: auto;
@@ -34,7 +35,7 @@ export const workspaceStyles = css`
   .tabs {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--vellum-space-1, 0.25rem);
     flex: 1;
     min-width: 0;
     overflow-x: auto;
@@ -42,18 +43,18 @@ export const workspaceStyles = css`
   @container workspace (max-width: 768px) {
     .tab-bar { flex-wrap: wrap; }
     .tabs { flex: 1 0 100%; }
-    .tabs .tab { padding-inline: 6px; }
+    .tabs .tab { padding-inline: 0.375rem; }
   }
   .tab {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 5px 10px;
-    border-radius: 6px 6px 0 0;
+    gap: 0.375rem;
+    padding: 0.3125rem 0.625rem;
+    border-radius: 0.375rem 0.375rem 0 0;
     border: 1px solid transparent;
     background: transparent;
     color: inherit;
-    font-size: 12px;
+    font-size: var(--vellum-text-sm, 0.75rem);
     cursor: pointer;
     white-space: nowrap;
   }
@@ -68,20 +69,20 @@ export const workspaceStyles = css`
     color: inherit;
     opacity: 0.65;
     cursor: pointer;
-    padding: 0 2px;
-    font-size: 13px;
+    padding: 0 0.125rem;
+    font-size: var(--vellum-text-md, 0.8125rem);
     line-height: 1;
   }
   .tab-close:hover {
     opacity: 1;
   }
   .ws-btn {
-    padding: 5px 10px;
+    padding: 0.3125rem 0.625rem;
     border: 1px solid var(--vellum-tab-border, #d3dbd7);
-    border-radius: 6px;
+    border-radius: var(--vellum-radius-sm, 0.375rem);
     background: var(--vellum-tab-active-bg, #ffffff);
     color: inherit;
-    font-size: 12px;
+    font-size: var(--vellum-text-sm, 0.75rem);
     cursor: pointer;
     white-space: nowrap;
   }
@@ -93,12 +94,12 @@ export const workspaceStyles = css`
   .workspace-notice {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 10px 14px;
+    gap: var(--vellum-space-3, 0.75rem);
+    padding: 0.625rem 0.875rem;
     background: #fffbeb;
     color: #78350f;
     border-bottom: 1px solid #fcd34d;
-    font-size: 13px;
+    font-size: var(--vellum-text-md, 0.8125rem);
     line-height: 1.5;
     overflow-wrap: anywhere;
   }
@@ -113,14 +114,14 @@ export const workspaceStyles = css`
   }
   .workspace-notice button {
     margin-left: auto;
-    font-size: 16px;
+    font-size: 1rem;
     line-height: 1;
   }
   .panes {
     flex: 1;
     display: grid;
     grid-template-columns: 1fr;
-    gap: 4px;
+    gap: var(--vellum-space-1, 0.25rem);
     min-height: 0;
   }
   .panes.split {
@@ -139,9 +140,9 @@ export const workspaceStyles = css`
     align-items: center;
     justify-content: space-between;
     box-sizing: border-box;
-    height: 32px;
-    padding: 0 10px;
-    font-size: 12px;
+    height: 2rem;
+    padding: 0 0.625rem;
+    font-size: var(--vellum-text-sm, 0.75rem);
     border-bottom: 1px solid var(--vellum-tab-border, #d3dbd7);
     background: var(--vellum-tab-bg, #cfd9d4);
   }
@@ -149,12 +150,12 @@ export const workspaceStyles = css`
     flex: 1;
     min-height: 0;
   }
-  select {
-    font-size: 11px;
-    padding: 2px 6px;
-    border-radius: 4px;
-    border: 1px solid var(--vellum-tab-border, #d3dbd7);
-    background: var(--vellum-tab-active-bg, #ffffff);
-    color: inherit;
+  ${styledSelectStyles}
+  .workspace-select-wrap {
+    height: 1.75rem;
+    max-width: 14rem;
+    --vellum-surface: var(--vellum-tab-active-bg, #ffffff);
+    --vellum-border: var(--vellum-tab-border, #d3dbd7);
+    --vellum-text: var(--vellum-workspace-fg, #16211d);
   }
 `;

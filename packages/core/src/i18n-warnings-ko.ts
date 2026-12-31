@@ -213,6 +213,30 @@ const warningTemplates = [
     "Redacted information may remain in a pattern on page {nPage}.",
     "{nPage}쪽 무늬에 삭제한 정보가 남아 있을 수 있습니다.",
   ],
+  [
+    "Scrubbed {nCount} marked-content Alt/ActualText entry inside compressed stream.",
+    "압축된 본문의 대체 텍스트 {nCount}개에서 삭제한 정보를 지웠습니다.",
+  ],
+  [
+    "Scrubbed {nCount} marked-content Alt/ActualText entries inside compressed stream.",
+    "압축된 본문의 대체 텍스트 {nCount}개에서 삭제한 정보를 지웠습니다.",
+  ],
+  [
+    "Scrubbed {nCount} marked-content Alt/ActualText entry inside content-stream marked content.",
+    "본문의 대체 텍스트 {nCount}개에서 삭제한 정보를 지웠습니다.",
+  ],
+  [
+    "Scrubbed {nCount} marked-content Alt/ActualText entries inside content-stream marked content.",
+    "본문의 대체 텍스트 {nCount}개에서 삭제한 정보를 지웠습니다.",
+  ],
+  [
+    "Scrubbed {nCount} accessibility Alt/ActualText metadata entry matching redacted text.",
+    "접근성 대체 텍스트 {nCount}개에서 삭제한 정보를 지웠습니다.",
+  ],
+  [
+    "Scrubbed {nCount} accessibility Alt/ActualText metadata entries matching redacted text.",
+    "접근성 대체 텍스트 {nCount}개에서 삭제한 정보를 지웠습니다.",
+  ],
 ] as const;
 
 const matchers = warningTemplates.map(([english]) => ({
@@ -282,6 +306,10 @@ export const koreanWarnings = {
   "Redacted information may remain in an embedded attachment.":
     "첨부 파일에 삭제한 정보가 남아 있을 수 있습니다.",
   "Redacted information may remain in a pattern.": "무늬에 삭제한 정보가 남아 있을 수 있습니다.",
+  "Compressed content stream could not be decoded for marked-content review.":
+    "압축된 본문 일부를 읽지 못해, 대체 텍스트에 삭제한 정보가 남아 있는지 확인하지 못했습니다.",
+  "Content stream could not be tokenized for marked-content Alt/ActualText scrubbing.":
+    "본문 일부를 해석하지 못해, 대체 텍스트에 삭제한 정보가 남아 있는지 확인하지 못했습니다.",
   "Residual redacted bytes detected in non-body PDF structures.":
     "본문 밖 PDF 구조에 삭제한 정보가 남아 있을 수 있습니다.",
   [documentWarnings.pptxEffects]:

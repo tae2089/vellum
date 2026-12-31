@@ -1,10 +1,13 @@
 import { VellumError } from "../errors.js";
 import {
   checkedHwpPageCount,
+  extractInsertedPictureCoords,
   mapHwpCharFormat,
   mapHwpParaFormat,
+  parseRhwpErrorPayload,
   resolveHwpPictureMeta,
 } from "./hwp-edit-helpers.js";
+import { applyExtraHwpEditOp } from "./hwp-edit-ops-extra.js";
 import type {
   HwpEditOperation,
   HwpEditResult,
@@ -14,9 +17,14 @@ import type {
 
 export type {
   HwpCharFormat,
+  HwpDocumentEditSnapshot,
   HwpEditOperation,
   HwpEditResult,
+  HwpMemoSummary,
   HwpParaFormat,
+  HwpParagraphBox,
+  HwpPictureSummary,
+  HwpTableSummary,
   RhwpBlankFactory,
   RhwpEditableDocument,
 } from "./hwp-edit-types.js";
@@ -32,88 +40,16 @@ function requireMethod<T extends object, K extends keyof T>(doc: T, key: K): Non
   return fn as NonNullable<T[K]>;
 }
 
-function assertRhwpOk(raw: unknown, op: HwpEditOperation["op"]): void {
-  if (typeof raw !== "string" || !raw.trim().startsWith("{")) return;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return;
-  }
-  if (parsed && typeof parsed === "object") {
-    const rec = parsed as { ok?: boolean; error?: unknown; message?: unknown };
-    if (rec.ok === false || rec.error) {
-      const detail =
-        typeof rec.error === "string"
-          ? rec.error
-          : typeof rec.message === "string"
-            ? rec.message
-            : raw;
-      throw new VellumError("PAGE_OPERATION_FAILED", `HWP "${op}" failed: ${detail}`);
-    }
-  }
+function throwRhwpError(raw: unknown, op: HwpEditOperation["op"]): never {
+  const payload = parseRhwpErrorPayload(raw);
+  const msg = payload?.code
+    ? `HWP "${op}" failed [${payload.code}]: ${payload.message}`
+    : `HWP "${op}" failed: ${payload?.message ?? String(raw)}`;
+  throw new VellumError("PAGE_OPERATION_FAILED", msg);
 }
 
-interface RhwpControlEntry {
-  ctrlId?: string;
-  list?: number;
-  para?: number;
-  controlIndex?: number;
-}
-
-function resolveTableCoords(
-  doc: RhwpEditableDocument,
-  command: {
-    op: "deleteTableRow" | "deleteTableColumn";
-    tableIndex: number;
-    sectionIndex?: number;
-    paraIndex?: number;
-    controlIndex?: number;
-  },
-): { sectionIndex: number; paraIndex: number; controlIndex: number } {
-  if (
-    command.sectionIndex !== undefined &&
-    command.paraIndex !== undefined &&
-    command.controlIndex !== undefined
-  ) {
-    return {
-      sectionIndex: command.sectionIndex,
-      paraIndex: command.paraIndex,
-      controlIndex: command.controlIndex,
-    };
-  }
-  if (!Number.isInteger(command.tableIndex) || command.tableIndex < 0) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      `Invalid tableIndex (${command.tableIndex}) for ${command.op}.`,
-    );
-  }
-  const rawControls = requireMethod(doc, "getControls").call(doc);
-  let controls: RhwpControlEntry[] = [];
-  try {
-    const parsed: unknown = JSON.parse(rawControls);
-    if (Array.isArray(parsed)) controls = parsed as RhwpControlEntry[];
-  } catch (cause) {
-    throw new VellumError("PAGE_OPERATION_FAILED", "Failed to parse HWP control list.", { cause });
-  }
-  const tables = controls.filter((c) => c.ctrlId === "tbl");
-  const target = tables[command.tableIndex];
-  if (
-    !target ||
-    typeof target.para !== "number" ||
-    typeof target.controlIndex !== "number" ||
-    (target.list !== undefined && typeof target.list !== "number")
-  ) {
-    throw new VellumError(
-      "PAGE_OPERATION_FAILED",
-      `Table index ${command.tableIndex} not found (available: ${tables.length}).`,
-    );
-  }
-  return {
-    sectionIndex: command.sectionIndex ?? target.list ?? 0,
-    paraIndex: target.para,
-    controlIndex: target.controlIndex,
-  };
+export function assertRhwpOk(raw: unknown, op: HwpEditOperation["op"]): void {
+  if (parseRhwpErrorPayload(raw)) throwRhwpError(raw, op);
 }
 
 function applyReplaceParagraphText(
@@ -155,26 +91,34 @@ function applyInsertPicture(
   command: Extract<HwpEditOperation, { op: "insertPicture" }>,
 ): void {
   const meta = resolveHwpPictureMeta(command.bytes, command.mimeType, command);
-  // @rhwp/core insertPicture takes 13 positional args (#1113).
-  assertRhwpOk(
-    requireMethod(doc, "insertPicture").call(
-      doc,
-      command.sectionIndex,
-      command.paraIndex,
-      command.charOffset ?? 0,
-      "[]",
-      command.bytes,
-      meta.width,
-      meta.height,
-      meta.naturalWidthPx,
-      meta.naturalHeightPx,
-      meta.extension,
-      meta.description,
-      0,
-      0,
-    ),
-    command.op,
+  const offset =
+    command.charOffset ?? doc.getParagraphLength?.(command.sectionIndex, command.paraIndex) ?? 0;
+  // @rhwp/core insertPicture takes 13 positional args (#1113); treatAsChar keeps it inline.
+  const raw = requireMethod(doc, "insertPicture").call(
+    doc,
+    command.sectionIndex,
+    command.paraIndex,
+    offset,
+    "[]",
+    command.bytes,
+    meta.width,
+    meta.height,
+    meta.naturalWidthPx,
+    meta.naturalHeightPx,
+    meta.extension,
+    meta.description,
+    undefined,
+    undefined,
   );
+  assertRhwpOk(raw, command.op);
+  const c = doc.setPictureProperties ? extractInsertedPictureCoords(raw) : null;
+  if (c && doc.setPictureProperties) {
+    const props = JSON.stringify({ treatAsChar: true });
+    assertRhwpOk(
+      doc.setPictureProperties(command.sectionIndex, c.paraIdx, c.controlIdx, props),
+      command.op,
+    );
+  }
 }
 
 function applyInsertParagraph(
@@ -230,54 +174,6 @@ function applyDeleteText(
   );
 }
 
-function applyTableEdit(
-  doc: RhwpEditableDocument,
-  command: Extract<
-    HwpEditOperation,
-    { op: "createTable" | "deleteTableRow" | "deleteTableColumn" }
-  >,
-): void {
-  if (command.op === "createTable") {
-    // @rhwp/core createTable expects (section, para, charOffset, rows, cols) (#1111).
-    assertRhwpOk(
-      requireMethod(doc, "createTable").call(
-        doc,
-        command.sectionIndex,
-        command.paraIndex,
-        command.charOffset ?? 0,
-        command.rows,
-        command.cols,
-      ),
-      command.op,
-    );
-    return;
-  }
-  const coords = resolveTableCoords(doc, command);
-  if (command.op === "deleteTableRow") {
-    assertRhwpOk(
-      requireMethod(doc, "deleteTableRow").call(
-        doc,
-        coords.sectionIndex,
-        coords.paraIndex,
-        coords.controlIndex,
-        command.rowIndex,
-      ),
-      command.op,
-    );
-    return;
-  }
-  assertRhwpOk(
-    requireMethod(doc, "deleteTableColumn").call(
-      doc,
-      coords.sectionIndex,
-      coords.paraIndex,
-      coords.controlIndex,
-      command.colIndex,
-    ),
-    command.op,
-  );
-}
-
 function applyMemoEdit(
   doc: RhwpEditableDocument,
   command: Extract<HwpEditOperation, { op: "insertMemo" | "insertMemoReply" }>,
@@ -320,71 +216,98 @@ export function applyHwpEditOperation(
   doc: RhwpEditableDocument,
   command: HwpEditOperation,
 ): HwpEditResult {
-  switch (command.op) {
-    case "insertParagraph":
-      applyInsertParagraph(doc, command);
-      break;
-    case "replaceParagraphText":
-      applyReplaceParagraphText(doc, command);
-      break;
-    case "deleteParagraph":
-      assertRhwpOk(
-        requireMethod(doc, "deleteParagraph").call(doc, command.sectionIndex, command.paraIndex),
-        command.op,
-      );
-      break;
-    case "deleteText":
-      applyDeleteText(doc, command);
-      break;
-    case "deleteRange":
-      assertRhwpOk(
-        requireMethod(doc, "deleteRange").call(
-          doc,
-          command.sectionIndex,
-          command.startPara,
-          command.startOffset,
-          command.endPara,
-          command.endOffset,
-        ),
-        command.op,
-      );
-      break;
-    case "applyCharFormat":
-      assertRhwpOk(
-        requireMethod(doc, "applyCharFormat").call(
-          doc,
-          command.sectionIndex,
-          command.paraIndex,
-          command.start,
-          command.end,
-          JSON.stringify(mapHwpCharFormat(command.format)),
-        ),
-        command.op,
-      );
-      break;
-    case "applyParaFormat":
-      assertRhwpOk(
-        requireMethod(doc, "applyParaFormat").call(
-          doc,
-          command.sectionIndex,
-          command.paraIndex,
-          JSON.stringify(mapHwpParaFormat(command.format)),
-        ),
-        command.op,
-      );
-      break;
-    case "createTable":
-    case "deleteTableRow":
-    case "deleteTableColumn":
-      applyTableEdit(doc, command);
-      break;
-    case "insertPicture":
-      applyInsertPicture(doc, command);
-      break;
-    case "insertMemo":
-    case "insertMemoReply":
-      applyMemoEdit(doc, command);
-      break;
+  try {
+    switch (command.op) {
+      case "insertParagraph":
+        applyInsertParagraph(doc, command);
+        break;
+      case "replaceParagraphText":
+        applyReplaceParagraphText(doc, command);
+        break;
+      case "deleteParagraph":
+        assertRhwpOk(
+          requireMethod(doc, "deleteParagraph").call(doc, command.sectionIndex, command.paraIndex),
+          command.op,
+        );
+        break;
+      case "deleteText":
+        applyDeleteText(doc, command);
+        break;
+      case "deleteRange":
+        assertRhwpOk(
+          requireMethod(doc, "deleteRange").call(
+            doc,
+            command.sectionIndex,
+            command.startPara,
+            command.startOffset,
+            command.endPara,
+            command.endOffset,
+          ),
+          command.op,
+        );
+        break;
+      case "applyCharFormat":
+        assertRhwpOk(
+          requireMethod(doc, "applyCharFormat").call(
+            doc,
+            command.sectionIndex,
+            command.paraIndex,
+            command.start,
+            command.end,
+            JSON.stringify(mapHwpCharFormat(command.format)),
+          ),
+          command.op,
+        );
+        break;
+      case "applyParaFormat":
+        assertRhwpOk(
+          requireMethod(doc, "applyParaFormat").call(
+            doc,
+            command.sectionIndex,
+            command.paraIndex,
+            JSON.stringify(mapHwpParaFormat(command.format)),
+          ),
+          command.op,
+        );
+        break;
+      case "createTable":
+        assertRhwpOk(
+          requireMethod(doc, "createTable").call(
+            doc,
+            command.sectionIndex,
+            command.paraIndex,
+            command.charOffset ?? 0,
+            command.rows,
+            command.cols,
+          ),
+          command.op,
+        );
+        break;
+      case "insertTableRow":
+      case "insertTableColumn":
+      case "deleteTableRow":
+      case "deleteTableColumn":
+      case "resizePicture":
+      case "deletePicture":
+      case "updateMemo":
+      case "deleteMemo":
+        applyExtraHwpEditOp(doc, command, assertRhwpOk);
+        break;
+      case "inspectDocument":
+      case "undo":
+      case "redo":
+        break;
+      case "insertPicture":
+        applyInsertPicture(doc, command);
+        break;
+      case "insertMemo":
+      case "insertMemoReply":
+        applyMemoEdit(doc, command);
+        break;
+    }
+  } catch (err) {
+    if (parseRhwpErrorPayload(err)) throwRhwpError(err, command.op);
+    throw err;
   }
   doc.clearRenderCaches?.();
   const pageCount = Math.max(1, checkedHwpPageCount(doc.pageCount()));

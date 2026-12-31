@@ -16,12 +16,14 @@ import { filterAnnotationsList } from "../controllers/annotation-filter.js";
 import { elementStyle } from "../styles/element-style.js";
 import {
   handleReviewReplySubmit,
-  handleReviewStatusChange,
   REVIEW_ERROR_TEXT_STYLE,
   REVIEW_READONLY_NOTICE_ID,
   REVIEW_READONLY_NOTICE_STYLE,
   type ReviewActionCallback,
   type ReviewActionResult,
+  renderReviewStatusFilter,
+  renderReviewStatusSelect,
+  renderReviewTypeFilter,
   resolveReviewReadOnly,
 } from "./annotation-review-actions.js";
 
@@ -177,13 +179,18 @@ function renderReviewItem(
       ${displayAuthor ? html`<div class="review-author">${displayAuthor}</div>` : nothing}
       ${preview ? html`<div class="review-preview">${preview}</div>` : nothing}
       <div class="review-controls">
-        <select class="review-select" data-action="set-status" ?disabled=${statusDisabled} title=${disabledTitle} aria-describedby=${describedBy} aria-label=${messages.reviewStatus} .value=${live(currentStatus)}
-          @change=${(e: Event) => handleReviewStatusChange({ event: e, annot, previousStatus: currentStatus, permissions, readOnly, locale: props.locale, messages, onStatusChange: props.onStatusChange })}>
-          <option value="none" ?selected=${currentStatus === "none"}>${messages.statusNone}</option>
-          <option value="accepted" ?selected=${currentStatus === "accepted"}>${messages.statusAccepted}</option>
-          <option value="rejected" ?selected=${currentStatus === "rejected"}>${messages.statusRejected}</option>
-          <option value="completed" ?selected=${currentStatus === "completed"}>${messages.statusCompleted}</option>
-        </select>
+        ${renderReviewStatusSelect({
+          annot,
+          currentStatus,
+          permissions,
+          readOnly,
+          locale: props.locale,
+          messages,
+          disabled: statusDisabled,
+          title: disabledTitle,
+          ariaDescribedby: describedBy,
+          onStatusChange: props.onStatusChange,
+        })}
       </div>
       <p class="review-action-error" data-status-error role="alert" hidden ${elementStyle(REVIEW_ERROR_TEXT_STYLE)}></p>
       ${renderReplyThread(replies, maskAuthors, aliases, unknownLabel)}
@@ -327,29 +334,8 @@ export function renderAnnotationReviewPanel(props: AnnotationReviewPanelProps): 
       }
       <div class="review-filters">
         ${renderAliasToggle(props, maskAuthors)}
-        <select
-          class="review-select"
-          data-filter="type"
-          aria-label=${messages.allTypes}
-          .value=${live(props.filterType)}
-          @change=${(e: Event) => props.onFilterTypeChange((e.target as HTMLSelectElement).value)}
-        >
-          <option value="all" ?selected=${props.filterType === "all"}>${messages.allTypes}</option>
-          ${REVIEW_TYPES.map((type) => html`<option value=${type} ?selected=${props.filterType === type}>${messages[type]}</option>`)}
-        </select>
-        <select
-          class="review-select"
-          data-filter="status"
-          aria-label=${messages.allStatuses}
-          .value=${live(props.filterStatus)}
-          @change=${(e: Event) => props.onFilterStatusChange((e.target as HTMLSelectElement).value)}
-        >
-          <option value="all" ?selected=${props.filterStatus === "all"}>${messages.allStatuses}</option>
-          <option value="none" ?selected=${props.filterStatus === "none"}>${messages.statusNone}</option>
-          <option value="accepted" ?selected=${props.filterStatus === "accepted"}>${messages.statusAccepted}</option>
-          <option value="rejected" ?selected=${props.filterStatus === "rejected"}>${messages.statusRejected}</option>
-          <option value="completed" ?selected=${props.filterStatus === "completed"}>${messages.statusCompleted}</option>
-        </select>
+        ${renderReviewTypeFilter(props.filterType, REVIEW_TYPES, messages, props.onFilterTypeChange)}
+        ${renderReviewStatusFilter(props.filterStatus, messages, props.onFilterStatusChange)}
         <input
           type="text"
           class="review-filter-input"
