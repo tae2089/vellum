@@ -419,4 +419,39 @@ describe("rotated handle attachment and shape move handle hiding", () => {
     const renderedStamp = collectText(moveHandle(makeLayerProps(stamp90)));
     expect(renderedStamp).toContain("nesw-resize");
   });
+
+  it("preserves pixel side lengths and 90° corners when rotating on non-square A4 pages", () => {
+    const pageW = 596;
+    const pageH = 843;
+    const sidePx = 120;
+    let mark = mkBase(
+      { type: "rectangle", strokeWidth: 0.004, fill: null },
+      {
+        x: 0.5 - sidePx / (2 * pageW),
+        y: 0.5 - sidePx / (2 * pageH),
+        width: sidePx / pageW,
+        height: sidePx / pageH,
+      },
+    );
+    for (const total of [45, 90, 135]) {
+      mark = rotateAnnotation(mark, total, 45, pageW, pageH);
+      expect(mark.kind.type).toBe("polygon");
+      if (mark.kind.type !== "polygon") return;
+      const pts = mark.kind.vertices.map((v) => ({ x: v.x * pageW, y: v.y * pageH }));
+      for (let i = 0; i < 4; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % 4];
+        const c = pts[(i + 2) % 4];
+        const e1x = b.x - a.x;
+        const e1y = b.y - a.y;
+        const e2x = c.x - b.x;
+        const e2y = c.y - b.y;
+        expect(Math.hypot(e1x, e1y)).toBeCloseTo(sidePx, 1);
+        expect((e1x * e2x + e1y * e2y) / (Math.hypot(e1x, e1y) * Math.hypot(e2x, e2y))).toBeCloseTo(
+          0,
+          3,
+        );
+      }
+    }
+  });
 });

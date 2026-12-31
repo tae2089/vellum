@@ -157,10 +157,10 @@ export function annotationEdits({ annotations, engine, emitMutation }: EditHost)
           : current,
       );
     },
-    rotate(mark: Annotation, rotationDeg: number, deltaDeg = 0) {
+    rotate(mark: Annotation, rotationDeg: number, deltaDeg = 0, pageWidth = 1, pageHeight = 1) {
       return submit(mark, (current) =>
         movable(current) && isRotatableAnnotation(current)
-          ? rotateAnnotation(current, rotationDeg, deltaDeg)
+          ? rotateAnnotation(current, rotationDeg, deltaDeg, pageWidth, pageHeight)
           : current,
       );
     },

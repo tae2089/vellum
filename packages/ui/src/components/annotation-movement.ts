@@ -84,6 +84,9 @@ interface Drag {
   mark: Annotation;
   mode: "move" | "resize" | "rotate";
   startAngle?: number;
+  previewEl?: HTMLElement | null;
+  origTransform?: string;
+  origOrigin?: string;
 }
 
 const active = new WeakMap<HTMLElement, Drag>();
@@ -105,9 +108,24 @@ function renderSnapGuides(layer: HTMLElement, guides: readonly SnapGuide[]) {
 }
 
 function clear(layer: HTMLElement) {
+  const drag = active.get(layer);
+  if (drag?.previewEl) {
+    drag.previewEl.style.transform = drag.origTransform ?? "";
+    drag.previewEl.style.transformOrigin = drag.origOrigin ?? "";
+  }
   active.delete(layer);
   layer.querySelector(".annotation-ghost")?.remove();
   clearSnapGuides(layer);
+}
+
+function findAnnotEl(layer: HTMLElement, id: string): HTMLElement | null {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    return layer.querySelector<HTMLElement>(`[data-annot-id="${CSS.escape(id)}"]`);
+  }
+  for (const el of layer.querySelectorAll<HTMLElement>("[data-annot-id]")) {
+    if (el.dataset.annotId === id) return el;
+  }
+  return null;
 }
 
 function isCurrent(drag: Drag, props: AnnotationLayerProps) {
@@ -236,12 +254,27 @@ function trackRotate(
     ? normalizeStampAngle(rawAngle - rotation, event.shiftKey)
     : normalizeStampAngle(rawAngle - (drag.startAngle ?? rawAngle), event.shiftKey);
   if (ending) {
-    void props.edits?.rotate(mark, angle, isStamp ? 0 : angle);
+    void props.edits?.rotate(mark, angle, isStamp ? 0 : angle, props.pageWidth, props.pageHeight);
     return;
   }
-  updateGhost(layer, mark, rotation);
-  const ghost = layer.querySelector<HTMLElement>(".annotation-ghost");
-  if (ghost) ghost.style.transform = `rotate(${isStamp ? rotation + angle : angle}deg)`;
+  layer.querySelector(".annotation-ghost")?.remove();
+  if (drag.previewEl === undefined) {
+    const el = findAnnotEl(layer, mark.id);
+    drag.previewEl = el;
+    drag.origTransform = el?.style.transform ?? "";
+    drag.origOrigin = el?.style.transformOrigin ?? "";
+  }
+  if (drag.previewEl) {
+    if (isStamp) {
+      drag.previewEl.style.transform = `translate(-50%, -50%) rotate(${rotation + angle}deg)`;
+    } else {
+      drag.previewEl.style.transformOrigin =
+        mark.kind.type === "rectangle"
+          ? "50% 50%"
+          : `${(box.x + box.width / 2) * 100}% ${(box.y + box.height / 2) * 100}%`;
+      drag.previewEl.style.transform = `rotate(${angle}deg)`;
+    }
+  }
   clearSnapGuides(layer);
 }
 
