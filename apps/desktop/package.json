@@ -1,0 +1,20 @@
+{
+  "name": "@vellum-sdk/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm build && go test ./...",
+    "package:macos": "bash macos/package.sh",
+    "package:windows": "windows/package.sh"
+  },
+  "dependencies": {
+    "@vellum-sdk/ui": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}

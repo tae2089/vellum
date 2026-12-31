@@ -83,6 +83,19 @@ importers:
         specifier: ^6.2.0
         version: 6.4.6
 
+  apps/desktop:
+    dependencies:
+      '@vellum-sdk/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+    devDependencies:
+      typescript:
+        specifier: ^5.8.2
+        version: 5.9.3
+      vite:
+        specifier: ^6.2.0
+        version: 6.4.6
+
   packages/angular:
     dependencies:
       '@vellum-sdk/ui':

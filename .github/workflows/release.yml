@@ -122,6 +122,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  desktop:
+    needs: build-and-verify
+    uses: ./.github/workflows/desktop.yml
+    with:
+      wasm_artifact: release-wasm-assets-${{ github.sha }}
+    secrets: inherit
+
   publish:
     needs: build-and-verify
     runs-on: ubuntu-latest
@@ -181,8 +188,35 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES: |
+            **Windows:** the app is not signed, so Windows warns on the first start. It needs the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which Windows 11 includes.
         run: |
           gh release create "$GITHUB_REF_NAME" \
+            --draft --notes "$NOTES" \
             "$RUNNER_TEMP/release-artifacts/sbom.json" \
             "$RUNNER_TEMP/release-artifacts/asset-manifest.json" \
             --generate-notes
+
+  attach-desktop:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [publish, desktop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download the apps
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: app-*
+          path: files
+          merge-multiple: true
+
+      - name: Add the apps to the draft release
+        working-directory: files
+        run: |
+          sha256sum * > SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" --clobber *
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
