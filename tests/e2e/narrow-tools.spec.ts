@@ -18,3 +18,25 @@ test("every annotation tool can be reached at 390px #2269", async ({ page }) => 
   await signature.click();
   await expect(v.locator("[data-sig-action=upload]")).toBeVisible();
 });
+
+test("the sidebar closes when the viewer becomes narrow, and stays as the user sets it #4582", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 750 });
+  const v = await openSample(page);
+  const open = () => v.evaluate((el) => (el as HTMLElement & { sidebarOpen: boolean }).sidebarOpen);
+  const width = () => v.evaluate((el) => el.clientWidth);
+  await expect.poll(open).toBe(true);
+
+  await page.setViewportSize({ width: 390, height: 750 });
+  await expect.poll(open).toBe(false);
+
+  // Opened again on purpose: another change within the narrow range keeps it.
+  await v.evaluate((el) => {
+    (el as HTMLElement & { sidebarOpen: boolean }).sidebarOpen = true;
+  });
+  await page.setViewportSize({ width: 430, height: 750 });
+  await expect.poll(width).toBeGreaterThan(390);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))));
+  expect(await open()).toBe(true);
+});

@@ -45,3 +45,16 @@ export function observeWorkspaceWidth(host: HTMLElement): ResizeObserver | undef
   observer.observe(host);
   return observer;
 }
+
+/** Closes the sidebar once each time a viewer with a document becomes narrow. */
+export function observeViewerWidth(viewer: VellumViewerElement): ResizeObserver | undefined {
+  if (typeof ResizeObserver === "undefined") return;
+  let wasNarrow = narrow(viewer);
+  const observer = new ResizeObserver(() => {
+    const isNarrow = narrow(viewer);
+    if (isNarrow && !wasNarrow && viewer.viewerState?.document) viewer.sidebarOpen = false;
+    wasNarrow = isNarrow;
+  });
+  observer.observe(viewer);
+  return observer;
+}
