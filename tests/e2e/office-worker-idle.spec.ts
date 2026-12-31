@@ -80,7 +80,6 @@ async function openAndSearch(viewer: Locator, format: keyof typeof samples) {
 
 test("Office viewers share an idle interval and reinitialize after repeated shutdowns (#1315)", async ({
   page,
-  browserName,
 }) => {
   const start = new Date("2026-01-01T00:00:00Z");
   await page.clock.install({ time: start });
@@ -103,18 +102,8 @@ test("Office viewers share an idle interval and reinitialize after repeated shut
     });
     await page.clock.pauseAt(new Date(start.getTime() + 60_000));
     await configure(idleMs);
-    if (browserName === "webkit") {
-      await openAndSearch(first, "docx");
-      await advance(idleMs * 2);
-      await openAndSearch(second, "xlsx");
-      await openAndSearch(first, "pptx");
-      expect(await sessions()).toEqual([]);
-      expect(errors).toEqual([]);
-      return;
-    }
-
-    // Hold the first real WASM response past the idle boundary. The parser can
-    // finish first, but initialization is still an outstanding worker request.
+    // Hold the first real WASM response past the idle boundary. The document
+    // cannot open yet, and initialization is an outstanding worker request.
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -129,16 +118,18 @@ test("Office viewers share an idle interval and reinitialize after repeated shut
       },
       { times: 1 },
     );
+    const opening = openAndSearch(first, "docx");
+    // The checks below can fail first; the await after them still reports this.
+    opening.catch(() => {});
     try {
-      await openAndSearch(first, "docx");
       await expect.poll(() => waiting).toBe(true);
+      await expect.poll(sessions).toHaveLength(1);
       await advance(idleMs * 2);
-      expect(await sessions()).toEqual([
-        { initialized: [], parsed: ["docx-layout"], terminations: 0 },
-      ]);
+      expect(await sessions()).toEqual([{ initialized: [], parsed: [], terminations: 0 }]);
     } finally {
       release();
     }
+    await opening;
 
     const one = { initialized: [true], parsed: ["docx-layout"], terminations: 0 };
     await expect.poll(sessions, { timeout: 15_000 }).toEqual([one]);
