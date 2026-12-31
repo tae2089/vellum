@@ -90,6 +90,7 @@ function renderActiveEditor(
     10,
     Math.round((box.fontSizeRatio ?? 13.3 / page.height) * page.height * zoom),
   );
+  const lineHeight = Math.max(1.1, (state.lineSpacing || 160) / 100);
   return html`
     <div class="hwp-inplace-editor" data-hwp-inplace-editor
       data-para-index=${box.paraIndex}
@@ -110,10 +111,7 @@ function renderActiveEditor(
         rows="1"
         ${elementStyle({
           "font-size": `${fontSizePx}px`,
-          "font-weight": state.bold ? "700" : "400",
-          "font-style": state.italic ? "italic" : "normal",
-          "text-decoration": state.underline ? "underline" : "none",
-          "--hwp-inplace-color": state.color,
+          "line-height": String(lineHeight),
           "text-align": state.align,
         })}
         .value=${live(state.draftText)}

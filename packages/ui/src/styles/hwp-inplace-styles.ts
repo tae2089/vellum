@@ -46,13 +46,17 @@ export const hwpInplaceStyles = css`
     position: absolute;
     box-sizing: border-box;
     pointer-events: auto;
-    border: 2px solid var(--vellum-accent);
+    border: 0;
+    outline: 2px solid var(--vellum-accent);
+    outline-offset: 1px;
     border-radius: 4px;
     background: #ffffff;
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--vellum-accent) 18%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--vellum-accent) 18%, transparent);
   }
   .hwp-inplace-editor:not([data-focused]) {
-    border: 1px dashed color-mix(in srgb, var(--vellum-accent) 70%, transparent);
+    border: 0;
+    outline: 1px dashed color-mix(in srgb, var(--vellum-accent) 70%, transparent);
+    outline-offset: 1px;
     background: transparent;
     box-shadow: none;
   }
@@ -64,7 +68,7 @@ export const hwpInplaceStyles = css`
   .hwp-direct-tag {
     position: absolute;
     right: -2px;
-    bottom: calc(100% + 4px);
+    bottom: calc(100% + 5px);
     display: inline-flex;
     align-items: center;
     height: 20px;
@@ -85,14 +89,14 @@ export const hwpInplaceStyles = css`
     height: auto;
     min-height: 1.4em;
     margin: 0;
-    padding: 0 2px;
+    padding: 0;
     border: 0;
     outline: 0;
     resize: none;
     overflow: hidden;
     background: #ffffff;
-    color: var(--hwp-inplace-color, #16211d);
+    color: #16211d;
     font-family: "Noto Serif KR", "Batang", "Malgun Gothic", system-ui, serif;
-    line-height: 1.35;
+    line-height: 1.6;
   }
 `;
