@@ -63,6 +63,45 @@ export const annotationEditStyles = css`
     cursor:move;
   }
   .annotation-layer .annotation-move:focus-visible {outline:2px solid var(--vellum-accent);outline-offset:2px}
+  .annotation-layer .annotation-resize {
+    position:absolute;
+    width:14px;
+    height:14px;
+    padding:0;
+    border:2px solid var(--vellum-accent);
+    border-radius:3px;
+    background:var(--vellum-surface);
+    box-shadow:0 1px 3px rgb(0 0 0/.2);
+    pointer-events:auto;
+    touch-action:none;
+    cursor:nwse-resize;
+    z-index:8;
+  }
+  .annotation-layer .annotation-resize:focus-visible {outline:2px solid var(--vellum-accent);outline-offset:2px}
+  .stamp-custom-input {
+    height:30px;
+    width:130px;
+    padding:0 8px;
+    border:1px solid var(--vellum-border);
+    border-radius:6px;
+    background:var(--vellum-surface);
+    color:var(--vellum-text);
+    font-size:12px;
+  }
+  .stamp-custom-color {
+    width:30px;
+    height:30px;
+    padding:2px;
+    border:1px solid var(--vellum-border);
+    border-radius:6px;
+    background:var(--vellum-surface);
+    cursor:pointer;
+  }
+  .stamp-upload-btn {
+    display:inline-flex;
+    align-items:center;
+    cursor:pointer;
+  }
   .annotation-layer .annotation-ghost {
     position:absolute;
     box-sizing:border-box;

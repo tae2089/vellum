@@ -3,6 +3,7 @@ import { html, noChange, nothing } from "lit";
 import { AsyncDirective } from "lit/async-directive.js";
 import { directive, type ElementPart } from "lit/directive.js";
 import { toDisplayRect } from "../controllers/annotation-geometry.js";
+import { isResizableAnnotation, resizeAnnotation } from "../controllers/annotation-resize.js";
 import { computeAnnotationSnap, type SnapGuide } from "../controllers/annotation-snap.js";
 import { translateAnnotation } from "../controllers/annotation-translation.js";
 import { elementStyle, rectStyle } from "../styles/element-style.js";
@@ -10,8 +11,14 @@ import { openAnnotationEditor } from "./annotation-editor.js";
 import type { AnnotationLayerProps } from "./annotation-layer.js";
 
 function owner(event: Event) {
-  const target = (event.target as Element).closest<HTMLElement>("[data-annot-id],[data-move-id]");
-  return target?.dataset.annotId ?? target?.dataset.moveId;
+  const target = (event.target as Element).closest<HTMLElement>(
+    "[data-annot-id],[data-move-id],[data-resize-id]",
+  );
+  return target?.dataset.resizeId ?? target?.dataset.annotId ?? target?.dataset.moveId;
+}
+
+function isResizeTarget(event: Event): boolean {
+  return Boolean((event.target as Element).closest("[data-resize-id]"));
 }
 
 export function editByClick(event: MouseEvent, props: AnnotationLayerProps) {
@@ -60,6 +67,7 @@ interface Drag {
   height: number;
   rotation: Rotation;
   mark: Annotation;
+  mode: "move" | "resize";
 }
 
 const active = new WeakMap<HTMLElement, Drag>();
@@ -123,7 +131,9 @@ export function startMove(event: PointerEvent, props: AnnotationLayerProps) {
   if (event.defaultPrevented || event.button !== 0 || active.has(layer)) return;
   const id = owner(event);
   const mark = id && props.annotations.find((a) => a.id === id);
+  const resize = isResizeTarget(event);
   if (!mark || !props.edits?.movable(mark)) return;
+  if (resize && !isResizableAnnotation(mark)) return;
   const { width, height } = layer.getBoundingClientRect();
   if (!width || !height) return;
   event.preventDefault();
@@ -137,8 +147,39 @@ export function startMove(event: PointerEvent, props: AnnotationLayerProps) {
     height,
     rotation: props.rotation,
     mark,
+    mode: resize ? "resize" : "move",
   });
   if (event.isTrusted) (event.target as Element).setPointerCapture?.(event.pointerId);
+}
+
+function updateGhost(layer: HTMLElement, next: Annotation, rotation: Rotation) {
+  const ghost =
+    layer.querySelector<HTMLElement>(".annotation-ghost") ??
+    layer.ownerDocument.createElement("div");
+  ghost.className = "annotation-ghost";
+  Object.assign(ghost.style, rectStyle(toDisplayRect(next.rect, rotation)));
+  if (!ghost.isConnected) layer.append(ghost);
+}
+
+function trackResize(
+  layer: HTMLElement,
+  event: PointerEvent,
+  drag: Drag,
+  props: AnnotationLayerProps,
+  delta: { x: number; y: number },
+  ending: boolean,
+) {
+  const { mark, rotation } = drag;
+  const keepAspect =
+    event.shiftKey ||
+    mark.kind.type === "signature" ||
+    (mark.kind.type === "stamp" && Boolean(mark.kind.imageDataUrl));
+  if (ending) {
+    void props.edits?.resize(mark, delta, rotation, keepAspect);
+    return;
+  }
+  updateGhost(layer, resizeAnnotation(mark, delta, rotation, keepAspect), rotation);
+  clearSnapGuides(layer);
 }
 
 export function trackMove(event: PointerEvent, props: AnnotationLayerProps) {
@@ -159,6 +200,7 @@ export function trackMove(event: PointerEvent, props: AnnotationLayerProps) {
     return;
   }
   const delta = { x: x / width, y: y / height };
+  if (drag.mode === "resize") return trackResize(layer, event, drag, props, delta, ending);
   const rawNext = translateAnnotation(mark, delta, rotation);
   const siblings = props.annotations
     .filter((a) => a.id !== mark.id && !a.inReplyTo)
@@ -171,13 +213,7 @@ export function trackMove(event: PointerEvent, props: AnnotationLayerProps) {
     void edits.move(mark, finalDelta, rotation);
     return;
   }
-  const next = translateAnnotation(mark, finalDelta, rotation);
-  const ghost =
-    layer.querySelector<HTMLElement>(".annotation-ghost") ??
-    layer.ownerDocument.createElement("div");
-  ghost.className = "annotation-ghost";
-  Object.assign(ghost.style, rectStyle(toDisplayRect(next.rect, rotation)));
-  if (!ghost.isConnected) layer.append(ghost);
+  updateGhost(layer, translateAnnotation(mark, finalDelta, rotation), rotation);
   renderSnapGuides(layer, snap.guides);
 }
 
@@ -189,11 +225,18 @@ export function moveHandle(props: AnnotationLayerProps) {
   // Keep the handle away from the label, so the text can still receive a double click.
   const x = box.x + box.width,
     y = box.y;
+  const bottom = box.y + box.height;
   return html`<button class="annotation-move" type="button" data-move-id=${mark.id}
    aria-label=${messages.moveAnnotation} title=${messages.moveAnnotationHint}
    ${elementStyle({ left: `clamp(0px, ${x * 100}% + 5px, 100% - 24px)`, top: `clamp(0px, ${y * 100}% - 26px, 100% - 24px)` })}>
      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
        <path d="M10 2v16M2 10h16M7 5l3-3 3 3M7 15l3 3 3-3M5 7l-3 3 3 3m10-6 3 3-3 3"/>
      </svg>
- </button>`;
+ </button>${
+   isResizableAnnotation(mark)
+     ? html`<button class="annotation-resize" type="button" data-resize-id=${mark.id}
+         aria-label="Resize annotation" title="Drag to resize (Shift keeps aspect ratio)"
+         ${elementStyle({ left: `calc(${x * 100}% - 7px)`, top: `calc(${bottom * 100}% - 7px)` })}></button>`
+     : nothing
+ }`;
 }

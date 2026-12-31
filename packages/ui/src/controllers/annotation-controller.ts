@@ -38,7 +38,9 @@ import {
   toUnrotatedPoint,
 } from "./annotation-geometry.js";
 import {
-  createStampAnnotation,
+  type CustomStampConfig,
+  createDefaultCustomStamp,
+  createDraftStamp,
   createWatermarkAnnotation,
   type StampPreset,
 } from "./annotation-presets.js";
@@ -58,6 +60,7 @@ export class AnnotationController {
   history: AnnotationHistoryState = { canUndo: false, canRedo: false };
   noteText = "";
   stampPreset: StampPreset = "APPROVED";
+  customStamp: CustomStampConfig = createDefaultCustomStamp();
   pendingSignatureDataUrl: string | null = null;
   draft: DraftAnnotation | null = null;
   readonly cursor = new AnnotationCursor(this);
@@ -140,7 +143,13 @@ export class AnnotationController {
       };
     }
     if (this.tool === "stamp") {
-      return createStampAnnotation(createAnnotationId("stamp"), pageIndex, point, this.stampPreset);
+      return createDraftStamp(
+        createAnnotationId("stamp"),
+        pageIndex,
+        point,
+        this.stampPreset,
+        this.customStamp,
+      );
     }
     if (this.tool === "signature") {
       if (!this.pendingSignatureDataUrl) return null;
