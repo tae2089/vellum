@@ -127,10 +127,17 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
     "synced",
   );
 
-  // Apply 16pt + Bold directly from the merged Text bar.
+  // Apply partial Bold to substring [0..6] and confirm editor blurs to reveal styled canvas.
+  await inplaceInput.click();
+  await expect(viewer.locator("[data-hwp-inplace-editor]")).toHaveAttribute("data-focused", "");
+  await inplaceInput.evaluate((el: HTMLTextAreaElement) => {
+    el.setSelectionRange(0, 6);
+    el.dispatchEvent(new Event("select", { bubbles: true }));
+  });
   await viewer.locator(".hwp-options .hwp-select").selectOption("16");
   await viewer.locator('[data-hwp-format="bold"]').click();
   await expect(viewer.locator('[data-hwp-format="bold"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(viewer.locator("[data-hwp-inplace-editor]")).not.toHaveAttribute("data-focused");
 
   // Switch to Paragraph tool, verify line-spacing select wrapper/label align with buttons, insert a paragraph.
   await viewer.locator('[data-hwp-tool="paragraph"]').click();

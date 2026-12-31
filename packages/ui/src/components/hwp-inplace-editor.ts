@@ -20,6 +20,11 @@ function autoSizeTextarea(el: HTMLTextAreaElement): void {
   el.style.height = `${el.scrollHeight}px`;
 }
 
+function syncSelection(state: HwpEditState, el: HTMLTextAreaElement): void {
+  state.selectionStart = el.selectionStart ?? 0;
+  state.selectionEnd = el.selectionEnd ?? 0;
+}
+
 function handleEnterSplit(
   event: KeyboardEvent,
   state: HwpEditState,
@@ -88,6 +93,7 @@ function renderActiveEditor(
   return html`
     <div class="hwp-inplace-editor" data-hwp-inplace-editor
       data-para-index=${box.paraIndex}
+      ?data-focused=${state.inputFocused}
       ${elementStyle({
         left: `${box.x * 100}%`,
         top: `${box.y * 100}%`,
@@ -133,6 +139,7 @@ function renderActiveEditor(
           state.composing = false;
           state.draftText = el.value;
           state.dirty = state.draftText !== state.committedText;
+          syncSelection(state, el);
           autoSizeTextarea(el);
           scheduleHwpDraftCommit(resolveViewerFromNode(e.currentTarget), state, messages);
         }}
@@ -140,15 +147,28 @@ function renderActiveEditor(
           const el = e.target as HTMLTextAreaElement;
           state.draftText = el.value;
           state.dirty = state.draftText !== state.committedText;
+          syncSelection(state, el);
           autoSizeTextarea(el);
           if (!state.composing) {
             scheduleHwpDraftCommit(resolveViewerFromNode(e.currentTarget), state, messages);
           }
         }}
+        @select=${(e: Event) => syncSelection(state, e.target as HTMLTextAreaElement)}
+        @keyup=${(e: Event) => syncSelection(state, e.target as HTMLTextAreaElement)}
+        @mouseup=${(e: Event) => syncSelection(state, e.target as HTMLTextAreaElement)}
+        @focus=${(e: Event) => {
+          const el = e.target as HTMLTextAreaElement;
+          state.inputFocused = true;
+          autoSizeTextarea(el);
+          resolveViewerFromNode(el)?.requestUpdate();
+        }}
         @blur=${(e: Event) => {
+          const el = e.target as HTMLTextAreaElement;
+          state.inputFocused = false;
           if (!state.composing) {
-            void flushHwpDraftCommit(resolveViewerFromNode(e.currentTarget), state, messages);
+            void flushHwpDraftCommit(resolveViewerFromNode(el), state, messages);
           }
+          resolveViewerFromNode(el)?.requestUpdate();
         }}
         @keydown=${(e: KeyboardEvent) => {
           if (e.key === "Escape") {

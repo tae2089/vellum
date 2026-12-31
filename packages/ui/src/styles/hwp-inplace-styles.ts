@@ -51,6 +51,16 @@ export const hwpInplaceStyles = css`
     background: #ffffff;
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--vellum-accent) 18%, transparent);
   }
+  .hwp-inplace-editor:not([data-focused]) {
+    border: 1px dashed color-mix(in srgb, var(--vellum-accent) 70%, transparent);
+    background: transparent;
+    box-shadow: none;
+  }
+  .hwp-inplace-editor:not([data-focused]) .hwp-inplace-textarea {
+    background: transparent;
+    color: transparent;
+    caret-color: transparent;
+  }
   .hwp-direct-tag {
     position: absolute;
     right: -2px;

@@ -30,6 +30,9 @@ export interface HwpEditState {
   composing: boolean;
   syncStatus: HwpSyncStatus;
   pendingFocusPara: number | null;
+  selectionStart: number;
+  selectionEnd: number;
+  inputFocused: boolean;
   fontSizePt: number;
   color: string;
   bold: boolean;
@@ -106,6 +109,9 @@ export function createInitialHwpEditState(doc: DocumentInfo | null): HwpEditStat
     composing: false,
     syncStatus: "idle",
     pendingFocusPara: null,
+    selectionStart: 0,
+    selectionEnd: 0,
+    inputFocused: false,
     fontSizePt: 11,
     color: "#16211d",
     bold: false,
@@ -206,6 +212,10 @@ export function syncHwpDraftFromSnapshot(state: HwpEditState, force = false): vo
   state.committedText = text;
   state.draftText = text;
   state.dirty = false;
+  if (force) {
+    state.selectionStart = 0;
+    state.selectionEnd = 0;
+  }
   if (state.syncStatus !== "idle") state.syncStatus = "synced";
 }
 
@@ -314,8 +324,12 @@ export function applyHwpCharFormatChange(
   messages?: VellumUiMessages,
 ): Promise<boolean> {
   Object.assign(state, patch);
+  state.inputFocused = false;
   viewer?.requestUpdate();
-  const length = Math.max(1, state.draftText.length || state.committedText.length);
+  const textLen = Math.max(1, state.draftText.length || state.committedText.length);
+  const hasSelection = state.selectionEnd > state.selectionStart && state.selectionStart < textLen;
+  const start = hasSelection ? Math.max(0, state.selectionStart) : 0;
+  const end = hasSelection ? Math.min(textLen, state.selectionEnd) : textLen;
   return runHwpEditCommand(
     viewer,
     state,
@@ -323,15 +337,9 @@ export function applyHwpCharFormatChange(
       op: "applyCharFormat",
       sectionIndex: state.sectionIndex,
       paraIndex: state.paraIndex,
-      start: 0,
-      end: length,
-      format: {
-        bold: state.bold,
-        italic: state.italic,
-        underline: state.underline,
-        fontSizePt: state.fontSizePt,
-        color: state.color,
-      },
+      start,
+      end,
+      format: { ...patch },
     },
     undefined,
     messages,
