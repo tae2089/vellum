@@ -141,6 +141,15 @@ describe("Track B-1: HWP snapshot history, inspection, and extended edit ops", (
       expect(snap1.paragraphTexts).toHaveLength(snap1.paragraphCount);
       expect(snap1.paragraphTexts?.[0]).toContain("Vellum");
       expect(snap1.paragraphTexts).toContain("두 번째 문단");
+      expect(snap1.paragraphBoxes).toHaveLength(snap1.paragraphCount);
+      for (const box of snap1.paragraphBoxes ?? []) {
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.y).toBeGreaterThanOrEqual(0);
+        expect(box.width).toBeGreaterThan(0);
+        expect(box.height).toBeGreaterThan(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(1.001);
+        expect(box.y + box.height).toBeLessThanOrEqual(1.001);
+      }
       expect(snap1.tables).toHaveLength(1);
       expect(snap1.pictures).toHaveLength(1);
       expect(snap1.memos).toHaveLength(1);
