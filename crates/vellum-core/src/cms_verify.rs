@@ -1,9 +1,8 @@
 use p256::ecdsa::{Signature as P256Sig, VerifyingKey as P256Key};
 use p384::ecdsa::{Signature as P384Sig, VerifyingKey as P384Key};
-use rsa::BigUint;
-use rsa::RsaPublicKey;
 use rsa::pkcs1v15::{Signature as RsaSig, VerifyingKey as RsaKey};
 use rsa::pss::Pss;
+use rsa::{BoxedUint, PublicKey as RsaPublicKey};
 use sha2::{Digest, Sha256, Sha384, Sha512};
 use signature::Verifier;
 use signature::hazmat::PrehashVerifier;
@@ -96,6 +95,23 @@ pub(crate) fn compute_range_digest(alg: DigestAlg, part1: &[u8], part2: &[u8]) -
     }
 }
 
+/// Longest accepted RSA modulus, which bounds the work an untrusted file can cause.
+const MAX_RSA_MODULUS_BITS: usize = 4096;
+
+/// Builds an RSA public key from big-endian `modulus` and `exponent` bytes.
+///
+/// Returns `None` for malformed keys and for moduli longer than
+/// [`MAX_RSA_MODULUS_BITS`]. Short keys are accepted: this module reports whether
+/// a signature matches its key, not whether the key is strong enough.
+pub(crate) fn rsa_public_key(modulus: &[u8], exponent: &[u8]) -> Option<RsaPublicKey> {
+    RsaPublicKey::new_with_size_limits(
+        BoxedUint::from_be_slice_vartime(modulus),
+        BoxedUint::from_be_slice_vartime(exponent),
+        1..=MAX_RSA_MODULUS_BITS,
+    )
+    .ok()
+}
+
 fn verify_rsa_pkcs1v15(
     n: &[u8],
     e: &[u8],
@@ -103,7 +119,7 @@ fn verify_rsa_pkcs1v15(
     message: &[u8],
     sig: &[u8],
 ) -> CmsVerifyOutcome {
-    let Ok(pk) = RsaPublicKey::new(BigUint::from_bytes_be(n), BigUint::from_bytes_be(e)) else {
+    let Some(pk) = rsa_public_key(n, e) else {
         return CmsVerifyOutcome::Unverified;
     };
     let Ok(rsa_sig) = RsaSig::try_from(sig) else {
@@ -131,16 +147,17 @@ pub(crate) fn verify_rsa_pss(
     let Some(params) = parse_rsa_pss_params(params_der) else {
         return CmsVerifyOutcome::Unverified;
     };
-    let Ok(pk) = RsaPublicKey::new(BigUint::from_bytes_be(n), BigUint::from_bytes_be(e)) else {
+    let Some(pk) = rsa_public_key(n, e) else {
         return CmsVerifyOutcome::Unverified;
     };
     let digest = compute_range_digest(params.hash_alg, message, &[]);
-    let pss = match params.hash_alg {
-        DigestAlg::Sha256 => Pss::new_with_salt::<Sha256>(params.salt_len),
-        DigestAlg::Sha384 => Pss::new_with_salt::<Sha384>(params.salt_len),
-        DigestAlg::Sha512 => Pss::new_with_salt::<Sha512>(params.salt_len),
+    let salt = params.salt_len;
+    let verified = match params.hash_alg {
+        DigestAlg::Sha256 => pk.verify(Pss::<Sha256>::new_with_salt(salt), &digest, sig),
+        DigestAlg::Sha384 => pk.verify(Pss::<Sha384>::new_with_salt(salt), &digest, sig),
+        DigestAlg::Sha512 => pk.verify(Pss::<Sha512>::new_with_salt(salt), &digest, sig),
     };
-    if pk.verify(pss, &digest, sig).is_ok() {
+    if verified.is_ok() {
         CmsVerifyOutcome::Verified
     } else {
         CmsVerifyOutcome::SignatureInvalid

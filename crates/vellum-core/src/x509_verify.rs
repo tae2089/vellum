@@ -1,5 +1,3 @@
-use rsa::BigUint;
-use rsa::RsaPublicKey;
 use rsa::pkcs1v15::{Signature as RsaSig, VerifyingKey as RsaKey};
 use sha2::{Sha256 as RsaSha256, Sha384 as RsaSha384, Sha512 as RsaSha512};
 use signature::Verifier;
@@ -8,7 +6,7 @@ use crate::cms_parse::{
     DigestAlg, EcCurve, OID_ECDSA_SHA256, OID_ECDSA_SHA384, OID_ECDSA_SHA512, OID_RSA_SHA256,
     OID_RSA_SHA384, OID_RSA_SHA512, OID_RSASSA_PSS, PublicKeyMaterial, parse_spki,
 };
-use crate::cms_verify::{CmsVerifyOutcome, verify_ecdsa, verify_rsa_pss};
+use crate::cms_verify::{CmsVerifyOutcome, rsa_public_key, verify_ecdsa, verify_rsa_pss};
 use crate::sha256::{Sha256, digest_hex};
 use crate::x509::{X509CertificateInfo, read_tlv};
 
@@ -262,7 +260,7 @@ fn verify_rsa_cert(n: &[u8], e: &[u8], oid: &[u8], params: &[u8], tbs: &[u8], si
     if oid == OID_RSASSA_PSS {
         return verify_rsa_pss(n, e, params, tbs, sig) == CmsVerifyOutcome::Verified;
     }
-    let Ok(pk) = RsaPublicKey::new(BigUint::from_bytes_be(n), BigUint::from_bytes_be(e)) else {
+    let Some(pk) = rsa_public_key(n, e) else {
         return false;
     };
     let Ok(rsa_sig) = RsaSig::try_from(sig) else {
