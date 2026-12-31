@@ -69,31 +69,16 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
   await expect(viewer.locator(".hwp-rail")).toHaveCount(0);
   await expect(viewer.locator(".hwp-options")).toHaveCount(0);
 
-  // Switch to Edit mode.
+  // Switch to Edit mode: merged Text+Format bar + direct in-place editor on the A4 sheet.
   await viewer.locator('.mode-switch button[data-mode="annotate"]').click();
   await expect(viewer.locator(".hwp-rail")).toBeVisible();
+  await expect(viewer.locator('[data-hwp-tool="format"]')).toHaveCount(0);
+  await expect(viewer.locator('[data-action="hwp-apply-text"]')).toHaveCount(0);
   await expect(viewer.locator(".hwp-options")).toBeVisible();
-  await expect(viewer.locator("[data-hwp-inline-editor]")).toHaveCount(1);
-  await expect(viewer.locator('[data-action="hwp-apply-text"]')).toHaveCount(1);
+  await expect(viewer.locator("[data-hwp-sync-status]")).toBeVisible();
+  await expect(viewer.locator("[data-hwp-direct-tag]")).toBeVisible();
 
-  // Edit text and verify dirty badge + live engine update.
-  const updatedText = "Vellum HWP Option D 편집 완료";
-  await viewer.locator(".hwp-inline-input").fill(updatedText);
-  await expect(viewer.locator(".hwp-badge-warn")).toBeVisible();
-  await viewer.locator('[data-action="hwp-apply-text"]').click();
-
-  await expect
-    .poll(async () =>
-      viewer.evaluate(async (el: VellumViewerElement) => {
-        return (await el.getEngine().getPageText(0)).fullText;
-      }),
-    )
-    .toContain(updatedText);
-  await expect(viewer.locator(".hwp-badge-warn")).toHaveCount(0);
-
-  // Switch to Format tool, verify control heights/label centers align, apply 16pt + Bold back-to-back.
-  await viewer.locator('[data-hwp-tool="format"]').click();
-  await expect(viewer.locator("[data-hwp-inline-editor]")).toBeVisible();
+  // Verify control heights/label centers align inside merged Text+Format bar.
   const formatMetrics = await viewer.evaluate((el: VellumViewerElement) => {
     const wrap = el.shadowRoot?.querySelector(".hwp-options .hwp-select-wrap");
     const label = el.shadowRoot?.querySelector(".hwp-options .hwp-select-label");
@@ -115,6 +100,25 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
     expect(Math.abs(formatMetrics.color.h - formatMetrics.bold.h)).toBeLessThanOrEqual(1);
     expect(Math.abs(formatMetrics.color.cy - formatMetrics.bold.cy)).toBeLessThanOrEqual(1);
   }
+
+  // Edit text directly in place over Paragraph 1 and verify auto-commit without Apply button.
+  const updatedText = "Vellum HWP Option D 편집 완료";
+  const inplaceInput = viewer.locator("[data-hwp-inplace-input]");
+  await expect(inplaceInput).toBeVisible();
+  await inplaceInput.fill(updatedText);
+  await expect
+    .poll(async () =>
+      viewer.evaluate(async (el: VellumViewerElement) => {
+        return (await el.getEngine().getPageText(0)).fullText;
+      }),
+    )
+    .toContain(updatedText);
+  await expect(viewer.locator("[data-hwp-sync-status]")).toHaveAttribute(
+    "data-hwp-sync-status",
+    "synced",
+  );
+
+  // Apply 16pt + Bold directly from the merged Text bar.
   await viewer.locator(".hwp-options .hwp-select").selectOption("16");
   await viewer.locator('[data-hwp-format="bold"]').click();
   await expect(viewer.locator('[data-hwp-format="bold"]')).toHaveAttribute("aria-pressed", "true");
@@ -143,16 +147,18 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
   await viewer.locator('[data-action="hwp-insert-para"]').click();
   const paraSelect = viewer.locator('[data-filter="hwp-para"]').first();
   await expect(paraSelect).toBeAttached();
-  const inlineInput = viewer.locator(".hwp-inline-input");
-  await paraSelect.selectOption("1");
-  await expect(inlineInput).toHaveValue("");
-  await paraSelect.selectOption("0");
-  await expect(inlineInput).toHaveValue(updatedText);
-  await paraSelect.selectOption("1");
-  await expect(inlineInput).toHaveValue("");
-  await inlineInput.fill("두 번째 문단 동기화 테스트");
-  await viewer.locator("[data-hwp-inline-editor] .primary-btn").click();
-  await expect(viewer.locator("[data-hwp-banners] .hwp-banner.success")).toBeVisible();
+
+  // Click Paragraph 2 hit region on canvas, type to auto-commit, undo, and verify scrollTop stays 0.
+  await viewer.locator('[data-hwp-para-hit="1"]').click();
+  await expect(inplaceInput).toHaveValue("");
+  await inplaceInput.fill("두 번째 문단 동기화 테스트");
+  await expect
+    .poll(async () =>
+      viewer.evaluate(async (el: VellumViewerElement) => {
+        return (await el.getEngine().getPageText(0)).fullText;
+      }),
+    )
+    .toContain("두 번째 문단 동기화 테스트");
   await expect
     .poll(() =>
       viewer.evaluate(
@@ -163,7 +169,7 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
     .toBe(0);
   await expect(viewer.locator('[data-action="hwp-undo"]')).toBeEnabled();
   await viewer.locator('[data-action="hwp-undo"]').click();
-  await expect(inlineInput).toHaveValue("");
+  await expect(inplaceInput).toHaveValue("");
   await expect
     .poll(() =>
       viewer.evaluate(
@@ -173,7 +179,7 @@ test("switches HWP viewer from View to Option D Edit mode and edits text/format/
     )
     .toBe(0);
   await paraSelect.selectOption("0");
-  await expect(inlineInput).toHaveValue(updatedText);
+  await expect(inplaceInput).toHaveValue(updatedText);
 
   // Switch to Table tool, insert a 2x2 table, verify target selector + row/col add/delete.
   await viewer.locator('[data-hwp-tool="table"]').click();
