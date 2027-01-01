@@ -163,11 +163,11 @@ importers:
         version: link:../ui
     devDependencies:
       svelte:
-        specifier: ^5.40.0
-        version: 5.62.0
+        specifier: ^5.63.0
+        version: 5.63.0
       svelte-check:
         specifier: ^4.3.0
-        version: 4.8.1(picomatch@4.0.7)(svelte@5.62.0)(typescript@5.9.3)
+        version: 4.8.1(picomatch@4.0.7)(svelte@5.63.0)(typescript@5.9.3)
       typescript:
         specifier: ~5.9.3
         version: 5.9.3
@@ -290,8 +290,8 @@ importers:
         specifier: workspace:*
         version: link:../../../packages/svelte
       svelte:
-        specifier: ^5.40.0
-        version: 5.62.0
+        specifier: ^5.63.0
+        version: 5.63.0
 
   tests/hosts/vue3:
     devDependencies:
@@ -1439,8 +1439,8 @@ packages:
       svelte: ^4.0.0 || ^5.0.0
       typescript: ^5.0.0 || ^6.0.0 || ^7.1.0
 
-  svelte@5.62.0:
-    resolution: {integrity: sha512-L1nb+G4M1A5+1K6SPoCyTlW7wXLnt8TtwZQ9s2bUFetWw1ydMzMFpjeQNuGPetUfkV54c4z9IBw1Yf/2ZrvIzA==}
+  svelte@5.63.0:
+    resolution: {integrity: sha512-tCXMsu5zRW6DY8VEoHUhC+FQrrq9zNWW0/TijEaP4RJVYildSl2M5MwWtYyE+NPBS45/sI571jeT6OGDH5Ts5Q==}
     engines: {node: '>=18'}
 
   tinybench@6.2.6:
@@ -2621,7 +2621,7 @@ snapshots:
     dependencies:
       ansi-regex: 6.6.0
 
-  svelte-check@4.8.1(picomatch@4.0.7)(svelte@5.62.0)(typescript@5.9.3):
+  svelte-check@4.8.1(picomatch@4.0.7)(svelte@5.63.0)(typescript@5.9.3):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@sveltejs/load-config': 0.2.4
@@ -2629,12 +2629,12 @@ snapshots:
       fdir: 6.5.0(picomatch@4.0.7)
       picocolors: 1.1.1
       sade: 1.8.1
-      svelte: 5.62.0
+      svelte: 5.63.0
       typescript: 5.9.3
     transitivePeerDependencies:
       - picomatch
 
-  svelte@5.62.0:
+  svelte@5.63.0:
     dependencies:
       '@jridgewell/remapping': 2.3.5
       '@jridgewell/sourcemap-codec': 1.6.0

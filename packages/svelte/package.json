@@ -50,10 +50,10 @@
     "@vellum-sdk/ui": "workspace:*"
   },
   "peerDependencies": {
-    "svelte": "^5.40.0"
+    "svelte": "^5.63.0"
   },
   "devDependencies": {
-    "svelte": "^5.40.0",
+    "svelte": "^5.63.0",
     "svelte-check": "^4.3.0",
     "typescript": "~5.9.3"
   }
